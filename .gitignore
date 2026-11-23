@@ -1,0 +1,13 @@
+node_modules/
+.env
+.env.*
+!.env.example
+*.bak
+*.backup-*
+*.log
+__pycache__/
+.DS_Store
+Thumbs.db
+coverage/
+*.zip
+*.bundle

@@ -1,0 +1,7 @@
+[
+  {"transcript_id":"meeting-demo","chunk_id":"a","text":"Czy możemy przesunąć termin wdrożenia?","speaker_name":"Klient","start_time":0,"end_time":2},
+  {"transcript_id":"meeting-demo","chunk_id":"a","text":"Czy możemy przesunąć termin wdrożenia o tydzień?","speaker_name":"Klient","start_time":0,"end_time":3},
+  {"transcript_id":"meeting-demo","chunk_id":"a","text":"Czy możemy przesunąć termin wdrożenia o tydzień?","speaker_name":"Klient","start_time":0,"end_time":3},
+  {"transcript_id":"meeting-demo","chunk_id":"b","text":"Sprawdzę dostępność zespołu i wpływ na budżet.","speaker_name":"Ja","start_time":3.2,"end_time":5.1},
+  {"transcript_id":"meeting-demo","chunk_id":"c","text":"Dobrze, potrzebujemy też potwierdzenia do piątku.","speaker_name":"Klient","start_time":5.3,"end_time":7.9}
+]

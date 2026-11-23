@@ -1,0 +1,115 @@
+/**
+ * FF-110: locally persisted, cross-process fail-closed budget reservation.
+ * Does NOT represent a provider-enforced spending cap: prices are user-supplied
+ * and estimates may differ from provider billing. Neither keys nor transcripts
+ * nor plain meeting identifiers are written to the ledger.
+ */
+import {readFileSync,writeFileSync,renameSync,mkdirSync,rmdirSync,unlinkSync} from 'node:fs';
+import {dirname,resolve} from 'node:path';
+import {createHash,randomUUID} from 'node:crypto';
+
+const integer=(n,min,max)=>Number.isSafeInteger(n)&&n>=min&&n<=max;
+const positive=(n)=>typeof n==='number'&&Number.isFinite(n)&&n>0&&n<100000;
+const date=(value)=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&!Number.isNaN(Date.parse(value+'T00:00:00Z'));
+const money=(usd)=>Math.floor(usd*1_000_000+1e-7);
+const keyFor=(meetingId)=>createHash('sha256').update(meetingId,'utf8').digest('hex');
+const safeDay=(clock)=>new Date(clock()).toISOString().slice(0,10);
+
+export function validateLiveBudgetConfig(input,{today=new Date().toISOString().slice(0,10)}={}) {
+  if(!input||typeof input!=='object'||Array.isArray(input)||input.version!==1)throw Error('invalid_budget_config');
+  const {limits,pricing}=input;
+  if(!limits||!pricing||typeof limits!=='object'||typeof pricing!=='object')throw Error('invalid_budget_config');
+  for(const [key,max] of [['maxRequestsPerMinute',600],['maxRequestsPerSession',1000],['maxRequestsPerDay',10000],['maxInputTokens',100000],['maxOutputTokens',10000]]){
+    if(!integer(limits[key],1,max))throw Error('invalid_budget_limit_'+key);
+  }
+  if(limits.maxRequestsPerMinute>limits.maxRequestsPerDay || limits.maxRequestsPerSession>limits.maxRequestsPerDay) throw Error('invalid_budget_limits');
+  if(limits.maxOutputTokens!==240) throw Error('invalid_output_token_budget');
+  if(limits.maxInputTokens<4096)throw Error('invalid_input_token_budget');
+  if(!positive(limits.maxEstimatedCostPerMeetingUsd)||!positive(limits.maxEstimatedCostPerDayUsd))throw Error('invalid_budget_amount');
+  if(!['USD'].includes(limits.currency))throw Error('invalid_budget_currency');
+  if(!/^[A-Za-z0-9._-]{3,60}$/.test(pricing.modelId??''))throw Error('invalid_budget_model');
+  if(!positive(pricing.inputUsdPerMillionTokens)||!positive(pricing.outputUsdPerMillionTokens))throw Error('pricing_unavailable');
+  if(!date(pricing.updatedAt)||!date(pricing.validUntil)||pricing.updatedAt>today||pricing.validUntil<today ||
+     (Date.parse(pricing.validUntil+'T00:00:00Z')-Date.parse(pricing.updatedAt+'T00:00:00Z'))>30*86400000)throw Error('pricing_expired');
+  if(typeof pricing.source!=='string'||!/^https:\/\//i.test(pricing.source)||pricing.source.length>300)throw Error('invalid_pricing_source');
+  if(money(limits.maxEstimatedCostPerMeetingUsd)<1||money(limits.maxEstimatedCostPerDayUsd)<1)throw Error('invalid_budget_amount');
+  return Object.freeze({version:1,limits:Object.freeze({...limits}),pricing:Object.freeze({...pricing})});
+}
+export function readLiveBudgetConfig(configPath,now=Date.now()){
+  if(!configPath||typeof configPath!=='string')throw Error('pricing_unavailable');
+  let config;
+  try{config=JSON.parse(readFileSync(configPath,'utf8'));}catch{throw Error('pricing_unavailable');}
+  return validateLiveBudgetConfig(config,{today:safeDay(()=>now)});
+}
+function ensureLedger(raw){
+  if(!raw||raw.version!==1||!raw.day||!raw.daily||!raw.meetings||!raw.pending||!Array.isArray(raw.lastMinute)) throw Error('budget_ledger_invalid');
+  if(!integer(raw.daily.requests,0,1000000)||!integer(raw.daily.micros,0,1e14))throw Error('budget_ledger_invalid');
+  for(const m of Object.values(raw.meetings))if(!integer(m.requests,0,1000000)||!integer(m.micros,0,1e14))throw Error('budget_ledger_invalid');
+  return raw;
+}
+export class LiveBudgetGuard{
+  #cfg;#path;#clock;
+  constructor({config,ledgerPath,clock=()=>Date.now()}={}){
+    if(typeof ledgerPath!=='string'||!ledgerPath.trim())throw Error('budget_ledger_path_required');
+    this.#cfg=validateLiveBudgetConfig(config,{today:safeDay(clock)});
+    this.#path=resolve(ledgerPath);this.#clock=clock;
+  }
+  get modelId(){return this.#cfg.pricing.modelId;}
+  #locked(action){
+    const lock=this.#path+'.lock';
+    try{mkdirSync(dirname(this.#path),{recursive:true,mode:0o700});mkdirSync(lock);}catch{throw Error('budget_unavailable');}
+    try{
+      let state;
+      try{state=JSON.parse(readFileSync(this.#path,'utf8'));}catch(e){
+        if(e.code!=='ENOENT')throw Error('budget_ledger_invalid');
+        state={version:1,day:safeDay(this.#clock),daily:{requests:0,micros:0},meetings:{},pending:{},lastMinute:[]};
+      }
+      ensureLedger(state);
+      const now=this.#clock(),today=safeDay(this.#clock);
+      if(state.day>today)throw Error('budget_clock_rollback');
+      if(state.day!==today){state.day=today;state.daily={requests:0,micros:0};}
+      state.lastMinute=state.lastMinute.filter(t=>integer(t,0,Number.MAX_SAFE_INTEGER)&&t>now-60000&&t<=now);
+      const result=action(state,now,today);
+      const tmp=this.#path+'.'+randomUUID()+'.tmp';
+      try{writeFileSync(tmp,JSON.stringify(state),{encoding:'utf8',flag:'wx',mode:0o600});renameSync(tmp,this.#path);}finally{try{unlinkSync(tmp);}catch{}}
+      return result;
+    }finally{rmdirSync(lock);}
+  }
+  reserve({meetingId,context}={}){
+    if(typeof meetingId!=='string'||!meetingId.trim()||meetingId.length>300||typeof context!=='string')return {ok:false,code:'budget_unavailable'};
+    try{
+      const today=safeDay(this.#clock);
+      try{validateLiveBudgetConfig(this.#cfg,{today});}catch{return {ok:false,code:'pricing_unavailable'};}
+      // Bound the entire input by a deliberately conservative byte upper bound.
+      // The model-specific tokenizer can use fewer tokens; fixed overhead covers roles/prompt.
+      if(Buffer.byteLength(context,'utf8')+4096>this.#cfg.limits.maxInputTokens) return {ok:false,code:'budget_input_too_large'};
+      const held=Math.ceil(this.#cfg.limits.maxInputTokens*this.#cfg.pricing.inputUsdPerMillionTokens +
+        this.#cfg.limits.maxOutputTokens*this.#cfg.pricing.outputUsdPerMillionTokens);
+      const limit=this.#cfg.limits;
+      return this.#locked((state,now,day)=>{
+        const id=keyFor(meetingId),m=state.meetings[id]??{requests:0,micros:0};
+        if(state.lastMinute.length>=limit.maxRequestsPerMinute||m.requests>=limit.maxRequestsPerSession||state.daily.requests>=limit.maxRequestsPerDay)return {ok:false,code:'budget_rate_limit'};
+        if(m.micros+held>money(limit.maxEstimatedCostPerMeetingUsd)||state.daily.micros+held>money(limit.maxEstimatedCostPerDayUsd))return {ok:false,code:'budget_cost_limit'};
+        const reservationId=randomUUID();
+        m.requests++;m.micros+=held;state.meetings[id]=m;
+        state.daily.requests++;state.daily.micros+=held;state.lastMinute.push(now);
+        state.pending[reservationId]={day,meetingHash:id,held};
+        return {ok:true,reservationId,reservedMicros:held};
+      });
+    }catch{return {ok:false,code:'budget_unavailable'};}
+  }
+  settle({reservationId,usage}={}){
+    if(typeof reservationId!=='string')return false;
+    try{return this.#locked(state=>{
+      const record=state.pending[reservationId];if(!record)return false;
+      // If provider omitted usage or request failed, keep full worst-case charge.
+      if(usage&&integer(usage.input_tokens,0,10000000)&&integer(usage.output_tokens,0,1000000)){
+        const measured=Math.ceil(usage.input_tokens*this.#cfg.pricing.inputUsdPerMillionTokens +usage.output_tokens*this.#cfg.pricing.outputUsdPerMillionTokens);
+        const delta=measured-record.held;
+        state.meetings[record.meetingHash].micros+=delta;
+        if(state.day===record.day)state.daily.micros+=delta;
+      }
+      delete state.pending[reservationId];return true;
+    });}catch{return false;}
+  }
+}

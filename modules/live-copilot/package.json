@@ -1,0 +1,19 @@
+{
+  "name": "ff-livecopilot-spike",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "FF-094/095/097/098: offline transcript accumulator and resilient Fireflies realtime session controller",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "demo": "node src/demo.js",
+    "live": "node src/live.js",
+    "recovery-demo": "node src/recovery-demo.js"
+  },
+  "dependencies": {
+    "socket.io-client": "^4.8.1"
+  }
+}
