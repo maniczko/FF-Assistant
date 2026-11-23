@@ -38,7 +38,7 @@ const legacyRoot = resolve(root,'legacy/v4-recovered-candidate');
 const appRoot = resolve(root,'apps/desktop-windows-test');
 const old = readdirSync(legacyRoot).filter(x=>x.endsWith('.ps1')).sort();
 const app = readdirSync(appRoot).filter(x=>x.endsWith('.ps1')).sort();
-const permittedExtra=['LiveMockUi.ps1','LiveManualUi.ps1'];
+const permittedExtra=['LiveMockUi.ps1','LiveManualUi.ps1','PremiumWidget.ps1'];
 if(JSON.stringify(app)!==JSON.stringify([...old,...permittedExtra].sort())) throw Error('Unexpected PowerShell app files');
 for(const file of old){
  if (file === 'FirefliesGPT.ps1') {

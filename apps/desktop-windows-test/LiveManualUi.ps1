@@ -26,6 +26,7 @@ function Register-FfLiveManualUi {
         StopDeadlineUtc = [DateTime]::MinValue
         StartDeadlineUtc = [DateTime]::MinValue
         Closing = $false
+        FullForm = $null
         LastAnswer = ''
         LastHintJobId = ''
         ActiveHint = $false
@@ -74,6 +75,12 @@ public sealed class FfLiveHotkeyFilter : IMessageFilter, IDisposable {
     public void Dispose() { Unregister(); }
 }
 public sealed class FfLiveHintPopup : Form {
+    [DllImport("gdi32.dll")] static extern IntPtr CreateRoundRectRgn(int l,int t,int r,int b,int w,int h);
+    [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr h);
+    [DllImport("user32.dll")] static extern bool ReleaseCapture();
+    [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h,int m,int w,int l);
+    protected override void OnSizeChanged(EventArgs e) { base.OnSizeChanged(e); IntPtr h=CreateRoundRectRgn(0,0,Width+1,Height+1,16,16); if(h!=IntPtr.Zero) { try { Region = System.Drawing.Region.FromHrgn(h); } finally { DeleteObject(h); } } }
+    public void BeginDrag() { ReleaseCapture(); SendMessage(Handle, 0xA1, 2, 0); }
     protected override bool ShowWithoutActivation { get { return true; } }
     protected override CreateParams CreateParams {
         get { CreateParams p = base.CreateParams; p.ExStyle |= 0x08000000; return p; }
@@ -128,47 +135,52 @@ public sealed class FfLiveHintPopup : Form {
     $selector.SelectedIndex = 0
     $Form.Controls.Add($selector)
 
-    # The popup is a child of the SAME application, not a separate tray program.
+    # One in-process window; opening its full view never requests another API call.
+    . (Join-Path $PSScriptRoot 'PremiumWidget.ps1')
     $popup = New-Object FfLiveHintPopup
-    $popup.Text = if ($isLive) {'Ff Assistant — podpowiedź Live'} else {'Ff Assistant — podpowiedź demo'}
-    $popup.ClientSize = New-Object Drawing.Size(460,180)
-    $popup.BackColor = [Drawing.Color]::FromArgb(28,27,37)
+    $popup.Text = 'Ff Assistant - podpowiedź'
+    $popup.ClientSize = New-Object Drawing.Size(400,158)
+    $popup.BackColor = [Drawing.Color]::FromArgb(20,21,39)
     $popup.ForeColor = [Drawing.Color]::White
     $popup.Font = New-Object Drawing.Font('Segoe UI',10)
-    $popup.FormBorderStyle = 'FixedToolWindow'
+    $popup.FormBorderStyle = 'None'
     $popup.StartPosition = 'Manual'
     $popup.ShowInTaskbar = $false
     $popup.TopMost = $true
-    $working = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
-    $popup.Location = New-Object Drawing.Point(($working.Right - 475), ($working.Bottom - 240))
+    $popup.Location = Get-FfWidgetLocation $popup
+    $popup.KeyPreview = $true
+    $header=New-Object Windows.Forms.Label
+    $header.Name='FfWidgetCommand';$header.Text='PODPOWIEDŹ';$header.SetBounds(16,10,310,20)
+    $header.ForeColor=[Drawing.Color]::FromArgb(180,161,255);$header.Font=New-Object Drawing.Font('Segoe UI',9,[Drawing.FontStyle]::Bold)
+    $header.Add_MouseDown({if($_.Button -eq [Windows.Forms.MouseButtons]::Left){$popup.BeginDrag()}}.GetNewClosure())
+    $popup.Add_MouseUp({Save-FfWidgetLocation $popup}.GetNewClosure())
+    $popup.Add_LocationChanged({if($popup.Visible){Save-FfWidgetLocation $popup}}.GetNewClosure())
+    $popup.Add_KeyDown({if($_.KeyCode -eq [Windows.Forms.Keys]::Escape){$popup.Hide()}}.GetNewClosure())
+    $resultPanel = New-Object Windows.Forms.Panel
+    $resultPanel.SetBounds(16,34,368,62);$resultPanel.AutoScroll=$true;$resultPanel.BackColor=$popup.BackColor
     $resultLabel = New-Object Windows.Forms.Label
     $resultLabel.Name = 'FfLiveHintText'
-    $resultLabel.SetBounds(18,19,424,92)
-    $resultLabel.Font = New-Object Drawing.Font('Segoe UI',11)
-    $resultLabel.AutoEllipsis = $false
-    $resultLabel.UseMnemonic = $false
-    $resultLabel.ForeColor = [Drawing.Color]::White
-    $resultLabel.Text = ''
+    $resultLabel.Location=New-Object Drawing.Point(0,0);$resultLabel.MaximumSize=New-Object Drawing.Size(345,0);$resultLabel.AutoSize=$true;$resultLabel.UseMnemonic=$false
+    $resultLabel.BackColor=$popup.BackColor;$resultLabel.Font=New-Object Drawing.Font('Segoe UI',11)
+    $resultLabel.ForeColor=[Drawing.Color]::White;$resultLabel.Text=''
+    $resultPanel.Controls.Add($resultLabel)
     $sourceLabel = New-Object Windows.Forms.Label
-    $sourceLabel.Name = 'FfLiveHintSource'
-    $sourceLabel.SetBounds(18,112,424,16)
-    $sourceLabel.Font = New-Object Drawing.Font('Segoe UI',8)
-    $sourceLabel.ForeColor = [Drawing.Color]::FromArgb(175,171,187)
-    $sourceLabel.Text = ''
+    $sourceLabel.Name = 'FfLiveHintSource';$sourceLabel.SetBounds(16,98,368,18)
+    $sourceLabel.Font=New-Object Drawing.Font('Segoe UI',8);$sourceLabel.ForeColor=[Drawing.Color]::FromArgb(175,171,196);$sourceLabel.Text=''
     $copy = New-Object Windows.Forms.Button
-    $copy.Name = 'FfLiveCopyButton'
-    $copy.Text = 'Kopiuj'
-    $copy.SetBounds(18,134,104,32)
+    $copy.Name='FfLiveCopyButton';$copy.Text='Kopiuj';$copy.SetBounds(16,120,72,28)
+    $full = New-Object Windows.Forms.Button
+    $full.Name='FfFullResultButton';$full.Text='Pełny wynik';$full.SetBounds(94,120,104,28)
+    $pin = New-Object Windows.Forms.Button
+    $pin.Name='FfPinButton';$pin.Text='Odepnij';$pin.SetBounds(204,120,76,28)
     $close = New-Object Windows.Forms.Button
-    $close.Text = 'Zamknij'
-    $close.SetBounds(338,134,104,32)
-    foreach ($button in @($copy,$close)) {
-        $button.FlatStyle = 'Flat'
-        $button.ForeColor = [Drawing.Color]::White
-        $button.BackColor = [Drawing.Color]::FromArgb(54,44,74)
-        $button.FlatAppearance.BorderColor = [Drawing.Color]::FromArgb(102,87,132)
+    $close.Name='FfCloseButton';$close.Text='Zamknij';$close.SetBounds(286,120,98,28)
+    $copy.Enabled=$false;$full.Enabled=$false
+    foreach ($button in @($copy,$full,$pin,$close)) {
+        $button.FlatStyle='Flat';$button.ForeColor=[Drawing.Color]::White;$button.BackColor=[Drawing.Color]::FromArgb(55,44,94)
+        $button.FlatAppearance.BorderColor=[Drawing.Color]::FromArgb(105,84,165);$button.Font=New-Object Drawing.Font('Segoe UI',8)
     }
-    $popup.Controls.AddRange(@($resultLabel,$sourceLabel,$copy,$close))
+    $popup.Controls.AddRange(@($header,$resultPanel,$sourceLabel,$copy,$full,$pin,$close))
 
     # Friendly, non-sensitive Polish labels; raw internal error codes stay in logs only.
     $errorMessages = @{
@@ -213,7 +225,7 @@ public sealed class FfLiveHintPopup : Form {
             try { $p.Dispose() } catch {}
         }
         $state.PendingLine = $null
-        $state.LastAnswer = ''
+        $state.LastAnswer = ''; if($state.FullForm -and -not $state.FullForm.IsDisposed){$state.FullForm.Close();$state.FullForm=$null}
         $state.LastHintJobId = ''
         $sourceLabel.Text = ''
         $state.ActiveHint = $false
@@ -324,7 +336,7 @@ public sealed class FfLiveHintPopup : Form {
         $state.ActiveHint = $false
         $state.PendingJobId = ''
         $state.CancelRequested = $false
-        $state.LastAnswer = ''
+        $state.LastAnswer = ''; if($state.FullForm -and -not $state.FullForm.IsDisposed){$state.FullForm.Close();$state.FullForm=$null}
         $state.LastHintJobId = ''
         $sourceLabel.Text = ''
         $popup.Hide()
@@ -344,7 +356,7 @@ public sealed class FfLiveHintPopup : Form {
         if ($state.Connected -and $state.ActiveHint -and -not $state.CancelRequested -and (& $sendCommand 'cancel')) {
             # Once the user cancels, do not show a concurrently arriving hint.ready.
             $state.CancelRequested = $true
-            $state.LastAnswer = ''
+            $state.LastAnswer = ''; if($state.FullForm -and -not $state.FullForm.IsDisposed){$state.FullForm.Close();$state.FullForm=$null}
         $state.LastHintJobId = ''
         $sourceLabel.Text = ''
             $resultLabel.Text = ''
@@ -360,6 +372,22 @@ public sealed class FfLiveHintPopup : Form {
                 $Status.Text = 'LIVE: kopiowanie nie powiodło się.'
             }
         }
+    }.GetNewClosure())
+    $pin.Add_Click({$popup.TopMost = -not $popup.TopMost;$pin.Text=if($popup.TopMost){'Odepnij'}else{'Przypnij'}}.GetNewClosure())
+    $full.Add_Click({
+        if (-not $state.LastAnswer) { return }
+        if ($state.FullForm -and -not $state.FullForm.IsDisposed) { $state.FullForm.Activate();return }
+        $window=New-Object Windows.Forms.Form;$state.FullForm=$window
+        $window.Text='Ff Assistant - wynik';$window.Size=New-Object Drawing.Size(660,480);$window.StartPosition='CenterScreen'
+        $window.BackColor=[Drawing.Color]::FromArgb(20,21,39);$window.ForeColor=[Drawing.Color]::White
+        $caption=New-Object Windows.Forms.Label;$caption.Text=$header.Text + '  |  ' + $sourceLabel.Text;$caption.SetBounds(20,18,600,30)
+        $details=New-Object Windows.Forms.TextBox;$details.Multiline=$true;$details.ReadOnly=$true;$details.ScrollBars='Vertical';$details.SetBounds(20,55,600,320)
+        $details.Anchor='Top,Bottom,Left,Right';$details.BackColor=[Drawing.Color]::FromArgb(29,30,54);$details.ForeColor=[Drawing.Color]::White;$details.Font=New-Object Drawing.Font('Segoe UI',11)
+        $details.Text=$state.LastAnswer
+        $note=New-Object Windows.Forms.Label;$note.Text='Dostępny jest wyłącznie wynik otrzymany z bieżącego przetwarzania.';$note.SetBounds(20,385,600,25);$note.Anchor='Bottom,Left'
+        $copyFull=New-Object Windows.Forms.Button;$copyFull.Text='Kopiuj tekst';$copyFull.SetBounds(20,415,120,30);$copyFull.Anchor='Bottom,Left'
+        $copyFull.Add_Click({if($state.LastAnswer){$copy.PerformClick()}}.GetNewClosure())
+        $window.Controls.AddRange(@($caption,$details,$note,$copyFull));$window.Show()
     }.GetNewClosure())
     $close.Add_Click({ $popup.Hide() }.GetNewClosure())
     $popup.Add_FormClosing({
@@ -411,7 +439,7 @@ public sealed class FfLiveHintPopup : Form {
                     } else {
                         $state.Connected = $false
                         # A disconnected session must never leave an old hint visible/copyable.
-                        $state.LastAnswer = ''
+                        $state.LastAnswer = ''; if($state.FullForm -and -not $state.FullForm.IsDisposed){$state.FullForm.Close();$state.FullForm=$null}
         $state.LastHintJobId = ''
         $sourceLabel.Text = ''
                         $state.ActiveHint = $false
@@ -456,11 +484,13 @@ public sealed class FfLiveHintPopup : Form {
                         $state.ActiveHint = $true
                         $state.PendingJobId = [string]$msg.jobId
                         $state.CancelRequested = $false
-                        $state.LastAnswer = ''
+                        $state.LastAnswer = ''; if($state.FullForm -and -not $state.FullForm.IsDisposed){$state.FullForm.Close();$state.FullForm=$null}
         $state.LastHintJobId = ''
         $sourceLabel.Text = ''
                         $resultLabel.Text = ''
                         $popup.Hide()
+                        $copy.Enabled=$false;$full.Enabled=$false
+                        $resultLabel.Text='Przygotowuję odpowiedź…';$popup.Show()
                         $btnCancel.Enabled = $true
                         $Status.Text = 'LIVE: przygotowuję odpowiedź. Anuluj przerwie tylko to żądanie.'
                     }
@@ -493,7 +523,9 @@ public sealed class FfLiveHintPopup : Form {
                         $state.PendingJobId = ''
                         $btnCancel.Enabled = $false
                         $state.LastAnswer = [string]$msg.shortAnswer
+                        $copy.Enabled=$true;$full.Enabled=$true
                         $state.LastHintJobId = [string]$msg.jobId
+                        $header.Text = $commandNames[$selector.SelectedIndex]
                         $resultLabel.Text = $state.LastAnswer
                         $sourceLabel.Text = 'Fragment: +' + ([int][Math]::Round([double]$msg.sourceEndSeconds)).ToString() + ' s  |  rewizja ' + [string]$msg.sourceRevision
                         $popup.Show()
@@ -514,6 +546,7 @@ public sealed class FfLiveHintPopup : Form {
                         $state.CancelRequested = $false
                         $btnCancel.Enabled = $false
                         $Status.Text = 'LIVE: ' + $errorText
+                        $copy.Enabled=$false;$full.Enabled=$false;$resultLabel.Text=$errorText;$popup.Show()
                     } elseif ($code -eq 'busy' -and $state.ActiveHint) {
                         $Status.Text = 'LIVE: poprzednia podpowiedź jest nadal przygotowywana. Możesz ją anulować.'
                     } elseif (-not $errorJobId -and -not $state.ActiveHint) {
@@ -521,17 +554,18 @@ public sealed class FfLiveHintPopup : Form {
                     }
                 } elseif ($msg.type -eq 'hint.invalidate') {
                     if ($state.LastHintJobId -and [string]$msg.jobId -eq $state.LastHintJobId) {
-                        $state.LastAnswer = ''
+                        $state.LastAnswer = ''; if($state.FullForm -and -not $state.FullForm.IsDisposed){$state.FullForm.Close();$state.FullForm=$null}
                         $state.LastHintJobId = ''
                         $resultLabel.Text = ''
                         $sourceLabel.Text = ''
                         $popup.Hide()
                         $Status.Text = 'LIVE: podpowiedź nieaktualna po zmianie transkrypcji. Kopiowanie zablokowane.'
+                        $copy.Enabled=$false;$full.Enabled=$false;$resultLabel.Text='Transkrypcja zmieniła się. Podpowiedź jest nieaktualna.';$popup.Show()
                     }
                 } elseif ($msg.type -eq 'session.action' -or $msg.type -eq 'transcript.meta') {
                     # Only operational metadata. Never show raw transcript text.
                     if ($msg.type -eq 'session.action' -and $msg.action -eq 'cancel' -and $msg.accepted -eq $true) {
-                        $state.LastAnswer = ''
+                        $state.LastAnswer = ''; if($state.FullForm -and -not $state.FullForm.IsDisposed){$state.FullForm.Close();$state.FullForm=$null}
         $state.LastHintJobId = ''
         $sourceLabel.Text = ''
                         $resultLabel.Text = ''
