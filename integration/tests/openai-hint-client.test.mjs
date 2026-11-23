@@ -29,7 +29,13 @@ test('Responses API: store false, no tools, capped output, untrusted data isolat
 });
 test('provider HTTP error never gets printed by client',async()=>{
  const fn=createOpenAIHintGenerator({apiKey:'x',fetchImpl:async()=>({ok:false,status:401,text:async()=>'{"private":"secret"}'})});
- await assert.rejects(()=>fn({context:'Kontekst',commandId:'next-step'}),e=>e.message==='openai_request_failed');
+ await assert.rejects(()=>fn({context:'Kontekst',commandId:'next-step'}),e=>e.message==='openai_unauthorized');
+});
+test('provider timeout is sanitized',async()=>{
+ const fn=createOpenAIHintGenerator({apiKey:'x',timeoutMs:500,fetchImpl:async (_url,opts)=>new Promise((_,reject)=>opts.signal.addEventListener('abort',()=>reject(Error('private provider details'))))});
+ const keepAlive=setTimeout(()=>{},1000);
+ try {await assert.rejects(()=>fn({context:'Kontekst',commandId:'answer-short'}),e=>e.message==='openai_timeout');}
+ finally {clearTimeout(keepAlive);}
 });
 test('incomplete response rejected',async()=>{
  const fn=createOpenAIHintGenerator({apiKey:'x',fetchImpl:async()=>({ok:true,text:async()=>JSON.stringify({status:'incomplete',output:[]})})});

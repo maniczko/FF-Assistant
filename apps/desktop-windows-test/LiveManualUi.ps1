@@ -13,10 +13,21 @@ function Register-FfLiveManualUi {
         [Parameter(Mandatory=$true)]$Form,
         [Parameter(Mandatory=$true)]$Status,
         [Parameter(Mandatory=$true)][string]$Root,
-        [switch]$AllowLive
+        [switch]$AllowLive,
+        [switch]$OpenAITest,
+        [ValidateRange(15,100)][int]$ActivePollMs = 25,
+        [System.Collections.Generic.List[object]]$LatencySamples
     )
     $worker = Join-Path $Root 'integration\live-manual.mjs'
     $isLive = [bool]$AllowLive
+    $isOpenAITest = [bool]$OpenAITest
+    if ($isLive -and $isOpenAITest) { throw 'Choose one test mode.' }
+    $measure = $env:FF_LATENCY -eq '1' -or $null -ne $LatencySamples
+    $latencyMode = if ($isLive) {'fireflies_live'} elseif ($isOpenAITest) {'openai_fixture'} else {'offline_demo'}
+    if ($measure -and $null -eq $LatencySamples) {
+        $LatencySamples = New-Object 'System.Collections.Generic.List[object]'
+    }
+    $traces = @{}
     $state = [pscustomobject]@{
         Process = $null
         PendingLine = $null
@@ -34,6 +45,8 @@ function Register-FfLiveManualUi {
         CancelRequested = $false
         LastHeartbeatUtc = [DateTime]::UtcNow
         LastHeartbeatCount = 0
+        FastPollUntil = [DateTime]::MinValue
+        ExportTask = $null
     }
 
     # Native WM_HOTKEY (Ctrl+Alt+7). Hotkey registration is explicit and scoped to
@@ -44,6 +57,12 @@ function Register-FfLiveManualUi {
 using System;
 using System.Windows.Forms;
 using System.Runtime.InteropServices;
+public static class FfLatencyExport {
+    public static System.Threading.Tasks.Task Save(string path, string json) {
+        return System.Threading.Tasks.Task.Run(() =>
+            System.IO.File.WriteAllText(path, json, new System.Text.UTF8Encoding(false)));
+    }
+}
 public sealed class FfLiveHotkeyFilter : IMessageFilter, IDisposable {
     const int WM_HOTKEY = 0x0312;
     const uint MOD_ALT = 0x0001, MOD_CONTROL = 0x0002;
@@ -77,6 +96,18 @@ public sealed class FfLiveHotkeyFilter : IMessageFilter, IDisposable {
 public sealed class FfLiveHintPopup : Form {
     [DllImport("gdi32.dll")] static extern IntPtr CreateRoundRectRgn(int l,int t,int r,int b,int w,int h);
     [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr h);
+    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int command);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    public bool IsShown { get { return IsHandleCreated && IsWindowVisible(Handle); } }
+    // Prepare once at application startup; later visibility changes use native no-activate.
+    // Use IsShown for native visibility: Control.Visible is not the source of truth here.
+    private bool initialized;
+    public void Prepare() { Opacity = 0; Show(); initialized = true; Dismiss(); Opacity = 1; }
+    public void Present() {
+        if (!initialized) { initialized = true; Show(); }
+        else ShowWindow(Handle, 8);
+    }
+    public void Dismiss() { if (IsHandleCreated) ShowWindow(Handle, 0); }
     [DllImport("user32.dll")] static extern bool ReleaseCapture();
     [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h,int m,int w,int l);
     protected override void OnSizeChanged(EventArgs e) { base.OnSizeChanged(e); IntPtr h=CreateRoundRectRgn(0,0,Width+1,Height+1,16,16); if(h!=IntPtr.Zero) { try { Region = System.Drawing.Region.FromHrgn(h); } finally { DeleteObject(h); } } }
@@ -91,7 +122,7 @@ public sealed class FfLiveHintPopup : Form {
 
     $btnStart = New-Object Windows.Forms.Button
     $btnStart.Name = 'FfLiveStartButton'
-    $btnStart.Text = if ($isLive) {'Uruchom Live'} else {'Uruchom demo'}
+    $btnStart.Text = if ($isLive) {'Uruchom Live'} elseif ($isOpenAITest) {'Test OpenAI'} else {'Uruchom demo'}
     $btnStart.SetBounds(24,66,120,34)
     $btnStart.Anchor = 'Top, Right'
     $btnHint = New-Object Windows.Forms.Button
@@ -154,8 +185,8 @@ public sealed class FfLiveHintPopup : Form {
     $header.ForeColor=[Drawing.Color]::FromArgb(180,161,255);$header.Font=New-Object Drawing.Font('Segoe UI',9,[Drawing.FontStyle]::Bold)
     $header.Add_MouseDown({if($_.Button -eq [Windows.Forms.MouseButtons]::Left){$popup.BeginDrag()}}.GetNewClosure())
     $popup.Add_MouseUp({Save-FfWidgetLocation $popup}.GetNewClosure())
-    $popup.Add_LocationChanged({if($popup.Visible){Save-FfWidgetLocation $popup}}.GetNewClosure())
-    $popup.Add_KeyDown({if($_.KeyCode -eq [Windows.Forms.Keys]::Escape){$popup.Hide()}}.GetNewClosure())
+    $popup.Add_LocationChanged({if($popup.IsShown){Save-FfWidgetLocation $popup}}.GetNewClosure())
+    $popup.Add_KeyDown({if($_.KeyCode -eq [Windows.Forms.Keys]::Escape){$popup.Dismiss()}}.GetNewClosure())
     $resultPanel = New-Object Windows.Forms.Panel
     $resultPanel.SetBounds(16,34,368,62);$resultPanel.AutoScroll=$true;$resultPanel.BackColor=$popup.BackColor
     $resultLabel = New-Object Windows.Forms.Label
@@ -181,6 +212,11 @@ public sealed class FfLiveHintPopup : Form {
         $button.FlatAppearance.BorderColor=[Drawing.Color]::FromArgb(105,84,165);$button.Font=New-Object Drawing.Font('Segoe UI',8)
     }
     $popup.Controls.AddRange(@($header,$resultPanel,$sourceLabel,$copy,$full,$pin,$close))
+    # The main window uses ShowDialog(). Preparing the popup before that call
+    # makes WinForms disable it as another top-level window for the entire modal
+    # session. Create/show its handle only after the main dialog has opened.
+    if ($Form.Visible) { $popup.Prepare() }
+    else { $Form.Add_Shown({ $popup.Prepare() }.GetNewClosure()) }
 
     # Friendly, non-sensitive Polish labels; raw internal error codes stay in logs only.
     $errorMessages = @{
@@ -192,6 +228,8 @@ public sealed class FfLiveHintPopup : Form {
         stale_context = 'Transkrypcja się zmieniła. Spróbuj ponownie.'
         cancelled = 'Podpowiedź została anulowana.'
         ai_unavailable = 'Usługa AI nie odpowiada. Spróbuj ponownie.'
+        ai_unauthorized = 'OpenAI odrzuciło dostęp. Sprawdź klucz i uprawnienia projektu.'
+        ai_timeout = 'OpenAI nie odpowiedziało w limicie czasu. Spróbuj ponownie.'
         ai_disabled = 'Analiza AI jest wyłączona w tej sesji.'
         budget_unavailable = 'Lokalny licznik kosztów jest niedostępny. Żądanie wstrzymane.'
         budget_rate_limit = 'Osiągnięto limit zapytań. Spróbuj później.'
@@ -214,6 +252,64 @@ public sealed class FfLiveHintPopup : Form {
 
     $hotkey = New-Object -TypeName FfLiveHotkeyFilter -ArgumentList @($Form.Handle)
     [Windows.Forms.Application]::AddMessageFilter($hotkey)
+    $poll = New-Object Windows.Forms.Timer
+    $poll.Interval = 100
+
+    $finishTrace = {
+        param([string]$id, [string]$outcome, $timing, $atArrival, $atPresent)
+        if (-not $measure -or -not $id -or -not $traces.ContainsKey($id)) { return }
+        $watch = $traces[$id]
+        $traces.Remove($id)
+        try {
+            $row = [ordered]@{
+                operation_id = $id; mode = $latencyMode; outcome = $outcome
+                click_to_capture_ms = $null; capture_ms = $null; restore_ms = $null
+                worker_to_snapshot_ms = $null; snapshot_ms = $null
+                generation_ms = $null; worker_ms = $null; bridge_ms = $null
+                present_ms = $null; click_to_widget_ms = $null
+                click_to_terminal_ms = [Math]::Round($watch.Elapsed.TotalMilliseconds, 3)
+            }
+            foreach ($key in @('worker_to_snapshot_ms','snapshot_ms','generation_ms','worker_ms')) {
+                if ($null -eq $timing) { break }
+                $value = $timing.$key
+                if (($value -is [double] -or $value -is [decimal] -or $value -is [int] -or $value -is [long]) -and
+                    $value -ge 0 -and $value -le 120000) { $row[$key] = [Math]::Round([double]$value, 3) }
+            }
+            if ($null -ne $atArrival -and $null -ne $row.worker_ms -and $atArrival -ge $row.worker_ms) {
+                $row.bridge_ms = [Math]::Round($atArrival - $row.worker_ms, 3)
+            }
+            if ($outcome -eq 'shown' -and $null -ne $atArrival -and $null -ne $atPresent) {
+                $row.present_ms = [Math]::Round($atPresent - $atArrival, 3)
+                $row.click_to_widget_ms = [Math]::Round($atPresent, 3)
+            }
+            if ($LatencySamples.Count -ge 500) { $LatencySamples.RemoveAt(0) }
+            $LatencySamples.Add([pscustomobject]$row)
+        } catch {
+            # A failed diagnostic sample must never interfere with hints.
+        }
+    }.GetNewClosure()
+
+    if ($measure -and $env:FF_LATENCY -eq '1') {
+        $export = New-Object Windows.Forms.Button
+        $export.Text = 'Eksportuj pomiary'
+        $export.SetBounds(20,475,235,40)
+        $export.Anchor = 'Bottom, Left'
+        $export.ForeColor = [Drawing.Color]::Black
+        $Form.Controls.Add($export)
+        $export.Add_Click({
+            if ($LatencySamples.Count -eq 0) { $Status.Text = 'Brak zakończonych pomiarów.'; return }
+            if ($null -ne $state.ExportTask) { return }
+            $dialog = New-Object Windows.Forms.SaveFileDialog
+            try {
+                $dialog.Filter = 'Pomiary JSON (*.json)|*.json'
+                $dialog.FileName = 'FF-041-pomiary.json'
+                if ($dialog.ShowDialog($Form) -ne 'OK') { return }
+                $json = ConvertTo-Json -InputObject ($LatencySamples.ToArray()) -Depth 3
+                $state.ExportTask = [FfLatencyExport]::Save($dialog.FileName, $json)
+            } catch { $Status.Text = 'Nie udało się zapisać pomiarów.' }
+            finally { $dialog.Dispose() }
+        }.GetNewClosure())
+    }
 
     $terminate = {
         param([string]$why = 'stopped')
@@ -225,6 +321,12 @@ public sealed class FfLiveHintPopup : Form {
             try { $p.Dispose() } catch {}
         }
         $state.PendingLine = $null
+        $poll.Interval = 100
+        $state.FastPollUntil = [DateTime]::MinValue
+        foreach ($id in @($traces.Keys)) {
+            $outcome = if ($state.CancelRequested) {'cancelled'} else {'no_result'}
+            & $finishTrace $id $outcome $null $null $null
+        }
         $state.LastAnswer = ''; if($state.FullForm -and -not $state.FullForm.IsDisposed){$state.FullForm.Close();$state.FullForm=$null}
         $state.LastHintJobId = ''
         $sourceLabel.Text = ''
@@ -234,7 +336,7 @@ public sealed class FfLiveHintPopup : Form {
         $state.LastHeartbeatCount = 0
         $btnCancel.Enabled = $false
         $resultLabel.Text = ''
-        $popup.Hide()
+        $popup.Dismiss()
         $state.Connected = $false
         $state.AwaitingConnection = $false
         $state.Stopping = $false
@@ -260,9 +362,21 @@ public sealed class FfLiveHintPopup : Form {
         if (-not $state.Connected -or $state.Stopping) { return }
         $idx = $selector.SelectedIndex
         if ($idx -lt 0 -or $idx -ge $commands.Count) { return }
-        if (& $sendCommand ('hint ' + $commands[$idx])) {
+        $command = 'hint ' + $commands[$idx]
+        $id = ''
+        if ($measure -and $traces.Count -lt 32) {
+            $id = [Guid]::NewGuid().ToString('N')
+            $traces[$id] = [Diagnostics.Stopwatch]::StartNew()
+            $command += ' ' + $id
+        }
+        if (& $sendCommand $command) {
+            if ($ActivePollMs -lt 100) {
+                $poll.Interval = $ActivePollMs
+                $state.FastPollUntil = [DateTime]::UtcNow.AddSeconds(30)
+            }
             $Status.Text = 'LIVE: przygotowuję podpowiedź…'
         } else {
+            & $finishTrace $id 'no_result' $null $null $null
             $Status.Text = 'LIVE: nie udało się wysłać polecenia.'
         }
     }.GetNewClosure()
@@ -272,6 +386,14 @@ public sealed class FfLiveHintPopup : Form {
         if (-not (Test-Path -LiteralPath $worker -PathType Leaf)) {
             $Status.Text = 'LIVE: brakuje modułu Node.js. Niczego nie wysłano.'
             return
+        }
+        if ($isOpenAITest) {
+            if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable('OPENAI_API_KEY','Process'))) {
+                $Status.Text = 'TEST OpenAI: brak klucza w środowisku procesu.'
+                return
+            }
+            $answer = [Windows.Forms.MessageBox]::Show('Tryb wyśle przykładowy tekst do OpenAI po kliknięciu Podpowiedz. Zapytanie może być płatne. Uruchomić test?', 'Ff Assistant - test OpenAI', [Windows.Forms.MessageBoxButtons]::YesNo, [Windows.Forms.MessageBoxIcon]::Information)
+            if ($answer -ne [Windows.Forms.DialogResult]::Yes) { $Status.Text = 'TEST OpenAI: anulowano.'; return }
         }
         if ($isLive) {
             foreach ($name in @('FIREFLIES_API_KEY','FIREFLIES_TRANSCRIPT_ID','OPENAI_API_KEY')) {
@@ -292,7 +414,7 @@ public sealed class FfLiveHintPopup : Form {
             $node = Get-Command node.exe -ErrorAction Stop
             $psi = New-Object Diagnostics.ProcessStartInfo
             $psi.FileName = $node.Source
-            $psi.Arguments = '"' + $worker + '" ' + $(if ($isLive) {'--live --consent --send-to-openai'} else {'--demo'})
+            $psi.Arguments = '"' + $worker + '" ' + $(if ($isLive) {'--live --consent --send-to-openai'} elseif ($isOpenAITest) {'--demo-openai --consent --send-to-openai'} else {'--demo'})
             $psi.WorkingDirectory = $Root
             $psi.UseShellExecute = $false
             $psi.CreateNoWindow = $true
@@ -303,9 +425,14 @@ public sealed class FfLiveHintPopup : Form {
             $psi.StandardOutputEncoding = [System.Text.UTF8Encoding]::new($false)
             # No stderr pipe to fill up; worker sanitizes provider errors.
             $psi.RedirectStandardError = $false
-            if (-not $isLive) {
+            if (-not $isLive -and -not $isOpenAITest) {
                 # Demo child cannot inherit production Fireflies/OpenAI secrets.
                 foreach ($name in @('FIREFLIES_API_KEY','FIREFLIES_TRANSCRIPT_ID','OPENAI_API_KEY')) {
+                    if ($psi.EnvironmentVariables.ContainsKey($name)) { $psi.EnvironmentVariables.Remove($name) }
+                }
+            }
+            if ($isOpenAITest) {
+                foreach ($name in @('FIREFLIES_API_KEY','FIREFLIES_TRANSCRIPT_ID')) {
                     if ($psi.EnvironmentVariables.ContainsKey($name)) { $psi.EnvironmentVariables.Remove($name) }
                 }
             }
@@ -320,7 +447,7 @@ public sealed class FfLiveHintPopup : Form {
             $state.AwaitingConnection = $true
             $btnStart.Enabled = $false
             $btnStop.Enabled = $true
-            $Status.Text = 'LIVE: nawiązuję sesję ' + $(if($isLive){'Fireflies…'}else{'demonstracyjną…'})
+            $Status.Text = 'LIVE: nawiązuję sesję ' + $(if($isLive){'Fireflies…'}elseif($isOpenAITest){'testową OpenAI…'}else{'demonstracyjną…'})
         } catch {
             & $terminate 'nie uruchomiono workera; brak połączenia.'
         }
@@ -339,7 +466,7 @@ public sealed class FfLiveHintPopup : Form {
         $state.LastAnswer = ''; if($state.FullForm -and -not $state.FullForm.IsDisposed){$state.FullForm.Close();$state.FullForm=$null}
         $state.LastHintJobId = ''
         $sourceLabel.Text = ''
-        $popup.Hide()
+        $popup.Dismiss()
         $btnStop.Enabled = $false
         $Status.Text = 'LIVE: zatrzymuję…'
         $state.StopDeadlineUtc = [DateTime]::UtcNow.AddSeconds(2)
@@ -360,7 +487,7 @@ public sealed class FfLiveHintPopup : Form {
         $state.LastHintJobId = ''
         $sourceLabel.Text = ''
             $resultLabel.Text = ''
-            $popup.Hide()
+            $popup.Dismiss()
             $btnCancel.Enabled = $false
             $Status.Text = 'LIVE: anuluję bieżącą podpowiedź…'
         }
@@ -389,16 +516,27 @@ public sealed class FfLiveHintPopup : Form {
         $copyFull.Add_Click({if($state.LastAnswer){$copy.PerformClick()}}.GetNewClosure())
         $window.Controls.AddRange(@($caption,$details,$note,$copyFull));$window.Show()
     }.GetNewClosure())
-    $close.Add_Click({ $popup.Hide() }.GetNewClosure())
+    $close.Add_Click({ $popup.Dismiss() }.GetNewClosure())
     $popup.Add_FormClosing({
-        if (-not $state.Closing) { $_.Cancel = $true; $popup.Hide() }
+        if (-not $state.Closing) { $_.Cancel = $true; $popup.Dismiss() }
     }.GetNewClosure())
 
     # Poll completed async line reads only. No blocking ReadLine/WaitForExit in the
     # WinForms UI thread. At most eight messages per tick to avoid UI starvation.
-    $poll = New-Object Windows.Forms.Timer
-    $poll.Interval = 100
     $poll.Add_Tick({
+        if ($null -ne $state.ExportTask -and $state.ExportTask.IsCompleted) {
+            $Status.Text = if ($state.ExportTask.IsFaulted) {
+                $null = $state.ExportTask.Exception
+                'Nie udało się zapisać pomiarów.'
+            } else { 'Zapisano pomiary.' }
+            $state.ExportTask = $null
+        }
+        foreach ($id in @($traces.Keys)) {
+            if ($traces[$id].Elapsed.TotalSeconds -ge 30) {
+                & $finishTrace $id 'no_result' $null $null $null
+            }
+        }
+        if ($poll.Interval -ne 100 -and [DateTime]::UtcNow -ge $state.FastPollUntil) { $poll.Interval = 100 }
         if ($null -eq $state.Process) { return }
         $p = $state.Process
         if ($state.Stopping -and [DateTime]::UtcNow -ge $state.StopDeadlineUtc) {
@@ -422,6 +560,12 @@ public sealed class FfLiveHintPopup : Form {
                 if ($null -eq $line) { & $terminate 'proces zakończył działanie'; return }
                 if ($line.Length -lt 2 -or $line.Length -gt 8192) { throw 'Invalid JSON line length' }
                 $msg = ConvertFrom-Json -InputObject $line -ErrorAction Stop
+                $traceId = ''
+                $arrived = $null
+                if ($measure -and $null -ne $msg.latency) {
+                    $traceId = [string]$msg.latency.operationId
+                    if ($traceId -and $traces.ContainsKey($traceId)) { $arrived = $traces[$traceId].Elapsed.TotalMilliseconds }
+                }
                 if ([string]::IsNullOrWhiteSpace([string]$msg.type)) { throw 'Missing type' }
                 if ($msg.type -eq 'session.status') {
                     $value = [string]$msg.status
@@ -438,6 +582,8 @@ public sealed class FfLiveHintPopup : Form {
                         }
                     } else {
                         $state.Connected = $false
+                        foreach ($id in @($traces.Keys)) { & $finishTrace $id 'no_result' $null $null $null }
+                        $poll.Interval = 100
                         # A disconnected session must never leave an old hint visible/copyable.
                         $state.LastAnswer = ''; if($state.FullForm -and -not $state.FullForm.IsDisposed){$state.FullForm.Close();$state.FullForm=$null}
         $state.LastHintJobId = ''
@@ -447,7 +593,7 @@ public sealed class FfLiveHintPopup : Form {
                         $state.CancelRequested = $false
                         $btnCancel.Enabled = $false
                         $resultLabel.Text = ''
-                        $popup.Hide()
+                        $popup.Dismiss()
                         $state.AwaitingConnection = $value -in @('connecting','reconnecting')
                         if ($state.AwaitingConnection) { $state.StartDeadlineUtc = [DateTime]::UtcNow.AddSeconds(45) }
                         $btnHint.Enabled = $false
@@ -488,9 +634,9 @@ public sealed class FfLiveHintPopup : Form {
         $state.LastHintJobId = ''
         $sourceLabel.Text = ''
                         $resultLabel.Text = ''
-                        $popup.Hide()
+                        $popup.Dismiss()
                         $copy.Enabled=$false;$full.Enabled=$false
-                        $resultLabel.Text='Przygotowuję odpowiedź…';$popup.Show()
+                        $resultLabel.Text='Przygotowuję odpowiedź…';$popup.Present()
                         $btnCancel.Enabled = $true
                         $Status.Text = 'LIVE: przygotowuję odpowiedź. Anuluj przerwie tylko to żądanie.'
                     }
@@ -505,14 +651,16 @@ public sealed class FfLiveHintPopup : Form {
                         ($msg.sourceRevision -lt 0) -or
                         ([string]$msg.receivedAt -notmatch '^\d{4}-\d{2}-\d{2}T') -or
                         (@($msg.sourceChunkIds).Count -lt 1) -or
-                        ([string]$msg.origin -ne $(if($isLive){'openai-manual'}else{'synthetic-fixture-only'}))) {
+                        ([string]$msg.origin -ne $(if($isLive -or $isOpenAITest){'openai-manual'}else{'synthetic-fixture-only'}))) {
                         throw 'Invalid hint response'
                     }
                     # Reject even correctly formatted output unless its request is still
                     # active and not cancelled by the user. A late result is not UI state.
                     if (-not $state.ActiveHint -or [string]$msg.jobId -ne $state.PendingJobId) {
+                        & $finishTrace $traceId 'no_result' $msg.latency $arrived $null
                         $Status.Text = 'LIVE: odrzucono spóźnioną odpowiedź.'
                     } elseif ($state.CancelRequested) {
+                        & $finishTrace $traceId 'cancelled' $msg.latency $arrived $null
                         $state.ActiveHint = $false
                         $state.PendingJobId = ''
                         $state.CancelRequested = $false
@@ -528,15 +676,22 @@ public sealed class FfLiveHintPopup : Form {
                         $header.Text = $commandNames[$selector.SelectedIndex]
                         $resultLabel.Text = $state.LastAnswer
                         $sourceLabel.Text = 'Fragment: +' + ([int][Math]::Round([double]$msg.sourceEndSeconds)).ToString() + ' s  |  rewizja ' + [string]$msg.sourceRevision
-                        $popup.Show()
+                        $popup.Present()
+                        if ($null -ne $arrived) {
+                            $presented = $traces[$traceId].Elapsed.TotalMilliseconds
+                            $outcome = if ($popup.IsShown) {'shown'} else {'no_result'}
+                            & $finishTrace $traceId $outcome $msg.latency $arrived $presented
+                        }
                         $Status.Text = 'LIVE: odpowiedź gotowa. Kliknij Kopiuj, aby skopiować tekst.'
                     }
                 } elseif ($msg.type -eq 'hint.error' -or $msg.type -eq 'command.error') {
                     # A second hotkey press can yield 'busy' while the first job is
                     # still running. Keep Cancel enabled for that original job.
-                    $allowed = @('ai_disabled','busy','cooldown','quota_exceeded','empty_context','not_ready','stale_context','cancelled','ai_unavailable','command_failed','unknown_command','invalid_command','oversized_command','budget_unavailable','budget_rate_limit','budget_cost_limit','budget_input_too_large','pricing_unavailable')
+                    $allowed = @('ai_disabled','busy','cooldown','quota_exceeded','empty_context','not_ready','stale_context','cancelled','ai_unavailable','ai_unauthorized','ai_timeout','command_failed','unknown_command','invalid_command','oversized_command','budget_unavailable','budget_rate_limit','budget_cost_limit','budget_input_too_large','pricing_unavailable')
                     $code = [string]$msg.code
                     if ($code -notin $allowed) { $code = 'unknown_error' }
+                    $outcome = if ($code -eq 'cancelled') {'cancelled'} elseif ($code -eq 'ai_timeout') {'timeout'} else {'error'}
+                    & $finishTrace $traceId $outcome $msg.latency $arrived $null
                     $errorText = if ($errorMessages.ContainsKey($code)) { $errorMessages[$code] } else { $errorMessages['unknown_error'] }
                     $errorJobId = [string]$msg.jobId
                     $appliesToActive = $errorJobId -and $state.ActiveHint -and $errorJobId -eq $state.PendingJobId
@@ -546,7 +701,7 @@ public sealed class FfLiveHintPopup : Form {
                         $state.CancelRequested = $false
                         $btnCancel.Enabled = $false
                         $Status.Text = 'LIVE: ' + $errorText
-                        $copy.Enabled=$false;$full.Enabled=$false;$resultLabel.Text=$errorText;$popup.Show()
+                        $copy.Enabled=$false;$full.Enabled=$false;$resultLabel.Text=$errorText;$popup.Present()
                     } elseif ($code -eq 'busy' -and $state.ActiveHint) {
                         $Status.Text = 'LIVE: poprzednia podpowiedź jest nadal przygotowywana. Możesz ją anulować.'
                     } elseif (-not $errorJobId -and -not $state.ActiveHint) {
@@ -558,9 +713,9 @@ public sealed class FfLiveHintPopup : Form {
                         $state.LastHintJobId = ''
                         $resultLabel.Text = ''
                         $sourceLabel.Text = ''
-                        $popup.Hide()
+                        $popup.Dismiss()
                         $Status.Text = 'LIVE: podpowiedź nieaktualna po zmianie transkrypcji. Kopiowanie zablokowane.'
-                        $copy.Enabled=$false;$full.Enabled=$false;$resultLabel.Text='Transkrypcja zmieniła się. Podpowiedź jest nieaktualna.';$popup.Show()
+                        $copy.Enabled=$false;$full.Enabled=$false;$resultLabel.Text='Transkrypcja zmieniła się. Podpowiedź jest nieaktualna.';$popup.Present()
                     }
                 } elseif ($msg.type -eq 'session.action' -or $msg.type -eq 'transcript.meta') {
                     # Only operational metadata. Never show raw transcript text.
@@ -569,12 +724,14 @@ public sealed class FfLiveHintPopup : Form {
         $state.LastHintJobId = ''
         $sourceLabel.Text = ''
                         $resultLabel.Text = ''
-                        $popup.Hide()
+                        $popup.Dismiss()
                         $Status.Text = 'LIVE: anulowanie przyjęte; sesja nadal aktywna.'
                     }
                 } else {
                     throw 'Unknown event'
                 }
+                if ($poll.Interval -ne 100 -and -not $state.ActiveHint -and
+                    $msg.type -in @('hint.ready','hint.error','command.error')) { $poll.Interval = 100 }
                 if ($null -ne $state.Process) {
                     $state.PendingLine = $state.Process.StandardOutput.ReadLineAsync()
                 }
@@ -590,11 +747,12 @@ public sealed class FfLiveHintPopup : Form {
     }.GetNewClosure())
     $Form.Add_FormClosed({
         $state.Closing = $true
-        $poll.Stop(); $poll.Dispose()
+        $poll.Stop()
         $hotkey.Unregister()
         [Windows.Forms.Application]::RemoveMessageFilter($hotkey)
         $hotkey.Dispose()
         & $terminate 'okno zamknięte'
+        $poll.Dispose()
         $popup.Close()
         $popup.Dispose()
     }.GetNewClosure())
