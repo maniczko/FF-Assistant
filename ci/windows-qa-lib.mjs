@@ -9,6 +9,9 @@ export const SECRET_VARIABLES = Object.freeze([
 export function isolatedQaEnvironment(env = process.env) {
   const clean = {...env};
   for (const key of SECRET_VARIABLES) delete clean[key];
+  // Allow Windows PowerShell 5.1 to reconstruct its own module paths when
+  // launched from a PowerShell 7 host with an incompatible PSModulePath.
+  if (process.platform === 'win32') delete clean.PSModulePath;
   return clean;
 }
 
@@ -18,10 +21,10 @@ export function qaPlan(root, nodePath = process.execPath) {
     {id:'source', label:'Niezmienność odzyskanego v4', command:nodePath, args:['ci/verify-sources.mjs'], ms:30000},
     {id:'live', label:'Integralność Live Copilot', command:nodePath, args:['ci/verify-artifacts.mjs'], ms:30000},
     {id:'unit', label:'Testy automatyczne Node.js', command:nodePath, args:['--test'], ms:120000},
-    {id:'preflight', label:'Kontrola Windows PowerShell 5.1', command:'powershell.exe', args:['-NoLogo','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File','scripts/Preflight-Windows.ps1'], ms:45000},
-    {id:'bridge', label:'Most Node-PowerShell', command:'powershell.exe', args:['-NoLogo','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File','ci/test-windows-integration.ps1'], ms:45000},
-    {id:'livebridge', label:'Ręczna sesja Live (syntetyczna)', command:'powershell.exe', args:['-NoLogo','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File','ci/test-windows-live-manual.ps1'], ms:45000},
-    {id:'helper', label:'Komponenty okna WinForms (bez GUI)', command:'powershell.exe', args:['-NoLogo','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File','ci/test-windows-live-ui.ps1'], ms:45000},
+    {id:'preflight', label:'Kontrola Windows PowerShell 5.1', command:'powershell.exe', args:['-NoLogo','-NoProfile','-NonInteractive','-File','scripts/Preflight-Windows.ps1'], ms:45000},
+    {id:'bridge', label:'Most Node-PowerShell', command:'powershell.exe', args:['-NoLogo','-NoProfile','-NonInteractive','-File','ci/test-windows-integration.ps1'], ms:45000},
+    {id:'livebridge', label:'Ręczna sesja Live (syntetyczna)', command:'powershell.exe', args:['-NoLogo','-NoProfile','-NonInteractive','-File','ci/test-windows-live-manual.ps1'], ms:45000},
+    {id:'helper', label:'Komponenty okna WinForms (bez GUI)', command:'powershell.exe', args:['-NoLogo','-NoProfile','-NonInteractive','-File','ci/test-windows-live-ui.ps1'], ms:45000},
   ];
 }
 
@@ -48,10 +51,14 @@ export function redactDiagnostic(value, env = process.env) {
 
 export function summarizeStep({status, code, signal, durationMs, stdout, stderr}, env=process.env){
   // The report deliberately contains only short sanitized failure context.
-  const error= status==='ok' ? '' : redactDiagnostic([stdout,stderr].filter(Boolean).join('\n'),env)
+  const combined=status==='ok' ? '' : redactDiagnostic([stdout,stderr].filter(Boolean).join('\n'),env);
+  const section=combined.split(/(?:✖ failing tests:|# failing tests:)/i).pop();
+  const name=section.match(/(?:✖|not ok \d+ -)\s+([^\r\n]+?)(?:\s+\([\d.]+ms\))?\s*$/m)?.[1];
+  const cause=section.match(/(?:AssertionError[^\r\n]*|Error \[[^\]]+\]:[^\r\n]*|Error:[^\r\n]*|expected:[^\r\n]*|actual:[^\r\n]*)/g)?.slice(0,4).join('; ');
+  const error= combined
     .split('\n').filter(Boolean).slice(-12).join('\n').slice(-2400);
   return {status, exitCode:Number.isInteger(code)?code:null, signal:signal??null,
-    durationMs, ...(error?{failureExcerpt:error}: {})};
+    durationMs, ...(name?{failedTest:name.slice(0,300)}:{}), ...(cause?{failureCause:cause.slice(0,1000)}:{}), ...(error?{failureExcerpt:error}: {})};
 }
 
 export function validateReportFolder(path) {

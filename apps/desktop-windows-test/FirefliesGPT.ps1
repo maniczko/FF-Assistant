@@ -58,7 +58,7 @@ try {
   }
  })
  $capture.Add_Click({
-  try {$source=Join-Path $PSScriptRoot 'Copy-Transcript.ps1';if(!(Test-Path -LiteralPath $source)){throw 'Brak skryptu kopiowania.'};$script:copyBefore=[FFGV4Clipboard]::GetClipboardSequenceNumber();$info=New-Object Diagnostics.ProcessStartInfo;$info.FileName='powershell.exe';$info.Arguments='-NoLogo -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File "'+$source+'"';$info.UseShellExecute=$false;$info.CreateNoWindow=$true;$script:copyProcess=[Diagnostics.Process]::Start($info);$script:copyDeadline=[DateTime]::UtcNow.AddSeconds(20);$capture.Enabled=$false;$submit.Enabled=$false;$status.Text='Pobieram transkrypcję…'}catch{$status.Text='Nie można rozpocząć kopiowania.'}
+  try {$source=Join-Path $PSScriptRoot 'Copy-Transcript.ps1';if(!(Test-Path -LiteralPath $source)){throw 'Brak skryptu kopiowania.'};$script:copyBefore=[FFGV4Clipboard]::GetClipboardSequenceNumber();$info=New-Object Diagnostics.ProcessStartInfo;$info.FileName='powershell.exe';$info.Arguments='-NoLogo -NoProfile -NonInteractive -STA -File "'+$source+'"';$info.UseShellExecute=$false;$info.CreateNoWindow=$true;$script:copyProcess=[Diagnostics.Process]::Start($info);$script:copyDeadline=[DateTime]::UtcNow.AddSeconds(20);$capture.Enabled=$false;$submit.Enabled=$false;$status.Text='Pobieram transkrypcję…'}catch{$status.Text='Nie można rozpocząć kopiowania.'}
  })
  $submit.Add_Click({
   if([string]::IsNullOrWhiteSpace($editor.Text)){$status.Text='Wybierz niepusty tekst do przetworzenia.';return}

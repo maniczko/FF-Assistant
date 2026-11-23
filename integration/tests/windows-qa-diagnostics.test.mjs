@@ -16,6 +16,11 @@ test('QA subprocesses do not receive Fireflies or OpenAI credentials',()=>{
  assert.equal(a.FIREFLIES_TRANSCRIPT_ID,undefined);
  assert.equal(env.OPENAI_API_KEY,'sk-test_xxx_DONOTEXPOSE');
 });
+test('Windows QA does not inherit an incompatible PowerShell module path',()=>{
+ const env={PSModulePath:'incompatible-host-modules'};
+ const result=isolatedQaEnvironment(env);
+ assert.equal(result.PSModulePath,process.platform==='win32'?undefined:env.PSModulePath);
+});
 test('diagnostic output removes a username path and secret values',()=>{
  const env={USERPROFILE:'C:\\Users\\Test Name',OPENAI_API_KEY:'sk-test_DONOTEXPOSE-abcdef',FIREFLIES_TRANSCRIPT_ID:'private_transcript'};
  const a=redactDiagnostic('Failure C:\\Users\\Test Name\\Downloads\\test.ps1 sk-test_DONOTEXPOSE-abcdef private_transcript',env);
@@ -25,6 +30,13 @@ test('diagnostic output removes a username path and secret values',()=>{
 test('successful checks never include command stdout or stderr in the report',()=>{
  const r=summarizeStep({status:'ok',code:0,durationMs:10,stdout:'private',stderr:'private'},{});
  assert.equal(r.failureExcerpt,undefined);
+});
+test('failed Node test report retains name and sanitized reason even with long stack',()=>{
+ const output='✖ failing tests:\n\ntest at integration/example.test.mjs:1:1\n✖ deliberate test (2.0ms)\n  AssertionError [ERR_ASSERTION]: private-value\n'+('stack line\n'.repeat(100));
+ const result=summarizeStep({status:'failed',code:1,durationMs:1,stdout:output},{OPENAI_API_KEY:'private-value'});
+ assert.equal(result.failedTest,'deliberate test');
+ assert.match(result.failureCause,/AssertionError.*\[UKRYTO\]/);
+ assert.doesNotMatch(JSON.stringify(result),/private-value/);
 });
 test('QA plan uses only local Node and PowerShell commands',()=>{
  const plan=qaPlan(root,process.execPath);

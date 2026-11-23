@@ -1,6 +1,10 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
+import {mkdtempSync,writeFileSync,existsSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {createOpenAIHintGenerator} from '../live/openai-hint-client.mjs';
 function fakeResponse(text='Możesz doprecyzować termin?'){
  return {ok:true, text:async()=>JSON.stringify({status:'completed',output:[{type:'message',content:[{type:'output_text',text}]}]})};
@@ -58,9 +62,32 @@ test('Responses API optionally returns metered usage for persistent cost settlem
 test('live opt-in without a valid price file fails before any Fireflies connection',()=>{
  const worker=new URL('../live-manual.mjs',import.meta.url);
  const env={PATH:process.env.PATH,FIREFLIES_API_KEY:'fake-only',FIREFLIES_TRANSCRIPT_ID:'synthetic-only',OPENAI_API_KEY:'fake-only',FF_OPENAI_MODEL:'gpt-test-only'};
- const result=spawnSync(process.execPath,[worker.pathname,'--live','--consent','--send-to-openai'],{encoding:'utf8',timeout:3000,env});
+ const result=spawnSync(process.execPath,[fileURLToPath(worker),'--live','--consent','--send-to-openai'],{encoding:'utf8',timeout:3000,env});
  assert.equal(result.status,2);
  assert.equal(result.stdout,'');
  assert.match(result.stderr,/cost guard requires/i);
  assert.doesNotMatch(result.stderr,/fake-only|synthetic-only/);
+});
+
+test('live preflight rejects missing or invalid prices, missing consent and missing key without network',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'ff-guard-'));
+ try {
+  const worker=fileURLToPath(new URL('../live-manual.mjs',import.meta.url));
+  const hook=new URL('../test-fixtures/block-network.mjs',import.meta.url).href;
+  const invalid=join(dir,'invalid.json'); writeFileSync(invalid,'{"invalid":true}');
+  const marker=join(dir,'network-attempt');
+  const env={PATH:process.env.PATH,SystemRoot:process.env.SystemRoot,FIREFLIES_API_KEY:'fake-only',FIREFLIES_TRANSCRIPT_ID:'synthetic-only',OPENAI_API_KEY:'fake-only',FF_OPENAI_MODEL:'gpt-test-only',FF_TEST_NETWORK_MARKER:marker};
+  const flags=['--live','--consent','--send-to-openai'];
+  const cases=[
+   {args:flags,env:{...env,FF_LIVE_BUDGET_FILE:join(dir,'missing.json')},reason:/cost guard requires/i},
+   {args:flags,env:{...env,FF_LIVE_BUDGET_FILE:invalid},reason:/cost guard requires/i},
+   {args:['--live'],env,reason:/requires BOTH/i},
+   {args:flags,env:{...env,OPENAI_API_KEY:''},reason:/Missing FIREFLIES_API_KEY/i},
+  ];
+  for(const c of cases){
+   const result=spawnSync(process.execPath,['--import',hook,worker,...c.args],{encoding:'utf8',timeout:5000,env:c.env});
+   assert.equal(result.status,2,result.stderr); assert.equal(result.stdout,'');
+   assert.match(result.stderr,c.reason); assert.equal(existsSync(marker),false,'network operation attempted');
+  }
+ } finally {rmSync(dir,{recursive:true,force:true});}
 });
