@@ -10,6 +10,8 @@ Odzyskano `Documents/Codex/2026-11-21/new-chat/FirefliesCopy/copy.ps1`. Stara we
 
 Kolejna aktualizacja: prototyp nie zwraca już tekstu jako potwierdzonego, jeśli ma wyłącznie heurystykę zmiany schowka; zwraca source_unconfirmed. Worker desktopowy wymaga jawnego pola privacyApproved=true, jednak sam znacznik nie zastępuje implementacji i integracji rzeczywistego PrivacyGate. Test syntetyczny sprawdza odrzucenie niezatwierdzonej wiadomości i jedno żądanie po zatwierdzeniu. Rzeczywiste wywołania OpenAI: 0. Klucz istnieje w zakresie użytkownika, ale nie ma skonfigurowanego pliku limitu; sieć środowiska dopuszcza tylko wskazane domeny, bez api.openai.com. Kopiowanie w prawdziwym Windows nadal nie jest zweryfikowane; zagrożenia związane z opóźnionym zapisem i przechowaniem wszystkich formatów schowka pozostają otwarte.
 
+Aktualizacja testu API 24.11: po wyraźnej zgodzie użytkownika wykonano trzy próby HTTP z krótkim syntetycznym wejściem. Dwie pierwsze dla gpt-4.1-nano zakończyły się HTTP 404 model_not_found, bez informacji o zużyciu; druga służyła ustaleniu kodu błędu. Trzecia próba, z modelem gpt-5.4-mini używanym w konfiguracji projektu, zakończyła się HTTP 200 i completed; API zwróciło 12 tokenów wejściowych, 5 wyjściowych, razem 17. API nie zwróciło kosztu. Był to osobny test łączności, nie pełny przepływ Fireflies → widget; mechanizm limitu istniejącego workera nie był w tym teście użyty.
+
 ## Ustalenia z analizy kodu
 
 * `Copy-Transcript.ps1` zwraca kod 0 po zmianie numeru sekwencji schowka i wykryciu niepustego tekstu. Nie dowodzi, że tekst pochodzi z właściwej transkrypcji ani że jest kompletny. Nie zabezpiecza i nie przywraca schowka.
