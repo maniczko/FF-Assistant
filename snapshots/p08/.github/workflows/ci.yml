@@ -1,0 +1,50 @@
+name: Ff Assistant - offline integration checks
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  live-node-tests:
+    name: Node 22 offline tests & source provenance
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check Windows PowerShell 5.1 encodings
+        run: node ci/verify-ps-encodings.mjs
+      - name: Check source hashes
+        run: node ci/verify-sources.mjs
+      - name: Check imported Live module and derived Windows app
+        run: node ci/verify-artifacts.mjs
+      - name: Live Copilot existing tests
+        run: npm --prefix modules/live-copilot test
+      - name: Cross-process JSON mock tests
+        run: node --test integration/tests/*.test.mjs
+  powershell-static-parse:
+    name: Windows PowerShell 5.1 parse (no execution)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Parse all recovered and integration scripts
+        shell: powershell
+        run: .\ci\parse-powershell.ps1
+      - name: Run Node to PowerShell 5.1 bridge and baseline audit
+        shell: powershell
+        run: .\ci\test-windows-integration.ps1
+      - name: Run interactive manual hint worker smoke offline
+        shell: powershell
+        run: .\ci\test-windows-live-manual.ps1
+
+      - name: Compile WinForms hotkey filter and popup helper (no GUI)
+        shell: powershell
+        run: .\ci\test-windows-live-ui.ps1
+
+      - name: Offline Windows preflight (no installed comparison)
+        shell: powershell
+        run: .\scripts\Preflight-Windows.ps1

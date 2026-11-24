@@ -1,0 +1,15 @@
+{
+  "name": "ff-assistant-delivery-candidate",
+  "private": true,
+  "version": "0.8.2-premium.1",
+  "type": "module",
+  "scripts": {
+    "test": "node ci/verify-ps-encodings.mjs && node ci/verify-sources.mjs && node ci/verify-artifacts.mjs && npm --prefix modules/live-copilot test && node --test integration/tests/*.test.mjs",
+    "mock": "node integration/mock-hint.mjs",
+    "manual-demo": "node integration/live-manual.mjs --demo",
+    "qa": "node ci/windows-qa.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

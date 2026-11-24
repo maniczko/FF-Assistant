@@ -1,0 +1,290 @@
+{
+  "selectedInstaller": "Instalator-FirefliesGPT-v4-layout-test.ps1",
+  "selectedSourceSha256": "06f23ba55d20503c0f4e73e45c9c138b975b3227f456951009ac50b300ad1849",
+  "variants": [
+    {
+      "source": "Instalator-FirefliesGPT-v4-pastylka-test.ps1",
+      "sourceSha256": "5773c6ed59899f88b94719a38381141c0dde4f07f7ea54be84cf490a9a7ec7de",
+      "archiveCount": 1,
+      "files": {
+        "Commands.ps1": {
+          "size": 3669,
+          "sha": "594198124c38351b6aad953cdfbb2eccca7431f2ab861f6d16e6305b126bab58"
+        },
+        "ConversationState.ps1": {
+          "size": 1562,
+          "sha": "1866e3b02c7c9f3e7569814a421140f647eff202d8645d087be80c33d5e3cd0f"
+        },
+        "Copy-FullTranscript-Test.ps1": {
+          "size": 3190,
+          "sha": "b42f2244b10a501194f4c63081b188e2319a2d2982c9483cdf995df7df249ad6"
+        },
+        "Copy-Transcript.ps1": {
+          "size": 3953,
+          "sha": "4fc46fe63515fff08acf8d1cbacc23e26034fbc478ddf05db74d7f9898c30dd7"
+        },
+        "CopyTargetSelection.ps1": {
+          "size": 634,
+          "sha": "d16fe190727f7445424fad756d60fbb8c3f682d387c2ad96cf0a8454a25a4c96"
+        },
+        "Edytor-polecen.ps1": {
+          "size": 5138,
+          "sha": "cfd3c1ca943d0189a0714be0e1fe7325602a90bd0328bfb0089d2590a22b0b1d"
+        },
+        "FirefliesGPT.ps1": {
+          "size": 8034,
+          "sha": "12bfeaa8840ffd55cfc9920258ada464284414fd309422f86943d8734d020c55"
+        },
+        "FirefliesGPT.ps1.przed-obsluga-pastylki": {
+          "size": 8014,
+          "sha": "5ea53fe4a4bab1be7c0635f6f6a8b6d05f39d9887f90948b3071efb32cb832eb"
+        },
+        "OpenAI.ps1": {
+          "size": 2425,
+          "sha": "b2e68a84cf92a9a5b7ca0d8c78c239cfc628dafdc1d83aaf89cb5e83b917bd06"
+        },
+        "STATUS-AKTUALNY.txt": {
+          "size": 2098,
+          "sha": "1fc5b606180b9d382a9c4a304a97194d364623bbea694ad2702b08287b058c19"
+        },
+        "Test-CopyTarget.ps1": {
+          "size": 1196,
+          "sha": "148d98c5055899e062d10e5fdad99e12d924e36cd3915ec578c7d4333e4d5a08"
+        },
+        "Test-Core.ps1": {
+          "size": 3349,
+          "sha": "e1f54751b3a3bd61e06d91b59635a6536d159b926eff60a04b4a3a6f64a528bc"
+        },
+        "Test-OpenAI.ps1": {
+          "size": 1336,
+          "sha": "e7854b010dd791b80a755bff7b5d807a3b40042852c5a7934eb78b1fa8a29536"
+        }
+      }
+    },
+    {
+      "source": "Instalator-FirefliesGPT-v4-layout-test.ps1",
+      "sourceSha256": "06f23ba55d20503c0f4e73e45c9c138b975b3227f456951009ac50b300ad1849",
+      "archiveCount": 1,
+      "files": {
+        "Commands.ps1": {
+          "size": 3669,
+          "sha": "594198124c38351b6aad953cdfbb2eccca7431f2ab861f6d16e6305b126bab58"
+        },
+        "ConversationState.ps1": {
+          "size": 1562,
+          "sha": "1866e3b02c7c9f3e7569814a421140f647eff202d8645d087be80c33d5e3cd0f"
+        },
+        "Copy-FullTranscript-Test.ps1": {
+          "size": 3190,
+          "sha": "b42f2244b10a501194f4c63081b188e2319a2d2982c9483cdf995df7df249ad6"
+        },
+        "Copy-Transcript.ps1": {
+          "size": 6696,
+          "sha": "5259491db663e9a668663661367002450960ed1134727d6b5f2fe88e366709c3"
+        },
+        "CopyTargetSelection.ps1": {
+          "size": 1233,
+          "sha": "919791a47534e4d364b3269a963c59f6a612775339786aeb03edee185a6fb755"
+        },
+        "Diagnoza-Pastylki.ps1": {
+          "size": 2010,
+          "sha": "e1362841561435003708e63d92100d4e32f7fc103846f4c8679fbd5c2b119820"
+        },
+        "Edytor-polecen.ps1": {
+          "size": 5138,
+          "sha": "cfd3c1ca943d0189a0714be0e1fe7325602a90bd0328bfb0089d2590a22b0b1d"
+        },
+        "FirefliesGPT.ps1": {
+          "size": 8279,
+          "sha": "44856d6db4cfeccd770e855fdc4aa071c6b0c6b158761b105608a45a74727bf9"
+        },
+        "OpenAI.ps1": {
+          "size": 2425,
+          "sha": "b2e68a84cf92a9a5b7ca0d8c78c239cfc628dafdc1d83aaf89cb5e83b917bd06"
+        },
+        "PanelStyle.ps1": {
+          "size": 3089,
+          "sha": "91570cd2e90c34041c859b081b161cc539b59686434a0b6525804ed2d2ec7f3f"
+        },
+        "STATUS-AKTUALNY.txt": {
+          "size": 2241,
+          "sha": "98d94828092828242336d34bd99d14207969f21c737d32328c07ff99616567c1"
+        }
+      }
+    },
+    {
+      "source": "Instalator-FirefliesGPT-v4-poprawka-test.ps1",
+      "sourceSha256": "dddc508754a3d2b57f056ec9e9cc177730a72992c00f576e9b5634a2aab68912",
+      "archiveCount": 1,
+      "files": {
+        "Commands.ps1": {
+          "size": 3669,
+          "sha": "594198124c38351b6aad953cdfbb2eccca7431f2ab861f6d16e6305b126bab58"
+        },
+        "ConversationState.ps1": {
+          "size": 1562,
+          "sha": "1866e3b02c7c9f3e7569814a421140f647eff202d8645d087be80c33d5e3cd0f"
+        },
+        "Copy-FullTranscript-Test.ps1": {
+          "size": 3190,
+          "sha": "b42f2244b10a501194f4c63081b188e2319a2d2982c9483cdf995df7df249ad6"
+        },
+        "Copy-Transcript.ps1": {
+          "size": 6696,
+          "sha": "5259491db663e9a668663661367002450960ed1134727d6b5f2fe88e366709c3"
+        },
+        "Copy-Transcript.ps1.przed-rozwinieciem": {
+          "size": 3953,
+          "sha": "4fc46fe63515fff08acf8d1cbacc23e26034fbc478ddf05db74d7f9898c30dd7"
+        },
+        "CopyTargetSelection.ps1": {
+          "size": 1233,
+          "sha": "919791a47534e4d364b3269a963c59f6a612775339786aeb03edee185a6fb755"
+        },
+        "Diagnoza-Pastylki.ps1": {
+          "size": 2010,
+          "sha": "e1362841561435003708e63d92100d4e32f7fc103846f4c8679fbd5c2b119820"
+        },
+        "Edytor-polecen.ps1": {
+          "size": 5138,
+          "sha": "cfd3c1ca943d0189a0714be0e1fe7325602a90bd0328bfb0089d2590a22b0b1d"
+        },
+        "FirefliesGPT.ps1": {
+          "size": 8034,
+          "sha": "12bfeaa8840ffd55cfc9920258ada464284414fd309422f86943d8734d020c55"
+        },
+        "FirefliesGPT.ps1.przed-obsluga-pastylki": {
+          "size": 8014,
+          "sha": "5ea53fe4a4bab1be7c0635f6f6a8b6d05f39d9887f90948b3071efb32cb832eb"
+        },
+        "OpenAI.ps1": {
+          "size": 2425,
+          "sha": "b2e68a84cf92a9a5b7ca0d8c78c239cfc628dafdc1d83aaf89cb5e83b917bd06"
+        },
+        "STATUS-AKTUALNY.txt": {
+          "size": 2241,
+          "sha": "98d94828092828242336d34bd99d14207969f21c737d32328c07ff99616567c1"
+        },
+        "Test-CopyTarget.ps1": {
+          "size": 2152,
+          "sha": "b4f6de14fb6eb29bd762ef40c4debf20b855769849dcfb5a33a9d7b0c32652e9"
+        },
+        "Test-Core.ps1": {
+          "size": 3349,
+          "sha": "e1f54751b3a3bd61e06d91b59635a6536d159b926eff60a04b4a3a6f64a528bc"
+        },
+        "Test-OpenAI.ps1": {
+          "size": 1336,
+          "sha": "e7854b010dd791b80a755bff7b5d807a3b40042852c5a7934eb78b1fa8a29536"
+        }
+      }
+    },
+    {
+      "source": "Instalator-FirefliesGPT-v4-test.ps1",
+      "sourceSha256": "aa7986b529637c4f958e319d713b93067de0eca4bf728ffba52e1e24bd12be24",
+      "archiveCount": 1,
+      "files": {
+        "Commands.ps1": {
+          "size": 3669,
+          "sha": "594198124c38351b6aad953cdfbb2eccca7431f2ab861f6d16e6305b126bab58"
+        },
+        "ConversationState.ps1": {
+          "size": 1562,
+          "sha": "1866e3b02c7c9f3e7569814a421140f647eff202d8645d087be80c33d5e3cd0f"
+        },
+        "Copy-FullTranscript-Test.ps1": {
+          "size": 3190,
+          "sha": "b42f2244b10a501194f4c63081b188e2319a2d2982c9483cdf995df7df249ad6"
+        },
+        "Edytor-polecen.ps1": {
+          "size": 5138,
+          "sha": "cfd3c1ca943d0189a0714be0e1fe7325602a90bd0328bfb0089d2590a22b0b1d"
+        },
+        "FirefliesGPT.ps1": {
+          "size": 8014,
+          "sha": "5ea53fe4a4bab1be7c0635f6f6a8b6d05f39d9887f90948b3071efb32cb832eb"
+        },
+        "OpenAI.ps1": {
+          "size": 2425,
+          "sha": "b2e68a84cf92a9a5b7ca0d8c78c239cfc628dafdc1d83aaf89cb5e83b917bd06"
+        },
+        "STATUS-AKTUALNY.txt": {
+          "size": 1995,
+          "sha": "d13ffbfbe99c9292b3df864aa52d7b9abcd12fceb307bfedae7ac464362d3116"
+        },
+        "Test-Core.ps1": {
+          "size": 3349,
+          "sha": "e1f54751b3a3bd61e06d91b59635a6536d159b926eff60a04b4a3a6f64a528bc"
+        },
+        "Test-OpenAI.ps1": {
+          "size": 1336,
+          "sha": "e7854b010dd791b80a755bff7b5d807a3b40042852c5a7934eb78b1fa8a29536"
+        }
+      }
+    },
+    {
+      "source": "Instalator-FirefliesGPT-v4-zwinięta-test.ps1",
+      "sourceSha256": "48c21596872e30dd702e83155c5bc211e8adb3b48c1c1776ae3b9472d80cefeb",
+      "archiveCount": 1,
+      "files": {
+        "Commands.ps1": {
+          "size": 3669,
+          "sha": "594198124c38351b6aad953cdfbb2eccca7431f2ab861f6d16e6305b126bab58"
+        },
+        "ConversationState.ps1": {
+          "size": 1562,
+          "sha": "1866e3b02c7c9f3e7569814a421140f647eff202d8645d087be80c33d5e3cd0f"
+        },
+        "Copy-FullTranscript-Test.ps1": {
+          "size": 3190,
+          "sha": "b42f2244b10a501194f4c63081b188e2319a2d2982c9483cdf995df7df249ad6"
+        },
+        "Copy-Transcript.ps1": {
+          "size": 6526,
+          "sha": "09b64fe5874e49bf9238dcc352166642cfd6663eebfc7a43fe82bb6f2077a9c1"
+        },
+        "Copy-Transcript.ps1.przed-rozwinieciem": {
+          "size": 3953,
+          "sha": "4fc46fe63515fff08acf8d1cbacc23e26034fbc478ddf05db74d7f9898c30dd7"
+        },
+        "CopyTargetSelection.ps1": {
+          "size": 922,
+          "sha": "eb684f379278b69e69e08f4c912338969a4ef93b0d3e63e92c76b16f7b555dae"
+        },
+        "Edytor-polecen.ps1": {
+          "size": 5138,
+          "sha": "cfd3c1ca943d0189a0714be0e1fe7325602a90bd0328bfb0089d2590a22b0b1d"
+        },
+        "FirefliesGPT.ps1": {
+          "size": 8034,
+          "sha": "12bfeaa8840ffd55cfc9920258ada464284414fd309422f86943d8734d020c55"
+        },
+        "FirefliesGPT.ps1.przed-obsluga-pastylki": {
+          "size": 8014,
+          "sha": "5ea53fe4a4bab1be7c0635f6f6a8b6d05f39d9887f90948b3071efb32cb832eb"
+        },
+        "OpenAI.ps1": {
+          "size": 2425,
+          "sha": "b2e68a84cf92a9a5b7ca0d8c78c239cfc628dafdc1d83aaf89cb5e83b917bd06"
+        },
+        "STATUS-AKTUALNY.txt": {
+          "size": 2241,
+          "sha": "98d94828092828242336d34bd99d14207969f21c737d32328c07ff99616567c1"
+        },
+        "Test-CopyTarget.ps1": {
+          "size": 1678,
+          "sha": "f6389e31a2934c2e817f71da94d5a2969c750075a2827d39db020bb37dc872c6"
+        },
+        "Test-Core.ps1": {
+          "size": 3349,
+          "sha": "e1f54751b3a3bd61e06d91b59635a6536d159b926eff60a04b4a3a6f64a528bc"
+        },
+        "Test-OpenAI.ps1": {
+          "size": 1336,
+          "sha": "e7854b010dd791b80a755bff7b5d807a3b40042852c5a7934eb78b1fa8a29536"
+        }
+      }
+    }
+  ],
+  "note": "All extracted installers are test-only. Actual Windows installation not inspected."
+}

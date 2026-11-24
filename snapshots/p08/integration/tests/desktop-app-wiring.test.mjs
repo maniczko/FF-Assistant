@@ -1,0 +1,94 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+const root=resolve(import.meta.dirname,'../..');
+const read=path=>readFileSync(resolve(root,path),'utf8');
+const entry=read('apps/desktop-windows-test/FirefliesGPT.ps1');
+const manual=read('apps/desktop-windows-test/LiveManualUi.ps1');
+const legacy=read('legacy/v4-recovered-candidate/FirefliesGPT.ps1');
+const launcher=read('scripts/Start-Windows-LiveManual.ps1');
+const winCi=read('.github/workflows/ci.yml');
+
+test('derived WinForms host has exactly one persistent manual UI integration',()=>{
+  assert.equal((entry.match(/Register-FfLiveManualUi -Form \$form/g)??[]).length,1);
+  assert.equal((entry.match(/LiveManualUi\.ps1/g)??[]).length,1);
+  assert.doesNotMatch(legacy,/(?:Register-FfLiveManualUi|LiveManualUi\.ps1)/);
+});
+test('derived app retains single-instance protection and keeps legacy action buttons disabled',()=>{
+  assert.match(entry,/Local\\FirefliesGPT-V4/);
+  for(const name of ['capture','submit','copyAgain','settings','mode'])
+    assert.match(entry,new RegExp(`\\$${name}\\.Enabled=\\$false`));
+  assert.match(entry,/\$editor\.ReadOnly=\$true/);
+});
+test('safe startup defaults to local synthetic demo, real mode requires explicit flag',()=>{
+  assert.match(entry,/param\(\[switch\]\$AllowLive,\[switch\]\$OpenAITest,[^\n]+\$DesktopMode=''\)/);
+  assert.match(manual,/\$isLive = \[bool\]\$AllowLive/);
+  assert.match(launcher,/if \(\$Live\) \{/);
+  assert.match(launcher,/\$args \+= '-AllowLive'/);
+  assert.match(manual,/--live --consent --send-to-openai/);
+  assert.match(manual,/\[Windows\.Forms\.MessageBox\]::Show/);
+  assert.match(manual,/\[Windows\.Forms\.DialogResult\]::Yes/);
+});
+test('manual UI requires all three external environment credentials in live mode',()=>{
+  for (const name of ['FIREFLIES_API_KEY','FIREFLIES_TRANSCRIPT_ID','OPENAI_API_KEY']){
+    assert.ok(manual.includes(name));assert.ok(launcher.includes(name));
+  }
+  // Only the user-selected latency export may write a file from this host.
+  const withoutExportWrite = manual.replace(
+    'System.IO.File.WriteAllText(path, json, new System.Text.UTF8Encoding(false))', '');
+  assert.doesNotMatch(withoutExportWrite,/\b(Set-ItemProperty|WriteAllText|Out-File|Set-Content)\b/);
+  assert.equal((manual.match(/\[FfLatencyExport\]::Save/g)??[]).length,1);
+  assert.match(manual,/\$dialog\.ShowDialog\(\$Form\)[\s\S]*?ConvertTo-Json -InputObject \(\$LatencySamples\.ToArray\(\)\)[\s\S]*?\[FfLatencyExport\]::Save\(\$dialog\.FileName, \$json\)/);
+  assert.match(manual,/\$psi\.EnvironmentVariables\.Remove\(\$name\)/);
+});
+test('ctrl-alt-7 registration uses native Windows RegisterHotKey and unregisters on stop',()=>{
+  assert.match(manual,/RegisterHotKey\(hwnd, HOTKEY_ID, MOD_ALT \| MOD_CONTROL \| MOD_NOREPEAT, 0x37\)/);
+  assert.match(manual,/UnregisterHotKey\(hwnd, HOTKEY_ID\)/);
+  assert.match(manual,/\$hotkey\.Unregister\(\)/);
+  assert.match(manual,/Application\]::RemoveMessageFilter/);
+  assert.match(manual,/\$btnHint\.Add_Click/);
+});
+test('worker keeps one session alive instead of spawning one process per hint',()=>{
+  assert.match(manual,/\$state\.Process = \$p/);
+  assert.match(manual,/\$state\.Process\.StandardInput\.WriteLine\(\$command\)/);
+  assert.match(manual,/\$state\.Process\.StandardInput\.WriteLine\('stop'\)/);
+  assert.match(manual,/\$state\.Stopping/);
+});
+test('no blocking stdout read or WaitForExit in UI thread; timer handles async JSONL',()=>{
+  assert.match(manual,/ReadLineAsync\(\)/);
+  assert.match(manual,/\$poll\.Add_Tick/);
+  assert.match(manual,/\$i -lt 8/);
+  assert.doesNotMatch(manual,/\.(?:ReadLine|ReadToEnd|WaitForExit)\(/);
+});
+test('untrusted child responses are bounded and origin-scoped',()=>{
+  assert.match(manual,/\$line\.Length -gt 8192/);
+  assert.match(manual,/\$msg\.type -eq 'hint.ready'/);
+  assert.match(manual,/\$msg\.stale -ne \$false/);
+  assert.match(manual,/\$msg\.shortAnswer\)\.Length -gt 500/);
+  assert.match(manual,/\$msg\.origin -ne \$\(if\(\$isLive -or \$isOpenAITest -or \$DesktopMode -eq 'Live'\)/);
+});
+test('source declares no-activation styles and has one clipboard write in Copy handler',()=>{
+  assert.match(manual,/ShowWithoutActivation/);
+  assert.match(manual,/p\.ExStyle \|= 0x08000000/);
+  assert.equal((manual.match(/\[Windows\.Forms\.Clipboard\]::SetText/g)??[]).length,1);
+  assert.match(manual,/\$copy\.Add_Click/);
+});
+test('actionable API failure codes pass UI validation and have user messages',()=>{
+  const allowed=manual.match(/\$allowed = @\(([^\n]+)\)/)?.[1];
+  assert.ok(allowed,'UI error-code validation not found');
+  for(const code of ['ai_unauthorized','ai_timeout']) {
+    assert.ok(allowed.includes("'"+code+"'"),code+' is rejected by UI');
+    assert.match(manual,new RegExp('\\b'+code+"\\s*=\\s*'[^']+'"));
+  }
+});
+test('closing app terminates worker, hides popup and clears transient answer',()=>{
+  assert.match(manual,/\$Form\.Add_FormClosed/);
+  assert.match(manual,/\$p\.Kill\(\)/);
+  assert.match(manual,/\$state\.LastAnswer = ''/);
+  assert.match(manual,/\$popup\.Dismiss\(\)/);
+});
+test('CI on Windows includes explicit launcher smoke alongside parser and worker tests',()=>{
+  assert.match(winCi,/ci\\test-windows-live-ui\.ps1/);
+  assert.match(winCi,/ci\\test-windows-live-manual\.ps1/);
+});
