@@ -8,6 +8,7 @@
  *
  *   node scripts/capture-trials.mjs --count 20 --interval-ms 5000 --out C:\Temp\ff-trials.json
  *   add --clipboard-fallback to allow the plain-text clipboard fallback for this run only
+ *   add --repaint redraw|framechanged|resize|hover to try one FF-011 repaint nudge after collapsing
  *   add --show-tail (TEST recordings only) to print the last 70 characters of each capture to the
  *   console so the newest utterance can be checked; it is never written to the report file
  */
@@ -29,6 +30,13 @@ if (process.platform !== 'win32') {
 }
 const env = {...process.env};
 if (argv.includes('--clipboard-fallback')) env.FF_CAPTURE_CLIPBOARD_FALLBACK = '1';
+// FF-011 experiment: repaint nudge after the pill is collapsed again (off unless chosen here).
+const repaint = option('--repaint', '');
+if (repaint && !['redraw', 'framechanged', 'resize', 'hover'].includes(repaint)) {
+  process.stderr.write('--repaint: redraw | framechanged | resize | hover\n');
+  process.exit(2);
+}
+if (repaint) env.FF_CAPTURE_REPAINT = repaint; else delete env.FF_CAPTURE_REPAINT;
 // Opt-in, TEST recordings only: print the last few characters of each capture to this console
 // so the operator can confirm it is the newest utterance. Never written to the report file.
 const showTail = argv.includes('--show-tail');
@@ -62,10 +70,11 @@ await reader.stop();
 const summary = {
   tool: 'capture-trials', version: 1, count, intervalMs,
   clipboardFallback: env.FF_CAPTURE_CLIPBOARD_FALLBACK === '1',
+  repaint: repaint || null,
   ok: trials.filter(t => t.ok).length,
   restoreConfirmed: trials.filter(t => ['not_needed', 'restored', 'restored_by_recovery'].includes(t.restore)).length,
   failures: trials.filter(t => !t.ok).map(t => ({trial: t.trial, code: t.code, restore: t.restore})),
-  note: 'Metadata only. Observe the Fireflies pill yourself after each trial: collapsed, visible, responsive.',
+  note: 'Metadata only. restore=restored is a UI Automation check and does NOT detect a grey (frozen) pill: observe the pill yourself after each trial without hovering it.',
   trials
 };
 if (out) {

@@ -13,6 +13,8 @@ const common = read('scripts/FirefliesUiaCommon.ps1');
 const restorer = read('scripts/Restore-FirefliesState.ps1');
 const tokens = read('scripts/FirefliesTranscriptTokens.ps1');
 const inspector = read('scripts/Inspect-FirefliesLayout.ps1');
+const repaint = read('scripts/FirefliesRepaint.ps1');
+const repaintTest = read('scripts/Test-FirefliesRepaint.ps1');
 const ui = read('apps/desktop-windows-test/LiveManualUi.ps1');
 
 test('new capture scripts are ASCII-only for Windows PowerShell 5.1', () => {
@@ -84,4 +86,19 @@ test('worker tries the clipboard-free 2.x reader before the opt-in clipboard fal
   assert.ok(v2 > 0 && clip > v2);
   assert.match(worker, /\. \(Join-Path \$PSScriptRoot 'FirefliesTranscriptTokens\.ps1'\)/);
   assert.match(worker, /\$frame\.Remove\('tokens'\)/, 'no partial text is returned on failure');
+});
+
+test('FF-011 repaint nudges never move the cursor or send input to other windows, and are off by default', () => {
+  for (const source of [repaint, repaintTest]) {
+    assert.doesNotMatch(source, /[^\x00-\x7F]/);
+    assert.doesNotMatch(source, /SetCursorPos|mouse_event|SendInput|keybd_event|SendKeys|SetForegroundWindow|ClickablePoint|Clipboard|GetText\(|DocumentRange|['"]Minimize['"]/);
+  }
+  // Only mouse-move (0x0200) and mouse-leave (0x02A3) are posted, and only to the Fireflies window handle.
+  const posted = [...repaint.matchAll(/PostMessage\(\$h, (0x[0-9A-Fa-f]+)/g)].map(m => m[1].toLowerCase());
+  assert.deepEqual([...new Set(posted)].sort(), ['0x0200', '0x02a3']);
+  // Worker and restorer apply a nudge only when explicitly enabled and only after a confirmed collapse.
+  assert.match(worker, /\$script:FfRepaint = \[string\]\$env:FF_CAPTURE_REPAINT/);
+  assert.match(worker, /if \(\$script:FfRepaint -and \$restore -eq 'restored' -and \[string\]\$before\.panel -eq 'collapsed'\)/);
+  assert.match(restorer, /if \(\$repaint -and \$panel -eq 'restored' -and \[string\]\$entry\.before\.panel -eq 'collapsed'\)/);
+  assert.match(repaint, /if \(\$Mode -notin \$script:FfRepaintModes\) \{ return 'off' \}/);
 });

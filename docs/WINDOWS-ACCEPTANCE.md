@@ -50,8 +50,20 @@ Skrypt niczego nie klika, nie zmienia fokusu i nie używa schowka.
 |---|---|---|---|---|
 | 24.11.2026 | 3f3a619 (0.8.3-p0.2) | A1, pastylka zwinięta, 20 prób co 5 s, testowe nagranie | **0/20 OK** — każda próba `source_unconfirmed`, `chars=0`; przywrócenie potwierdzone **20/20** (`restore=restored`); fokus: 19 × `unchanged`, 1 × `not_restored` (próba 1); schowek nietknięty 20/20; czas próby ok. 1,4–1,6 s | Rozwijanie i zwijanie przez Notes działało w każdej próbie. Odczyt tekstu z układu p08 nie rozpoznał układu Fireflies (wersja wg użytkownika 2.0.9). Użytkownik zaobserwował interakcję przy ikonie lupy (Search), a nie Copy; kod w trybie domyślnym nie wywołuje ani Search, ani Copy — do wyjaśnienia diagnostyką układu (pole „keyboard focus”). Wcześniejszy przebieg przerwany ręcznie (widoczne próby 11–12: `no_active_recording`, `source_unconfirmed`). |
 
+| 24.11.2026 | 3f3a619 / 42c417e | Obserwacja użytkownika po operacji FF Assistant | **Zamrożenie pastylki**: po operacji zwinięta pastylka zostaje szarym, pustym prostokątem i nie odświeża się sama; wraca do normy dopiero po najechaniu kursorem myszy | To objaw FF-011. Kontrola `restore=restored` (UI Automation) go **nie wykrywa** — stan w drzewie UIA jest poprawny, obraz nie. Hipoteza (niepotwierdzona): przezroczyste okno Fireflies nie jest odmalowywane, gdy stan zmienia się bez prawdziwego najechania kursorem; to tłumaczyłoby też wcześniejsze zamrożenia po Minimize. |
+
 Reakcja w 0.8.3-p0.3: dodany drugi, odporny na układ odczyt tekstu bez schowka (`v2`),
 kody etapów w wynikach prób i diagnostyka układu. Wymaga ponownego przebiegu A1.
+
+## B0. FF-011 — test odmrażania pastylki (eksperyment, od 0.8.3-p0.4)
+
+`TEST-ODMRAZANIE-PASTYLKI.cmd` sześć razy otwiera i zamyka panel (Notes → Transcript → Notes)
+i po każdym cyklu pyta, jak wygląda pastylka **bez najeżdżania myszą**. Każdy cykl stosuje inny
+sposób wymuszenia odświeżenia okna: `none` (punkt odniesienia), `redraw`, `framechanged`, `resize`,
+`hover` (komunikaty ruchu i opuszczenia myszy wysłane wyłącznie do okna Fireflies, bez ruchu
+prawdziwego kursora), `hover-around`. Wynik: `%LOCALAPPDATA%\FfAssistant-P0\pill-repaint-test.txt`.
+Wariant, który działa, sprawdza się potem w seriach prób: `RUN-CAPTURE-TRIALS.cmd --repaint <wariant>`.
+Domyślnie (bez `--repaint` / `FF_CAPTURE_REPAINT`) żaden z tych mechanizmów nie jest używany.
 
 ## B. FF-011 — 30 interakcji bez zamrożenia
 

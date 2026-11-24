@@ -1,7 +1,7 @@
 {
   "name": "ff-assistant-delivery-candidate",
   "private": true,
-  "version": "0.8.3-p0.3",
+  "version": "0.8.3-p0.4",
   "type": "module",
   "scripts": {
     "test": "node ci/verify-ps-encodings.mjs && node ci/verify-sources.mjs && node ci/verify-artifacts.mjs && npm --prefix modules/live-copilot test && node --test integration/tests/*.test.mjs",

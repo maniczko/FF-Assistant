@@ -16,6 +16,15 @@ try {
     if ([string]$entry.cmd -ne 'restore' -or $op -notmatch '^[a-f0-9]{32}$') { throw 'invalid' }
     . (Join-Path $PSScriptRoot 'FirefliesUiaCommon.ps1')
     $panel = Restore-FfState -Target $entry.target -Before $entry.before -Left $entry.expect -TimeoutMs 4000
+    # FF-011 experiment, off by default: same repaint nudge as the worker after a collapse.
+    $repaint = [string]$env:FF_CAPTURE_REPAINT
+    if ($repaint -and $panel -eq 'restored' -and [string]$entry.before.panel -eq 'collapsed') {
+        try {
+            . (Join-Path $PSScriptRoot 'FirefliesRepaint.ps1')
+            $now = Get-FfObservation -ProcessIds @(Get-FfProcessIds) -WindowId ([string]$entry.target.windowId)
+            if ($now.ok) { [void](Invoke-FfRepaintNudge -Window $now.window -Mode $repaint) }
+        } catch { }
+    }
 } catch {
     $panel = 'unconfirmed'
 }

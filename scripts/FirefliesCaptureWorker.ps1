@@ -12,6 +12,9 @@ Add-Type -AssemblyName System.Windows.Forms
 . (Join-Path $PSScriptRoot 'FirefliesUiaCommon.ps1')
 . (Join-Path $PSScriptRoot '..\apps\desktop-windows-test\Get-FirefliesTranscript.ps1')
 . (Join-Path $PSScriptRoot 'FirefliesTranscriptTokens.ps1')
+. (Join-Path $PSScriptRoot 'FirefliesRepaint.ps1')
+# FF-011 experiment, off by default: repaint nudge after the pill was collapsed again.
+$script:FfRepaint = [string]$env:FF_CAPTURE_REPAINT
 Add-Type @"
 using System; using System.Runtime.InteropServices;
 public static class FfCaptureWin32 {
@@ -124,7 +127,7 @@ function Invoke-FfCapture {
     $deadline = [DateTime]::UtcNow.AddMilliseconds($budget)
     $frame = [ordered]@{ ev = 'result'; op = $op; ok = $false; code = $null }
     $restore = 'not_needed'; $focus = 'unchanged'; $clipboard = 'untouched'
-    $target = $null; $before = $null; $left = $null; $mutated = $false; $diag = ''
+    $target = $null; $before = $null; $left = $null; $mutated = $false; $diag = ''; $hoverHint = $null
     $foreground = [FfCaptureWin32]::GetForegroundWindow()
     $ids = @()
     try {
@@ -152,6 +155,7 @@ function Invoke-FfCapture {
             $current = Wait-FfPanel -ProcessIds $ids -WindowId $target.windowId -Panel 'expanded' -Deadline $deadline
             if ($null -eq $current) { $left = $expect; Stop-FfStep 'expand_failed' }
             $left = $current.state
+            if ($script:FfRepaint -eq 'hover') { $hoverHint = Get-FfHoverHint $current.notes }
             Send-FfFrame ([ordered]@{ ev = 'mutated'; op = $op; action = 'expand'; state = $left })
             if (-not (Test-FfSameTarget $current.target $target)) { Stop-FfStep 'source_changed' }
         }
@@ -207,6 +211,12 @@ function Invoke-FfCapture {
         if ($mutated) {
             $restoreMs = [Math]::Max(1500, [Math]::Min(2500, ($deadline.AddSeconds(2) - [DateTime]::UtcNow).TotalMilliseconds))
             $restore = Restore-FfState -Target $target -Before $before -Left $left -TimeoutMs ([int]$restoreMs)
+            if ($script:FfRepaint -and $restore -eq 'restored' -and [string]$before.panel -eq 'collapsed') {
+                try {
+                    $painted = Get-FfObservation -ProcessIds $ids -WindowId $target.windowId
+                    if ($painted.ok) { $diag += ';paint:' + (Invoke-FfRepaintNudge -Window $painted.window -Mode $script:FfRepaint -Hint $hoverHint) }
+                } catch { $diag += ';paint:failed' }
+            }
         }
         try {
             $now = [FfCaptureWin32]::GetForegroundWindow()
