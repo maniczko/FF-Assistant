@@ -5,7 +5,8 @@
 [CmdletBinding(DefaultParameterSetName='Demo')]
 param(
  [Parameter(ParameterSetName='Live')][switch]$Live,
- [Parameter(ParameterSetName='OpenAITest')][switch]$OpenAITest
+ [Parameter(ParameterSetName='OpenAITest')][switch]$OpenAITest,
+ [Parameter(ParameterSetName='Desktop')][ValidateSet('Demo','Live')][string]$DesktopMode
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -48,6 +49,17 @@ if ($OpenAITest) {
   }
  }
  $args += '-OpenAITest'
+}
+if ($DesktopMode) {
+ if ($DesktopMode -eq 'Live') {
+  foreach ($name in @('OPENAI_API_KEY','FF_LIVE_BUDGET_FILE','FF_OPENAI_MODEL')) {
+   if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name,'Process'))) {
+    $value=[Environment]::GetEnvironmentVariable($name,'User')
+    if (-not [string]::IsNullOrWhiteSpace($value)) { [Environment]::SetEnvironmentVariable($name,$value,'Process') }
+   }
+  }
+ }
+ $args += @('-DesktopMode',$DesktopMode)
 }
 & powershell.exe @args
 if ($LASTEXITCODE -ne 0) { throw ('Host Windows zakończył działanie: '+$LASTEXITCODE) }

@@ -1,8 +1,9 @@
 #requires -Version 5.1
 # Window placement only: no answer, transcription, or credentials are persisted.
 function Get-FfWidgetLocation {
- param([Windows.Forms.Form]$Popup)
- $path=Join-Path $env:LOCALAPPDATA 'FfAssistant-Preview\widget-position.json'
+ param([Windows.Forms.Form]$Popup,[switch]$Desktop)
+ $folder=if ($Desktop) {'FfAssistant-P0'} else {'FfAssistant-Preview'}
+ $path=Join-Path (Join-Path $env:LOCALAPPDATA $folder) 'widget-position.json'
  $r=$null
  try { if(Test-Path -LiteralPath $path) { $v=Get-Content -LiteralPath $path -Raw | ConvertFrom-Json; $r=New-Object Drawing.Rectangle([int]$v.x,[int]$v.y,$Popup.Width,$Popup.Height) } } catch {}
  if($null -eq $r){$wa=[Windows.Forms.Screen]::PrimaryScreen.WorkingArea;return New-Object Drawing.Point(($wa.Right-$Popup.Width-16),($wa.Bottom-$Popup.Height-16))}
@@ -11,6 +12,7 @@ function Get-FfWidgetLocation {
  return New-Object Drawing.Point($x,$y)
 }
 function Save-FfWidgetLocation {
- param([Windows.Forms.Form]$Popup)
- try { $folder=Join-Path $env:LOCALAPPDATA 'FfAssistant-Preview';[void](New-Item -ItemType Directory -Path $folder -Force);$data=@{x=$Popup.Left;y=$Popup.Top}|ConvertTo-Json -Compress;[IO.File]::WriteAllText((Join-Path $folder 'widget-position.json'),$data,[Text.UTF8Encoding]::new($false)) } catch {}
+ param([Windows.Forms.Form]$Popup,[switch]$Desktop)
+ $profile=if ($Desktop) {'FfAssistant-P0'} else {'FfAssistant-Preview'}
+ try { $folder=Join-Path $env:LOCALAPPDATA $profile;[void](New-Item -ItemType Directory -Path $folder -Force);$data=@{x=$Popup.Left;y=$Popup.Top}|ConvertTo-Json -Compress;[IO.File]::WriteAllText((Join-Path $folder 'widget-position.json'),$data,[Text.UTF8Encoding]::new($false)) } catch {}
 }

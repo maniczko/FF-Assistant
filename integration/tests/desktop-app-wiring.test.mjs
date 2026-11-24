@@ -22,7 +22,7 @@ test('derived app retains single-instance protection and keeps legacy action but
   assert.match(entry,/\$editor\.ReadOnly=\$true/);
 });
 test('safe startup defaults to local synthetic demo, real mode requires explicit flag',()=>{
-  assert.match(entry,/param\(\[switch\]\$AllowLive,\[switch\]\$OpenAITest\)/);
+  assert.match(entry,/param\(\[switch\]\$AllowLive,\[switch\]\$OpenAITest,[^\n]+\$DesktopMode=''\)/);
   assert.match(manual,/\$isLive = \[bool\]\$AllowLive/);
   assert.match(launcher,/if \(\$Live\) \{/);
   assert.match(launcher,/\$args \+= '-AllowLive'/);
@@ -43,7 +43,7 @@ test('manual UI requires all three external environment credentials in live mode
   assert.match(manual,/\$psi\.EnvironmentVariables\.Remove\(\$name\)/);
 });
 test('ctrl-alt-7 registration uses native Windows RegisterHotKey and unregisters on stop',()=>{
-  assert.match(manual,/RegisterHotKey\(hwnd, HOTKEY_ID, MOD_ALT \| MOD_CONTROL, 0x37\)/);
+  assert.match(manual,/RegisterHotKey\(hwnd, HOTKEY_ID, MOD_ALT \| MOD_CONTROL \| MOD_NOREPEAT, 0x37\)/);
   assert.match(manual,/UnregisterHotKey\(hwnd, HOTKEY_ID\)/);
   assert.match(manual,/\$hotkey\.Unregister\(\)/);
   assert.match(manual,/Application\]::RemoveMessageFilter/);
@@ -66,7 +66,7 @@ test('untrusted child responses are bounded and origin-scoped',()=>{
   assert.match(manual,/\$msg\.type -eq 'hint.ready'/);
   assert.match(manual,/\$msg\.stale -ne \$false/);
   assert.match(manual,/\$msg\.shortAnswer\)\.Length -gt 500/);
-  assert.match(manual,/\$msg\.origin -ne \$\(if\(\$isLive -or \$isOpenAITest\)/);
+  assert.match(manual,/\$msg\.origin -ne \$\(if\(\$isLive -or \$isOpenAITest -or \$DesktopMode -eq 'Live'\)/);
 });
 test('source declares no-activation styles and has one clipboard write in Copy handler',()=>{
   assert.match(manual,/ShowWithoutActivation/);

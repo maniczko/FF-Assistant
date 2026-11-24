@@ -2,7 +2,7 @@
  * FF-106/107: opt-in live Fireflies → human-triggered OpenAI → short JSON hint.
  * NO automatic hints, speech, local persistence or background service.
  * JSONL stdin commands: hint [commandId], ack-gap, status, cancel, stop.
- * stdout: only bounded codes / requested shortAnswer. No transcript data or tokens.
+ * Desktop previews travel only through the local UI pipe.
  */
 import { createInterface } from 'node:readline';
 import { readFileSync } from 'node:fs';
@@ -17,19 +17,23 @@ import { createHeartbeatReporter } from './live/heartbeat.mjs';
 import {readLiveBudgetConfig,LiveBudgetGuard} from './live/budget-guard.mjs';
 import {HintFreshnessTracker} from './live/hint-freshness.mjs';
 import {join} from 'node:path';
+import {createWindowsTextReader} from './capture/windows-text-reader.mjs';
+import {createDesktopRequests} from './capture/desktop-requests.mjs';
 
 const argv = new Set(process.argv.slice(2));
-const valid = new Set(['--demo', '--demo-openai', '--live', '--desktop', '--consent', '--send-to-openai']);
+const valid = new Set(['--demo', '--demo-openai', '--live', '--desktop', '--desktop-demo', '--consent', '--send-to-openai']);
 const modeDemo = argv.has('--demo');
 const modeLive = argv.has('--live');
 const modeDemoOpenAI = argv.has('--demo-openai');
-const modeDesktop = argv.has('--desktop');
+const modeDesktopDemo = argv.has('--desktop-demo');
+const modeDesktop = argv.has('--desktop') || modeDesktopDemo;
 function fail(message) { process.stderr.write(message+'\n'); process.exit(2); }
 if ([...argv].some(x => !valid.has(x)) || [modeDemo,modeLive,modeDemoOpenAI,modeDesktop].filter(Boolean).length !== 1 ||
-   (modeDemo && (argv.has('--consent') || argv.has('--send-to-openai')))) {
+   (argv.has('--desktop') && modeDesktopDemo) ||
+   ((modeDemo || modeDesktopDemo) && (argv.has('--consent') || argv.has('--send-to-openai')))) {
   fail('Use --demo OR --live --consent --send-to-openai. No automatic recording.');
 }
-if ((modeLive || modeDemoOpenAI || modeDesktop) && (!argv.has('--consent') || !argv.has('--send-to-openai'))) {
+if ((modeLive || modeDemoOpenAI || (modeDesktop && !modeDesktopDemo)) && (!argv.has('--consent') || !argv.has('--send-to-openai'))) {
   fail('Live requires BOTH --consent and --send-to-openai.');
 }
 
@@ -39,15 +43,24 @@ let generate;
 let socket;
 let budgetGuard=null;
 const freshness=new HintFreshnessTracker();
-if (modeDesktop) {
+if (modeDesktopDemo) {
+  session = new DesktopSession();
+  generate = async ({commandId}) => ({
+    'answer-short':'Potwierdźmy właściciela i harmonogram testowego wdrożenia.',
+    'ask-risk':'Które zależności mogą opóźnić testowe wdrożenie?',
+    'next-step':'Ustalmy, kto potwierdzi termin testowego wdrożenia.'
+  })[commandId];
+} else if (modeDesktop) {
   const openaiKey = process.env.OPENAI_API_KEY?.trim();
   if (!openaiKey) fail('Missing OPENAI_API_KEY (not printed).');
-  try {
-    const config = readLiveBudgetConfig(process.env.FF_LIVE_BUDGET_FILE?.trim());
-    if (config.pricing.modelId !== (process.env.FF_OPENAI_MODEL || 'gpt-5.4-mini')) fail('Budget model differs from configured OpenAI model.');
-    const ledgerPath = process.env.FF_LIVE_LEDGER_PATH || join(process.env.LOCALAPPDATA || process.env.HOME || '.', 'FfAssistant-Preview', 'Budzet', 'live-ledger.json');
-    budgetGuard = new LiveBudgetGuard({ config, ledgerPath });
-  } catch { fail('Live cost guard requires a fresh local FF_LIVE_BUDGET_FILE with official USD pricing. No API call performed.'); }
+  if (process.env.FF_LIVE_BUDGET_FILE?.trim()) {
+    try {
+      const config = readLiveBudgetConfig(process.env.FF_LIVE_BUDGET_FILE.trim());
+      if (config.pricing.modelId !== (process.env.FF_OPENAI_MODEL || 'gpt-5.4-mini')) fail('Budget model differs from configured OpenAI model.');
+      const ledgerPath = process.env.FF_LIVE_LEDGER_PATH || join(process.env.LOCALAPPDATA || process.env.HOME || '.', 'FfAssistant-P0', 'ledger.json');
+      budgetGuard = new LiveBudgetGuard({ config, ledgerPath });
+    } catch { fail('Invalid configured desktop budget.'); }
+  }
   session = new DesktopSession();
   generate = createOpenAIHintGenerator({apiKey:openaiKey, model:process.env.FF_OPENAI_MODEL || 'gpt-5.4-mini', returnUsage:true});
 } else if (modeDemo || modeDemoOpenAI) {
@@ -116,7 +129,12 @@ if (modeDesktop) {
   });
   generate=createOpenAIHintGenerator({apiKey:openaiKey,model:process.env.FF_OPENAI_MODEL || 'gpt-5.4-mini',returnUsage:true});
 }
-const service=new ManualHintService({session,generate,enabled:true,maxRequests:modeDemoOpenAI?1:20,cooldownMs:8000,origin:modeDemo?'synthetic-fixture-only':'openai-manual',budgetGuard});
+const service=new ManualHintService({session,generate,enabled:true,maxRequests:modeDemoOpenAI?1:20,cooldownMs:8000,origin:modeDemo||modeDesktopDemo?'synthetic-fixture-only':'openai-manual',budgetGuard});
+const desktop = modeDesktop ? createDesktopRequests({session,service,emit,demo:modeDesktopDemo,
+  reader:modeDesktopDemo ? {
+    capture:async()=>({ok:true,text:'Testowe wdrożenie jest gotowe.\nJakie są następne kroki?'}),
+    stop() {}
+  } : createWindowsTextReader()}) : null;
 const heartbeat=createHeartbeatReporter({emit,getStatus:()=>session.status});
 let ended=false;
 function stop(){
@@ -124,6 +142,7 @@ function stop(){
   ended=true;
   heartbeat.stop();
   freshness.stop();
+  desktop?.stop();
   service.stop();
   session.stop();
   emit({type:'session.status',status:'stopped',reasonCode:'manual_stop'});
@@ -139,24 +158,14 @@ heartbeat.start();
 const rl=createInterface({input:process.stdin,crlfDelay:Infinity});
 rl.on('line',async line=>{
   if(ended) return;
-  if (modeDesktop && line.startsWith('{')) {
-    if (line.length > 20000) { emit({type:'command.error',code:'oversized_command'}); return; }
-    let captured = false;
-    try {
-      const message = JSON.parse(line);
-      if (service.stats.active) { emit({type:'hint.error',code:'busy',jobId:null}); return; }
-      // The desktop host must explicitly pass the fragment through PrivacyGate.
-      // Merely supplying text is not consent to transmit it.
-      if (message.type !== 'desktop.hint' || message.privacyApproved !== true || !['answer-short','ask-risk','next-step'].includes(message.commandId) ||
-          !session.update(message.text)) { emit({type:'hint.error',code:'empty_context',jobId:null}); return; }
-      captured = true;
-      const result = await service.request({commandId:message.commandId,
-        onAccepted: ({commandId,requestNumber,jobId})=>emit({type:'hint.started',commandId,requestNumber,jobId})});
-      if (ended) return;
-      if (result.ok) { freshness.accept(result.hint); emit(result.hint); }
-      else emit({type:'hint.error',code:result.code,jobId:result.jobId??null});
-    } catch { emit({type:'command.error',code:'invalid_command'}); }
-    finally { if (captured) session.clear(); }
+  if (modeDesktop) {
+    if (line.length > 100) return;
+    const [action, first, second, ...rest] = line.trim().split(/\s+/);
+    if (rest.length) return;
+    if (action === 'hint') await desktop.run(first,second);
+    else if (action === 'decide') desktop.decide(first,second);
+    else if (action === 'cancel' && !first) desktop.cancel();
+    else if (action === 'stop' && !first) stop();
     return;
   }
   // Only a command ID and an optional random diagnostic ID are accepted.
@@ -173,7 +182,6 @@ rl.on('line',async line=>{
   }
   try {
     if(action==='hint') {
-      if (modeDesktop) { emit({type:'command.error',code:'invalid_command'}); return; }
       const result=await service.request({
         commandId:argument||'answer-short',latency,
         onAccepted: ({commandId,requestNumber,jobId})=>emit({type:'hint.started',commandId,requestNumber,jobId})

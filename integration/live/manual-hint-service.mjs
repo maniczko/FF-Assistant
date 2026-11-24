@@ -110,6 +110,10 @@ export class ManualHintService {
       // Usage is optional; when unavailable the full pre-reserved amount remains
       // charged, even if the request was cancelled or its response was stale.
       const providerUsage = response && typeof response === 'object' ? response.usage : null;
+      if (latency && providerUsage) {
+        latency.input_tokens = Number.isSafeInteger(providerUsage.input_tokens) && providerUsage.input_tokens >= 0 ? providerUsage.input_tokens : null;
+        latency.output_tokens = Number.isSafeInteger(providerUsage.output_tokens) && providerUsage.output_tokens >= 0 ? providerUsage.output_tokens : null;
+      }
       if (allowance && !this.#budgetGuard.settle({reservationId:allowance.reservationId,usage:providerUsage})) return error('budget_unavailable',jobId);
       settled = true;
       if (job.cancelled || this.#closed) return error('cancelled', jobId);

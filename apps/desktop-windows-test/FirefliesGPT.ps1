@@ -1,7 +1,7 @@
 ﻿#requires -version 5.1
 # Derived TEST host: Live sessions are manual and require explicit opt-in for real API.
 [CmdletBinding()]
-param([switch]$AllowLive,[switch]$OpenAITest)
+param([switch]$AllowLive,[switch]$OpenAITest,[ValidateSet('','Demo','Live')][string]$DesktopMode='')
 $ErrorActionPreference='Stop'
 if ([Threading.Thread]::CurrentThread.ApartmentState -ne 'STA') { throw 'Uruchom program z parametrem -STA.' }
 Add-Type -AssemblyName System.Windows.Forms
@@ -12,7 +12,12 @@ public static class FFGV4Clipboard { [DllImport("user32.dll")] public static ext
 '@
 . (Join-Path $PSScriptRoot 'Commands.ps1')
 $configPath=Join-Path (Join-Path $env:LOCALAPPDATA 'FirefliesGPT-v4') 'commands.json'
-$created=$false;$mutex=New-Object Threading.Mutex($true,'Local\FirefliesGPT-V4',[ref]$created)
+$mutexName='Local\FirefliesGPT-V4'
+if ($DesktopMode) {
+ $mutexName='Local\FfAssistant-P0'
+ $configPath=Join-Path $env:LOCALAPPDATA 'FfAssistant-P0\commands.json'
+}
+$created=$false;$mutex=New-Object Threading.Mutex($true,$mutexName,[ref]$created)
 if(!$created){[Windows.Forms.MessageBox]::Show('Program jest już uruchomiony.','Fireflies GPT')|Out-Null;$mutex.Dispose();exit 1}
 $copyProcess=$null;$apiWorker=$null;$apiRunspace=$null;$apiAsync=$null;$copyBefore=0;$apiBefore=0
 try {
@@ -34,7 +39,7 @@ try {
  Set-FirefliesPanelStyle -Form $form -Title $title -Mode $mode -Capture $capture -Instruction $instruction -Editor $editor -Status $status -Submit $submit -CopyAgain $copyAgain -Settings $settings
  # FF-102/108: persistent, manually-triggered session; default mode is synthetic.
  . (Join-Path $PSScriptRoot 'LiveManualUi.ps1')
- Register-FfLiveManualUi -Form $form -Status $status -Root (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) -AllowLive:$AllowLive -OpenAITest:$OpenAITest
+ Register-FfLiveManualUi -Form $form -Status $status -Root (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) -AllowLive:$AllowLive -OpenAITest:$OpenAITest -DesktopMode $DesktopMode -DesktopPreview $editor
  # Test-only derived app: disable all legacy actions that touch Fireflies, the clipboard or OpenAI.
  $capture.Enabled=$false;$submit.Enabled=$false;$copyAgain.Enabled=$false;$settings.Enabled=$false;$mode.Enabled=$false
  $capture.Visible=$false;$mode.Visible=$false
@@ -45,8 +50,14 @@ try {
   $editor.Text='TEST OPENAI: używany jest wyłącznie przykładowy tekst spotkania. Naciśnij Test OpenAI, a następnie Podpowiedz. Każda podpowiedź może być płatna.'
   $instruction.Text='Test OpenAI: przykładowy tekst zostanie wysłany do OpenAI po kliknięciu Podpowiedz.'
  }
+ if ($DesktopMode) {
+  $form.Text='FF Assistant P0 - Fireflies Desktop'
+  $editor.Clear()
+  $instruction.Text=if ($DesktopMode -eq 'Live') {'Sprawdź fragment poniżej przed wysłaniem do OpenAI.'} else {'Test lokalny z przygotowanym fragmentem i odpowiedzią.'}
+ }
  $title.Text='Ff Assistant'
  $status.Text='Tryb demonstracyjny. Gotowy do uruchomienia sesji.'
+ if ($DesktopMode) { $status.Text='Kliknij Uruchom Desktop. Wybierz polecenie i kliknij Podpowiedz.' }
  if ($OpenAITest) { $status.Text='Test OpenAI: gotowy do uruchomienia sesji.' }
  $timer=New-Object Windows.Forms.Timer;$timer.Interval=200
  $timer.Add_Tick({

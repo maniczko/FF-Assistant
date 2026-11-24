@@ -1,5 +1,24 @@
 # FF Assistant P0 — stan prac, 23.11.2026
 
+## Stan paczki 0.8.2-p0.1 — 24.11.2026
+
+Paczka instalacyjna jest kandydatem do odbioru. Przycisk i skrót używają jednego przepływu. Odczyt korzysta z UIA TextPattern na podstawie układu kontrolek i uporządkowanych wierszy z czasem wypowiedzi. Działa w osobnym procesie, który host zamyka po przekroczeniu limitu. Fragment jest wyświetlany w oknie FF Assistant. Jednorazowa akceptacja jest powiązana z podglądem, a przed wysłaniem aplikacja sprawdza ponownie źródło i kontekst. Wynik trafia do istniejącego widgetu. Tryb eksperymentalny używa własnego katalogu ustawień.
+
+| Weryfikacja | Status | Dowód albo przeszkoda |
+| --- | --- | --- |
+| Regresja offline | PASS | Zestaw Node obejmuje rozpoznawanie wierszy, odrzucanie przypadków niejednoznacznych, restart zablokowanego workera, zatwierdzenie i blokadę duplikatów. |
+| Interfejs WinForms z danymi testowymi | PASS | Test uruchamia przycisk, podgląd, anulowanie, ponowną próbę, akceptację i widget. |
+| Brak Fireflies | PASS | Rzeczywisty proces odczytu zwraca fireflies_not_running. |
+| Rozwinięta pastylka 20/20 | BLOCKED | Oddzielna sesja powłoki widzi brak procesu Fireflies. W sesji użytkownika czekamy na test z treścią wyłącznie syntetyczną. Walidacja układu rzeczywistych wierszy pozostaje otwarta. |
+| Zwinięta pastylka 20/20 i przywracanie | BLOCKED | Brak potwierdzonej ścieżki odczytu lub bezpiecznego rozwijania. Aplikacja prosi o otwarcie Transcript. |
+| Fokus 20/20, skrót 20/20, zamrażanie | BLOCKED | Wymagają serii prób w sesji z Fireflies. |
+| API i widget dla tej samej rzeczywistej transkrypcji | BLOCKED | W tej iteracji 0 żądań do OpenAI. Poprzedni osobny test łączności zakończył się HTTP 200 i zużyciem 12 tokenów wejściowych oraz 5 wyjściowych. |
+| Restart Windows | BLOCKED | Nie wykonano restartu. Skrót jest rejestrowany po ręcznym uruchomieniu sesji Desktop. |
+
+Założenie do sprawdzenia w Fireflies to lista wierszy oddzielanych elementami Image, z etykietą mówcy, czasem i tekstem. Nowy układ lub dodatkowe elementy mogą dać source_unconfirmed. Przed uznaniem odbioru za zaliczony trzeba porównać dokładny podgląd, kolejność i najnowsze pytanie z syntetyczną sesją.
+
+## Historia diagnostyki
+
 **Status: NIEUKOŃCZONE.** To jest migawka kodu do dalszych prac, a nie gotowy instalator ani naprawiona integracja desktopowa. Nie używać do spotkań jako potwierdzonego rozwiązania.
 
 Aktualizacja 24.11: dołączono wcześniejszy syntetyczny koordynator capture i prototyp przepływu z jawnym zatwierdzeniem konkretnego tekstu przez PrivacyGate. Testy tych elementów: 14/14 PASS na danych syntetycznych. Dostępna jest diagnostyka `DIAGNOSTYKA-FIREFLIES-P0.cmd`. Kontrola wykryła processCount=0. Żaden z prototypów nie jest rzeczywistym adapterem ani nie jest podłączony do widgetu; odbiór pozostaje BLOCKED.

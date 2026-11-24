@@ -15,15 +15,19 @@ function Register-FfLiveManualUi {
         [Parameter(Mandatory=$true)][string]$Root,
         [switch]$AllowLive,
         [switch]$OpenAITest,
+        [ValidateSet('','Demo','Live')][string]$DesktopMode = '',
+        $DesktopPreview,
         [ValidateRange(15,100)][int]$ActivePollMs = 25,
         [System.Collections.Generic.List[object]]$LatencySamples
     )
     $worker = Join-Path $Root 'integration\live-manual.mjs'
     $isLive = [bool]$AllowLive
     $isOpenAITest = [bool]$OpenAITest
+    $isDesktop = [bool]$DesktopMode
+    if ($isDesktop -and ($isLive -or $isOpenAITest -or !$DesktopPreview)) { throw 'Invalid Desktop configuration.' }
     if ($isLive -and $isOpenAITest) { throw 'Choose one test mode.' }
     $measure = $env:FF_LATENCY -eq '1' -or $null -ne $LatencySamples
-    $latencyMode = if ($isLive) {'fireflies_live'} elseif ($isOpenAITest) {'openai_fixture'} else {'offline_demo'}
+    $latencyMode = if ($isDesktop) {'fireflies_desktop'} elseif ($isLive) {'fireflies_live'} elseif ($isOpenAITest) {'openai_fixture'} else {'offline_demo'}
     if ($measure -and $null -eq $LatencySamples) {
         $LatencySamples = New-Object 'System.Collections.Generic.List[object]'
     }
@@ -47,6 +51,8 @@ function Register-FfLiveManualUi {
         LastHeartbeatCount = 0
         FastPollUntil = [DateTime]::MinValue
         ExportTask = $null
+        DesktopRequest = ''
+        ApprovalId = ''
     }
 
     # Native WM_HOTKEY (Ctrl+Alt+7). Hotkey registration is explicit and scoped to
@@ -65,7 +71,7 @@ public static class FfLatencyExport {
 }
 public sealed class FfLiveHotkeyFilter : IMessageFilter, IDisposable {
     const int WM_HOTKEY = 0x0312;
-    const uint MOD_ALT = 0x0001, MOD_CONTROL = 0x0002;
+    const uint MOD_ALT = 0x0001, MOD_CONTROL = 0x0002, MOD_NOREPEAT = 0x4000;
     const int HOTKEY_ID = 0x4ff7;
     [DllImport("user32.dll", SetLastError=true)]
     static extern bool RegisterHotKey(IntPtr hWnd, int id, uint mods, uint vk);
@@ -77,7 +83,7 @@ public sealed class FfLiveHotkeyFilter : IMessageFilter, IDisposable {
     public FfLiveHotkeyFilter(IntPtr h) { hwnd = h; }
     public bool Register() {
         if (registered) return true;
-        registered = RegisterHotKey(hwnd, HOTKEY_ID, MOD_ALT | MOD_CONTROL, 0x37);
+        registered = RegisterHotKey(hwnd, HOTKEY_ID, MOD_ALT | MOD_CONTROL | MOD_NOREPEAT, 0x37);
         return registered;
     }
     public void Unregister() {
@@ -165,6 +171,17 @@ public sealed class FfLiveHintPopup : Form {
     foreach ($label in $commandNames) { [void]$selector.Items.Add($label) }
     $selector.SelectedIndex = 0
     $Form.Controls.Add($selector)
+    $approve = New-Object Windows.Forms.Button
+    $approve.Name = 'FfDesktopApprove'
+    $approve.Text = if ($DesktopMode -eq 'Live') {'Wyślij do OpenAI'} else {'Zatwierdź test'}
+    $approve.SetBounds(490,475,174,34)
+    $approve.Anchor = 'Bottom, Right'
+    $approve.Visible = $isDesktop
+    $approve.Enabled = $false
+    if ($isDesktop) {
+        $btnStart.Text = 'Uruchom Desktop'
+        $Form.Controls.Add($approve)
+    }
 
     # One in-process window; opening its full view never requests another API call.
     . (Join-Path $PSScriptRoot 'PremiumWidget.ps1')
@@ -178,14 +195,14 @@ public sealed class FfLiveHintPopup : Form {
     $popup.StartPosition = 'Manual'
     $popup.ShowInTaskbar = $false
     $popup.TopMost = $true
-    $popup.Location = Get-FfWidgetLocation $popup
+    $popup.Location = Get-FfWidgetLocation $popup -Desktop:$isDesktop
     $popup.KeyPreview = $true
     $header=New-Object Windows.Forms.Label
     $header.Name='FfWidgetCommand';$header.Text='PODPOWIEDŹ';$header.SetBounds(16,10,310,20)
     $header.ForeColor=[Drawing.Color]::FromArgb(180,161,255);$header.Font=New-Object Drawing.Font('Segoe UI',9,[Drawing.FontStyle]::Bold)
     $header.Add_MouseDown({if($_.Button -eq [Windows.Forms.MouseButtons]::Left){$popup.BeginDrag()}}.GetNewClosure())
-    $popup.Add_MouseUp({Save-FfWidgetLocation $popup}.GetNewClosure())
-    $popup.Add_LocationChanged({if($popup.IsShown){Save-FfWidgetLocation $popup}}.GetNewClosure())
+    $popup.Add_MouseUp({Save-FfWidgetLocation $popup -Desktop:$isDesktop}.GetNewClosure())
+    $popup.Add_LocationChanged({if($popup.IsShown){Save-FfWidgetLocation $popup -Desktop:$isDesktop}}.GetNewClosure())
     $popup.Add_KeyDown({if($_.KeyCode -eq [Windows.Forms.Keys]::Escape){$popup.Dismiss()}}.GetNewClosure())
     $resultPanel = New-Object Windows.Forms.Panel
     $resultPanel.SetBounds(16,34,368,62);$resultPanel.AutoScroll=$true;$resultPanel.BackColor=$popup.BackColor
@@ -269,7 +286,7 @@ public sealed class FfLiveHintPopup : Form {
                 present_ms = $null; click_to_widget_ms = $null
                 click_to_terminal_ms = [Math]::Round($watch.Elapsed.TotalMilliseconds, 3)
             }
-            foreach ($key in @('worker_to_snapshot_ms','snapshot_ms','generation_ms','worker_ms')) {
+            foreach ($key in @('capture_ms','context_ms','worker_to_snapshot_ms','snapshot_ms','generation_ms','worker_ms','api_attempts','input_tokens','output_tokens')) {
                 if ($null -eq $timing) { break }
                 $value = $timing.$key
                 if (($value -is [double] -or $value -is [decimal] -or $value -is [int] -or $value -is [long]) -and
@@ -313,6 +330,12 @@ public sealed class FfLiveHintPopup : Form {
 
     $terminate = {
         param([string]$why = 'stopped')
+        if ($isDesktop) {
+            $state.DesktopRequest = ''
+            $state.ApprovalId = ''
+            $DesktopPreview.Clear()
+            $approve.Enabled = $false
+        }
         $hotkey.Unregister()
         if ($null -ne $state.Process) {
             $p = $state.Process
@@ -359,17 +382,31 @@ public sealed class FfLiveHintPopup : Form {
     }.GetNewClosure()
 
     $ask = {
-        if (-not $state.Connected -or $state.Stopping) { return }
+        if (-not $state.Connected -or $state.Stopping -or $state.DesktopRequest) { return }
         $idx = $selector.SelectedIndex
         if ($idx -lt 0 -or $idx -ge $commands.Count) { return }
         $command = 'hint ' + $commands[$idx]
         $id = ''
-        if ($measure -and $traces.Count -lt 32) {
+        if ($isDesktop -or ($measure -and $traces.Count -lt 32)) {
             $id = [Guid]::NewGuid().ToString('N')
-            $traces[$id] = [Diagnostics.Stopwatch]::StartNew()
+            if ($measure) { $traces[$id] = [Diagnostics.Stopwatch]::StartNew() }
             $command += ' ' + $id
         }
         if (& $sendCommand $command) {
+            if ($isDesktop) {
+                $state.DesktopRequest = $id
+                $state.LastAnswer = ''
+                $state.LastHintJobId = ''
+                if ($state.FullForm -and !$state.FullForm.IsDisposed) { $state.FullForm.Close(); $state.FullForm = $null }
+                $sourceLabel.Text = ''
+                $resultLabel.Text = 'Pobieranie transkrypcji…'
+                $Status.Text = $resultLabel.Text
+                $copy.Enabled = $false
+                $full.Enabled = $false
+                $btnCancel.Enabled = $true
+                $btnHint.Enabled = $false
+                $popup.Present()
+            }
             if ($ActivePollMs -lt 100) {
                 $poll.Interval = $ActivePollMs
                 $state.FastPollUntil = [DateTime]::UtcNow.AddSeconds(30)
@@ -383,6 +420,10 @@ public sealed class FfLiveHintPopup : Form {
 
     $start = {
         if ($null -ne $state.Process) { return }
+        if ($DesktopMode -eq 'Live' -and [string]::IsNullOrWhiteSpace($env:OPENAI_API_KEY)) {
+            $Status.Text = 'Brak klucza OpenAI w środowisku użytkownika.'
+            return
+        }
         if (-not (Test-Path -LiteralPath $worker -PathType Leaf)) {
             $Status.Text = 'LIVE: brakuje modułu Node.js. Niczego nie wysłano.'
             return
@@ -415,6 +456,9 @@ public sealed class FfLiveHintPopup : Form {
             $psi = New-Object Diagnostics.ProcessStartInfo
             $psi.FileName = $node.Source
             $psi.Arguments = '"' + $worker + '" ' + $(if ($isLive) {'--live --consent --send-to-openai'} elseif ($isOpenAITest) {'--demo-openai --consent --send-to-openai'} else {'--demo'})
+            if ($isDesktop) {
+                $psi.Arguments = '"' + $worker + '" ' + $(if ($DesktopMode -eq 'Live') {'--desktop --consent --send-to-openai'} else {'--desktop-demo'})
+            }
             $psi.WorkingDirectory = $Root
             $psi.UseShellExecute = $false
             $psi.CreateNoWindow = $true
@@ -425,13 +469,13 @@ public sealed class FfLiveHintPopup : Form {
             $psi.StandardOutputEncoding = [System.Text.UTF8Encoding]::new($false)
             # No stderr pipe to fill up; worker sanitizes provider errors.
             $psi.RedirectStandardError = $false
-            if (-not $isLive -and -not $isOpenAITest) {
+            if (-not $isLive -and -not $isOpenAITest -and $DesktopMode -ne 'Live') {
                 # Demo child cannot inherit production Fireflies/OpenAI secrets.
                 foreach ($name in @('FIREFLIES_API_KEY','FIREFLIES_TRANSCRIPT_ID','OPENAI_API_KEY')) {
                     if ($psi.EnvironmentVariables.ContainsKey($name)) { $psi.EnvironmentVariables.Remove($name) }
                 }
             }
-            if ($isOpenAITest) {
+            if ($isOpenAITest -or $isDesktop) {
                 foreach ($name in @('FIREFLIES_API_KEY','FIREFLIES_TRANSCRIPT_ID')) {
                     if ($psi.EnvironmentVariables.ContainsKey($name)) { $psi.EnvironmentVariables.Remove($name) }
                 }
@@ -455,6 +499,11 @@ public sealed class FfLiveHintPopup : Form {
 
     $stop = {
         if ($null -eq $state.Process) { return }
+        if ($isDesktop) {
+            $state.ApprovalId = ''
+            $DesktopPreview.Clear()
+            $approve.Enabled = $false
+        }
         $hotkey.Unregister()
         $state.Connected = $false
         $state.Stopping = $true
@@ -479,7 +528,28 @@ public sealed class FfLiveHintPopup : Form {
     $btnStart.Add_Click({ & $start }.GetNewClosure())
     $btnHint.Add_Click({ & $ask }.GetNewClosure())
     $btnStop.Add_Click({ & $stop }.GetNewClosure())
+    $approve.Add_Click({
+        $id = $state.ApprovalId
+        if ($id -and (& $sendCommand ('decide ' + $id + ' approve'))) {
+            $state.ApprovalId = ''
+            $approve.Enabled = $false
+            $DesktopPreview.Clear()
+            $resultLabel.Text = 'Analiza…'
+            $Status.Text = $resultLabel.Text
+        }
+    }.GetNewClosure())
     $btnCancel.Add_Click({
+        if ($isDesktop -and $state.DesktopRequest -and (& $sendCommand 'cancel')) {
+            $state.CancelRequested = $true
+            $state.ApprovalId = ''
+            $DesktopPreview.Clear()
+            $approve.Enabled = $false
+            $btnCancel.Enabled = $false
+            $resultLabel.Text = ''
+            $popup.Dismiss()
+            $Status.Text = 'Anulowanie…'
+            return
+        }
         if ($state.Connected -and $state.ActiveHint -and -not $state.CancelRequested -and (& $sendCommand 'cancel')) {
             # Once the user cancels, do not show a concurrently arriving hint.ready.
             $state.CancelRequested = $true
@@ -558,7 +628,7 @@ public sealed class FfLiveHintPopup : Form {
             try {
                 $line = $state.PendingLine.GetAwaiter().GetResult()
                 if ($null -eq $line) { & $terminate 'proces zakończył działanie'; return }
-                if ($line.Length -lt 2 -or $line.Length -gt 8192) { throw 'Invalid JSON line length' }
+                if ($line.Length -lt 2 -or $line.Length -gt 20000 -or (!$isDesktop -and $line.Length -gt 8192)) { throw 'Invalid JSON line length' }
                 $msg = ConvertFrom-Json -InputObject $line -ErrorAction Stop
                 $traceId = ''
                 $arrived = $null
@@ -618,6 +688,46 @@ public sealed class FfLiveHintPopup : Form {
                         $state.LastHeartbeatCount = $msg.count
                         $state.LastHeartbeatUtc = [DateTime]::UtcNow
                     }
+                } elseif ($isDesktop -and $msg.type -eq 'desktop.preview') {
+                    if ($state.DesktopRequest -and $msg.operationId -ceq $state.DesktopRequest -and
+                        !$state.CancelRequested -and !$state.Stopping -and
+                        [string]$msg.approvalId -match '^[0-9a-f-]{36}$' -and
+                        $msg.context -is [string] -and $msg.context.Length -gt 0 -and $msg.context.Length -le 3000) {
+                        $state.ApprovalId = [string]$msg.approvalId
+                        $DesktopPreview.Text = $msg.context.Replace("`n", "`r`n")
+                        $approve.Enabled = $true
+                        $resultLabel.Text = 'Sprawdź fragment w oknie FF Assistant.'
+                        $Status.Text = $resultLabel.Text
+                        $popup.Present()
+                    }
+                } elseif ($isDesktop -and $msg.type -eq 'desktop.error') {
+                    if ($state.DesktopRequest -and $msg.operationId -ceq $state.DesktopRequest) {
+                        $state.DesktopRequest = ''
+                        $state.ApprovalId = ''
+                        $state.PendingJobId = ''
+                        $state.ActiveHint = $false
+                        $state.CancelRequested = $false
+                        $DesktopPreview.Clear()
+                        $approve.Enabled = $false
+                        $btnCancel.Enabled = $false
+                        $btnHint.Enabled = $state.Connected -and !$state.Stopping
+                        $friendly = @{
+                            fireflies_not_running='Uruchom Fireflies Desktop.'
+                            no_active_recording='Rozpocznij nagrywanie w Fireflies.'
+                            transcript_closed='Rozwiń pastylkę i otwórz Transcript.'
+                            transcript_tab_required='Otwórz zakładkę Transcript i zamknij wyszukiwanie.'
+                            source_unconfirmed='Nie udało się potwierdzić obszaru transkrypcji.'
+                            capture_timeout='Fireflies nie odpowiedział w limicie czasu.'
+                            capture_unavailable='Nie udało się odczytać transkrypcji.'
+                            privacy_denied='Zatwierdzenie wygasło.'
+                        }
+                        $code = [string]$msg.code
+                        $message = if ($friendly.ContainsKey($code)) {$friendly[$code]} elseif ($errorMessages.ContainsKey($code)) {$errorMessages[$code]} else {$errorMessages.unknown_error}
+                        $Status.Text = $message
+                        $resultLabel.Text = $message
+                        if ($code -eq 'cancelled') { $popup.Dismiss() } else { $popup.Present() }
+                        & $finishTrace $traceId $code $msg.latency $arrived $null
+                    }
                 } elseif ($msg.type -eq 'hint.started') {
                     if (($msg.commandId -notin $commands) -or
                         ($msg.requestNumber -isnot [int] -and $msg.requestNumber -isnot [long]) -or
@@ -625,7 +735,8 @@ public sealed class FfLiveHintPopup : Form {
                         ([string]$msg.jobId -notmatch '^manual-[1-9][0-9]{0,4}$')) {
                         throw 'Invalid hint.started'
                     }
-                    if (-not $state.Stopping -and $state.Connected) {
+                    if (-not $state.Stopping -and $state.Connected -and
+                        (!$isDesktop -or ($state.DesktopRequest -and $msg.operationId -ceq $state.DesktopRequest -and !$state.CancelRequested))) {
                         if ($state.ActiveHint) { throw 'Unexpected overlapping accepted job' }
                         $state.ActiveHint = $true
                         $state.PendingJobId = [string]$msg.jobId
@@ -651,12 +762,17 @@ public sealed class FfLiveHintPopup : Form {
                         ($msg.sourceRevision -lt 0) -or
                         ([string]$msg.receivedAt -notmatch '^\d{4}-\d{2}-\d{2}T') -or
                         (@($msg.sourceChunkIds).Count -lt 1) -or
-                        ([string]$msg.origin -ne $(if($isLive -or $isOpenAITest){'openai-manual'}else{'synthetic-fixture-only'}))) {
+                        ([string]$msg.origin -ne $(if($isLive -or $isOpenAITest -or $DesktopMode -eq 'Live'){'openai-manual'}else{'synthetic-fixture-only'}))) {
                         throw 'Invalid hint response'
                     }
                     # Reject even correctly formatted output unless its request is still
                     # active and not cancelled by the user. A late result is not UI state.
-                    if (-not $state.ActiveHint -or [string]$msg.jobId -ne $state.PendingJobId) {
+                    $desktopMatch = !$isDesktop -or ($state.DesktopRequest -and $msg.operationId -ceq $state.DesktopRequest)
+                    if ($isDesktop -and $desktopMatch) {
+                        $state.DesktopRequest = ''
+                        $btnHint.Enabled = $state.Connected -and !$state.Stopping
+                    }
+                    if (-not $state.ActiveHint -or [string]$msg.jobId -ne $state.PendingJobId -or !$desktopMatch) {
                         & $finishTrace $traceId 'no_result' $msg.latency $arrived $null
                         $Status.Text = 'LIVE: odrzucono spóźnioną odpowiedź.'
                     } elseif ($state.CancelRequested) {
@@ -673,9 +789,17 @@ public sealed class FfLiveHintPopup : Form {
                         $state.LastAnswer = [string]$msg.shortAnswer
                         $copy.Enabled=$true;$full.Enabled=$true
                         $state.LastHintJobId = [string]$msg.jobId
-                        $header.Text = $commandNames[$selector.SelectedIndex]
+                        $commandIndex = [Array]::IndexOf($commands,[string]$msg.commandId)
+                        if ($commandIndex -ge 0) { $header.Text = $commandNames[$commandIndex] }
                         $resultLabel.Text = $state.LastAnswer
+                        if ($isDesktop -and $state.LastAnswer.Length -gt 230) {
+                            $lastSpace = $state.LastAnswer.LastIndexOf(' ',229)
+                            if ($lastSpace -lt 150) { $lastSpace = 229 }
+                            if ([char]::IsHighSurrogate($state.LastAnswer[$lastSpace-1])) { $lastSpace-- }
+                            $resultLabel.Text = $state.LastAnswer.Substring(0,$lastSpace) + '…'
+                        }
                         $sourceLabel.Text = 'Fragment: +' + ([int][Math]::Round([double]$msg.sourceEndSeconds)).ToString() + ' s  |  rewizja ' + [string]$msg.sourceRevision
+                        if ($isDesktop) { $sourceLabel.Text = 'Fireflies Desktop' }
                         $popup.Present()
                         if ($null -ne $arrived) {
                             $presented = $traces[$traceId].Elapsed.TotalMilliseconds
