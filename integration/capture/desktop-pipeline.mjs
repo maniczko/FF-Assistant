@@ -3,6 +3,7 @@ import { selectTranscriptContext } from '../live/transcript-context.mjs';
 /** Dependency-injected coordinator. It does not access UI, storage or a network itself. */
 export function createDesktopPipeline({capture, privacyGate, generate, present, maxChars=3000}) {
   if (![capture, privacyGate, generate, present].every(x => typeof x === 'function')) throw Error('invalid_pipeline');
+  if (!Number.isInteger(maxChars) || maxChars < 1 || maxChars > 12000) throw Error('invalid_context_limit');
   let active = null;
   let serial = 0;
   return {
@@ -20,13 +21,18 @@ export function createDesktopPipeline({capture, privacyGate, generate, present, 
       try {
         const result = await capture({signal:job.controller.signal});
         if (!valid()) return {ok:false,code:'cancelled'};
-        if (!result?.ok) return {ok:false,code:'capture_failed'};
+        if (!result?.ok || typeof result.text !== 'string' || result.text.includes('\0')) return {ok:false,code:'capture_failed'};
         const context = selectTranscriptContext(result.text,maxChars);
         if (!context) return {ok:false,code:'empty_context'};
         const approved = await privacyGate({context, commandId, signal:job.controller.signal});
         if (!valid()) return {ok:false,code:'cancelled'};
-        if (approved !== true) return {ok:false,code:'privacy_denied'};
-        const response = await generate({context,commandId,signal:job.controller.signal});
+        // The gate must return the exact text approved for transmission. This
+        // supports redaction while preventing implicit approval of other text.
+        if (approved?.approved !== true || typeof approved.context !== 'string' ||
+            !approved.context.trim() || approved.context.length > maxChars || approved.context.includes('\0')) {
+          return {ok:false,code:'privacy_denied'};
+        }
+        const response = await generate({context:approved.context,commandId,signal:job.controller.signal});
         if (!valid()) return {ok:false,code:'cancelled'};
         if (typeof response !== 'string' || !response.trim()) return {ok:false,code:'empty_response'};
         await present({jobId:job.id,answer:response.trim()});

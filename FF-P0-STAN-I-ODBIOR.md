@@ -2,6 +2,8 @@
 
 **Status: NIEUKOŃCZONE.** To jest migawka kodu do dalszych prac, a nie gotowy instalator ani naprawiona integracja desktopowa. Nie używać do spotkań jako potwierdzonego rozwiązania.
 
+Aktualizacja 24.11: dołączono wcześniejszy syntetyczny koordynator capture i prototyp przepływu z jawnym zatwierdzeniem konkretnego tekstu przez PrivacyGate. Testy tych elementów: 14/14 PASS na danych syntetycznych. Dostępna jest diagnostyka `DIAGNOSTYKA-FIREFLIES-P0.cmd`. Kontrola wykryła processCount=0. Żaden z prototypów nie jest rzeczywistym adapterem ani nie jest podłączony do widgetu; odbiór pozostaje BLOCKED.
+
 ## Ustalenia z analizy kodu
 
 * `Copy-Transcript.ps1` zwraca kod 0 po zmianie numeru sekwencji schowka i wykryciu niepustego tekstu. Nie dowodzi, że tekst pochodzi z właściwej transkrypcji ani że jest kompletny. Nie zabezpiecza i nie przywraca schowka.
