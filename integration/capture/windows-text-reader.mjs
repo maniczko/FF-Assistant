@@ -1,0 +1,101 @@
+import {spawn} from 'node:child_process';
+import {createInterface} from 'node:readline';
+import {fileURLToPath} from 'node:url';
+import {join} from 'node:path';
+import {selectTranscriptContext} from '../live/transcript-context.mjs';
+
+const script = fileURLToPath(new URL('../../scripts/Read-FirefliesClipboard.ps1', import.meta.url));
+const errors = new Set(['fireflies_not_running', 'no_active_recording', 'transcript_closed',
+  'transcript_tab_required', 'source_unconfirmed', 'capture_unavailable', 'multiple_windows', 'multiple_controls', 'copy_unavailable', 'clipboard_unchanged', 'clipboard_changed', 'clipboard_owner_missing', 'clipboard_owner_mismatch', 'clipboard_empty', 'source_changed']);
+const uiLabels = /^(?:transcript|notes|copy|search|stop recording|system audio doesn.t support\b.*)$/iu;
+
+export function validateDesktopCapture(data) {
+  if (data?.ok !== true) return {ok:false,code:errors.has(data?.code) ? data.code : 'capture_unavailable'};
+  const unconfirmed = {ok:false,code:'source_unconfirmed'};
+  if (Object.hasOwn(data,'clipboardText')) {
+    if (!/^-?\d+(?:\.-?\d+)*$/.test(data.sourceId ?? '') || typeof data.clipboardText !== 'string' ||
+        data.clipboardText.length > 500000 || data.clipboardText.includes('\0') || !data.clipboardText.trim()) return unconfirmed;
+    const text = selectTranscriptContext(data.clipboardText);
+    if (!text) return unconfirmed;
+    return {ok:true,sourceId:data.sourceId,text,utteranceCount:0,lastSeconds:0};
+  }
+  if (!/^-?\d+(?:\.-?\d+)*$/.test(data.sourceId ?? '') || !Array.isArray(data.rows) || !data.rows.length) return unconfirmed;
+  let lastSeconds = -1;
+  const utterances = [];
+  for (const raw of data.rows) {
+    if (!Array.isArray(raw) || raw.some(x => typeof x !== 'string' || x.includes('\0') || x.length > 1000)) return unconfirmed;
+    // Image/avatar, speaker label, time, then one or more pieces of speech.
+    const row = raw.map(x => x.trim()).filter(x => x && !/^[·•]$/u.test(x));
+    const stamp = /^(?:(\d{1,3}):)?(\d{1,3}):([0-5]\d)$/.exec(row[1] ?? '');
+    if (!stamp || row.length < 3 || row[0].length > 80 || uiLabels.test(row[0])) return unconfirmed;
+    const [,hours,minutes,seconds] = stamp;
+    if (hours && Number(minutes) >= 60) return unconfirmed;
+    const at = Number(hours ?? 0) * 3600 + Number(minutes) * 60 + Number(seconds);
+    if (at < lastSeconds || row.slice(2).some(x => uiLabels.test(x))) return unconfirmed;
+    utterances.push(row.slice(2).join(' '));
+    lastSeconds = at;
+  }
+  return {ok:true,sourceId:data.sourceId,text:selectTranscriptContext(utterances.join('\n')),
+    utteranceCount:utterances.length,lastSeconds};
+}
+
+/** Keep one isolated UIA reader per session. Kill it when a call blocks. */
+export function createWindowsTextReader({timeoutMs=20000, spawnReader} = {}) {
+  let child = null;
+  let pending = null;
+  const launch = spawnReader ?? (() => {
+    const executable = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    const env = {...process.env};
+    for (const key of Object.keys(env)) {
+      if (/^(?:openai_|fireflies_|node_options$)/i.test(key)) delete env[key];
+    }
+    return spawn(executable, ['-NoLogo','-NoProfile','-NonInteractive','-STA','-File',script],
+      {env,windowsHide:true,stdio:['pipe','pipe','ignore']});
+  });
+  function finish(result) {
+    const job = pending;
+    if (!job) return;
+    pending = null;
+    clearTimeout(job.timer);
+    job.signal?.removeEventListener('abort',job.abort);
+    job.resolve(result);
+  }
+  function stop(code='cancelled') {
+    const process = child;
+    child = null;
+    process?.kill();
+    finish({ok:false,code});
+  }
+  function start() {
+    const process = launch();
+    child = process;
+    const lost = () => { if (child === process) stop('capture_unavailable'); };
+    process.once('error',lost);
+    process.once('close',lost);
+    process.stdin.on('error',lost);
+    createInterface({input:process.stdout,crlfDelay:Infinity}).on('line',line => {
+      if (child !== process || !pending) return;
+      try {
+        if (line.length > 650000) throw Error('invalid_frame');
+        finish(validateDesktopCapture(JSON.parse(line)));
+      } catch { stop('capture_unavailable'); }
+    });
+  }
+  return {
+    capture({signal}={}) {
+      if (signal?.aborted) return Promise.resolve({ok:false,code:'cancelled'});
+      if (pending) return Promise.resolve({ok:false,code:'busy'});
+      return new Promise(resolve => {
+        const abort = () => stop('cancelled');
+        pending = {resolve, signal, abort, timer:setTimeout(() => stop('capture_timeout'),timeoutMs)};
+        signal?.addEventListener('abort',abort,{once:true});
+        try {
+          if (!child) start();
+          child.stdin.write('capture\n');
+        } catch { stop('capture_unavailable'); }
+      });
+    },
+    stop
+  };
+}
+
