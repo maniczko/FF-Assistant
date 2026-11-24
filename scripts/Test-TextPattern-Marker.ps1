@@ -23,7 +23,15 @@ try {
     if(!$node.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern,[ref]$p)){continue}
     $v=$p.DocumentRange.GetText(10000)
     if($null -ne $v -and $v.IndexOf($marker,[StringComparison]::OrdinalIgnoreCase) -ge 0) {
-     $out.matches+=@{document=$out.documents;ordinal=$i;type=$node.Current.ControlType.ProgrammaticName;offscreen=$node.Current.IsOffscreen}
+     # Only structural types are reported; names and IDs may contain speech.
+     $parents=@();$parent=$node
+     for($level=0;$level -lt 5;$level++) {
+      $parent=[System.Windows.Automation.TreeWalker]::RawViewWalker.GetParent($parent)
+      if($null -eq $parent){break}
+      $parents+=@{type=$parent.Current.ControlType.ProgrammaticName;offscreen=$parent.Current.IsOffscreen}
+      if($parent.Equals($doc)){break}
+     }
+     $out.matches+=@{document=$out.documents;ordinal=$i;type=$node.Current.ControlType.ProgrammaticName;offscreen=$node.Current.IsOffscreen;parents=$parents}
     }
     $v=$null
    }

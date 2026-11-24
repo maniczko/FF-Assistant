@@ -14,6 +14,8 @@ Aktualizacja testu API 24.11: po wyraźnej zgodzie użytkownika wykonano trzy pr
 
 Kolejna kontrola wykazała, że prototyp wywoływał Copy i mógł zmienić schowek mimo iż zawsze odrzucał wynik jako source_unconfirmed. Wyłączono ten efekt uboczny: prototyp nie wywołuje Copy i nie czyta ani nie zapisuje schowka. To zabezpieczenie, nie ukończony adapter. Wywołania UIA służące znalezieniu kontrolek nadal mogą się blokować; brak gwarancji timeout. Testy offline pipeline, worker i PrivacyGate 9/9 PASS, nie są odbiorem Windows.
 
+Test znacznika tekstowego użytkownika: TextPattern wykrył znacznik 2468 w dwóch kontrolkach typu Text dokumentu Live Assist, jednej widocznej i jednej offscreen. Test wykazuje możliwość znalezienia fragmentu bez schowka, nie wskazuje stabilnego selektora kontenera ani nie dowodzi poprawnego odczytu pełnej lub najnowszej transkrypcji. Podane indeksy potomków są zmienne i nie mogą być selektorem produkcyjnym. Dla kolejnych prób wymagane odrębne nagranie wyłącznie syntetyczne; w widocznym kontekście poprzedniego testu były także inne wypowiedzi. Tekst w tym teście był przetwarzany wyłącznie w pamięci, bez wyjścia do logu lub API.
+
 ## Ustalenia z analizy kodu
 
 * `Copy-Transcript.ps1` zwraca kod 0 po zmianie numeru sekwencji schowka i wykryciu niepustego tekstu. Nie dowodzi, że tekst pochodzi z właściwej transkrypcji ani że jest kompletny. Nie zabezpiecza i nie przywraca schowka.
