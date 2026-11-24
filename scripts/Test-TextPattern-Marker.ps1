@@ -2,7 +2,8 @@
 <# Metadata-only diagnostic for a user-spoken synthetic marker.
    Never outputs UIA text, names, automation IDs or meeting content. #>
 $ErrorActionPreference='Stop'
-$marker='FF test alpha 2468'
+# Match a distinctive numeric marker to tolerate speech-recognition spelling.
+$marker='2468'
 $out=[ordered]@{mode='synthetic-marker';processCount=0;windowCount=0;documents=0;matches=@();errorCode=$null}
 try {
  Add-Type -AssemblyName UIAutomationClient
