@@ -4,6 +4,8 @@
 
 Aktualizacja 24.11: dołączono wcześniejszy syntetyczny koordynator capture i prototyp przepływu z jawnym zatwierdzeniem konkretnego tekstu przez PrivacyGate. Testy tych elementów: 14/14 PASS na danych syntetycznych. Dostępna jest diagnostyka `DIAGNOSTYKA-FIREFLIES-P0.cmd`. Kontrola wykryła processCount=0. Żaden z prototypów nie jest rzeczywistym adapterem ani nie jest podłączony do widgetu; odbiór pozostaje BLOCKED.
 
+Aktualizacja diagnostyki na komputerze użytkownika 24.11: Fireflies działa (11 procesów, 2 okna, 1 aktywne nagranie). W stanie zwiniętym diagnostyka nie wykryła Copy ani Transcript. W rozwiniętym widoku Transcript w tym samym dokumencie Live Assist są Stop recording, Copy, Transcript i Search; Copy i Transcript udostępniają InvokePattern. Test syntetyczny `ci/test-observed-fireflies-selection.ps1` potwierdza, że istniejąca reguła akceptuje taki zestaw i odrzuca zwinięty lub niejednoznaczny. Nie uruchomiono kopiowania ani nie potwierdzono zachowania schowka, fokusu i pastylki. Skrypt z poprzedniej diagnostyki wykonanej w odizolowanym środowisku nie widział procesu mimo jego obecności w sesji użytkownika.
+
 ## Ustalenia z analizy kodu
 
 * `Copy-Transcript.ps1` zwraca kod 0 po zmianie numeru sekwencji schowka i wykryciu niepustego tekstu. Nie dowodzi, że tekst pochodzi z właściwej transkrypcji ani że jest kompletny. Nie zabezpiecza i nie przywraca schowka.
