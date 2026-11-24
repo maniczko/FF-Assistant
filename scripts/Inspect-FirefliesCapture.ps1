@@ -20,7 +20,18 @@ try {
    $docCondition=New-Object System.Windows.Automation.PropertyCondition($ae::ControlTypeProperty,[System.Windows.Automation.ControlType]::Document)
    foreach($doc in $window.FindAll($scope::Descendants,$docCondition)){
     $result.documentCount++
-    $detail=[ordered]@{window=$window.Current.Name;document=$result.documentCount;controls=@{}}
+    $detail=[ordered]@{window=$window.Current.Name;document=$result.documentCount;controls=@{};patterns=@{text=0;value=0;readonlyValue=0}}
+    # Count supported patterns only. Do not read names, values or text here:
+    # descendants may contain sensitive meeting data.
+    foreach($node in $doc.FindAll($scope::Descendants,[System.Windows.Automation.Condition]::TrueCondition)) {
+     $pattern=$null
+     if($node.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern,[ref]$pattern)){$detail.patterns.text++}
+     $pattern=$null
+     if($node.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$pattern)){
+      $detail.patterns.value++
+      if($pattern.Current.IsReadOnly){$detail.patterns.readonlyValue++}
+     }
+    }
     foreach($name in @('Stop recording','Copy','Copy transcript','Transcript','Notes','Search')){
      $condition=New-Object System.Windows.Automation.PropertyCondition($ae::NameProperty,$name)
      $items=@($doc.FindAll($scope::Descendants,$condition) | Where-Object {$_.Current.IsEnabled})
