@@ -1,6 +1,6 @@
 # Odbiór na prawdziwym Windows — FF-009, FF-010, FF-011, FF-049
 
-Rzeczywiste przebiegi z 24.11.2026 (3f3a619, 35781b8, df007c2, 9601cb3) opisano w sekcji „Wyniki rzeczywiste”.
+Rzeczywiste przebiegi z 24.11.2026 (3f3a619, 35781b8, df007c2, 9601cb3, fefc04b) opisano w sekcji „Wyniki rzeczywiste”.
 Pełne serie odbiorowe (A1 20/20, B 30/30, C, D) są nadal **do wykonania**.
 Zapisuj wyniki w tabeli na końcu. Nie wklejaj treści transkrypcji ani kluczy.
 
@@ -46,23 +46,29 @@ Opcjonalnie, tylko gdy pastylka jest normalna, sprawdź pełny odczyt bez automa
 rozwijania: `RUN-CAPTURE-TRIALS.cmd --start transcript --show-tail` (jedna próba na tym samym
 teście; patrz niżej). To osobny raport `capture-trials.json`.
 
-## Jedno porównanie: ręcznie otwarty Transcript vs. automatyczne rozwinięcie (0.8.3-p0.9)
+## Jedno porównanie bez powrotu do konsoli między odczytami (0.8.3-p0.10)
 
 Uruchom `RUN-CAPTURE-TRIALS.cmd --compare` z folderu repozytorium (w PowerShell: `.\RUN-CAPTURE-TRIALS.cmd --compare`).
 
-1. W jednym aktywnym nagraniu testowym otwórz ręcznie **Notes → Transcript**. Powiedz krótkie,
-   niepoufne zdanie i upewnij się, że widać je na Transcript. **Zamilknij na czas obu odczytów.**
-   Wróć do konsoli klawiaturą i naciśnij Enter. Po jednym preflight runner wykona odczyt z już
-   otwartego Transcript, bez przełączania zakładek ani zwijania panelu.
-2. Tylko po poprawnym odczycie referencyjnym skrypt poprosi, by ręcznie zwinąć panel i odsunąć
-   kursor. Wróć klawiaturą do konsoli, naciśnij Enter i nadal nie mów. Runner wykona dokładnie
-   jeden zwykły odczyt z automatycznym rozwinięciem i przywróceniem panelu. Oba odczyty są
-   przypięte do okna i nagrania z preflightu. Zaległy dziennik przerywa porównanie bez jego zmian.
-3. Oceń wygląd pastylki **bez najeżdżania**: `t` normalna, `n` szara, `?` niepewne. Wynik w
-   `%LOCALAPPDATA%\FfAssistant-P0\capture-compare.json` nie nadpisuje `capture-trials.json`.
-   Tryb nie używa OpenAI, schowka ani odświeżania i odrzuca opcje serii oraz `--show-tail`.
-   Raport zawiera tylko metadane — żadnej wypowiedzi ani jej skrótu. UIA i ocena wyglądu nie
-   zastępują sprawdzenia responsywności.
+1. Ustaw konsolę obok Fireflies, by widzieć komunikaty bez przełączania okien. W aktywnym nagraniu
+   testowym wypowiedz krótkie, niepoufne zdanie, sprawdź je na Transcript i **zamilknij**. W konsoli
+   naciśnij **Enter raz**, by rozpocząć oczekiwanie. Na komunikat **Etap 1** otwórz ręcznie
+   **Notes → Transcript** (jeśli nie jest otwarte) i pozostań w Fireflies. Po potwierdzeniu widocznej
+   powierzchni i aktywnego nagrania skrypt odczyta Transcript bez zmiany panelu lub zakładki.
+2. Po udanym odczycie referencyjnym pojawi się **Etap 2**. Ręcznie zwiń panel i od razu odsuń
+   kursor od pastylki. Nie naciskaj Enter i nie wracaj do konsoli. Po dwukrotnym potwierdzeniu
+   stanu zwiniętego w tym samym oknie i nagraniu nastąpi dokładnie jeden odczyt z automatycznym
+   rozwinięciem i przywróceniem panelu. Zaległy dziennik przerywa porównanie bez zmiany dziennika.
+3. Oceń wygląd pastylki **bez najeżdżania**, zanim wrócisz do konsoli. Dopiero wtedy wpisz
+   `t` (normalna), `n` (szara) lub `?` (niepewne). Wynik w `%LOCALAPPDATA%\FfAssistant-P0\capture-compare.json`
+   nie nadpisuje `capture-trials.json`. Raport zawiera tylko metadane — bez tekstu, skrótu ani
+   identyfikatorów okna i nagrania. UIA i ocena wyglądu nie zastępują sprawdzenia responsywności.
+
+Każdy etap gotowości jest tylko obserwacją UIA: sprawdza stan mniej więcej co sekundę przez
+maksymalnie 25 s; proces sondy ma limit **30 s** łącznie, również przy wiszącym UIA. `readiness_timeout`
+znaczy, że stan nie został potwierdzony; `probe_timeout` — że proces sondy przekroczył twardy limit.
+Brak potwierdzenia przerywa dalsze odczyty. Aby przerwać, uaktywnij konsolę i naciśnij **Ctrl+C**.
+Tryb nie używa OpenAI, schowka ani odświeżania i odrzuca opcje serii oraz `--show-tail`.
 
 Porównanie w pamięci używa ostatniego niepustego wiersza zwróconego przez oba odczyty (może to być
 fragment) oraz znacznika czasu ostatniej wypowiedzi (`lastSeconds`, od początku nagrania):
@@ -132,6 +138,12 @@ raportowany w polu diagnostycznym jako `open=<ms>`. Porównanie: `--min-open-ms 
 
 Równe liczby w tych dwóch próbach nie dowodzą, że zwrócono identyczną lub najnowszą treść. W dwóch
 próbach nie zaobserwowano szarej pastylki; to nie zastępuje odbioru FF-011.
+
+**p0.9 (`fefc04b`), 24.11.2026 — `--compare`: 0/2, żadnego odczytu.** Jednorazowy preflight
+zwrócił `transcript_tab_required`, `panel=collapsed`, `tab=none`, `active=true`;
+`preflight_failed`, `porownanie=not_run`, `pastylka=not_checked`. To nie jest próba zamrożenia ani
+dowód, dlaczego Transcript był zwinięty. Operator zgłosił osobno, że fizyczny ruch kursora potrafi
+odwiesić pastylkę. Nie przypisujemy tego objawu do przebiegu 0/2.
 
 Reakcja w 0.8.3-p0.3: dodany drugi, odporny na układ odczyt tekstu bez schowka (`v2`),
 kody etapów w wynikach prób i diagnostyka układu. Wymaga ponownego przebiegu A1.

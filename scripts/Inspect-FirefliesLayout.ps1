@@ -5,34 +5,72 @@
    focus flags and names of Fireflies interface controls. Every text node is replaced by its
    kind and length, so speech and speaker names are not printed. #>
 [CmdletBinding()]
-param([string]$Label = 'state', [string]$OutFile = '', [switch]$Reset, [int]$MaxNodes = 2500, [int]$MaxDepth = 45, [int]$MaxSeconds = 90, [switch]$Preflight)
+param([string]$Label = 'state', [string]$OutFile = '', [switch]$Reset, [int]$MaxNodes = 2500, [int]$MaxDepth = 45, [int]$MaxSeconds = 90,
+    [switch]$Preflight, [ValidateSet('transcript', 'collapsed')][string]$WaitFor = 'transcript', [ValidateRange(0, 25)][int]$WaitSeconds = 0)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'FirefliesUiaCommon.ps1')
 . (Join-Path $PSScriptRoot 'FirefliesTranscriptTokens.ps1')
 
 if ($Preflight) {
     # JSON pipe only. Target identity is for the trial runner, not its report.
-    $result = [ordered]@{ ok = $false; code = 'probe_failed'; detail = $null; panel = $null; tab = $null; active = $false; stopOffscreen = $null; target = $null }
-    try {
-        $seen = Get-FfObservation -ProcessIds @(Get-FfProcessIds)
-        if (!$seen.ok) {
-            $result.code = $seen.code
-            $result.detail = $seen.detail
-        } else {
-            $result.panel = $seen.state.panel
-            $result.tab = $seen.state.tab
-            $result.active = $true
-            $result.stopOffscreen = [bool]$seen.stop.Current.IsOffscreen
-            $result.code = 'transcript_tab_required'
-            if ($seen.state.panel -eq 'expanded' -and $seen.state.tab -eq 'transcript') {
-                $surface = Get-FfTranscriptSurface -Window $seen.window
-                $result.detail = $surface.diag
-                if (!$surface.ok) { $result.code = $surface.code }
-                elseif ((Get-FfRuntimeId $surface.stop) -ne [string]$seen.target.recordingId) { $result.code = 'source_changed' }
-                else { $result.ok = $true; $result.code = $null; $result.target = $seen.target }
+    function Get-FfPreflightSnapshot {
+        param([string]$Wanted, $Expected)
+        $snapshot = [ordered]@{ ok = $false; code = 'probe_failed'; detail = $null; panel = $null; tab = $null; active = $false; stopOffscreen = $null; target = $null }
+        try {
+            $seen = Get-FfObservation -ProcessIds @(Get-FfProcessIds)
+            if (!$seen.ok) {
+                $snapshot.code = $seen.code
+                $snapshot.detail = $seen.detail
+                return $snapshot
             }
+            $snapshot.panel = $seen.state.panel
+            $snapshot.tab = $seen.state.tab
+            $snapshot.active = $true
+            $snapshot.stopOffscreen = [bool]$seen.stop.Current.IsOffscreen
+            if ($Wanted -eq 'collapsed') {
+                if (!(Test-FfSameTarget $Expected $seen.target)) { $snapshot.code = 'source_changed'; return $snapshot }
+                $snapshot.code = 'collapse_required'
+                if ($seen.state.panel -ne 'collapsed' -or $seen.state.tab -ne 'none') { return $snapshot }
+                $snapshot.detail = 'collapsed:anchors'
+            } else {
+                $snapshot.code = 'transcript_tab_required'
+                if ($seen.state.panel -eq 'expanded' -and $seen.state.tab -eq 'transcript') {
+                    $surface = Get-FfTranscriptSurface -Window $seen.window
+                    $snapshot.detail = $surface.diag
+                    if (!$surface.ok) { $snapshot.code = $surface.code; return $snapshot }
+                    if ((Get-FfRuntimeId $surface.stop) -ne [string]$seen.target.recordingId) { $snapshot.code = 'source_changed'; return $snapshot }
+                } else { return $snapshot }
+            }
+            $snapshot.ok = $true
+            $snapshot.code = $null
+            $snapshot.target = $seen.target
+        } catch { $snapshot.code = 'probe_failed' }
+        return $snapshot
+    }
+
+    $expected = $null
+    $result = @{ ok = $false; code = 'probe_failed' }
+    try {
+        if ($WaitFor -eq 'collapsed') {
+            $expected = ConvertFrom-Json -InputObject ([string]$env:FF_CAPTURE_PREFLIGHT_TARGET)
+            if (!$expected.pid -or !$expected.windowId -or !$expected.recordingId) { throw 'missing_target' }
         }
-    } catch { $result.code = 'probe_failed' }
+        $limitMs = 1000 * $WaitSeconds
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        $matchedOnce = $false
+        do {
+            $result = Get-FfPreflightSnapshot -Wanted $WaitFor -Expected $expected
+            if ($WaitSeconds -eq 0 -or $result.code -in @('source_changed', 'multiple_windows', 'multiple_controls')) { break }
+            if ($result.ok -and $clock.ElapsedMilliseconds -lt $limitMs -and ($WaitFor -eq 'transcript' -or $matchedOnce)) { break }
+            # Confirm collapse twice so the operator can move the pointer clear before the read.
+            $matchedOnce = $result.ok
+            $remaining = $limitMs - $clock.ElapsedMilliseconds
+            if ($remaining -gt 0) { Start-Sleep -Milliseconds ([int][Math]::Min(1000, $remaining)) }
+        } while ($clock.ElapsedMilliseconds -lt $limitMs)
+        if ($WaitSeconds -gt 0 -and $clock.ElapsedMilliseconds -ge $limitMs -and $result.code -notin @('source_changed', 'multiple_windows', 'multiple_controls')) {
+            $result.ok = $false; $result.code = 'readiness_timeout'; $result.target = $null
+        }
+    } catch { $result = @{ ok = $false; code = 'probe_failed' } }
     [Console]::Out.WriteLine((ConvertTo-Json -InputObject $result -Compress -Depth 4))
     return
 }

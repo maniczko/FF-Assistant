@@ -1,7 +1,7 @@
 {
   "branch": "feat/ff-009-recoverable-capture",
   "acceptance": "pending_fireflies_windows",
-  "version": "0.8.3-p0.9",
+  "version": "0.8.3-p0.10",
   "baseline": "p08 snapshot (built on fix/ff-p0-desktop-capture 2d9587563f8226997e461d32dcac679d47781f06) + 4 Premium-only files",
   "source_snapshot_commit": "7c2030d48685d08eadc24c257115af3c4f4634d1",
   "commit": "see git history of this branch"

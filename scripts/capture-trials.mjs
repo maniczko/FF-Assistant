@@ -16,9 +16,12 @@ const starts = {
   transcript: {panel: 'expanded', tab: 'transcript', prompt: 'Pozostaw panel na zakladce Transcript.'},
   other: {panel: 'expanded', tab: 'other', prompt: 'Przelacz rozwiniety panel na Notes.'}
 };
-const probeCodes = new Set(['probe_failed', 'script_policy_blocked', 'fireflies_not_running', 'no_active_recording', 'multiple_windows',
-  'multiple_controls', 'panel_state_unknown', 'transcript_tab_required', 'source_changed', 'source_unconfirmed', 'capture_unavailable']);
-const probeDetail = /^(?:v2:(?:surface|window|stop|anchors|panel|error)|no_window|window_offscreen|no_assist_window,windows=\d+|probe_failed|no_stop_button|stop_disabled)$/;
+const readinessSeconds = 25;
+const readinessProcessMs = readinessSeconds * 1000 + 5000;
+const probeCodes = new Set(['probe_failed', 'probe_timeout', 'readiness_timeout', 'script_policy_blocked',
+  'fireflies_not_running', 'no_active_recording', 'multiple_windows', 'multiple_controls', 'panel_state_unknown',
+  'transcript_tab_required', 'collapse_required', 'source_changed', 'source_unconfirmed', 'capture_unavailable']);
+const probeDetail = /^(?:v2:(?:surface|window|stop|anchors|panel|error)|collapsed:anchors|no_window|window_offscreen|no_assist_window,windows=\d+|probe_failed|no_stop_button|stop_disabled)$/;
 const restored = new Set(['restored', 'restored_by_recovery']);
 const restoreOK = new Set(['not_needed', ...restored]);
 const answers = new Map([['t', 'yes'], ['n', 'no']]);
@@ -37,15 +40,40 @@ function compareSamples(manual, automatic) {
   return automatic.tail === manual.tail ? 'same_tail_and_time' : 'different_tail_same_time';
 }
 
-export async function windowsPreflight(env, signal, run = promisify(execFile)) {
+function probeStatus(raw, expected) {
+  const panel = ['expanded', 'collapsed'].includes(raw?.panel) ? raw.panel : null;
+  const tab = ['transcript', 'none', 'other'].includes(raw?.tab) ? raw.tab : null;
+  const active = raw?.active === true;
+  const hasTarget = validTarget(raw?.target);
+  const changed = expected && hasTarget && ['pid', 'windowId', 'recordingId'].some(key => expected[key] !== raw.target[key]);
+  const ready = expected ? panel === 'collapsed' && tab === 'none' && raw?.detail === 'collapsed:anchors' :
+    panel === 'expanded' && tab === 'transcript' && raw?.detail === 'v2:surface';
+  const ok = raw?.ok === true && active && hasTarget && !changed && ready;
+  return {ok, panel, tab, active, stopOffscreen: typeof raw?.stopOffscreen === 'boolean' ? raw.stopOffscreen : null,
+    detail: probeDetail.test(raw?.detail) ? raw.detail : null,
+    code: ok ? null : changed ? 'source_changed' : probeCodes.has(raw?.code) ? raw.code : 'probe_failed'};
+}
+
+export async function windowsPreflight(env, signal, {waitFor, expectedTarget, run = promisify(execFile)} = {}) {
   const ps = join(env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const args = ['-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-File', probeScript, '-Preflight'];
+  const childEnv = workerEnvironment(env);
+  for (const key of Object.keys(childEnv)) if (/^FF_CAPTURE_PREFLIGHT_TARGET$/i.test(key)) delete childEnv[key];
+  if (waitFor) args.push('-WaitFor', waitFor, '-WaitSeconds', String(readinessSeconds));
+  if (waitFor === 'collapsed') {
+    if (!validTarget(expectedTarget)) return {code: 'probe_failed'};
+    const {pid, windowId, recordingId} = expectedTarget;
+    childEnv.FF_CAPTURE_PREFLIGHT_TARGET = JSON.stringify({pid, windowId, recordingId});
+  }
   try {
-    const {stdout} = await run(ps, ['-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-File', probeScript, '-Preflight'],
-      {env: workerEnvironment(env), windowsHide: true, timeout: 8000, maxBuffer: 4096, signal});
+    const {stdout} = await run(ps, args,
+      {env: childEnv, windowsHide: true, timeout: waitFor ? readinessProcessMs : 8000, maxBuffer: 4096, signal});
     return JSON.parse(stdout);
   } catch (error) {
+    if (signal?.aborted) return null;
     const blocked = [error?.stderr, error?.stdout].some(stream => typeof stream === 'string' && /\bPSSecurityException\b/i.test(stream));
-    return blocked ? {code: 'script_policy_blocked'} : null;
+    if (blocked) return {code: 'script_policy_blocked'};
+    return waitFor && error?.killed === true ? {code: 'probe_timeout'} : null;
   }
 }
 
@@ -55,7 +83,7 @@ export async function runCaptureTrials({reader, probe, ask, save, log, signal, c
   if (compare) count = 2;
   const report = {tool: 'capture-trials', version: 2, count, intervalMs: compare ? null : intervalMs,
     start: compare ? 'transcript' : start, ...settings, preflight: null,
-    ...(compare ? {mode: 'compare', comparison: null} : {}),
+    ...(compare ? {mode: 'compare', comparison: null, collapse: null} : {}),
     outcome: 'incomplete', attempted: 0, ok: 0, grey: 0, unknownPill: 0, trials: [],
     note: 'Metadata only. UIA restore and source verification do not measure responsiveness; BitBlt metrics are not calibrated.'};
   const finish = outcome => { report.outcome = outcome; save(report); return report; };
@@ -64,22 +92,18 @@ export async function runCaptureTrials({reader, probe, ask, save, log, signal, c
   try {
     save(report);
     const prompt = compare
-      ? 'Powiedz krotkie, niepoufne zdanie testowe i upewnij sie, ze widac je na Transcript. Zamilknij na czas obu odczytow. '
-      : 'Poczekaj, az bedzie widac wypowiedzi. ';
-    if (!await ready('W aktywnym TESTOWYM nagraniu recznie rozwin Notes i otworz Transcript. ' +
-      `${prompt}Wroc do konsoli klawiatura.`)) return finish('operator_cancelled');
-    const raw = await probe();
-    const panel = ['expanded', 'collapsed'].includes(raw?.panel) ? raw.panel : null;
-    const tab = ['transcript', 'none', 'other'].includes(raw?.tab) ? raw.tab : null;
-    const passed = raw?.ok === true && panel === 'expanded' && tab === 'transcript' && raw.active === true &&
-      raw.detail === 'v2:surface' && validTarget(raw.target);
-    report.preflight = {ok: passed, panel, tab, active: raw?.active === true,
-      stopOffscreen: typeof raw?.stopOffscreen === 'boolean' ? raw.stopOffscreen : null,
-      detail: probeDetail.test(raw?.detail) ? raw.detail : null,
-      code: passed ? null : probeCodes.has(raw?.code) ? raw.code : 'probe_failed'};
+      ? 'Ustaw konsole i Fireflies obok siebie. W aktywnym nagraniu sprawdz na Transcript krotkie, niepoufne zdanie testowe. ' +
+        'Zamilknij na czas obu odczytow. Wroc do konsoli tylko teraz, aby uruchomic oczekiwanie.'
+      : 'W aktywnym TESTOWYM nagraniu recznie rozwin Notes i otworz Transcript. ' +
+        'Poczekaj, az bedzie widac wypowiedzi. Wroc do konsoli klawiatura.';
+    if (!await ready(prompt) || signal?.aborted) return finish('operator_cancelled');
+    if (compare) log(`Etap 1 (do ${readinessProcessMs / 1000} s): otworz Notes -> Transcript i zostaw otwarte. Nie wracaj do konsoli.`);
+    const raw = compare ? await probe({waitFor: 'transcript'}) : await probe();
+    if (signal?.aborted) return finish('operator_cancelled');
+    const preflight = report.preflight = probeStatus(raw);
     save(report);
-    log(`Preflight: ${passed ? 'OK' : report.preflight.code} panel=${panel} tab=${tab} active=${report.preflight.active}`);
-    if (!passed) {
+    log(`Preflight: ${preflight.ok ? 'OK' : preflight.code} panel=${preflight.panel} tab=${preflight.tab} active=${preflight.active}`);
+    if (!preflight.ok) {
       if (!signal?.aborted && (report.preflight.code === 'script_policy_blocked' || !raw)) {
         const reason = raw ? 'Polityka zablokowala skrypt PowerShell.' : 'Preflight PowerShell nie wystartowal lub nie zwrocil wyniku.';
         log(`${reason} Uruchom tylko w srodowisku, ktore zezwala na uruchamianie skryptow.`);
@@ -92,10 +116,19 @@ export async function runCaptureTrials({reader, probe, ask, save, log, signal, c
     for (let trial = 1; trial <= count; trial++) {
       const phase = compare ? (trial === 1 ? 'manual' : 'automatic') : null;
       const stepStart = compare ? (phase === 'manual' ? 'transcript' : 'collapsed') : start;
-      if (phase === 'automatic' && !await ready(`${starts.collapsed.prompt} Wroc do konsoli klawiatura. Nadal nie mow.`)) {
-        return finish('operator_cancelled');
-      }
       if (signal?.aborted) return finish('operator_cancelled');
+      if (phase === 'automatic') {
+        log(`Etap 2 (do ${readinessProcessMs / 1000} s): ${starts.collapsed.prompt} Nadal nie mow. Nie wracaj do konsoli.`);
+        const settled = await probe({waitFor: 'collapsed', expectedTarget: raw.target});
+        if (signal?.aborted) return finish('operator_cancelled');
+        const collapse = report.collapse = probeStatus(settled, raw.target);
+        log(`Zwiniecie: ${collapse.ok ? 'OK' : collapse.code} panel=${collapse.panel} tab=${collapse.tab}`);
+        if (!collapse.ok) {
+          if (collapse.code === 'source_changed') report.comparison = 'source_changed';
+          return finish('collapse_check_failed');
+        }
+        save(report);
+      }
       // The reference must not trigger recovery of a previous interrupted capture.
       if (compare && hasPendingJournal()) {
         log('Przerwano: istnieje dziennik poprzedniego odczytu. Nie zostal zmieniony.');
@@ -144,6 +177,7 @@ export async function runCaptureTrials({reader, probe, ask, save, log, signal, c
       if (signal?.aborted) return finish('operator_cancelled');
       if (stepStart === 'collapsed' && (restored.has(restore) || ok)) {
         const answer = await ask('Bez najezdzania: czy pastylka wyglada normalnie? t / n (szara) / ? (nie wiem): ');
+        if (signal?.aborted) return finish('operator_cancelled');
         row.pill = answer === 't' ? 'normal' : answer === 'n' ? 'grey' : 'uncertain';
         if (row.pill === 'grey') report.grey++;
         if (row.pill === 'uncertain') report.unknownPill++;
@@ -222,7 +256,7 @@ async function main() {
   const lines = rl[Symbol.asyncIterator]();
   try {
     const report = await runCaptureTrials({...options, reader: createDesktopReader({env}),
-      probe: () => windowsPreflight(env, stop.signal), signal: stop.signal,
+      probe: waitOptions => windowsPreflight(env, stop.signal, waitOptions), signal: stop.signal,
       hasPendingJournal: () => Boolean(lstatSync(defaultJournalPath(env), {throwIfNoEntry: false})),
       ask: async prompt => { process.stdout.write(prompt); return (await lines.next()).value?.trim().toLowerCase(); },
       save: report => writeFileSync(out, JSON.stringify(report, null, 2) + '\n', 'utf8'), log: console.log});
@@ -232,7 +266,7 @@ async function main() {
     } else {
       console.log(`\n${report.outcome}: OK ${report.ok}/${report.attempted} (plan ${report.count}); szara=${report.grey}, niepewna=${report.unknownPill}`);
     }
-    return report.outcome === 'completed' ? 0 : 1;
+    return report.outcome === 'completed' ? 0 : compare && report.outcome === 'operator_cancelled' ? 130 : 1;
   } finally {
     rl.close();
     process.removeListener('SIGINT', cancel);
