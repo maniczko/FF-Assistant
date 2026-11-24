@@ -36,6 +36,7 @@ test('desktop worker sends one synthetic request and never echoes context', asyn
   });
   let output = '';
   let buffer = '';
+  let rejectedUnapproved = false;
   const timeout = setTimeout(() => child.kill(), 10000);
   try {
     const result = await new Promise((resolveResult, reject) => {
@@ -51,6 +52,11 @@ test('desktop worker sends one synthetic request and never echoes context', asyn
           if (message.type === 'session.status' && message.status === 'connected') {
             child.stdin.write(JSON.stringify({type:'desktop.hint', commandId:'answer-short', text:'Zażółć gęślą'}) + '\n');
           }
+          if (message.type === 'hint.error' && message.code === 'empty_context' && !rejectedUnapproved) {
+            rejectedUnapproved = true;
+            child.stdin.write(JSON.stringify({type:'desktop.hint', privacyApproved:true, commandId:'answer-short', text:'Zażółć gęślą'}) + '\n');
+            continue;
+          }
           if (message.type === 'hint.ready') resolveResult(message);
           if (message.type === 'hint.error' || message.type === 'command.error') reject(new Error(message.code));
         }
@@ -58,6 +64,7 @@ test('desktop worker sends one synthetic request and never echoes context', asyn
       child.on('exit', code => { if (code !== 0) reject(new Error('worker exited')); });
     });
     assert.equal(result.origin, 'openai-manual');
+    assert.equal(rejectedUnapproved, true);
     assert.equal(JSON.parse(readFileSync(ledger, 'utf8')).daily.requests, 1);
     assert.doesNotMatch(output, /Zażółć gęślą|synthetic-key/);
   } finally {

@@ -145,7 +145,9 @@ rl.on('line',async line=>{
     try {
       const message = JSON.parse(line);
       if (service.stats.active) { emit({type:'hint.error',code:'busy',jobId:null}); return; }
-      if (message.type !== 'desktop.hint' || !['answer-short','ask-risk','next-step'].includes(message.commandId) ||
+      // The desktop host must explicitly pass the fragment through PrivacyGate.
+      // Merely supplying text is not consent to transmit it.
+      if (message.type !== 'desktop.hint' || message.privacyApproved !== true || !['answer-short','ask-risk','next-step'].includes(message.commandId) ||
           !session.update(message.text)) { emit({type:'hint.error',code:'empty_context',jobId:null}); return; }
       captured = true;
       const result = await service.request({commandId:message.commandId,

@@ -64,7 +64,8 @@ function Get-FirefliesTranscript {
         }
         if($failure){return @{ok=$false;code=$failure}}
         if(!$restored){return @{ok=$false;code='clipboard_restore_unconfirmed'}}
-        # Do not claim the sequence change cryptographically proves origin.
-        return @{ok=$true;text=$text;sourceConfidence='heuristic';clipboardRestored=$true}
+        # A concurrent external copy could have produced the observed change.
+        # Do not release or transmit the text until provenance is independently verified.
+        return @{ok=$false;code='source_unconfirmed';clipboardRestored=$true}
     } catch {return @{ok=$false;code='capture_unavailable'}}
 }
