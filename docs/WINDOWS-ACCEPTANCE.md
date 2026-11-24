@@ -1,6 +1,6 @@
 # Odbiór na prawdziwym Windows — FF-009, FF-010, FF-011, FF-049
 
-Rzeczywiste przebiegi z 24.11.2026 (3f3a619, 35781b8, df007c2) opisano w sekcji „Wyniki rzeczywiste”.
+Rzeczywiste przebiegi z 24.11.2026 (3f3a619, 35781b8, df007c2, 9601cb3) opisano w sekcji „Wyniki rzeczywiste”.
 Pełne serie odbiorowe (A1 20/20, B 30/30, C, D) są nadal **do wykonania**.
 Zapisuj wyniki w tabeli na końcu. Nie wklejaj treści transkrypcji ani kluczy.
 
@@ -45,6 +45,38 @@ serii: porównaj `preflight`, `expand:`/`tab:`, `v1:`/`v2:` i `restore` z tego r
 Opcjonalnie, tylko gdy pastylka jest normalna, sprawdź pełny odczyt bez automatycznego
 rozwijania: `RUN-CAPTURE-TRIALS.cmd --start transcript --show-tail` (jedna próba na tym samym
 teście; patrz niżej). To osobny raport `capture-trials.json`.
+
+## Jedno porównanie: ręcznie otwarty Transcript vs. automatyczne rozwinięcie (0.8.3-p0.9)
+
+Uruchom `RUN-CAPTURE-TRIALS.cmd --compare` z folderu repozytorium (w PowerShell: `.\RUN-CAPTURE-TRIALS.cmd --compare`).
+
+1. W jednym aktywnym nagraniu testowym otwórz ręcznie **Notes → Transcript**. Powiedz krótkie,
+   niepoufne zdanie i upewnij się, że widać je na Transcript. **Zamilknij na czas obu odczytów.**
+   Wróć do konsoli klawiaturą i naciśnij Enter. Po jednym preflight runner wykona odczyt z już
+   otwartego Transcript, bez przełączania zakładek ani zwijania panelu.
+2. Tylko po poprawnym odczycie referencyjnym skrypt poprosi, by ręcznie zwinąć panel i odsunąć
+   kursor. Wróć klawiaturą do konsoli, naciśnij Enter i nadal nie mów. Runner wykona dokładnie
+   jeden zwykły odczyt z automatycznym rozwinięciem i przywróceniem panelu. Oba odczyty są
+   przypięte do okna i nagrania z preflightu. Zaległy dziennik przerywa porównanie bez jego zmian.
+3. Oceń wygląd pastylki **bez najeżdżania**: `t` normalna, `n` szara, `?` niepewne. Wynik w
+   `%LOCALAPPDATA%\FfAssistant-P0\capture-compare.json` nie nadpisuje `capture-trials.json`.
+   Tryb nie używa OpenAI, schowka ani odświeżania i odrzuca opcje serii oraz `--show-tail`.
+   Raport zawiera tylko metadane — żadnej wypowiedzi ani jej skrótu. UIA i ocena wyglądu nie
+   zastępują sprawdzenia responsywności.
+
+Porównanie w pamięci używa ostatniego niepustego wiersza zwróconego przez oba odczyty (może to być
+fragment) oraz znacznika czasu ostatniej wypowiedzi (`lastSeconds`, od początku nagrania):
+
+| `comparison` | Znaczenie |
+|---|---|
+| `same_tail_and_time` | Wiersz i czas zgodne; nie dowodzi, że to najnowsza wypowiedź poza tym, co pokazało UI. |
+| `older_timestamp` | Automatyczny odczyt zwrócił starszy znacznik niż referencja. |
+| `newer_timestamp` | Znacznik jest nowszy; nagranie mogło postąpić. To nie potwierdza zgodności wypowiedzi. |
+| `different_tail_same_time` | Różny tekst przy tym samym znaczniku; możliwa korekta STT, bez rozstrzygnięcia. |
+| `invalid_read` / `source_changed` | Niepoprawny odczyt, brak wymaganego potwierdzenia lub zmiana źródła. |
+
+Kod `0` w tej próbie oznacza zgodny wiersz i czas, udane kontrole źródła i stanu UIA oraz normalny
+wygląd pastylki według operatora. Nie jest to pełny odbiór FF-009/FF-011 ani dowód aktualności treści.
 
 ## A. FF-009 / FF-010 — pełna seria (dopiero po udanej krótkiej próbie, bez OpenAI)
 
@@ -95,6 +127,11 @@ raportowany w polu diagnostycznym jako `open=<ms>`. Porównanie: `--min-open-ms 
 | 24.11.2026, 21:13 | 35781b8 (0.8.3-p0.6) | A, 5 prób co 5 s, pastylka zwinięta, testowe nagranie, bez OpenAI | **5/5 OK** (odczyt v2, `root=panel`, 313–334 elementy; odczytane 104–111 wypowiedzi, z których wybrany ograniczony fragment miał 2939–2995 znaków); przywrócenie **5/5** `restored`; fokus 4 × `unchanged`, 1 × `not_restored` (próba 1); schowek nietknięty 5/5; czas próby 2896–5392 ms; kontrola po operacji 5/5 OK (90–107 ms). Ocena operatora: końcówka = najnowsza wypowiedź (**tak**); pastylka szara po próbach: **nigdy** | Pierwszy udany odczyt z prawdziwego Fireflies przy zwiniętej pastylce. To 5 prób, nie wymagane 20. Brak zamrożenia w tych próbach przy zamrożeniu 4/4 w krótkim cyklu B0 sugeruje wpływ czasu otwarcia panelu (w próbach panel był otwarty dłużej) — hipoteza, sprawdzana w 0.8.3-p0.7 (wariant `long` w B0, `open=` w próbach). Obraz pastylki nie był mierzony (ten sam błąd `capture_failed`). |
 | 24.11.2026, 21:36–21:41 CET | df007c2 (0.8.3-p0.7) | test zbiorczy, Fireflies 2.0.9 | Próby odczytu **0/20**, wszystkie `no_active_recording`, diagnostyka tylko `v1:no_active_recording` przed metrykami; `open=2000`, `restore=restored` i schowek nietknięty 20/20, 1 × `focus=not_restored` | Oba pomiary układu — także ten podpisany „Transcript” — faktycznie `collapsed/none`, Pause/Stop poza ekranem, v1 `no_active_recording`, v2 `anchors`. Próby automatyczne dotarły do v1 po potwierdzeniu stanu przez UIA; to **nie** dowód, że panel nie otworzył się 20 razy. Odpowiedź „najnowsza wypowiedź: tak” nie potwierdza sukcesu przy 0/20; „chyba wszystkie” szare to niepewna liczba. BitBlt zwrócił metryki 20/20, nie dowód responsywności. |
 | 24.11.2026, 21:36–21:41 CET | df007c2 (0.8.3-p0.7) | B0, 3 krótkie / 3 długie | Wszystkie `answer=n` (szara); krótkie 1021–1106 ms, długie 3019–3053 ms, `ul=1-1-1` w 5/6 | Stare `cycle_done` nie wymagało potwierdzenia powierzchni Transcript. Brak dowodu, że dłuższy czas pomaga; wcześniejsze 5/5 udanych v2 bez zgłoszonych szarych (35781b8) nie rozstrzyga przyczyny. |
+| 24.11.2026, 22:04:11 CET | 9601cb3 (0.8.3-p0.8) | `ZBIERZ-WYNIKI-WINDOWS.cmd`, jedna próba ze zwiniętej | PowerShell 5.1: **63 PASS**. `v1:no_active_recording` → `v2:ok`, 4848 ms, 51 znaków / 6 wypowiedzi / 19 elementów UIA; `restore=restored`, `verifyOk=true` (99 ms) | Schowek `untouched`; fokus `not_restored`; pastylka `normal` według operatora; `latest=not_checked`. |
+| 24.11.2026, 22:06:11 CET | 9601cb3 (0.8.3-p0.8) | Odrębna próba ze zwiniętej, z oceną najnowszej wypowiedzi | `v1:no_active_recording` → `v2:ok`, 4298 ms, 51 znaków / 6 wypowiedzi / 19 elementów UIA; `restore=restored`, `verifyOk=true` (84 ms) | Schowek `untouched`; fokus `not_restored`; pastylka `normal`; `latest=yes` według operatora. |
+
+Równe liczby w tych dwóch próbach nie dowodzą, że zwrócono identyczną lub najnowszą treść. W dwóch
+próbach nie zaobserwowano szarej pastylki; to nie zastępuje odbioru FF-011.
 
 Reakcja w 0.8.3-p0.3: dodany drugi, odporny na układ odczyt tekstu bez schowka (`v2`),
 kody etapów w wynikach prób i diagnostyka układu. Wymaga ponownego przebiegu A1.

@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 /** Interactive Windows acceptance runner: one trial by default, no network, report metadata only. */
 import {execFile} from 'node:child_process';
-import {mkdirSync, writeFileSync} from 'node:fs';
+import {lstatSync, mkdirSync, writeFileSync} from 'node:fs';
 import {dirname, join, resolve} from 'node:path';
 import {createInterface} from 'node:readline';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
-import {validTarget} from '../integration/capture/capture-journal.mjs';
+import {defaultJournalPath, validTarget} from '../integration/capture/capture-journal.mjs';
 import {createDesktopReader, workerEnvironment} from '../integration/capture/desktop-reader.mjs';
 
 const probeScript = fileURLToPath(new URL('./Inspect-FirefliesLayout.ps1', import.meta.url));
@@ -19,8 +19,23 @@ const starts = {
 const probeCodes = new Set(['probe_failed', 'script_policy_blocked', 'fireflies_not_running', 'no_active_recording', 'multiple_windows',
   'multiple_controls', 'panel_state_unknown', 'transcript_tab_required', 'source_changed', 'source_unconfirmed', 'capture_unavailable']);
 const probeDetail = /^(?:v2:(?:surface|window|stop|anchors|panel|error)|no_window|window_offscreen|no_assist_window,windows=\d+|probe_failed|no_stop_button|stop_disabled)$/;
-const restoreOK = new Set(['not_needed', 'restored', 'restored_by_recovery']);
+const restored = new Set(['restored', 'restored_by_recovery']);
+const restoreOK = new Set(['not_needed', ...restored]);
 const answers = new Map([['t', 'yes'], ['n', 'no']]);
+
+function tailSample(r) {
+  if (typeof r.text !== 'string' || !Number.isSafeInteger(r.lastSeconds) || r.lastSeconds < 0 ||
+      !Number.isSafeInteger(r.utteranceCount) || r.utteranceCount < 1) return null;
+  // selectTranscriptContext keeps the newest end; its final line can be a truncated utterance.
+  const tail = r.text.trim().split(/\r?\n/u).at(-1).trim();
+  return tail ? {tail, seconds: r.lastSeconds} : null;
+}
+
+function compareSamples(manual, automatic) {
+  if (automatic.seconds < manual.seconds) return 'older_timestamp';
+  if (automatic.seconds > manual.seconds) return 'newer_timestamp';
+  return automatic.tail === manual.tail ? 'same_tail_and_time' : 'different_tail_same_time';
+}
 
 export async function windowsPreflight(env, signal, run = promisify(execFile)) {
   const ps = join(env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
@@ -35,16 +50,24 @@ export async function windowsPreflight(env, signal, run = promisify(execFile)) {
 }
 
 export async function runCaptureTrials({reader, probe, ask, save, log, signal, count = 1, intervalMs = 5000,
-  start = 'collapsed', showTail = false, settings = {}, wait = () => sleep(intervalMs, undefined, {signal})}) {
-  const report = {tool: 'capture-trials', version: 2, count, intervalMs, start, ...settings, preflight: null,
+  start = 'collapsed', showTail = false, settings = {}, compare = false, hasPendingJournal = () => false,
+  wait = () => sleep(intervalMs, undefined, {signal})}) {
+  if (compare) count = 2;
+  const report = {tool: 'capture-trials', version: 2, count, intervalMs: compare ? null : intervalMs,
+    start: compare ? 'transcript' : start, ...settings, preflight: null,
+    ...(compare ? {mode: 'compare', comparison: null} : {}),
     outcome: 'incomplete', attempted: 0, ok: 0, grey: 0, unknownPill: 0, trials: [],
     note: 'Metadata only. UIA restore and source verification do not measure responsiveness; BitBlt metrics are not calibrated.'};
   const finish = outcome => { report.outcome = outcome; save(report); return report; };
   const ready = async message => !signal?.aborted && (await ask(`${message}\nEnter = gotowe, k = zakoncz: `)) === '';
+  let reference;
   try {
     save(report);
+    const prompt = compare
+      ? 'Powiedz krotkie, niepoufne zdanie testowe i upewnij sie, ze widac je na Transcript. Zamilknij na czas obu odczytow. '
+      : 'Poczekaj, az bedzie widac wypowiedzi. ';
     if (!await ready('W aktywnym TESTOWYM nagraniu recznie rozwin Notes i otworz Transcript. ' +
-      'Poczekaj, az bedzie widac wypowiedzi, i wroc do konsoli klawiatura.')) return finish('operator_cancelled');
+      `${prompt}Wroc do konsoli klawiatura.`)) return finish('operator_cancelled');
     const raw = await probe();
     const panel = ['expanded', 'collapsed'].includes(raw?.panel) ? raw.panel : null;
     const tab = ['transcript', 'none', 'other'].includes(raw?.tab) ? raw.tab : null;
@@ -63,36 +86,63 @@ export async function runCaptureTrials({reader, probe, ask, save, log, signal, c
       }
       return finish(signal?.aborted ? 'operator_cancelled' : 'preflight_failed');
     }
-    const {panel: wantPanel, tab: wantTab, prompt} = starts[start];
-    if (!await ready(`${prompt} Wroc do konsoli klawiatura. Plan: ${count} prob.`)) return finish('operator_cancelled');
-    const expectedStart = {target: raw.target, panel: wantPanel, tab: wantTab};
+    if (!compare && !await ready(`${starts[start].prompt} Wroc do konsoli klawiatura. Plan: ${count} prob.`)) {
+      return finish('operator_cancelled');
+    }
     for (let trial = 1; trial <= count; trial++) {
+      const phase = compare ? (trial === 1 ? 'manual' : 'automatic') : null;
+      const stepStart = compare ? (phase === 'manual' ? 'transcript' : 'collapsed') : start;
+      if (phase === 'automatic' && !await ready(`${starts.collapsed.prompt} Wroc do konsoli klawiatura. Nadal nie mow.`)) {
+        return finish('operator_cancelled');
+      }
       if (signal?.aborted) return finish('operator_cancelled');
+      // The reference must not trigger recovery of a previous interrupted capture.
+      if (compare && hasPendingJournal()) {
+        log('Przerwano: istnieje dziennik poprzedniego odczytu. Nie zostal zmieniony.');
+        return finish('pending_recovery');
+      }
+      const {panel: wantPanel, tab: wantTab} = starts[stepStart];
+      const expectedStart = {target: raw.target, panel: wantPanel, tab: wantTab};
       const started = performance.now();
       const r = await reader.capture({signal, expectedStart});
       const captureMs = Math.round(performance.now() - started);
-      let verifyOk = null, verifyMs = null;
-      if (r.ok) {
+      const unexpectedSource = compare && r.ok && r.sourceId !== raw.target.recordingId;
+      let verifyOk = null, verifyMs = null, verifyCode = null;
+      if (r.ok && !unexpectedSource) {
         const v0 = performance.now();
         const v = await reader.verify({sourceId: r.sourceId, signal});
         verifyMs = Math.round(performance.now() - v0);
         verifyOk = v.ok === true;
+        verifyCode = v.code ?? null;
       }
       const restore = r.restore?.panel ?? null;
-      const ok = r.ok === true && verifyOk === true && restoreOK.has(restore);
-      const row = {trial, at: new Date().toISOString(), ok,
-        code: r.ok ? (!restoreOK.has(restore) ? 'restore_unconfirmed' : verifyOk ? null : 'verify_failed') : r.code,
+      const restoreValid = phase === 'manual' ? restore === 'not_needed' :
+        phase === 'automatic' ? restored.has(restore) : restoreOK.has(restore);
+      const sample = compare && r.ok ? tailSample(r) : null;
+      const captureValid = !compare || (sample && r.effects?.clipboard === 'untouched' &&
+        !r.notices?.includes('previous_state_recovered'));
+      const changed = compare && (unexpectedSource || [r.code, verifyCode, restore].some(c => c === 'source_changed' || c === 'target_gone'));
+      const code = changed ? 'source_changed' : !r.ok ? r.code : !restoreValid ? 'restore_unconfirmed' :
+        !verifyOk ? 'verify_failed' : !captureValid ? 'invalid_read' : null;
+      const ok = r.ok === true && code === null;
+      if (compare) {
+        if (!ok) report.comparison = changed ? 'source_changed' : 'invalid_read';
+        else if (phase === 'manual') reference = sample;
+        else report.comparison = compareSamples(reference, sample);
+      }
+      const row = {trial, at: new Date().toISOString(), ok, code,
+        ...(compare ? {phase, lastSeconds: sample?.seconds ?? null} : {}),
         restore, focus: r.effects?.focus ?? null, clipboard: r.effects?.clipboard ?? null,
-        notices: r.notices ?? [], diag: r.diag ?? null, captureMs, textChars: r.ok ? r.text.length : 0,
+        notices: r.notices ?? [], diag: r.diag ?? null, captureMs, textChars: r.ok && typeof r.text === 'string' ? r.text.length : 0,
         utteranceCount: r.ok ? r.utteranceCount : 0, verifyOk, verifyMs, pill: 'not_checked', latest: 'not_checked'};
       report.trials.push(row);
       report.attempted++;
       if (ok) report.ok++; else report.outcome = 'trial_failed';
       save(report);
-      log(`${trial}/${count} ${ok ? 'OK' : 'FAIL ' + row.code} restore=${restore} focus=${row.focus} ` +
+      log(`${phase ?? `${trial}/${count}`} ${ok ? 'OK' : 'FAIL ' + row.code} restore=${restore} focus=${row.focus} ` +
         `clipboard=${row.clipboard} ${captureMs} ms chars=${row.textChars} verify=${verifyOk}${row.diag ? ' [' + row.diag + ']' : ''}`);
       if (signal?.aborted) return finish('operator_cancelled');
-      if (start === 'collapsed' && (restore === 'restored' || restore === 'restored_by_recovery' || ok)) {
+      if (stepStart === 'collapsed' && (restored.has(restore) || ok)) {
         const answer = await ask('Bez najezdzania: czy pastylka wyglada normalnie? t / n (szara) / ? (nie wiem): ');
         row.pill = answer === 't' ? 'normal' : answer === 'n' ? 'grey' : 'uncertain';
         if (row.pill === 'grey') report.grey++;
@@ -100,14 +150,15 @@ export async function runCaptureTrials({reader, probe, ask, save, log, signal, c
         save(report);
       }
       if (!ok) return finish('trial_failed');
-      if (showTail) {
+      if (!compare && showTail) {
         log(`      koniec: ...${r.text.replace(/\s+/gu, ' ').trim().slice(-70)}`);
         row.latest = answers.get(await ask('Czy to najnowsza wypowiedz? t / n / ?: ')) ?? 'uncertain';
         save(report);
       }
       if (row.pill === 'grey') return finish('pill_grey');
       if (row.pill === 'uncertain' || ['no', 'uncertain'].includes(row.latest)) return finish('operator_check_failed');
-      if (trial < count) await wait();
+      if (phase === 'automatic' && report.comparison !== 'same_tail_and_time') return finish('comparison_not_matched');
+      if (!compare && trial < count) await wait();
     }
     return finish('completed');
   } catch {
@@ -117,36 +168,52 @@ export async function runCaptureTrials({reader, probe, ask, save, log, signal, c
   }
 }
 
-async function main() {
-  if (process.platform !== 'win32') {
-    console.error('Run on Windows with an active Fireflies Desktop test recording.');
-    return 2;
+export function captureTrialOptions(argv, baseEnv = process.env) {
+  const compare = argv.includes('--compare');
+  if (compare && argv.some(arg => arg !== '--compare' && arg !== '--no-visual')) {
+    throw Error('--compare: jeden odczyt reczny i jeden automatyczny; jedyna dodatkowa opcja to --no-visual.');
   }
-  const argv = process.argv.slice(2);
   const option = (name, fallback) => {
     const i = argv.lastIndexOf(name);
     return i >= 0 && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[i + 1] : fallback;
   };
   const count = Math.min(Math.max(Number.parseInt(option('--count', '1'), 10) || 1, 1), 100);
   const intervalMs = Math.min(Math.max(Number.parseInt(option('--interval-ms', '5000'), 10) || 5000, 1000), 60000);
-  const out = option('--out', '');
+  const folder = join(baseEnv.LOCALAPPDATA || '.', 'FfAssistant-P0');
+  const out = compare ? join(folder, 'capture-compare.json') : option('--out', join(folder, 'capture-trials.json'));
   const start = option('--start', 'collapsed');
   const repaint = option('--repaint', '');
   const minOpenRaw = option('--min-open-ms', '');
   if (!Object.hasOwn(starts, start) || (repaint && !['redraw', 'framechanged', 'resize', 'hover'].includes(repaint)) ||
       (minOpenRaw && !/^\d{1,4}$/.test(minOpenRaw))) {
-    console.error('--start: collapsed | transcript | other; --repaint: redraw | framechanged | resize | hover; --min-open-ms: 0-5000');
-    return 2;
+    throw Error('--start: collapsed | transcript | other; --repaint: redraw | framechanged | resize | hover; --min-open-ms: 0-5000');
   }
   const clipboardFallback = argv.includes('--clipboard-fallback');
   const visual = !argv.includes('--no-visual');
   const minOpenMs = minOpenRaw ? Math.min(Number.parseInt(minOpenRaw, 10), 5000) : null;
-  const env = {...process.env};
-  if (clipboardFallback) env.FF_CAPTURE_CLIPBOARD_FALLBACK = '1'; else delete env.FF_CAPTURE_CLIPBOARD_FALLBACK;
-  if (repaint) env.FF_CAPTURE_REPAINT = repaint; else delete env.FF_CAPTURE_REPAINT;
+  const env = {...baseEnv};
+  for (const key of Object.keys(env)) {
+    if (/^FF_CAPTURE_(?:CLIPBOARD_FALLBACK|REPAINT)$/i.test(key)) delete env[key];
+  }
+  if (clipboardFallback) env.FF_CAPTURE_CLIPBOARD_FALLBACK = '1';
+  if (repaint) env.FF_CAPTURE_REPAINT = repaint;
   if (visual) env.FF_CAPTURE_VISUAL = '1'; else delete env.FF_CAPTURE_VISUAL;
   if (minOpenMs !== null) env.FF_CAPTURE_MIN_OPEN_MS = String(minOpenMs); else delete env.FF_CAPTURE_MIN_OPEN_MS;
-  if (out) mkdirSync(dirname(out), {recursive: true});
+  return {compare, count, start, intervalMs, out, env, showTail: argv.includes('--show-tail'),
+    settings: {clipboardFallback, repaint: repaint || null, visual, minOpenMs: minOpenMs ?? 'default (2000)'}};
+}
+
+async function main() {
+  if (process.platform !== 'win32') {
+    console.error('Run on Windows with an active Fireflies Desktop test recording.');
+    return 2;
+  }
+  let options;
+  try { options = captureTrialOptions(process.argv.slice(2)); } catch (error) { console.error(error.message); return 2; }
+  const {out, env, compare} = options;
+  mkdirSync(dirname(out), {recursive: true});
+  console.log(`Raport: ${out}`);
+  if (compare) console.log('Porownanie: bez schowka, odswiezania i wyswietlania tekstu.');
   const stop = new AbortController();
   const rl = createInterface({input: process.stdin, output: process.stdout});
   const cancel = () => { stop.abort(); rl.close(); };
@@ -154,12 +221,17 @@ async function main() {
   process.on('SIGINT', cancel);
   const lines = rl[Symbol.asyncIterator]();
   try {
-    const report = await runCaptureTrials({reader: createDesktopReader({env}), probe: () => windowsPreflight(env, stop.signal),
-      signal: stop.signal, start, count, intervalMs, showTail: argv.includes('--show-tail'),
-      settings: {clipboardFallback, repaint: repaint || null, visual, minOpenMs: minOpenMs ?? 'default (2000)'},
+    const report = await runCaptureTrials({...options, reader: createDesktopReader({env}),
+      probe: () => windowsPreflight(env, stop.signal), signal: stop.signal,
+      hasPendingJournal: () => Boolean(lstatSync(defaultJournalPath(env), {throwIfNoEntry: false})),
       ask: async prompt => { process.stdout.write(prompt); return (await lines.next()).value?.trim().toLowerCase(); },
-      save: report => { if (out) writeFileSync(out, JSON.stringify(report, null, 2) + '\n', 'utf8'); }, log: console.log});
-    console.log(`\n${report.outcome}: OK ${report.ok}/${report.attempted} (plan ${report.count}); szara=${report.grey}, niepewna=${report.unknownPill}`);
+      save: report => writeFileSync(out, JSON.stringify(report, null, 2) + '\n', 'utf8'), log: console.log});
+    if (compare) {
+      console.log(`\n${report.outcome}: porownanie=${report.comparison ?? 'not_run'}; potwierdzone odczyty=${report.ok}/2; ` +
+        `pastylka=${report.trials.find(t => t.phase === 'automatic')?.pill ?? 'not_checked'}`);
+    } else {
+      console.log(`\n${report.outcome}: OK ${report.ok}/${report.attempted} (plan ${report.count}); szara=${report.grey}, niepewna=${report.unknownPill}`);
+    }
     return report.outcome === 'completed' ? 0 : 1;
   } finally {
     rl.close();

@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {runCaptureTrials, windowsPreflight} from '../../scripts/capture-trials.mjs';
+import {basename} from 'node:path';
+import {captureTrialOptions, runCaptureTrials, windowsPreflight} from '../../scripts/capture-trials.mjs';
 
 const target = {pid: 42, windowId: '42.11', recordingId: '42.17'};
 const manual = {ok: true, panel: 'expanded', tab: 'transcript', active: true, stopOffscreen: true,
@@ -9,19 +10,26 @@ const text = 'synthetic example for console only';
 const success = {ok: true, sourceId: target.recordingId, text, utteranceCount: 1, restore: {panel: 'restored'},
   effects: {focus: 'unchanged', clipboard: 'untouched'}};
 
-async function run({answers = ['', '', 't'], preflight = manual, result = success, verified = true, ...options} = {}) {
-  const events = [], snapshots = [], lines = [], starts = [];
+async function run({answers = ['', '', 't'], preflight = manual, result = success, verified = true,
+  results, verificationResults, ...options} = {}) {
+  const events = [], snapshots = [], lines = [], starts = [], verifiedIds = [], prompts = [];
   const report = await runCaptureTrials({
-    ask: async () => { events.push('ask'); return answers.shift(); },
+    ask: async prompt => { events.push('ask'); prompts.push(prompt); return answers.shift(); },
     probe: async () => { events.push('probe'); return preflight; },
     reader: {
-      capture: async ({expectedStart}) => { events.push('capture'); starts.push(expectedStart); return result; },
-      verify: async () => { events.push('verify'); return {ok: verified}; },
+      capture: async ({expectedStart}) => {
+        events.push('capture'); starts.push(expectedStart);
+        return results?.[starts.length - 1] ?? result;
+      },
+      verify: async ({sourceId}) => {
+        events.push('verify'); verifiedIds.push(sourceId);
+        return verificationResults?.[verifiedIds.length - 1] ?? {ok: verified};
+      },
       stop: async () => { events.push('stop'); }
     },
     log: line => lines.push(line), save: snap => snapshots.push(JSON.stringify(snap)), wait: async () => {}, ...options
   });
-  return {report, events, snapshots, lines, starts};
+  return {report, events, snapshots, lines, starts, verifiedIds, prompts};
 }
 
 test('the operator must confirm before probing and a collapsed Transcript probe cannot start captures', async () => {
@@ -100,4 +108,102 @@ test('optional manual reading compares the same session and never puts the conso
   assert.equal(report.trials[0].latest, 'yes');
   assert.ok(lines.join('\n').includes(text));
   assert.ok(snapshots.every(s => !s.includes(text)));
+});
+
+const reference = {...success, text: 'different reference context\nprivate synthetic fragment B\r\n \n',
+  utteranceCount: 2, lastSeconds: 17, restore: {panel: 'not_needed'}};
+const automatic = {...success, text: 'private synthetic fragment B', lastSeconds: 17};
+
+test('compare: one preflight, two locked reads, quiet operator prompts, and no transcript or hash output', async () => {
+  const {report, events, starts, verifiedIds, prompts, snapshots, lines} = await run({
+    compare: true, count: 20, showTail: true, results: [reference, automatic],
+    wait: async () => { throw new Error('a comparison must not start a series'); }
+  });
+  assert.deepEqual(events, ['ask', 'probe', 'capture', 'verify', 'ask', 'capture', 'verify', 'ask', 'stop']);
+  assert.deepEqual(starts, [{target, panel: 'expanded', tab: 'transcript'}, {target, panel: 'collapsed', tab: 'none'}]);
+  assert.deepEqual(verifiedIds, [target.recordingId, target.recordingId]);
+  assert.match(prompts[0], /krotkie, niepoufne zdanie.*Zamilknij/);
+  assert.match(prompts[1], /Zwin panel.*Nadal nie mow/);
+  assert.match(prompts[2], /Bez najezdzania/);
+  assert.equal(report.mode, 'compare');
+  assert.equal(report.count, 2);
+  assert.equal(report.outcome, 'completed');
+  assert.equal(report.comparison, 'same_tail_and_time');
+  assert.deepEqual(report.trials.map(({phase, lastSeconds, pill, latest}) => [phase, lastSeconds, pill, latest]),
+    [['manual', 17, 'not_checked', 'not_checked'], ['automatic', 17, 'normal', 'not_checked']]);
+  for (const output of [...lines, ...snapshots]) {
+    assert.ok(!output.includes('synthetic fragment') && !output.includes('reference context'));
+    assert.ok(!output.includes(target.recordingId) && !output.includes(target.windowId));
+    assert.doesNotMatch(output, /"(?:hash|digest|tail|tailText|sha256)":/i);
+  }
+});
+
+test('compare: timestamp movement or same-length revised text never counts as a match', async () => {
+  const revised = 'private synthetic fragment C';
+  assert.equal(revised.length, automatic.text.length);
+  for (const [patch, expected] of [
+    [{lastSeconds: 16}, 'older_timestamp'],
+    [{lastSeconds: 18}, 'newer_timestamp'],
+    [{text: revised}, 'different_tail_same_time']
+  ]) {
+    const {report} = await run({compare: true, results: [reference, {...automatic, ...patch}]});
+    assert.equal(report.comparison, expected);
+    assert.equal(report.outcome, 'comparison_not_matched');
+    assert.equal(report.trials[1].pill, 'normal');
+  }
+});
+
+test('compare: missing tail/time, clipboard, and unconfirmed collapse are invalid reads', async () => {
+  for (const patch of [{text: ' \n '}, {lastSeconds: undefined}, {utteranceCount: 0},
+    {effects: {clipboard: 'restored'}}, {restore: {panel: 'not_needed'}}]) {
+    const {report} = await run({compare: true, results: [reference, {...automatic, ...patch}]});
+    assert.equal(report.comparison, 'invalid_read');
+    assert.equal(report.outcome, 'trial_failed');
+    assert.equal(report.ok, 1);
+  }
+  const grey = await run({compare: true, results: [reference, automatic], answers: ['', '', 'n']});
+  assert.equal(grey.report.comparison, 'same_tail_and_time');
+  assert.equal(grey.report.outcome, 'pill_grey');
+});
+
+test('compare: recording change in capture or verification is not a valid comparison', async () => {
+  for (const inputs of [
+    {results: [reference, {...automatic, sourceId: '42.88'}]},
+    {results: [reference, {ok: false, code: 'source_changed'}]},
+    {results: [reference, automatic], verificationResults: [{ok: true}, {ok: false, code: 'source_changed'}]}
+  ]) {
+    const {report, verifiedIds, snapshots} = await run({compare: true, ...inputs});
+    assert.equal(report.comparison, 'source_changed');
+    assert.equal(report.outcome, 'trial_failed');
+    assert.ok(verifiedIds.every(id => id === target.recordingId));
+    assert.ok(snapshots.every(s => !s.includes('42.88')));
+  }
+});
+
+test('compare: failed manual read stops before collapse and a pending journal is left alone', async () => {
+  for (const result of [{ok: false, code: 'capture_timeout'}, {...reference, restore: {panel: 'restored'}},
+    {...reference, notices: ['previous_state_recovered']}]) {
+    const {report, events} = await run({compare: true, result});
+    assert.equal(report.comparison, 'invalid_read');
+    assert.equal(report.attempted, 1);
+    assert.equal(events.filter(e => e === 'ask').length, 1);
+  }
+  const pending = await run({compare: true, hasPendingJournal: () => true});
+  assert.equal(pending.report.outcome, 'pending_recovery');
+  assert.deepEqual(pending.events, ['ask', 'probe', 'stop']);
+});
+
+test('compare options reserve a separate report, reject overrides, and scrub clipboard and repaint', () => {
+  const base = {LOCALAPPDATA: 'localdata', ff_capture_clipboard_fallback: '1', FF_CAPTURE_REPAINT: 'hover'};
+  const options = captureTrialOptions(['--compare', '--no-visual'], base);
+  assert.equal(basename(options.out), 'capture-compare.json');
+  assert.equal(basename(captureTrialOptions([], base).out), 'capture-trials.json');
+  assert.equal(options.showTail, false);
+  assert.equal(options.settings.clipboardFallback, false);
+  assert.equal(options.settings.repaint, null);
+  assert.deepEqual(options.env, {LOCALAPPDATA: 'localdata'});
+  for (const extra of [['--show-tail'], ['--clipboard-fallback'], ['--repaint', 'hover'], ['--count', '20'],
+    ['--out', 'capture-trials.json']]) {
+    assert.throws(() => captureTrialOptions(['--compare', ...extra], base), /jeden odczyt reczny i jeden automatyczny/);
+  }
 });
