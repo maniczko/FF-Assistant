@@ -78,7 +78,7 @@ function Get-FfNoWindowDetail {
 }
 
 # Observe the Live Assist window without changing it.
-# Returns @{ok; code; detail; window; target; state; notes; transcript}
+# Returns @{ok; code; detail; window; target; state; stop; notes; transcript}
 function Get-FfObservation {
     param([int[]]$ProcessIds, [string]$WindowId = '')
     if (!$ProcessIds.Count) { return @{ok = $false; code = 'fireflies_not_running' } }
@@ -95,6 +95,7 @@ function Get-FfObservation {
     $stops = @(Find-FfNamed $window 'Stop recording' | Where-Object { $_.Current.ControlType -eq $buttonType })
     if (!$stops.Count) { return @{ok = $false; code = 'no_active_recording'; detail = 'no_stop_button' } }
     if ($stops.Count -gt 1) { return @{ok = $false; code = 'multiple_controls' } }
+    if (!$stops[0].Current.IsEnabled) { return @{ok = $false; code = 'no_active_recording'; detail = 'stop_disabled' } }
     $transcript = @(Find-FfNamed $window 'Transcript' | Where-Object {
         ($_.Current.ControlType -eq $buttonType -or $_.Current.ControlType -eq $tabType) -and (Test-FfVisible $_)
     })
@@ -118,7 +119,7 @@ function Get-FfObservation {
             })
             if ($selected.Count -eq 1) { $tabName = [string]$selected[0].Current.Name }
         }
-    } elseif ($notes.Count -eq 1) {
+    } elseif ($notes.Count -eq 1 -and !$search.Count -and !$copy.Count) {
         $panel = 'collapsed'
     } else {
         return @{ok = $false; code = 'panel_state_unknown' }
@@ -126,6 +127,7 @@ function Get-FfObservation {
     return @{
         ok = $true
         window = $window
+        stop = $stops[0]
         notes = $(if ($notes.Count) { $notes[0] } else { $null })
         transcript = $(if ($transcript.Count) { $transcript[0] } else { $null })
         target = [ordered]@{ pid = [int]$window.Current.ProcessId; windowId = (Get-FfRuntimeId $window); recordingId = (Get-FfRuntimeId $stops[0]) }

@@ -44,16 +44,18 @@ otwierała zwiniętej pastylki (`transcript_closed`).
 ## Sterowanie Fireflies
 
 - Rozpoznanie stanu wyłącznie przez UI Automation (bez współrzędnych ekranu):
-  `Transcript` widoczny (`IsOffscreen = false`) → panel rozwinięty; brak widocznego `Transcript`
-  i jeden przełącznik `Notes` (TogglePattern) → pastylka zwinięta. Inne kombinacje →
-  `panel_state_unknown` (bez zmian).
+  `Transcript` widoczny (`IsOffscreen = false`) → panel rozwinięty; brak widocznych `Transcript`,
+  `Search` i `Copy` oraz jeden przełącznik `Notes` (TogglePattern) → pastylka zwinięta.
+  Inne kombinacje → `panel_state_unknown` (bez zmian).
 - Otwarcie i zamknięcie wyłącznie przełącznikiem **Notes**. Przycisk **Minimize nie jest używany**
   (był powiązany z obserwowanym zamrożeniem; przyczyna niepotwierdzona).
 - Zakładka Transcript wybierana przez Invoke/SelectionItem. Gdy panel był rozwinięty na innej
   zakładce, której nie da się jednoznacznie rozpoznać, worker **nie przełącza**
   (`transcript_tab_required`), bo nie umiałby jej przywrócić.
-- Odczyt: najpierw bez schowka (TextPattern, ostatnie ~100 elementów listy — logika z
-  `Get-FirefliesTranscript.ps1`). Awaryjnie, tylko po jawnym włączeniu, przez przycisk Copy.
+- Odczyt: najpierw bez schowka (v1: TextPattern, ostatnie ~100 elementów listy). Gdy v1
+  zwraca `no_active_recording`, v2 może czytać tylko potwierdzoną powierzchnię Transcript w tym
+  samym oknie z tą samą `recordingId`. W tej ścieżce nie używa Copy. Po innych odmowach v1
+  jawny fallback Copy wymaga potwierdzonej powierzchni bez tekstu UIA (`v2:empty`).
 
 ## Schowek — rzeczywiste ograniczenia
 

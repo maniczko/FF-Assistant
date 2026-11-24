@@ -1,9 +1,10 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-echo FF Assistant - proby odczytu Fireflies Desktop (bez OpenAI, zapisywane sa tylko metadane).
-echo Wymagane: Fireflies Desktop z aktywnym TESTOWYM nagraniem. Pastylke ustaw w stanie do testu.
-node scripts\capture-trials.mjs --count 20 --interval-ms 5000 --out "%LOCALAPPDATA%\FfAssistant-P0\capture-trials.json" %*
-echo Raport: %LOCALAPPDATA%\FfAssistant-P0\capture-trials.json
+echo FF Assistant - odczyt Fireflies Desktop: preflight i domyslnie jedna proba.
+echo Wymagane: aktywne TESTOWE nagranie. Wynik bez OpenAI, tylko metadane.
+node scripts\capture-trials.mjs --out "%LOCALAPPDATA%\FfAssistant-P0\capture-trials.json" %*
+set "TRIAL_RC=%ERRORLEVEL%"
+echo Raport domyslny: %LOCALAPPDATA%\FfAssistant-P0\capture-trials.json
 pause
-exit /b %ERRORLEVEL%
+exit /b %TRIAL_RC%

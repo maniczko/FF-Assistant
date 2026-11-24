@@ -77,15 +77,16 @@ test('the 2.x token reader and the layout probe are read-only', () => {
   for (const source of [tokens, inspector]) {
     assert.doesNotMatch(source, /\.Invoke\(\)|\.Toggle\(\)|\.Select\(\)|SetFocus|Clipboard|SetForegroundWindow|ScrollIntoView|\.Scroll\(|SetValue/);
   }
-  // The probe never prints a text node's content except time stamps, separators and UI labels.
-  assert.match(inspector, /if \(\$kind -in @\('time', 'sep', 'label', 'footer'\)\)/);
+  // Only allowlisted control names are printable; text nodes have kind and length only.
+  assert.match(inspector, /\$Type -in \$interactive -and \$Name -in \$uiNames/);
   assert.match(inspector, /' text=' \+ \$kind \+ ' len=' \+ \$Name\.Length/);
+  assert.doesNotMatch(inspector, /\$observation\.state\.tabName|' id=' \+ \$id/);
   assert.doesNotMatch(inspector, /GetText\(|DocumentRange|\.tokens \|[^\n]*Add-Line \$_/);
 });
 
 test('worker tries the clipboard-free 2.x reader before the opt-in clipboard fallback', () => {
   const v2 = worker.indexOf('Get-FfTranscriptTokens -Window $current.window');
-  const clip = worker.indexOf('Read-FfClipboardTranscript -Observation $current');
+  const clip = worker.indexOf('Read-FfClipboardTranscript -Copy $surface.copy');
   assert.ok(v2 > 0 && clip > v2);
   assert.match(worker, /\. \(Join-Path \$PSScriptRoot 'FirefliesTranscriptTokens\.ps1'\)/);
   assert.match(worker, /\$frame\.Remove\('tokens'\)/, 'no partial text is returned on failure');
@@ -152,6 +153,19 @@ test('the one-step Windows runner writes no transcript text to its report', () =
   assert.match(collect, /parse-powershell\.ps1" >> "%REPORT%" 2>&1/);
 });
 
+test('Windows launchers keep local PowerShell policy and preserve the original failure past pause', () => {
+  const repaintLaunch = read('TEST-ODMRAZANIE-PASTYLKI.cmd');
+  for (const source of [collect, repaintLaunch]) {
+    assert.doesNotMatch(source, /[^\x00-\x7F]|(?<!\r)\n|\r(?!\n)|ExecutionPolicy|Unblock-File/i);
+    assert.match(source, /powershell\.exe[^\r\n]*\r\nset "RUN_RC=%ERRORLEVEL%"/);
+    assert.match(source, /pause\r\nexit \/b %RUN_RC%/);
+  }
+  assert.match(collect, /capture-trials-short-%RANDOM%-%RANDOM%\.json/);
+  assert.doesNotMatch(collect, /\bdel\b|capture-trials\.json/);
+  assert.match(collect, /capture-trials\.mjs[^\r\n]*\r\nset "RUN_RC=%ERRORLEVEL%"/);
+  assert.match(repaintLaunch, /pill-repaint-launch-failed\.txt/);
+});
+
 test('FF-011 picture copy uses Win32 BitBlt, not CopyFromScreen with combined flags (fails on .NET Framework)', () => {
   // 24.11.2026, Windows PowerShell 5.1: every picture failed with vis:base_capture_failed because
   // Graphics.CopyFromScreen rejects SourceCopy | CaptureBlt with InvalidEnumArgumentException.
@@ -195,6 +209,32 @@ test('FF-011 experiment alternates short and long open times by default and repo
   assert.match(repaintTest, /elseif \(\$Mode -ne 'none' -and \$Mode -ne 'long'\)/);
   assert.match(repaintTest, /' open=' \+ \$r\.open/);
   assert.match(repaintTest, /' ul=' \+ \$r\.ul/);
-  // The one-step runner now runs the 20-trial FF-009 series.
-  assert.match(collect, /capture-trials\.mjs" --count 20 /);
+  const cycle = repaintTest.slice(repaintTest.indexOf('function Invoke-FfCycle'), repaintTest.indexOf('function Get-FfStartHint'));
+  assert.match(cycle, /Wait-FfPanelState -Target \$start\.target -Panel 'expanded' -Tab 'transcript'/);
+  assert.match(cycle, /Get-FfTranscriptSurface[\s\S]+\$r\.openVerified = \$true/);
+  assert.match(cycle, /-Panel 'collapsed'[\s\S]+\$r\.closeVerified = \$true[\s\S]+'cycle_verified'/);
+  assert.match(repaintTest, /if \(\$r\.openVerified -and \$r\.closeVerified\) \{ \$verified\+\+ \}/);
+  assert.doesNotMatch(collect, /--count 20|TEST-ODMRAZANIE-PASTYLKI/i);
+});
+
+test('v1 no-active falls through only to v2 on the locked Transcript, never Copy', () => {
+  const gate = worker.slice(worker.indexOf('function Get-FfLockedTranscriptObservation'), worker.indexOf('function Get-FfFocusPid'));
+  assert.match(gate, /Test-FfSameTarget \$now\.target \$Target/);
+  assert.match(gate, /state\.panel -ne 'expanded'[\s\S]+state\.tab -ne 'transcript'/);
+  const read = worker.slice(worker.indexOf("step = 'read'"), worker.indexOf('$frame.Remove'));
+  assert.match(read, /'no_active_recording', 'source_unconfirmed', 'capture_unavailable'\)\) \{[\s\S]+Get-FfLockedTranscriptObservation -Target \$target\s+\$read = Get-FfTranscriptTokens -Window \$current\.window -ExpectedRecordingId \$target\.recordingId/);
+  assert.match(read, /\$v1Code -ne 'no_active_recording' -and\s+\[string\]\$read\.diag -like 'v2:empty,\*'/);
+  assert.match(read, /\$read\.sourceId -ne \[string\]\$target\.recordingId/);
+  assert.match(tokens, /\$sourceId -ne \$ExpectedRecordingId[\s\S]+\$after\.panel\.Equals\(\$panel\)/);
+  assert.match(worker, /'expand:unconfirmed'; Stop-FfStep 'expand_failed'/);
+  assert.match(worker, /'tab:unconfirmed'; Stop-FfStep 'tab_switch_failed'/);
+});
+
+test('manual preflight uses recording and panel anchors, not either reader or clipboard', () => {
+  const start = inspector.indexOf('if ($Preflight)');
+  const probe = inspector.slice(start, inspector.indexOf('\n}\n', start));
+  assert.match(probe, /Get-FfObservation[\s\S]+state\.panel -eq 'expanded' -and \$seen\.state\.tab -eq 'transcript'/);
+  assert.match(probe, /Get-FfTranscriptSurface[\s\S]+Get-FfRuntimeId \$surface\.stop\) -ne \[string\]\$seen\.target\.recordingId/);
+  assert.match(common, /\$stops\.Count -gt 1[\s\S]+!\$stops\[0\]\.Current\.IsEnabled/);
+  assert.doesNotMatch(probe, /Get-FirefliesTranscript|Get-FfTranscriptTokens|Clipboard|OutFile|Invoke-FfElement/);
 });

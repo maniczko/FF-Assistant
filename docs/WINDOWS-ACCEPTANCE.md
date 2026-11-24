@@ -1,8 +1,8 @@
 # Odbiór na prawdziwym Windows — FF-009, FF-010, FF-011, FF-049
 
-Rzeczywiste przebiegi z 24.11.2026 (A1 na 3f3a619, zbiorczy test na 35781b8) są opisane w sekcji „Wyniki rzeczywiste”.
+Rzeczywiste przebiegi z 24.11.2026 (3f3a619, 35781b8, df007c2) opisano w sekcji „Wyniki rzeczywiste”.
 Pełne serie odbiorowe (A1 20/20, B 30/30, C, D) są nadal **do wykonania**.
-Zapisuj wyniki w tabeli na końcu i w Notion. Nie wklejaj treści transkrypcji ani kluczy.
+Zapisuj wyniki w tabeli na końcu. Nie wklejaj treści transkrypcji ani kluczy.
 
 ## Przygotowanie (ok. 5 minut)
 
@@ -13,40 +13,61 @@ Zapisuj wyniki w tabeli na końcu i w Notion. Nie wklejaj treści transkrypcji a
    Odczekaj, aż w Transcript pojawią się co najmniej 3 wypowiedzi.
 4. Zanotuj wersję Fireflies Desktop (np. 2.0.9), rozdzielczość i skalowanie DPI.
 
-## Najprościej: jeden skrypt (od 0.8.3-p0.6)
+## Najprościej: preflight ręczny + jedna próba automatyczna (0.8.3-p0.8)
 
-`ZBIERZ-WYNIKI-WINDOWS.cmd` wykonuje po kolei: kontrolę składni PowerShell, diagnostykę układu
-(stan zwinięty i Transcript), test odmrażania pastylki i próby odczytu przy zwiniętej pastylce
-(od 0.8.3-p0.7: **20 prób**, czyli seria A1 dla FF-009), a na końcu zadaje dwa pytania (czy
-końcówka tekstu była najnowszą wypowiedzią w każdej próbie, ile razy pastylka była szara).
-Wszystko trafia do jednego pliku `%LOCALAPPDATA%\FfAssistant-P0\wyniki-windows.txt`
-(tylko struktura, kody i liczby; końcówka tekstu jest pokazywana wyłącznie w oknie konsoli).
-Przy błędzie składni skrypt kończy pracę po kroku 1. Seria B (30 interakcji) i pełny przepływ
-z OpenAI (D) nadal wykonuje się osobno według sekcji poniżej.
+1. Uruchom **`ZBIERZ-WYNIKI-WINDOWS.cmd`** z rozpakowanego źródła (Windows PowerShell 5.1,
+   Node ≥20). Po kontroli składni poczekaj na pierwszy komunikat. W trwającym nagraniu
+   testowym **ręcznie** rozwiń Notes, kliknij **Transcript**, zostaw widoczne wypowiedzi.
+   Wróć do konsoli klawiaturą (np. Alt+Tab) i naciśnij Enter. `k` kończy bez próby.
+2. Wstępny odczyt UIA niczego nie klika ani nie odczytuje treści lub schowka. Wymaga
+   `expanded/transcript`, jednego włączonego `Stop recording` w jednym oknie Live Assist
+   (może być poza ekranem) i wspólnej powierzchni widocznych kontrolek `Transcript`/`Search`/`Copy`.
+   Jeśli nie ma potwierdzenia, skrypt zostawia raport i **nie wykonuje żadnego odczytu**.
+3. Dopiero na drugi komunikat **ręcznie** zwiń Notes i odsuń kursor. Wróć do konsoli
+   klawiaturą i naciśnij Enter. Worker przed zmianą UI sprawdzi, czy nadal widzi to samo
+   okno, nagranie i oczekiwany stan. Wykona **jedną** próbę normalną ścieżką z dziennikiem
+   i przywracaniem. Zaobserwuj wygląd pastylki bez najeżdżania: `t` normalna, `n` szara,
+   `?` niepewne. Nie powtarzaj próby w celu wymuszenia zamrożenia.
+4. Sprawdź `%LOCALAPPDATA%\FfAssistant-P0\wyniki-windows.txt` (osobne `preflight`, wynik próby
+   i ocena wyglądu). Możesz udostępnić po sprawdzeniu tylko metadane i dopisać wersję
+   Fireflies Desktop, rozdzielczość i DPI. Brak tekstu w tej próbie to brak weryfikacji
+   najnowszej wypowiedzi (`latest=not_checked`), nie pozytywna ocena. `restore=restored` i
+   `verifyOk=true` potwierdzają stan/źródło UIA, **nie** wygląd ani responsywność pastylki.
 
-## A. FF-009 / FF-010 — 20 prób odczytu (bez OpenAI)
+Uruchamiaj test tylko w środowisku, w którym obowiązująca polityka dopuszcza skrypty PowerShell.
+Test nie zmienia tej polityki. Jeśli kontrola składni lub preflight nie może się uruchomić,
+skrypt kończy się kodem błędu i zostawia raport. Dołącza wyłącznie JSON bieżącej krótkiej
+próby (`capture-trials-short-*.json`); nie nadpisuje `capture-trials.json`.
 
-`RUN-CAPTURE-TRIALS.cmd` wykonuje 20 odczytów co 5 s i zapisuje **tylko metadane**
-(`%LOCALAPPDATA%\FfAssistant-P0\capture-trials.json`): kod wyniku, status przywrócenia,
-fokus, schowek, czasy, długość tekstu. Treść nie jest zapisywana.
+Ten skrypt nie uruchamia B0 ani OpenAI, nie rusza kursorem i nigdy sam nie rozpoczyna 20 prób.
+Jeżeli ręcznie otwarty panel przechodzi preflight, a automatyczny odczyt nie, nie powtarzaj
+serii: porównaj `preflight`, `expand:`/`tab:`, `v1:`/`v2:` i `restore` z tego raportu.
+Opcjonalnie, tylko gdy pastylka jest normalna, sprawdź pełny odczyt bez automatycznego
+rozwijania: `RUN-CAPTURE-TRIALS.cmd --start transcript --show-tail` (jedna próba na tym samym
+teście; patrz niżej). To osobny raport `capture-trials.json`.
 
-| Seria | Stan pastylki przed startem | Oczekiwany wynik |
+## A. FF-009 / FF-010 — pełna seria (dopiero po udanej krótkiej próbie, bez OpenAI)
+
+`RUN-CAPTURE-TRIALS.cmd` domyślnie wykonuje **jedną** próbę po tym samym preflight i zapisuje
+metadane do `%LOCALAPPDATA%\FfAssistant-P0\capture-trials.json`. `--count 20` jawnie zleca
+20 prób (odstęp 5 s po ocenie operatora); skrypt zatrzymuje się przy pierwszym błędzie odczytu,
+weryfikacji lub przywrócenia, a przy zwiniętej pastylce także przy szarym lub niepewnym wyglądzie.
+
+| Seria | Polecenie po udanej krótkiej próbie | Oczekiwany wynik |
 |---|---|---|
-| A1 | **zwinięta** | 20/20 OK, `restore=restored`, po każdej próbie pastylka zwinięta i widoczna |
-| A2 | rozwinięta, zakładka Transcript | 20/20 OK, `restore=not_needed`, panel bez zmian |
-| A3 | rozwinięta, zakładka Notes | OK + `restored` (powrót do Notes) **albo** `transcript_tab_required` bez żadnej zmiany |
-| A4 | zwinięta, fallback schowka: `RUN-CAPTURE-TRIALS.cmd --clipboard-fallback` (tylko gdy A1 kończy się `source_unconfirmed`) | OK; schowek z tekstem testowym przywrócony (`clipboard=restored`) |
+| A1 | `RUN-CAPTURE-TRIALS.cmd --count 20 --show-tail` | 20/20 OK, najnowsza wypowiedź w każdej, `restore=restored`, po każdej próbie pastylka zwinięta i widoczna |
+| A2 | `RUN-CAPTURE-TRIALS.cmd --start transcript --count 20 --show-tail` | 20/20 OK, najnowsza wypowiedź w każdej, `restore=not_needed`, panel bez zmian |
+| A3 | `RUN-CAPTURE-TRIALS.cmd --start other` (na drugi komunikat przełącz na Notes) | OK + `restored` (powrót do Notes) **albo** `transcript_tab_required` bez zmiany |
+| A4 | `RUN-CAPTURE-TRIALS.cmd --clipboard-fallback` tylko przy rozpoznanej powierzchni i `v2:empty` **bez** `v1:no_active_recording` | Po jawnym włączeniu, dla schowka z tekstem testowym i potwierdzonego Copy: `clipboard=restored` |
 
-W trakcie A1 obserwuj pastylkę: czy nie miga ponad miarę, nie zostaje rozwinięta, nie znika.
-Kryterium FF-009: 20/20 poprawne źródło i najnowsza wypowiedź, pastylka w stanie wyjściowym.
-
-Przydatne opcje (od 0.8.3-p0.3):
-
-- `RUN-CAPTURE-TRIALS.cmd --count 5` — krótka seria kontrolna przed pełnymi 20 próbami.
-- `--show-tail` — **tylko przy testowym nagraniu**: po każdej udanej próbie konsola pokazuje
-  ostatnie 70 znaków odczytu, aby potwierdzić, że to najnowsza wypowiedź. Nie trafia do raportu.
-- W każdym wierszu w nawiasie `[...]` widać kody etapów odczytu (bez treści), np.
-  `v1:source_unconfirmed;v2:ok,root=scroll,tokens=42`.
+- `--show-tail` stosuj **wyłącznie przy testowym nagraniu**: po udanym odczycie i weryfikacji
+  konsola wyświetla ostatnie 70 znaków i pyta, czy to najnowsza wypowiedź. Tekst nie trafia do
+  raportu. Niepewna lub negatywna odpowiedź kończy serię. 0 udanych odczytów nie daje oceny tekstu.
+- `v1:no_active_recording` po wcześniejszym potwierdzeniu UIA oznacza, że czytnik v1 nie znalazł
+  **widocznego i włączonego** Stop w swoim ponownym przeszukaniu. Worker próbuje wtedy v2
+  tylko w oknie i zakładce potwierdzonego nagrania, z tą samą `recordingId` przed i po odczycie.
+  Jeśli v2 odmówi, nie próbuje Copy. Niepotwierdzone rozwinięcie/przełączenie kończy się
+  `expand_failed` / `tab_switch_failed`, zanim rozpoczną się czytniki.
 
 ### Diagnostyka układu Fireflies (tylko odczyt)
 
@@ -72,15 +93,20 @@ raportowany w polu diagnostycznym jako `open=<ms>`. Porównanie: `--min-open-ms 
 | 24.11.2026, 21:07 | 35781b8 (0.8.3-p0.6) | `ZBIERZ-WYNIKI-WINDOWS.cmd`: składnia + diagnostyka układu | Składnia PowerShell 5.1 **PASS** (63 skrypty, pierwsza przesłana kontrola z prawdziwego Windows). Fireflies 2.0.9. Pastylka zwinięta: odczyt v1 `no_active_recording` (przycisk Stop recording jest wtedy poza ekranem), v2 `anchors`. Panel na Transcript: v2 `ok,root=panel,tokens=94`. Okna Fireflies: 4 przy zwiniętej pastylce (w tym 1 okno klasy `FirefliesDockGlassUnderlay`), 8 przy otwartym panelu (5 takich okien) | Tylko struktura, bez treści. Szary prostokąt widoczny przy zamrożeniu najpewniej odpowiada oknu tła (`FirefliesDockGlassUnderlay`) bez narysowanej na nim zawartości pastylki — hipoteza do sprawdzenia licznikiem `ul=` z 0.8.3-p0.7. |
 | 24.11.2026, 21:08 | 35781b8 (0.8.3-p0.6) | B0, test odmrażania, 6 wariantów po 1 cyklu (panel otwarty ok. 0,5 s po pokazaniu Transcript) | `none` → **szara**, `redraw` → **szara**, `framechanged` → **szara**, `resize` → **szara** (4/4 zamrożone); `hover` → „inaczej”; `hover-around` → „widać pasek przycisków”. Pomiar obrazu: `vis:base_capture_failed` we wszystkich cyklach | Zamrożenie odtwarza się powtarzalnie w krótkim cyklu. Odświeżenie okna komunikatami Win32 (`redraw`, `framechanged`, `resize`) **nie pomaga**. Komunikaty ruchu myszy zmieniają wygląd, ale zostawiają pastylkę w stanie „najechanej” (pasek przycisków) — nie nadają się jako poprawka. Pomiar obrazu nie działał: w .NET Framework `CopyFromScreen` odrzuca połączone flagi SourceCopy\|CaptureBlt (`InvalidEnumArgumentException`) — poprawione w 0.8.3-p0.7 (Win32 BitBlt). |
 | 24.11.2026, 21:13 | 35781b8 (0.8.3-p0.6) | A, 5 prób co 5 s, pastylka zwinięta, testowe nagranie, bez OpenAI | **5/5 OK** (odczyt v2, `root=panel`, 313–334 elementy; odczytane 104–111 wypowiedzi, z których wybrany ograniczony fragment miał 2939–2995 znaków); przywrócenie **5/5** `restored`; fokus 4 × `unchanged`, 1 × `not_restored` (próba 1); schowek nietknięty 5/5; czas próby 2896–5392 ms; kontrola po operacji 5/5 OK (90–107 ms). Ocena operatora: końcówka = najnowsza wypowiedź (**tak**); pastylka szara po próbach: **nigdy** | Pierwszy udany odczyt z prawdziwego Fireflies przy zwiniętej pastylce. To 5 prób, nie wymagane 20. Brak zamrożenia w tych próbach przy zamrożeniu 4/4 w krótkim cyklu B0 sugeruje wpływ czasu otwarcia panelu (w próbach panel był otwarty dłużej) — hipoteza, sprawdzana w 0.8.3-p0.7 (wariant `long` w B0, `open=` w próbach). Obraz pastylki nie był mierzony (ten sam błąd `capture_failed`). |
+| 24.11.2026, 21:36–21:41 CET | df007c2 (0.8.3-p0.7) | test zbiorczy, Fireflies 2.0.9 | Próby odczytu **0/20**, wszystkie `no_active_recording`, diagnostyka tylko `v1:no_active_recording` przed metrykami; `open=2000`, `restore=restored` i schowek nietknięty 20/20, 1 × `focus=not_restored` | Oba pomiary układu — także ten podpisany „Transcript” — faktycznie `collapsed/none`, Pause/Stop poza ekranem, v1 `no_active_recording`, v2 `anchors`. Próby automatyczne dotarły do v1 po potwierdzeniu stanu przez UIA; to **nie** dowód, że panel nie otworzył się 20 razy. Odpowiedź „najnowsza wypowiedź: tak” nie potwierdza sukcesu przy 0/20; „chyba wszystkie” szare to niepewna liczba. BitBlt zwrócił metryki 20/20, nie dowód responsywności. |
+| 24.11.2026, 21:36–21:41 CET | df007c2 (0.8.3-p0.7) | B0, 3 krótkie / 3 długie | Wszystkie `answer=n` (szara); krótkie 1021–1106 ms, długie 3019–3053 ms, `ul=1-1-1` w 5/6 | Stare `cycle_done` nie wymagało potwierdzenia powierzchni Transcript. Brak dowodu, że dłuższy czas pomaga; wcześniejsze 5/5 udanych v2 bez zgłoszonych szarych (35781b8) nie rozstrzyga przyczyny. |
 
 Reakcja w 0.8.3-p0.3: dodany drugi, odporny na układ odczyt tekstu bez schowka (`v2`),
 kody etapów w wynikach prób i diagnostyka układu. Wymaga ponownego przebiegu A1.
 
 ## B0. FF-011 — test odmrażania pastylki (eksperyment, od 0.8.3-p0.4)
 
-`TEST-ODMRAZANIE-PASTYLKI.cmd` sześć razy otwiera i zamyka panel (Notes → Transcript → Notes)
-i po każdym cyklu pyta, jak wygląda pastylka **bez najeżdżania myszą**. Każdy cykl stosuje inny
-sposób wymuszenia odświeżenia okna: `none` (punkt odniesienia), `redraw`, `framechanged`, `resize`,
+`TEST-ODMRAZANIE-PASTYLKI.cmd` to osobny, opcjonalny eksperyment, **nie** krok preflight.
+Od 0.8.3-p0.8 raport zlicza tylko cykle z `open_verified` i `close_verified` dla tego samego
+nagrania (potwierdzona powierzchnia Transcript i późniejsze zwinięcie). Po niepotwierdzonym
+cyklu lub wyglądzie innym niż normalny kończy przebieg i nie wymusza kolejnej próby. Gdy PowerShell
+nie uruchomi skryptu, kod błędu trafia do `pill-repaint-launch-failed.txt`; nie zmieniaj polityki.
+W starszych wersjach każdy cykl mógł stosować inny sposób wymuszenia odświeżenia: `none` (punkt odniesienia), `redraw`, `framechanged`, `resize`,
 `hover` (komunikaty ruchu i opuszczenia myszy wysłane wyłącznie do okna Fireflies, bez ruchu
 prawdziwego kursora), `hover-around`. Wynik: `%LOCALAPPDATA%\FfAssistant-P0\pill-repaint-test.txt`.
 Wariant, który działa, sprawdza się potem w seriach prób: `RUN-CAPTURE-TRIALS.cmd --repaint <wariant>`.
@@ -114,7 +140,7 @@ Od 0.8.3-p0.7:
   (`FirefliesDockGlassUnderlay`): `ul=<przed>-<po>` w próbach, `ul=<przed>-<otwarty>-<po>` w B0;
 - domyślny przebieg B0 to 6 cykli bez żadnego „odświeżania”, na przemian `none` (panel otwarty
   ok. 0,5 s) i `long` (ok. 2,5 s); wynik zawiera `open=<ms>`. Jeżeli `none` daje szarą pastylkę,
-  a `long` normalną, hipoteza czasu otwarcia jest potwierdzona dla tej wersji Fireflies.
+  a `long` normalną, byłaby to przesłanka, nie dowód przyczyny. W df007c2 oba warianty dały szarą pastylkę.
   Poprzednie warianty są nadal dostępne: `-Modes redraw,framechanged,resize,hover,hover-around`.
 
 ## B. FF-011 — 30 interakcji bez zamrożenia

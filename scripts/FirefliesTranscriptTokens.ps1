@@ -23,16 +23,14 @@ function Test-FfInChain {
     return $false
 }
 
-# Returns @{ok; code; diag; sourceId; tokens}
-function Get-FfTranscriptTokens {
-    param($Window, [int]$MaxTokens = 4000, [int]$MaxChars = 400000)
+# Check the same scoped anchors used by the token reader, without reading any text.
+function Get-FfTranscriptSurface {
+    param($Window)
     $ct = [System.Windows.Automation.ControlType]
-    $ae = [System.Windows.Automation.AutomationElement]
-    $scope = [System.Windows.Automation.TreeScope]
     try {
         if ($null -eq $Window) { return @{ ok = $false; code = 'source_unconfirmed'; diag = 'v2:window' } }
         $stops = @(Find-FfNamed $Window 'Stop recording' | Where-Object { $_.Current.ControlType -eq $ct::Button })
-        if ($stops.Count -ne 1) { return @{ ok = $false; code = 'source_unconfirmed'; diag = 'v2:stop' } }
+        if ($stops.Count -ne 1 -or !$stops[0].Current.IsEnabled) { return @{ ok = $false; code = 'source_unconfirmed'; diag = 'v2:stop' } }
         $search = @(Find-FfNamed $Window 'Search' | Where-Object { $_.Current.ControlType -eq $ct::Button -and (Test-FfVisible $_) })
         $copy = @(Find-FfNamed $Window 'Copy' | Where-Object { $_.Current.ControlType -eq $ct::Button -and (Test-FfVisible $_) })
         $tabs = @(Find-FfNamed $Window 'Transcript' | Where-Object {
@@ -54,8 +52,27 @@ function Get-FfTranscriptTokens {
             if ((Test-FfInChain $copyChain $node) -and (Test-FfInChain $tabChain $node)) { $panel = $node }
         }
         if ($null -eq $panel) { return @{ ok = $false; code = 'source_unconfirmed'; diag = 'v2:panel' } }
+        return @{ ok = $true; diag = 'v2:surface'; panel = $panel; stop = $stops[0]; copy = $copy[0] }
+    } catch {
+        return @{ ok = $false; code = 'capture_unavailable'; diag = 'v2:error' }
+    }
+}
 
+# Returns @{ok; code; diag; sourceId; tokens}
+function Get-FfTranscriptTokens {
+    param($Window, [string]$ExpectedRecordingId = '', [int]$MaxTokens = 4000, [int]$MaxChars = 400000)
+    $ct = [System.Windows.Automation.ControlType]
+    $ae = [System.Windows.Automation.AutomationElement]
+    $scope = [System.Windows.Automation.TreeScope]
+    try {
+        $surface = Get-FfTranscriptSurface -Window $Window
+        if (!$surface.ok) { return $surface }
+        $sourceId = Get-FfRuntimeId $surface.stop
+        if ($ExpectedRecordingId -and $sourceId -ne $ExpectedRecordingId) {
+            return @{ ok = $false; code = 'source_changed'; diag = 'v2:changed' }
+        }
         # Prefer a single scrollable list inside the panel: it excludes the toolbar and footer notes.
+        $panel = $surface.panel
         $root = $panel; $rootKind = 'panel'
         $scrollCondition = [System.Windows.Automation.PropertyCondition]::new($ae::IsScrollPatternAvailableProperty, $true)
         $scrollers = @($panel.FindAll($scope::Descendants, $scrollCondition))
@@ -90,15 +107,14 @@ function Get-FfTranscriptTokens {
         $pieces = $null
 
         # The recording and the Transcript tab must still be the same after the read.
-        $after = @(Find-FfNamed $Window 'Stop recording' | Where-Object { $_.Current.ControlType -eq $ct::Button })
-        $searchAfter = @(Find-FfNamed $Window 'Search' | Where-Object { $_.Current.ControlType -eq $ct::Button -and (Test-FfVisible $_) })
-        if ($after.Count -ne 1 -or -not $after[0].Equals($stops[0]) -or $searchAfter.Count -ne 1) {
-            return @{ ok = $false; code = 'source_unconfirmed'; diag = 'v2:changed' }
+        $after = Get-FfTranscriptSurface -Window $Window
+        if (!$after.ok -or (Get-FfRuntimeId $after.stop) -ne $sourceId -or !$after.panel.Equals($panel)) {
+            return @{ ok = $false; code = 'source_changed'; diag = 'v2:changed' }
         }
         return @{
             ok = $true; code = $null
             diag = ('v2:ok,root=' + $rootKind + ',tokens=' + $tokens.Count)
-            sourceId = (Get-FfRuntimeId $stops[0])
+            sourceId = $sourceId
             tokens = $tokens
         }
     } catch {

@@ -11,71 +11,87 @@
    Fireflies 2.0.9: none, redraw, framechanged and resize all left the pill grey (4 of 4), while 5
    captures that kept the panel open longer did not. Other modes: -Modes redraw,hover,hover-around. #>
 [CmdletBinding()]
-param([string]$OutFile = '', [string[]]$Modes = @('none', 'long', 'none', 'long', 'none', 'long'))
+param([string]$OutFile = '', [ValidateSet('none','long','redraw','framechanged','resize','hover','hover-around')][string[]]$Modes = @('none', 'long', 'none', 'long', 'none', 'long'))
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'FirefliesUiaCommon.ps1')
+. (Join-Path $PSScriptRoot 'FirefliesTranscriptTokens.ps1')
 . (Join-Path $PSScriptRoot 'FirefliesRepaint.ps1')
 . (Join-Path $PSScriptRoot 'FirefliesVisual.ps1')
 
 function Wait-FfPanelState {
-    param([int[]]$Ids, [string]$WindowId, [string]$Panel, [string]$Tab = '', [int]$TimeoutMs = 4000)
+    param($Target, [string]$Panel, [string]$Tab = '', [int]$TimeoutMs = 4000)
     $end = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
     do {
         Start-Sleep -Milliseconds 150
-        $now = Get-FfObservation -ProcessIds $Ids -WindowId $WindowId
-        if ($now.ok -and [string]$now.state.panel -eq $Panel -and (!$Tab -or [string]$now.state.tab -eq $Tab)) { return $now }
+        $now = Get-FfObservation -ProcessIds @(Get-FfProcessIds)
+        if ($now.ok -and (Test-FfSameTarget $now.target $Target) -and [string]$now.state.panel -eq $Panel -and
+            (!$Tab -or [string]$now.state.tab -eq $Tab)) { return $now }
     } while ([DateTime]::UtcNow -lt $end)
     return $null
 }
 
 function Invoke-FfCycle {
     param([string]$Mode)
-    $r = [ordered]@{ mode = $Mode; result = ''; detail = ''; nudge = ''; cursorOver = $false; answer = ''; visPre = ''; visPost = ''; open = ''; ul = '' }
+    $r = [ordered]@{ mode = $Mode; result = ''; detail = ''; nudge = ''; cursorOver = $false; answer = ''; visPre = ''; visPost = ''; open = ''; ul = ''; openVerified = $false; closeVerified = $false; cleanup = '' }
     $dwellMs = $(if ($Mode -eq 'long') { 2500 } else { 500 })
     $ids = @(Get-FfProcessIds)
     $start = Get-FfObservation -ProcessIds $ids
     if (!$start.ok) { $r.result = [string]$start.code; $r.detail = [string]$start.detail; return $r }
     if ([string]$start.state.panel -ne 'collapsed') { $r.result = 'not_collapsed_at_start'; return $r }
-    $windowId = [string]$start.target.windowId
     $r.cursorOver = Test-FfCursorOverWindow $start.window
     # Picture of the normal collapsed pill (the operator has just unfrozen it), memory only.
     $base = Get-FfPillSignature -Window $start.window
     $ul0 = Get-FfUnderlayCount $ids
     $ul1 = -1
     $openedAt = $null
-    $expanded = $false
+    $left = $null
+    $collapseAttempted = $false
     try {
         if ($Mode -eq 'hover-around') {
             [void](Invoke-FfRepaintNudge -Window $start.window -Mode 'hover' -Phase 'enter')
             Start-Sleep -Milliseconds 300
         }
-        $toggle = Get-FfToggle $start.notes
+        $now = Get-FfObservation -ProcessIds @(Get-FfProcessIds)
+        if (!$now.ok -or !(Test-FfSameTarget $now.target $start.target) -or !(Test-FfSameState $now.state $start.state)) {
+            $r.result = 'user_changed'; return $r
+        }
+        $toggle = Get-FfToggle $now.notes
         if ($null -eq $toggle) { $r.result = 'notes_toggle_missing'; return $r }
         $toggle.Toggle()
         $openedAt = [DateTime]::UtcNow
-        $open = Wait-FfPanelState -Ids $ids -WindowId $windowId -Panel 'expanded'
+        $open = Wait-FfPanelState -Target $start.target -Panel 'expanded'
         if ($null -eq $open) { $r.result = 'expand_failed'; return $r }
-        $expanded = $true
+        $left = $open.state
         $hint = Get-FfHoverHint $open.notes
-        if ([string]$open.state.tab -ne 'transcript' -and $null -ne $open.transcript) {
-            if (Invoke-FfElement $open.transcript) {
-                $tabbed = Wait-FfPanelState -Ids $ids -WindowId $windowId -Panel 'expanded' -Tab 'transcript'
-                if ($null -ne $tabbed) { $open = $tabbed }
-            }
+        if ($open.state.tab -ne 'transcript') {
+            if ($null -eq $open.transcript -or !(Invoke-FfElement $open.transcript)) { $r.result = 'tab_switch_failed'; return $r }
+            $open = Wait-FfPanelState -Target $start.target -Panel 'expanded' -Tab 'transcript'
+            if ($null -eq $open) { $r.result = 'tab_switch_failed'; return $r }
+            $left = $open.state
         }
+        $surface = Get-FfTranscriptSurface -Window $open.window
+        if (!$surface.ok -or (Get-FfRuntimeId $surface.stop) -ne [string]$start.target.recordingId) {
+            $r.result = 'transcript_unconfirmed'; $r.detail = $surface.diag; return $r
+        }
+        $r.openVerified = $true
         Start-Sleep -Milliseconds $dwellMs
         $ul1 = Get-FfUnderlayCount $ids
         if ($Mode -eq 'hover-around') {
             [void](Invoke-FfRepaintNudge -Window $open.window -Mode 'hover' -Hint $hint -Phase 'enter')
             Start-Sleep -Milliseconds 200
         }
-        $toggle = Get-FfToggle $open.notes
+        $now = Get-FfObservation -ProcessIds @(Get-FfProcessIds)
+        if (!$now.ok -or !(Test-FfSameTarget $now.target $start.target) -or !(Test-FfSameState $now.state $left)) {
+            $r.result = 'user_changed'; return $r
+        }
+        $toggle = Get-FfToggle $now.notes
         if ($null -eq $toggle) { $r.result = 'notes_toggle_missing'; return $r }
+        $collapseAttempted = $true
         $toggle.Toggle()
         $r.open = [string][int]([DateTime]::UtcNow - $openedAt).TotalMilliseconds
-        $closed = Wait-FfPanelState -Ids $ids -WindowId $windowId -Panel 'collapsed'
+        $closed = Wait-FfPanelState -Target $start.target -Panel 'collapsed'
         if ($null -eq $closed) { $r.result = 'collapse_unconfirmed'; return $r }
-        $expanded = $false
+        $r.closeVerified = $true
         Start-Sleep -Milliseconds 800
         $r.visPre = Compare-FfPillSignature $base (Get-FfPillSignature -Window $closed.window)
         if ($Mode -eq 'hover-around') {
@@ -89,21 +105,14 @@ function Invoke-FfCycle {
         $r.visPost = Compare-FfPillSignature $base (Get-FfPillSignature -Window $closed.window)
         $r.ul = [string]$ul0 + '-' + $ul1 + '-' + (Get-FfUnderlayCount $ids)
         if (Test-FfCursorOverWindow $closed.window) { $r.cursorOver = $true }
-        $r.result = 'cycle_done'
+        $r.result = 'cycle_verified'
         return $r
     } catch {
         $r.result = 'error_' + $_.Exception.GetType().Name
         return $r
     } finally {
-        if ($expanded) {
-            # Leave Fireflies collapsed, as found, if the cycle stopped half-way.
-            try {
-                $now = Get-FfObservation -ProcessIds $ids -WindowId $windowId
-                if ($now.ok -and [string]$now.state.panel -eq 'expanded') {
-                    $t = Get-FfToggle $now.notes
-                    if ($null -ne $t) { $t.Toggle() }
-                }
-            } catch { }
+        if ($null -ne $left -and !$collapseAttempted) {
+            $r.cleanup = Restore-FfState -Target $start.target -Before $start.state -Left $left
         }
     }
 }
@@ -118,6 +127,7 @@ function Get-FfStartHint {
         'panel_state_unknown' { return 'Nie rozpoznano stanu pastylki. Najedz na nia mysza, zjedz i sprobuj ponownie.' }
         'no_active_recording' {
             switch -Wildcard ([string]$R.detail) {
+                'stop_disabled' { return 'Przycisk Stop recording jest nieaktywny. Sprawdz nagranie testowe.' }
                 'no_stop_button' { return 'Okno Live Assist jest, ale bez przycisku Stop recording: nagranie nie trwa albo jest wstrzymane.' }
                 'window_offscreen' { return 'Okno Live Assist jest ukryte lub zminimalizowane. Pokaz pastylke na ekranie.' }
                 'no_window' { return 'Fireflies dziala, ale nie ma zadnego okna. Rozpocznij TESTOWE nagranie.' }
@@ -138,6 +148,7 @@ try {
 Write-Host ''
 Write-Host 'FF Assistant - test odmrazania pastylki Fireflies (FF-011).'
 $quit = $false
+$verified = 0
 $retryable = @('fireflies_not_running', 'no_active_recording', 'multiple_windows', 'not_collapsed_at_start', 'panel_state_unknown')
 foreach ($mode in $Modes) {
     if ($quit) { $lines.Add('mode=' + $mode + ' result=not_run'); continue }
@@ -145,18 +156,21 @@ foreach ($mode in $Modes) {
     Write-Host ('=== Wariant: ' + $mode + ' ===')
     Write-Host '1. Jesli pastylka jest szara, najedz na nia mysza i zjedz, az wyglada normalnie (zwinieta).'
     Write-Host '2. Odsun kursor daleko od pastylki (np. na dol ekranu) i nie ruszaj mysza az do pytania.'
-    [void](Read-Host '3. Nacisnij Enter, aby rozpoczac')
+    if ((Read-Host '3. Nacisnij Enter, aby rozpoczac (k = zakoncz)') -eq 'k') {
+        $quit = $true; $lines.Add('mode=' + $mode + ' result=not_run'); continue
+    }
     $attempt = 0
     while ($true) {
         $attempt++
         $r = Invoke-FfCycle $mode
-        if ($r.result -eq 'cycle_done' -or $r.result -notin $retryable -or $attempt -ge 3) { break }
+        if ($r.result -eq 'cycle_verified' -or $r.result -notin $retryable -or $attempt -ge 3) { break }
         Write-Host ('Nie mozna zaczac: ' + $r.result + $(if ($r.detail) { ' (' + $r.detail + ')' } else { '' }))
         Write-Host (Get-FfStartHint $r)
         $again = ([string](Read-Host 'Popraw to i nacisnij Enter, aby sprobowac ponownie (k = zakoncz test)')).Trim().ToLowerInvariant()
         if ($again -eq 'k') { $quit = $true; break }
     }
-    if ($r.result -eq 'cycle_done') {
+    if ($r.openVerified -and $r.closeVerified) { $verified++ }
+    if ($r.result -eq 'cycle_verified') {
         Write-Host 'Panel zostal otwarty i zamkniety. NIE najezdzaj teraz na pastylke.'
         $answer = ''
         $tries = 0
@@ -164,18 +178,24 @@ foreach ($mode in $Modes) {
             $answer = ([string](Read-Host 'Jak wyglada pastylka TERAZ? t = normalna, n = szara/zamrozona, p = widac pasek przyciskow, i = inaczej')).Trim().ToLowerInvariant()
             $tries++
         }
-        $r.answer = $answer
+        $r.answer = $(if ($answer -in @('t', 'n', 'p', 'i')) { $answer } else { '?' })
+        if ($r.answer -ne 't') { $quit = $true }
     } else {
-        Write-Host ('Wariant pominiety: ' + $r.result + $(if ($r.detail) { ' (' + $r.detail + ')' } else { '' }))
+        $quit = $true
+        Write-Host ('Wariant niepotwierdzony: ' + $r.result + $(if ($r.detail) { ' (' + $r.detail + ')' } else { '' }))
         $hint = Get-FfStartHint $r
         if ($hint) { Write-Host $hint }
+        Write-Host 'Bez kolejnych cykli. Sprawdz stan panelu recznie.'
     }
     $line = 'mode=' + $r.mode + ' result=' + $r.result + $(if ($r.detail) { ' detail=' + $r.detail } else { '' }) + ' nudge=' + $r.nudge + ' cursorOver=' + $r.cursorOver + ' answer=' + $r.answer +
         $(if ($r.visPre) { ' before_nudge=' + $r.visPre + ' after_nudge=' + $r.visPost } else { '' }) +
         $(if ($r.open) { ' open=' + $r.open } else { '' }) + $(if ($r.ul) { ' ul=' + $r.ul } else { '' })
+    $line += ' open_verified=' + $r.openVerified + ' close_verified=' + $r.closeVerified
+    if ($r.cleanup) { $line += ' cleanup=' + $r.cleanup }
     $lines.Add($line)
     Write-Host $line
 }
+$lines.Add('verified_cycles=' + $verified + '/' + $Modes.Count)
 $text = ($lines -join "`r`n") + "`r`n"
 if ($OutFile) {
     $folder = Split-Path -Parent $OutFile

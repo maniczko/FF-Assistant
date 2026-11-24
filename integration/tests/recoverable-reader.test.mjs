@@ -169,6 +169,24 @@ test('expanded pill on Transcript: no UI change at all', async () => {
   } finally { cleanup(); }
 });
 
+test('preflight trial lock rejects a different initial layout or recording before journal or UI changes', async () => {
+  const ui = fakeUi('collapsed');
+  const {reader, journal, cleanup, restoreCount} = setup(ui);
+  try {
+    const start = {...ui.state, target: {...TARGET}};
+    const moved = await reader.capture({expectedStart: {...start, panel: 'expanded', tab: 'transcript'}});
+    assert.equal(moved.code, 'trial_start_unconfirmed');
+    assert.equal(moved.diag, 'start:panel=collapsed,tab=none');
+    ui.target.recordingId = '42.1008';
+    assert.equal((await reader.capture({expectedStart: start})).code, 'source_changed');
+    assert.deepEqual(ui.actions, []);
+    assert.equal(journal.read(), null);
+    assert.equal(restoreCount.n, 0);
+    ui.target.recordingId = TARGET.recordingId;
+    assert.equal((await reader.capture({expectedStart: start})).ok, true);
+  } finally { await reader.stop(); cleanup(); }
+});
+
 test('worker killed on timeout after expanding: separate process restores the pill before the lock is released', async () => {
   const ui = fakeUi('collapsed');
   const {reader, journal, cleanup, restoreCount} = setup(ui, {behaviour: {blockRead: true}});
@@ -409,14 +427,14 @@ test('Fireflies 2.x token frame: newest utterance is read, stage codes are passe
   const tokens = ['Notes', 'Transcript', 'S', 'Speaker 1', '\u00b7', '03:14', SECRET_LINE,
     'S', 'Speaker 2', '\u00b7', '03:22', 'Jakie sa', 'nastepne kroki?',
     "System audio doesn't support speaker labels, audio & video recording."];
-  const {reader, cleanup} = setup(ui, {behaviour: {tokens, diag: 'v1:source_unconfirmed;v2:ok,root=scroll,tokens=14'}});
+  const {reader, cleanup} = setup(ui, {behaviour: {tokens, diag: 'v1:no_active_recording;v2:ok,root=scroll,tokens=14'}});
   try {
     const result = await reader.capture();
     assert.equal(result.ok, true);
     assert.equal(result.utteranceCount, 2);
     assert.match(result.text, /Jakie sa nastepne kroki\?$/);
     assert.doesNotMatch(result.text, /System audio|Speaker|03:22/);
-    assert.equal(result.diag, 'v1:source_unconfirmed;v2:ok,root=scroll,tokens=14');
+    assert.equal(result.diag, 'v1:no_active_recording;v2:ok,root=scroll,tokens=14');
     assert.equal(result.restore.panel, 'restored');
     await reader.stop();
   } finally { cleanup(); }

@@ -200,14 +200,14 @@ export function createRecoverableReader({spawnWorker, spawnRestorer, journal, va
     return {...checked, capturedAt: now(), ...base, notices};
   }
 
-  function runCapture(signal) {
+  function runCapture(signal, expectedStart) {
     return new Promise(resolve => {
       const op = newOp();
       const done = deferred();
       const j = {op, observedTarget: null, intentSent: false, cancelled: false, timedOut: false,
         finished: false, awaiting: false, settled: done.promise};
       let graceTimer = null;
-      const finish = async (primary, workerResult) => {
+      const finish = async (primary, workerResult, startDiag) => {
         if (j.finished) return;
         j.finished = true;
         clearTimeout(hardTimer);
@@ -216,6 +216,7 @@ export function createRecoverableReader({spawnWorker, spawnRestorer, journal, va
         // Without a final frame the worker state is unknown: end it before any restore.
         if (!workerResult) killWorker();
         const result = await settle(j, primary, workerResult);
+        if (startDiag) result.diag = startDiag;
         if (job === j) job = null;
         done.resolve();
         resolve(result);
@@ -238,7 +239,13 @@ export function createRecoverableReader({spawnWorker, spawnRestorer, journal, va
       j.onMessage = msg => {
         if (j.finished) return;
         if (msg.ev === 'observed') {
-          if (!validTarget(msg.target) || !state(msg.state)) return j.onProtocolError();
+          const seen = state(msg.state);
+          if (!validTarget(msg.target) || !seen) return j.onProtocolError();
+          if (expectedStart) {
+            const code = !sameTarget(msg.target, expectedStart.target) ? 'source_changed' :
+              seen.panel !== expectedStart.panel || seen.tab !== expectedStart.tab ? 'trial_start_unconfirmed' : null;
+            if (code) return finish(code, undefined, `start:panel=${seen.panel},tab=${seen.tab}`);
+          }
           j.observedTarget = {pid: msg.target.pid, windowId: msg.target.windowId, recordingId: msg.target.recordingId};
         } else if (msg.ev === 'intent') {
           const before = state(msg.before), expect = state(msg.expect);
@@ -310,16 +317,19 @@ export function createRecoverableReader({spawnWorker, spawnRestorer, journal, va
 
   return {
     get busy() { return busy; },
-    /** Capture once. Never overlaps; the lock is held until restoration has finished. */
-    async capture({signal} = {}) {
+    /** Capture once; the lock covers restoration. Trials may pin the state/target before any intent. */
+    async capture({signal, expectedStart} = {}) {
       if (signal?.aborted) return {ok: false, code: 'cancelled'};
       if (busy || stopping) return {ok: false, code: 'busy'};
+      if (expectedStart && (!validTarget(expectedStart.target) || !state(expectedStart))) {
+        return {ok: false, code: 'trial_start_unconfirmed'};
+      }
       busy = true;
       try {
         const pre = await recoverJournal();
         if (pre.panel === 'unconfirmed') return {ok: false, code: 'restore_unconfirmed', restore: {panel: 'unconfirmed'}, previous: true};
         if (signal?.aborted) return {ok: false, code: 'cancelled'};
-        const result = await runCapture(signal);
+        const result = await runCapture(signal, expectedStart);
         if (pre.recovery === 'performed' && result.ok) result.notices = [...(result.notices || []), 'previous_state_recovered'];
         return result;
       } finally {

@@ -5,16 +5,43 @@
    focus flags and names of Fireflies interface controls. Every text node is replaced by its
    kind and length, so speech and speaker names are not printed. #>
 [CmdletBinding()]
-param([string]$Label = 'state', [string]$OutFile = '', [switch]$Reset, [int]$MaxNodes = 2500, [int]$MaxDepth = 45, [int]$MaxSeconds = 90)
+param([string]$Label = 'state', [string]$OutFile = '', [switch]$Reset, [int]$MaxNodes = 2500, [int]$MaxDepth = 45, [int]$MaxSeconds = 90, [switch]$Preflight)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'FirefliesUiaCommon.ps1')
 . (Join-Path $PSScriptRoot 'FirefliesTranscriptTokens.ps1')
-. (Join-Path $PSScriptRoot '..\apps\desktop-windows-test\Get-FirefliesTranscript.ps1')
 
+if ($Preflight) {
+    # JSON pipe only. Target identity is for the trial runner, not its report.
+    $result = [ordered]@{ ok = $false; code = 'probe_failed'; detail = $null; panel = $null; tab = $null; active = $false; stopOffscreen = $null; target = $null }
+    try {
+        $seen = Get-FfObservation -ProcessIds @(Get-FfProcessIds)
+        if (!$seen.ok) {
+            $result.code = $seen.code
+            $result.detail = $seen.detail
+        } else {
+            $result.panel = $seen.state.panel
+            $result.tab = $seen.state.tab
+            $result.active = $true
+            $result.stopOffscreen = [bool]$seen.stop.Current.IsOffscreen
+            $result.code = 'transcript_tab_required'
+            if ($seen.state.panel -eq 'expanded' -and $seen.state.tab -eq 'transcript') {
+                $surface = Get-FfTranscriptSurface -Window $seen.window
+                $result.detail = $surface.diag
+                if (!$surface.ok) { $result.code = $surface.code }
+                elseif ((Get-FfRuntimeId $surface.stop) -ne [string]$seen.target.recordingId) { $result.code = 'source_changed' }
+                else { $result.ok = $true; $result.code = $null; $result.target = $seen.target }
+            }
+        }
+    } catch { $result.code = 'probe_failed' }
+    [Console]::Out.WriteLine((ConvertTo-Json -InputObject $result -Compress -Depth 4))
+    return
+}
+
+. (Join-Path $PSScriptRoot '..\apps\desktop-windows-test\Get-FirefliesTranscript.ps1')
 $script:Lines = [Collections.Generic.List[string]]::new()
 function Add-Line { param([string]$Text) $script:Lines.Add($Text) }
 
-$uiWords = 'copy|search|transcript|notes|record|pause|resume|stop|minimi|maximi|expand|collapse|close|more|menu|settings|scroll|askfred|live assist|toggle|tab|share|mute|panel'
+$uiNames = @('Live Assist', 'Notes', 'Transcript', 'Search', 'Copy', 'Stop recording', 'Pause recording', 'Resume recording', 'Close', 'AskFred')
 $interactive = @('Button', 'TabItem', 'MenuItem', 'CheckBox', 'RadioButton', 'Hyperlink', 'Edit', 'ComboBox', 'Tab', 'ToolBar', 'Window', 'Pane', 'Document', 'SplitButton', 'Menu', 'MenuBar', 'Group', 'List', 'ListItem', 'Custom')
 
 function Get-FfTextKind {
@@ -35,12 +62,9 @@ function Format-FfName {
     if ([string]::IsNullOrEmpty($Name)) { return '' }
     if ($Type -eq 'Text') {
         $kind = Get-FfTextKind $Name
-        if ($kind -in @('time', 'sep', 'label', 'footer')) { return (' text=' + $kind + ':"' + $Name.Trim() + '"') }
         return (' text=' + $kind + ' len=' + $Name.Length)
     }
-    if ($Type -in $interactive -and $Name.Length -le 40 -and $Name -match '^[A-Za-z][A-Za-z0-9 ._/-]*$' -and $Name -match $uiWords) {
-        return (' name="' + $Name + '"')
-    }
+    if ($Type -in $interactive -and $Name -in $uiNames) { return (' name="' + $Name + '"') }
     return (' name(len=' + $Name.Length + ')')
 }
 
@@ -85,7 +109,7 @@ function Write-FfNode {
     if ($Element.GetCachedPropertyValue($ae::IsValuePatternAvailableProperty)) { $patterns += 'Value' }
     if ($Element.GetCachedPropertyValue($ae::IsExpandCollapsePatternAvailableProperty)) { $patterns += 'ExpandCollapse' }
     $id = [string]$c.AutomationId
-    $idText = $(if ($id -and $id -match '^[A-Za-z0-9_-]{1,40}$') { ' id=' + $id } elseif ($id) { ' id(len=' + $id.Length + ')' } else { '' })
+    $idText = $(if ($id) { ' id(len=' + $id.Length + ')' } else { '' })
     $line = ('  ' * $Depth) + $type + (Format-FfName $type ([string]$c.Name)) + $idText
     if ($flags.Count) { $line += ' [' + ($flags -join ',') + ']' }
     if ($patterns.Count) { $line += ' {' + ($patterns -join ',') + '}' }
@@ -126,7 +150,7 @@ try {
     }
     $observation = Get-FfObservation -ProcessIds $ids
     if ($observation.ok) {
-        Add-Line ('observation: panel=' + $observation.state.panel + ' tab=' + $observation.state.tab + ' tabName=' + $observation.state.tabName)
+        Add-Line ('observation: panel=' + $observation.state.panel + ' tab=' + $observation.state.tab)
     } else {
         Add-Line ('observation: ' + $observation.code + $(if ($observation.detail) { ' detail=' + $observation.detail } else { '' }))
     }

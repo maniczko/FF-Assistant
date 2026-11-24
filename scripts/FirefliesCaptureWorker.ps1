@@ -62,15 +62,29 @@ function Test-FfExpired {
 }
 
 function Wait-FfPanel {
-    param([int[]]$ProcessIds, [string]$WindowId, [string]$Panel, [string]$Tab = '', [DateTime]$Deadline)
+    param([int[]]$ProcessIds, $Target, [string]$Panel, [string]$Tab = '', [DateTime]$Deadline)
     $limit = [DateTime]::UtcNow.AddSeconds(4)
     if ($Deadline -lt $limit) { $limit = $Deadline }
     do {
         Start-Sleep -Milliseconds 150
-        $now = Get-FfObservation -ProcessIds $ProcessIds -WindowId $WindowId
-        if ($now.ok -and [string]$now.state.panel -eq $Panel -and (!$Tab -or [string]$now.state.tab -eq $Tab)) { return $now }
+        $now = Get-FfObservation -ProcessIds $ProcessIds
+        if ($now.ok -and (Test-FfSameTarget $now.target $Target) -and [string]$now.state.panel -eq $Panel -and
+            (!$Tab -or [string]$now.state.tab -eq $Tab)) { return $now }
     } while ([DateTime]::UtcNow -lt $limit)
     return $null
+}
+
+function Get-FfLockedTranscriptObservation {
+    param($Target)
+    $now = Get-FfObservation -ProcessIds @(Get-FfProcessIds)
+    if (!$now.ok) {
+        if ($now.code -in @('multiple_windows', 'multiple_controls', 'panel_state_unknown')) { Stop-FfStep $now.code }
+        Stop-FfStep 'source_changed'
+    }
+    if (-not (Test-FfSameTarget $now.target $Target)) { Stop-FfStep 'source_changed' }
+    if ($now.state.panel -ne 'expanded') { Stop-FfStep 'transcript_closed' }
+    if ($now.state.tab -ne 'transcript') { Stop-FfStep 'transcript_tab_required' }
+    return $now
 }
 
 function Get-FfFocusPid {
@@ -82,7 +96,7 @@ function Get-FfFocusPid {
 
 # Plain-text clipboard fallback. Refuses when the clipboard holds non-text formats.
 function Read-FfClipboardTranscript {
-    param($Observation, [int[]]$ProcessIds)
+    param($Copy, [int[]]$ProcessIds)
     $result = @{ ok = $false; code = 'capture_unavailable'; clipboard = 'untouched' }
     $data = [Windows.Forms.Clipboard]::GetDataObject()
     $formats = @(if ($null -ne $data) { $data.GetFormats($false) })
@@ -90,12 +104,11 @@ function Read-FfClipboardTranscript {
     if (@($formats | Where-Object { $_ -notin $plain }).Count) { $result.code = 'clipboard_rich_content'; return $result }
     $hadText = [Windows.Forms.Clipboard]::ContainsText()
     $saved = $(if ($hadText) { [Windows.Forms.Clipboard]::GetText() } else { '' })
-    $copies = @(Find-FfNamed $Observation.window 'Copy' | Where-Object { $_.Current.ControlType -eq $script:FfCT::Button -and (Test-FfVisible $_) })
-    if ($copies.Count -ne 1) { $result.code = 'copy_unavailable'; return $result }
+    if (!(Test-FfVisible $Copy)) { $result.code = 'copy_unavailable'; return $result }
     $before = [FfCaptureWin32]::GetClipboardSequenceNumber()
     $ours = $null
     try {
-        if (-not (Invoke-FfElement $copies[0])) { $result.code = 'copy_unavailable'; return $result }
+        if (-not (Invoke-FfElement $Copy)) { $result.code = 'copy_unavailable'; return $result }
         $end = [DateTime]::UtcNow.AddSeconds(3)
         do { Start-Sleep -Milliseconds 75; $seq = [FfCaptureWin32]::GetClipboardSequenceNumber() } while ($seq -eq $before -and [DateTime]::UtcNow -lt $end)
         if ($seq -eq $before) { $result.code = 'clipboard_unchanged'; return $result }
@@ -166,59 +179,67 @@ function Invoke-FfCapture {
             $expect = [ordered]@{ panel = 'expanded'; tab = 'other'; tabName = $null }
             Send-FfFrame ([ordered]@{ ev = 'intent'; op = $op; action = 'expand'; target = $target; before = $before; expect = $expect })
             if (-not (Wait-FfHostReply $op)) { Stop-FfStep 'cancelled' }
-            $recheck = Get-FfObservation -ProcessIds $ids -WindowId $target.windowId
+            $recheck = Get-FfObservation -ProcessIds @(Get-FfProcessIds)
             if (!$recheck.ok -or -not (Test-FfSameTarget $recheck.target $target) -or -not (Test-FfSameState $recheck.state $before)) { Stop-FfStep 'user_changed' }
             $toggle = Get-FfToggle $recheck.notes
-            if ($null -eq $toggle) { Stop-FfStep 'expand_failed' }
+            if ($null -eq $toggle) { $diag = 'expand:toggle_missing'; Stop-FfStep 'expand_failed' }
             $mutated = $true
             $toggle.Toggle()
             $expandedAt = [DateTime]::UtcNow
-            $current = Wait-FfPanel -ProcessIds $ids -WindowId $target.windowId -Panel 'expanded' -Deadline $deadline
-            if ($null -eq $current) { $left = $expect; Stop-FfStep 'expand_failed' }
+            $current = Wait-FfPanel -ProcessIds $ids -Target $target -Panel 'expanded' -Deadline $deadline
+            if ($null -eq $current) { $left = $expect; $diag = 'expand:unconfirmed'; Stop-FfStep 'expand_failed' }
             $left = $current.state
             if ($script:FfRepaint -eq 'hover') { $hoverHint = Get-FfHoverHint $current.notes }
             Send-FfFrame ([ordered]@{ ev = 'mutated'; op = $op; action = 'expand'; state = $left })
-            if (-not (Test-FfSameTarget $current.target $target)) { Stop-FfStep 'source_changed' }
         }
         if ($left.tab -ne 'transcript') {
             Test-FfExpired $deadline
             $expect = [ordered]@{ panel = 'expanded'; tab = 'transcript'; tabName = $null }
             Send-FfFrame ([ordered]@{ ev = 'intent'; op = $op; action = 'select_transcript'; target = $target; before = $before; expect = $expect })
             if (-not (Wait-FfHostReply $op)) { Stop-FfStep 'cancelled' }
-            $recheck = Get-FfObservation -ProcessIds $ids -WindowId $target.windowId
-            if (!$recheck.ok -or -not (Test-FfSameState $recheck.state $left) -or $null -eq $recheck.transcript) { Stop-FfStep 'user_changed' }
+            $recheck = Get-FfObservation -ProcessIds @(Get-FfProcessIds)
+            if (!$recheck.ok -or -not (Test-FfSameTarget $recheck.target $target) -or
+                -not (Test-FfSameState $recheck.state $left) -or $null -eq $recheck.transcript) { Stop-FfStep 'user_changed' }
             $mutated = $true
-            if (-not (Invoke-FfElement $recheck.transcript)) { Stop-FfStep 'tab_switch_failed' }
-            $current = Wait-FfPanel -ProcessIds $ids -WindowId $target.windowId -Panel 'expanded' -Tab 'transcript' -Deadline $deadline
-            if ($null -eq $current) { $left = $expect; Stop-FfStep 'tab_switch_failed' }
+            if (-not (Invoke-FfElement $recheck.transcript)) { $diag = 'tab:invoke_unavailable'; Stop-FfStep 'tab_switch_failed' }
+            $current = Wait-FfPanel -ProcessIds $ids -Target $target -Panel 'expanded' -Tab 'transcript' -Deadline $deadline
+            if ($null -eq $current) { $left = $expect; $diag = 'tab:unconfirmed'; Stop-FfStep 'tab_switch_failed' }
             $left = $current.state
             Send-FfFrame ([ordered]@{ ev = 'mutated'; op = $op; action = 'select_transcript'; state = $left })
         }
         Test-FfExpired $deadline
         Send-FfFrame ([ordered]@{ ev = 'checkpoint'; op = $op; step = 'read' })
         if (-not (Wait-FfHostReply $op)) { Stop-FfStep 'cancelled' }
-        $current = Get-FfObservation -ProcessIds $ids -WindowId $target.windowId
-        if (!$current.ok -or -not (Test-FfSameTarget $current.target $target)) { Stop-FfStep 'source_changed' }
-        if (-not (Test-FfSameState $current.state $left)) { Stop-FfStep 'user_changed' }
+        [void](Get-FfLockedTranscriptObservation -Target $target)
         $read = Get-FirefliesTranscript
-        $diag = 'v1:' + $(if ($read.ok) { 'ok' } else { [string]$read.code })
-        if (-not $read.ok -and ([string]$read.code -eq 'source_unconfirmed' -or [string]$read.code -eq 'capture_unavailable')) {
-            # Fireflies 2.x layout: read the text pieces of the Transcript tab without the clipboard.
+        $v1Code = [string]$read.code
+        $diag = 'v1:' + $(if ($read.ok) { 'ok' } else { $v1Code })
+        if (!$read.ok -and $v1Code -in @('no_active_recording', 'source_unconfirmed', 'capture_unavailable')) {
+            # V1 requires a visible Stop button. V2 accepts an enabled offscreen Stop, but only
+            # in the same locked Live Assist window with Transcript independently confirmed.
             Test-FfExpired $deadline
-            $alt = Get-FfTranscriptTokens -Window $current.window
-            $diag += ';' + [string]$alt.diag
-            if ($alt.ok) { $read = $alt } elseif ($read.code -eq 'capture_unavailable') { $read = $alt }
+            $current = Get-FfLockedTranscriptObservation -Target $target
+            $read = Get-FfTranscriptTokens -Window $current.window -ExpectedRecordingId $target.recordingId
+            $diag += ';' + [string]$read.diag
         }
-        if ($read.ok -and $null -ne $read.tokens) {
-            $frame.ok = $true; $frame.sourceId = [string]$read.sourceId; $frame.tokens = $read.tokens
-        } elseif ($read.ok) {
-            $frame.ok = $true; $frame.sourceId = [string]$read.sourceId; $frame.rows = $read.rows
-        } elseif ([string]$Request.clipboard -eq 'text-only' -and ($read.code -eq 'source_unconfirmed' -or $read.code -eq 'capture_unavailable')) {
+        if ($read.ok) {
+            if ([string]$read.sourceId -ne [string]$target.recordingId) { Stop-FfStep 'source_changed' }
+            [void](Get-FfLockedTranscriptObservation -Target $target)
+            $frame.ok = $true; $frame.sourceId = [string]$read.sourceId
+            if ($null -ne $read.tokens) { $frame.tokens = $read.tokens } else { $frame.rows = $read.rows }
+        } elseif ([string]$Request.clipboard -eq 'text-only' -and $v1Code -ne 'no_active_recording' -and
+            [string]$read.diag -like 'v2:empty,*') {
+            # Only a recognized but textless UIA surface can take the opt-in Copy path.
             Test-FfExpired $deadline
-            $clip = Read-FfClipboardTranscript -Observation $current -ProcessIds $ids
+            $current = Get-FfLockedTranscriptObservation -Target $target
+            $surface = Get-FfTranscriptSurface -Window $current.window
+            if (!$surface.ok) { Stop-FfStep 'source_unconfirmed' }
+            if ((Get-FfRuntimeId $surface.stop) -ne [string]$target.recordingId) { Stop-FfStep 'source_changed' }
+            $clip = Read-FfClipboardTranscript -Copy $surface.copy -ProcessIds $ids
             $clipboard = $clip.clipboard
             $diag += ';clip:' + $(if ($clip.ok) { 'ok' } else { [string]$clip.code })
             if (!$clip.ok) { Stop-FfStep $clip.code }
+            [void](Get-FfLockedTranscriptObservation -Target $target)
             $frame.ok = $true; $frame.sourceId = [string]$target.recordingId; $frame.clipboardText = $clip.clipboardText
         } else {
             Stop-FfStep $read.code
