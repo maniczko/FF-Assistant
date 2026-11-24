@@ -108,11 +108,27 @@ try {
     if ($version) { Add-Line ('fireflies version: ' + $version) }
     $windows = @(Get-FfLiveAssistWindows $ids)
     Add-Line ('Live Assist windows (visible): ' + $windows.Count)
+    # Every top-level window of the Fireflies processes. Titles other than known app names are
+    # replaced by their length (a title could contain a meeting name).
+    $tops = @()
+    if ($ids.Count) {
+        $tops = @($ae::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition) | Where-Object {
+            $_.Current.ProcessId -in $ids
+        })
+    }
+    Add-Line ('fireflies top-level windows: ' + $tops.Count)
+    foreach ($top in $tops) {
+        $tn = [string]$top.Current.Name
+        $shown = $(if ($tn -in @('Live Assist', 'Fireflies', 'Fireflies.ai', '')) { '"' + $tn + '"' } else { '(len=' + $tn.Length + ')' })
+        $cls = [string]$top.Current.ClassName
+        if ($cls -notmatch '^[A-Za-z0-9_:.-]{1,60}$') { $cls = '(len=' + $cls.Length + ')' }
+        Add-Line ('  window name=' + $shown + ' class=' + $cls + ' offscreen=' + $top.Current.IsOffscreen + ' enabled=' + $top.Current.IsEnabled)
+    }
     $observation = Get-FfObservation -ProcessIds $ids
     if ($observation.ok) {
         Add-Line ('observation: panel=' + $observation.state.panel + ' tab=' + $observation.state.tab + ' tabName=' + $observation.state.tabName)
     } else {
-        Add-Line ('observation: ' + $observation.code)
+        Add-Line ('observation: ' + $observation.code + $(if ($observation.detail) { ' detail=' + $observation.detail } else { '' }))
     }
     $focused = $null
     try { $focused = $ae::FocusedElement } catch { }
@@ -134,6 +150,15 @@ try {
         Add-Line '--- tree (raw view) ---'
         Write-FfNode $window 0
         Add-Line ('--- nodes: ' + $script:Count + $(if ($script:Truncated) { ' (truncated)' } else { '' }) + ' ---')
+    } else {
+        # No visible Live Assist window: show the structure of a hidden one, if any (no readers run).
+        $hidden = @($tops | Where-Object { [string]$_.Current.Name -eq 'Live Assist' })
+        if ($hidden.Count) {
+            $window = $hidden[0].GetUpdatedCache($request)
+            Add-Line '--- tree of a hidden Live Assist window (raw view) ---'
+            Write-FfNode $window 0
+            Add-Line ('--- nodes: ' + $script:Count + $(if ($script:Truncated) { ' (truncated)' } else { '' }) + ' ---')
+        }
     }
 } catch {
     Add-Line ('probe error: ' + $_.Exception.GetType().Name)

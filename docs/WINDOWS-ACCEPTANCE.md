@@ -52,6 +52,8 @@ Skrypt niczego nie klika, nie zmienia fokusu i nie używa schowka.
 
 | 24.11.2026 | 3f3a619 / 42c417e | Obserwacja użytkownika po operacji FF Assistant | **Zamrożenie pastylki**: po operacji zwinięta pastylka zostaje szarym, pustym prostokątem i nie odświeża się sama; wraca do normy dopiero po najechaniu kursorem myszy | To objaw FF-011. Kontrola `restore=restored` (UI Automation) go **nie wykrywa** — stan w drzewie UIA jest poprawny, obraz nie. Hipoteza (niepotwierdzona): przezroczyste okno Fireflies nie jest odmalowywane, gdy stan zmienia się bez prawdziwego najechania kursorem; to tłumaczyłoby też wcześniejsze zamrożenia po Minimize. |
 
+| 24.11.2026, 15:22 | 4129e4f (0.8.3-p0.4) | B0, `TEST-ODMRAZANIE-PASTYLKI.cmd`, 6 wariantów | **Brak danych** — każdy wariant pominięty z kodem `no_active_recording`; panel nie został ani razu otwarty, żaden wariant odświeżania nie został sprawdzony | Fireflies 2.0.9 był uruchomiony (wersja odczytana z procesu), ale skrypt nie znalazł widocznego okna Live Assist albo przycisku Stop recording. Wersja 0.8.3-p0.4 nie rozróżniała tych przypadków. Od 0.8.3-p0.5 wynik zawiera przyczynę (`detail=no_window`, `window_offscreen`, `no_assist_window,windows=N`, `no_stop_button`), a test pozwala poprawić stan i spróbować ponownie. Do powtórzenia przy trwającym nagraniu testowym. |
+
 Reakcja w 0.8.3-p0.3: dodany drugi, odporny na układ odczyt tekstu bez schowka (`v2`),
 kody etapów w wynikach prób i diagnostyka układu. Wymaga ponownego przebiegu A1.
 
@@ -64,6 +66,12 @@ sposób wymuszenia odświeżenia okna: `none` (punkt odniesienia), `redraw`, `fr
 prawdziwego kursora), `hover-around`. Wynik: `%LOCALAPPDATA%\FfAssistant-P0\pill-repaint-test.txt`.
 Wariant, który działa, sprawdza się potem w seriach prób: `RUN-CAPTURE-TRIALS.cmd --repaint <wariant>`.
 Domyślnie (bez `--repaint` / `FF_CAPTURE_REPAINT`) żaden z tych mechanizmów nie jest używany.
+
+Od 0.8.3-p0.5: jeśli cykl nie może się zacząć (brak nagrania, panel rozwinięty, kilka okien),
+test pokazuje przyczynę i podpowiedź, pozwala poprawić stan i spróbować ponownie (do 3 razy na
+wariant) albo zakończyć test (`k`). Próby odczytu raportują przyczynę braku nagrania w polu
+diagnostycznym (`obs:no_stop_button` itp.), a diagnostyka układu wypisuje okna procesu Fireflies
+(tytuły inne niż nazwy aplikacji są zastąpione długością).
 
 ## B. FF-011 — 30 interakcji bez zamrożenia
 

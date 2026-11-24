@@ -63,8 +63,22 @@ function Get-FfLiveAssistWindows {
     })
 }
 
+# Why no visible Live Assist window was found. Returns a short code only (never a window title):
+# no_window, window_offscreen, no_assist_window,windows=N or probe_failed.
+function Get-FfNoWindowDetail {
+    param([int[]]$ProcessIds)
+    try {
+        $all = @($script:FfAE::RootElement.FindAll($script:FfScope::Children, [System.Windows.Automation.Condition]::TrueCondition) | Where-Object {
+            $_.Current.ProcessId -in $ProcessIds
+        })
+        if (!$all.Count) { return 'no_window' }
+        if (@($all | Where-Object { [string]$_.Current.Name -eq 'Live Assist' }).Count) { return 'window_offscreen' }
+        return ('no_assist_window,windows=' + $all.Count)
+    } catch { return 'probe_failed' }
+}
+
 # Observe the Live Assist window without changing it.
-# Returns @{ok; code; window; target; state; notes; transcript}
+# Returns @{ok; code; detail; window; target; state; notes; transcript}
 function Get-FfObservation {
     param([int[]]$ProcessIds, [string]$WindowId = '')
     if (!$ProcessIds.Count) { return @{ok = $false; code = 'fireflies_not_running' } }
@@ -73,13 +87,13 @@ function Get-FfObservation {
         $windows = @($windows | Where-Object { (Get-FfRuntimeId $_) -eq $WindowId })
         if (!$windows.Count) { return @{ok = $false; code = 'target_gone' } }
     }
-    if (!$windows.Count) { return @{ok = $false; code = 'no_active_recording' } }
+    if (!$windows.Count) { return @{ok = $false; code = 'no_active_recording'; detail = (Get-FfNoWindowDetail $ProcessIds) } }
     if ($windows.Count -gt 1) { return @{ok = $false; code = 'multiple_windows' } }
     $window = $windows[0]
     $buttonType = $script:FfCT::Button
     $tabType = $script:FfCT::TabItem
     $stops = @(Find-FfNamed $window 'Stop recording' | Where-Object { $_.Current.ControlType -eq $buttonType })
-    if (!$stops.Count) { return @{ok = $false; code = 'no_active_recording' } }
+    if (!$stops.Count) { return @{ok = $false; code = 'no_active_recording'; detail = 'no_stop_button' } }
     if ($stops.Count -gt 1) { return @{ok = $false; code = 'multiple_controls' } }
     $transcript = @(Find-FfNamed $window 'Transcript' | Where-Object {
         ($_.Current.ControlType -eq $buttonType -or $_.Current.ControlType -eq $tabType) -and (Test-FfVisible $_)

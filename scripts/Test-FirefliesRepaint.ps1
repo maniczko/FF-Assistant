@@ -23,10 +23,10 @@ function Wait-FfPanelState {
 
 function Invoke-FfCycle {
     param([string]$Mode)
-    $r = [ordered]@{ mode = $Mode; result = ''; nudge = ''; cursorOver = $false; answer = '' }
+    $r = [ordered]@{ mode = $Mode; result = ''; detail = ''; nudge = ''; cursorOver = $false; answer = '' }
     $ids = @(Get-FfProcessIds)
     $start = Get-FfObservation -ProcessIds $ids
-    if (!$start.ok) { $r.result = [string]$start.code; return $r }
+    if (!$start.ok) { $r.result = [string]$start.code; $r.detail = [string]$start.detail; return $r }
     if ([string]$start.state.panel -ne 'collapsed') { $r.result = 'not_collapsed_at_start'; return $r }
     $windowId = [string]$start.target.windowId
     $r.cursorOver = Test-FfCursorOverWindow $start.window
@@ -89,6 +89,27 @@ function Invoke-FfCycle {
     }
 }
 
+# Operator hint (Polish, no diacritics) for a cycle that could not start.
+function Get-FfStartHint {
+    param($R)
+    switch ([string]$R.result) {
+        'fireflies_not_running' { return 'Fireflies Desktop nie jest uruchomiony.' }
+        'multiple_windows' { return 'Widac kilka okien Live Assist. Zostaw jedno nagranie.' }
+        'not_collapsed_at_start' { return 'Panel jest rozwiniety. Zwin pastylke przyciskiem Notes.' }
+        'panel_state_unknown' { return 'Nie rozpoznano stanu pastylki. Najedz na nia mysza, zjedz i sprobuj ponownie.' }
+        'no_active_recording' {
+            switch -Wildcard ([string]$R.detail) {
+                'no_stop_button' { return 'Okno Live Assist jest, ale bez przycisku Stop recording: nagranie nie trwa albo jest wstrzymane.' }
+                'window_offscreen' { return 'Okno Live Assist jest ukryte lub zminimalizowane. Pokaz pastylke na ekranie.' }
+                'no_window' { return 'Fireflies dziala, ale nie ma zadnego okna. Rozpocznij TESTOWE nagranie.' }
+                'no_assist_window*' { return 'Fireflies dziala, ale nie ma okna Live Assist (pastylki). Rozpocznij TESTOWE nagranie.' }
+                default { return 'Nie znaleziono aktywnego nagrania. Rozpocznij TESTOWE nagranie.' }
+            }
+        }
+        default { return '' }
+    }
+}
+
 $lines = [Collections.Generic.List[string]]::new()
 $lines.Add('FF-011 pill repaint experiment ' + [DateTime]::Now.ToString('yyyy-MM-dd HH:mm:ss'))
 try {
@@ -97,13 +118,25 @@ try {
 } catch { }
 Write-Host ''
 Write-Host 'FF Assistant - test odmrazania pastylki Fireflies (FF-011).'
+$quit = $false
+$retryable = @('fireflies_not_running', 'no_active_recording', 'multiple_windows', 'not_collapsed_at_start', 'panel_state_unknown')
 foreach ($mode in $Modes) {
+    if ($quit) { $lines.Add('mode=' + $mode + ' result=not_run'); continue }
     Write-Host ''
     Write-Host ('=== Wariant: ' + $mode + ' ===')
     Write-Host '1. Jesli pastylka jest szara, najedz na nia mysza i zjedz, az wyglada normalnie (zwinieta).'
     Write-Host '2. Odsun kursor daleko od pastylki (np. na dol ekranu) i nie ruszaj mysza az do pytania.'
     [void](Read-Host '3. Nacisnij Enter, aby rozpoczac')
-    $r = Invoke-FfCycle $mode
+    $attempt = 0
+    while ($true) {
+        $attempt++
+        $r = Invoke-FfCycle $mode
+        if ($r.result -eq 'cycle_done' -or $r.result -notin $retryable -or $attempt -ge 3) { break }
+        Write-Host ('Nie mozna zaczac: ' + $r.result + $(if ($r.detail) { ' (' + $r.detail + ')' } else { '' }))
+        Write-Host (Get-FfStartHint $r)
+        $again = ([string](Read-Host 'Popraw to i nacisnij Enter, aby sprobowac ponownie (k = zakoncz test)')).Trim().ToLowerInvariant()
+        if ($again -eq 'k') { $quit = $true; break }
+    }
     if ($r.result -eq 'cycle_done') {
         Write-Host 'Panel zostal otwarty i zamkniety. NIE najezdzaj teraz na pastylke.'
         $answer = ''
@@ -114,9 +147,11 @@ foreach ($mode in $Modes) {
         }
         $r.answer = $answer
     } else {
-        Write-Host ('Wariant pominiety: ' + $r.result)
+        Write-Host ('Wariant pominiety: ' + $r.result + $(if ($r.detail) { ' (' + $r.detail + ')' } else { '' }))
+        $hint = Get-FfStartHint $r
+        if ($hint) { Write-Host $hint }
     }
-    $line = 'mode=' + $r.mode + ' result=' + $r.result + ' nudge=' + $r.nudge + ' cursorOver=' + $r.cursorOver + ' answer=' + $r.answer
+    $line = 'mode=' + $r.mode + ' result=' + $r.result + $(if ($r.detail) { ' detail=' + $r.detail } else { '' }) + ' nudge=' + $r.nudge + ' cursorOver=' + $r.cursorOver + ' answer=' + $r.answer
     $lines.Add($line)
     Write-Host $line
 }

@@ -133,7 +133,11 @@ function Invoke-FfCapture {
     try {
         $ids = @(Get-FfProcessIds)
         $observed = Get-FfObservation -ProcessIds $ids
-        if (!$observed.ok) { Stop-FfStep $observed.code }
+        if (!$observed.ok) {
+            # Why the recording was not found (code only), e.g. obs:no_stop_button.
+            if ($observed.detail) { $diag = 'obs:' + [string]$observed.detail }
+            Stop-FfStep $observed.code
+        }
         $target = $observed.target; $before = $observed.state; $left = $observed.state
         Send-FfFrame ([ordered]@{ ev = 'observed'; op = $op; target = $target; state = $before })
         if ($before.panel -eq 'expanded' -and $before.tab -eq 'other' -and -not $before.tabName) {

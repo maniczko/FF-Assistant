@@ -102,3 +102,18 @@ test('FF-011 repaint nudges never move the cursor or send input to other windows
   assert.match(restorer, /if \(\$repaint -and \$panel -eq 'restored' -and \[string\]\$entry\.before\.panel -eq 'collapsed'\)/);
   assert.match(repaint, /if \(\$Mode -notin \$script:FfRepaintModes\) \{ return 'off' \}/);
 });
+
+test('a missing recording is reported with a reason code, never a window title', () => {
+  assert.match(common, /code = 'no_active_recording'; detail = \(Get-FfNoWindowDetail \$ProcessIds\)/);
+  assert.match(common, /code = 'no_active_recording'; detail = 'no_stop_button'/);
+  // The reason is a fixed code: Get-FfNoWindowDetail never returns a window Name.
+  const fn = common.slice(common.indexOf('function Get-FfNoWindowDetail'), common.indexOf('# Observe the Live Assist window'));
+  assert.doesNotMatch(fn, /return[^\n]*Current\.Name/);
+  assert.match(worker, /if \(\$observed\.detail\) \{ \$diag = 'obs:' \+ \[string\]\$observed\.detail \}/);
+  // The probe prints only known app titles; any other title is replaced by its length.
+  assert.match(inspector, /\$tn -in @\('Live Assist', 'Fireflies', 'Fireflies\.ai', ''\)/);
+  assert.match(inspector, /'\(len=' \+ \$tn\.Length \+ '\)'/);
+  // The experiment lets the operator fix Fireflies and retry instead of skipping every variant.
+  assert.match(repaintTest, /\$attempt -ge 3/);
+  assert.match(repaintTest, /Get-FfStartHint \$r/);
+});
