@@ -18,6 +18,7 @@ import {readLiveBudgetConfig,LiveBudgetGuard} from './live/budget-guard.mjs';
 import {HintFreshnessTracker} from './live/hint-freshness.mjs';
 import {join} from 'node:path';
 import {createWindowsTextReader} from './capture/windows-text-reader.mjs';
+import {createDesktopReader} from './capture/desktop-reader.mjs';
 import {createDesktopRequests} from './capture/desktop-requests.mjs';
 
 const argv = new Set(process.argv.slice(2));
@@ -53,14 +54,14 @@ if (modeDesktopDemo) {
 } else if (modeDesktop) {
   const openaiKey = process.env.OPENAI_API_KEY?.trim();
   if (!openaiKey) fail('Missing OPENAI_API_KEY (not printed).');
-  if (process.env.FF_LIVE_BUDGET_FILE?.trim()) {
-    try {
-      const config = readLiveBudgetConfig(process.env.FF_LIVE_BUDGET_FILE.trim());
-      if (config.pricing.modelId !== (process.env.FF_OPENAI_MODEL || 'gpt-5.4-mini')) fail('Budget model differs from configured OpenAI model.');
-      const ledgerPath = process.env.FF_LIVE_LEDGER_PATH || join(process.env.LOCALAPPDATA || process.env.HOME || '.', 'FfAssistant-P0', 'ledger.json');
-      budgetGuard = new LiveBudgetGuard({ config, ledgerPath });
-    } catch { fail('Invalid configured desktop budget.'); }
-  }
+  // Every paid desktop request needs a fresh official price list and a persisted cost limit.
+  if (!process.env.FF_LIVE_BUDGET_FILE?.trim()) fail('Desktop live requires FF_LIVE_BUDGET_FILE with official USD pricing. No API call performed.');
+  try {
+    const config = readLiveBudgetConfig(process.env.FF_LIVE_BUDGET_FILE.trim());
+    if (config.pricing.modelId !== (process.env.FF_OPENAI_MODEL || 'gpt-5.4-mini')) fail('Budget model differs from configured OpenAI model.');
+    const ledgerPath = process.env.FF_LIVE_LEDGER_PATH || join(process.env.LOCALAPPDATA || process.env.HOME || '.', 'FfAssistant-P0', 'ledger.json');
+    budgetGuard = new LiveBudgetGuard({ config, ledgerPath });
+  } catch { fail('Invalid configured desktop budget.'); }
   session = new DesktopSession();
   generate = createOpenAIHintGenerator({apiKey:openaiKey, model:process.env.FF_OPENAI_MODEL || 'gpt-5.4-mini', returnUsage:true});
 } else if (modeDemo || modeDemoOpenAI) {
@@ -134,7 +135,7 @@ const desktop = modeDesktop ? createDesktopRequests({session,service,emit,demo:m
   reader:modeDesktopDemo ? {
     capture:async()=>({ok:true,text:'Testowe wdrożenie jest gotowe.\nJakie są następne kroki?'}),
     stop() {}
-  } : createWindowsTextReader()}) : null;
+  } : process.env.FF_CAPTURE_ENGINE === 'p08-clipboard' ? createWindowsTextReader() : createDesktopReader()}) : null;
 const heartbeat=createHeartbeatReporter({emit,getStatus:()=>session.status});
 let ended=false;
 function stop(){

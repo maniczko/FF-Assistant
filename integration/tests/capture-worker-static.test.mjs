@@ -1,0 +1,67 @@
+// Static checks of the Windows capture worker. They do not execute PowerShell and are
+// not evidence of behaviour on real Fireflies; the Windows CI job parses the scripts.
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {resolve} from 'node:path';
+import {WORKER_CODES} from '../capture/recoverable-reader.mjs';
+
+const root = resolve(import.meta.dirname, '../..');
+const read = rel => readFileSync(resolve(root, rel), 'utf8');
+const worker = read('scripts/FirefliesCaptureWorker.ps1');
+const common = read('scripts/FirefliesUiaCommon.ps1');
+const restorer = read('scripts/Restore-FirefliesState.ps1');
+const ui = read('apps/desktop-windows-test/LiveManualUi.ps1');
+
+test('new capture scripts are ASCII-only for Windows PowerShell 5.1', () => {
+  for (const source of [worker, common, restorer]) assert.doesNotMatch(source, /[^\x00-\x7F]/);
+});
+
+test('no Minimize button, screen coordinates or synthetic input are used', () => {
+  for (const source of [worker, common, restorer]) {
+    assert.doesNotMatch(source, /['"]Minimize['"]/);
+    assert.doesNotMatch(source, /SetCursorPos|mouse_event|SendInput|keybd_event|SendKeys|BoundingRectangle|ClickablePoint/);
+  }
+});
+
+test('every UI change waits for the host journal acknowledgement first', () => {
+  const handshake = [...worker.matchAll(/Wait-FfHostReply \$op/g)].map(m => m.index);
+  const toggle = worker.indexOf('$toggle.Toggle()');
+  const tab = worker.indexOf('Invoke-FfElement $recheck.transcript');
+  assert.ok(handshake.length >= 3);
+  assert.ok(handshake[0] < toggle && toggle > 0, 'expand happens after the first acknowledgement');
+  assert.ok(handshake[1] < tab && tab > toggle, 'tab switch happens after the second acknowledgement');
+  assert.ok(worker.indexOf("action = 'expand'") < handshake[0]);
+  assert.match(worker, /\$mutated = \$true\s+\$toggle\.Toggle\(\)/, 'mutation is flagged before the action');
+});
+
+test('worker restores in finally and only undoes its own changes', () => {
+  const fin = worker.indexOf('} finally {\n        if ($mutated) {');
+  assert.ok(fin > 0);
+  assert.ok(worker.indexOf('Restore-FfState', fin) > fin);
+  assert.match(common, /if \(Test-FfSameState \$now\.state \$Before\) \{ return 'not_needed' \}/);
+  assert.match(common, /if \(-not \(Test-FfSameState \$now\.state \$Left\)\) \{ return 'user_changed' \}/);
+  assert.match(restorer, /Restore-FfState -Target \$entry\.target -Before \$entry\.before -Left \$entry\.expect/);
+});
+
+test('worker never persists or prints transcript text outside the JSON frame', () => {
+  for (const source of [worker, common, restorer]) {
+    assert.doesNotMatch(source, /Out-File|Set-Content|Add-Content|WriteAllText|Export-Csv|Export-Clixml|Write-Host|Write-Output|Start-Transcript/);
+  }
+  assert.match(worker, /clipboard_rich_content/);
+  assert.match(worker, /GetClipboardSequenceNumber\(\) -eq \$ours/, 'clipboard restored only if unchanged since our copy');
+});
+
+test('worker error codes are known to the host and translated in the UI', () => {
+  const emitted = new Set([...worker.matchAll(/Stop-FfStep '([a-z_]+)'/g)].map(m => m[1]));
+  for (const code of emitted) assert.ok(WORKER_CODES.has(code), code);
+  for (const code of ['restore_unconfirmed', 'user_changed', 'panel_state_unknown', 'expand_failed',
+    'tab_switch_failed', 'clipboard_rich_content', 'journal_unavailable']) {
+    assert.match(ui, new RegExp(`\\b${code}='`), code);
+  }
+});
+
+test('protocol event names match the host', () => {
+  for (const ev of ['observed', 'intent', 'mutated', 'checkpoint', 'result', 'verified']) assert.match(worker, new RegExp(`ev = '${ev}'`));
+  assert.match(restorer, /ev = 'restore'/);
+});

@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "limits": {
+    "maxRequestsPerMinute": 2,
+    "maxRequestsPerSession": 20,
+    "maxRequestsPerDay": 30,
+    "maxInputTokens": 16384,
+    "maxOutputTokens": 240,
+    "maxEstimatedCostPerMeetingUsd": 0.1,
+    "maxEstimatedCostPerDayUsd": 0.25,
+    "currency": "USD"
+  },
+  "pricing": {
+    "modelId": "gpt-5.4-mini",
+    "inputUsdPerMillionTokens": 0.75,
+    "outputUsdPerMillionTokens": 4.5,
+    "updatedAt": "2026-11-24",
+    "validUntil": "2026-12-08",
+    "source": "https://developers.openai.com/api/docs/models/gpt-5.4-mini"
+  }
+}

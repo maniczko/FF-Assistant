@@ -2,7 +2,9 @@ import {createPrivacyGate} from './privacy-gate.mjs';
 import {getCommand} from '../live/commands.mjs';
 import {selectTranscriptContext} from '../live/transcript-context.mjs';
 
-export function createDesktopRequests({reader, session, service, emit, demo=false, approvalMs=60000}) {
+const NOTICES = new Set(['clipboard_not_restored', 'focus_not_restored', 'previous_state_recovered']);
+
+export function createDesktopRequests({reader, session, service, emit, demo=false, approvalMs=60000, maxContextAgeMs=90000, now=() => Date.now()}) {
   let active = null;
   const usedIds = new Set();
 
@@ -56,7 +58,8 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         // Create the decision slot before sending the preview to the local UI.
         showPreview:async ({id,context}) => {
           pendingDecision = waitDecision(id);
-          emit({type:'desktop.preview',operationId,approvalId:id,context});
+          const notice = (captured.notices ?? []).find(code => NOTICES.has(code));
+          emit({type:'desktop.preview',operationId,approvalId:id,context,...(notice ? {notice} : {})});
         },
         requestDecision:() => pendingDecision
       });
@@ -64,10 +67,20 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
       if (signal.aborted) return error('cancelled');
       if (!approval.approved) return error('privacy_denied');
       if (!demo) {
-        const current = await reader.capture({signal});
-        if (signal.aborted) return error('cancelled');
-        if (!current.ok || current.sourceId !== captured.sourceId || current.lastSeconds !== captured.lastSeconds ||
-            selectTranscriptContext(current.text) !== approval.context) return error('stale_context');
+        if (typeof reader.verify === 'function') {
+          // Recoverable reader: send exactly the approved preview, but only while the same
+          // recording is still active and the preview is recent. Observation only: the
+          // Fireflies panel is not opened a second time.
+          if (!Number.isFinite(captured.capturedAt) || now() - captured.capturedAt > maxContextAgeMs) return error('stale_context');
+          const current = await reader.verify({signal,sourceId:captured.sourceId});
+          if (signal.aborted) return error('cancelled');
+          if (!current.ok) return error(current.code === 'source_changed' ? 'stale_context' : current.code);
+        } else {
+          const current = await reader.capture({signal});
+          if (signal.aborted) return error('cancelled');
+          if (!current.ok || current.sourceId !== captured.sourceId || current.lastSeconds !== captured.lastSeconds ||
+              selectTranscriptContext(current.text) !== approval.context) return error('stale_context');
+        }
       }
       if (!session.update(approval.context)) return error('empty_context');
       const result = await service.request({commandId,latency,onAccepted: data => {
@@ -94,7 +107,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     cancel,
     stop() {
       cancel();
-      reader.stop();
+      return reader.stop();
     }
   };
 }

@@ -1,0 +1,236 @@
+#requires -Version 5.1
+# FF Assistant desktop capture worker (FF-009 / FF-010 / FF-011). ASCII-only source.
+# Launched by integration/capture/recoverable-reader.mjs with -STA. JSON lines on stdin/stdout.
+# Every Fireflies UI change is announced first ("intent") and performed only after the host
+# confirms that its write-ahead journal is on disk ("proceed"). Transcript text is returned
+# in memory only and is never logged or written to disk. The user's clipboard is not used
+# unless the host explicitly allows the text-only fallback; then plain text is restored and
+# any other clipboard content blocks the fallback.
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+Add-Type -AssemblyName System.Windows.Forms
+. (Join-Path $PSScriptRoot 'FirefliesUiaCommon.ps1')
+. (Join-Path $PSScriptRoot '..\apps\desktop-windows-test\Get-FirefliesTranscript.ps1')
+Add-Type @"
+using System; using System.Runtime.InteropServices;
+public static class FfCaptureWin32 {
+ [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+ [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+ [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
+ [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
+ [DllImport("user32.dll")] public static extern uint GetClipboardSequenceNumber();
+ [DllImport("user32.dll")] public static extern IntPtr GetClipboardOwner();
+}
+"@
+
+function Send-FfFrame {
+    param($Frame)
+    [Console]::Out.WriteLine((ConvertTo-Json -InputObject $Frame -Compress -Depth 6))
+    [Console]::Out.Flush()
+}
+
+function Stop-FfStep {
+    param([string]$Code)
+    throw [System.InvalidOperationException]::new('ff:' + $Code)
+}
+
+# Block until the host answers a handshake. Anything but "proceed" for this operation means stop.
+function Wait-FfHostReply {
+    param([string]$Op)
+    $line = [Console]::ReadLine()
+    if ($null -eq $line) { return $false }
+    try { $reply = $line | ConvertFrom-Json } catch { return $false }
+    return ([string]$reply.cmd -eq 'proceed' -and [string]$reply.op -eq $Op)
+}
+
+function Test-FfExpired {
+    param([DateTime]$Deadline)
+    if ([DateTime]::UtcNow -ge $Deadline) { Stop-FfStep 'capture_timeout' }
+}
+
+function Wait-FfPanel {
+    param([int[]]$ProcessIds, [string]$WindowId, [string]$Panel, [string]$Tab = '', [DateTime]$Deadline)
+    $limit = [DateTime]::UtcNow.AddSeconds(4)
+    if ($Deadline -lt $limit) { $limit = $Deadline }
+    do {
+        Start-Sleep -Milliseconds 150
+        $now = Get-FfObservation -ProcessIds $ProcessIds -WindowId $WindowId
+        if ($now.ok -and [string]$now.state.panel -eq $Panel -and (!$Tab -or [string]$now.state.tab -eq $Tab)) { return $now }
+    } while ([DateTime]::UtcNow -lt $limit)
+    return $null
+}
+
+function Get-FfFocusPid {
+    param([IntPtr]$Handle)
+    [uint32]$owner = 0
+    [void][FfCaptureWin32]::GetWindowThreadProcessId($Handle, [ref]$owner)
+    return [int]$owner
+}
+
+# Plain-text clipboard fallback. Refuses when the clipboard holds non-text formats.
+function Read-FfClipboardTranscript {
+    param($Observation, [int[]]$ProcessIds)
+    $result = @{ ok = $false; code = 'capture_unavailable'; clipboard = 'untouched' }
+    $data = [Windows.Forms.Clipboard]::GetDataObject()
+    $formats = @(if ($null -ne $data) { $data.GetFormats($false) })
+    $plain = @('UnicodeText', 'Text', 'System.String', 'Locale', 'OEMText')
+    if (@($formats | Where-Object { $_ -notin $plain }).Count) { $result.code = 'clipboard_rich_content'; return $result }
+    $hadText = [Windows.Forms.Clipboard]::ContainsText()
+    $saved = $(if ($hadText) { [Windows.Forms.Clipboard]::GetText() } else { '' })
+    $copies = @(Find-FfNamed $Observation.window 'Copy' | Where-Object { $_.Current.ControlType -eq $script:FfCT::Button -and (Test-FfVisible $_) })
+    if ($copies.Count -ne 1) { $result.code = 'copy_unavailable'; return $result }
+    $before = [FfCaptureWin32]::GetClipboardSequenceNumber()
+    $ours = $null
+    try {
+        if (-not (Invoke-FfElement $copies[0])) { $result.code = 'copy_unavailable'; return $result }
+        $end = [DateTime]::UtcNow.AddSeconds(3)
+        do { Start-Sleep -Milliseconds 75; $seq = [FfCaptureWin32]::GetClipboardSequenceNumber() } while ($seq -eq $before -and [DateTime]::UtcNow -lt $end)
+        if ($seq -eq $before) { $result.code = 'clipboard_unchanged'; return $result }
+        $result.clipboard = 'not_restored'
+        Start-Sleep -Milliseconds 200
+        $ours = [FfCaptureWin32]::GetClipboardSequenceNumber()
+        if ($seq -ne $ours) { $result.code = 'clipboard_changed'; $ours = $null; return $result }
+        $owner = [FfCaptureWin32]::GetClipboardOwner()
+        if ($owner -eq [IntPtr]::Zero) { $result.code = 'clipboard_owner_missing'; return $result }
+        if ((Get-FfFocusPid $owner) -notin $ProcessIds) { $result.code = 'clipboard_owner_mismatch'; $ours = $null; return $result }
+        if (-not [Windows.Forms.Clipboard]::ContainsText()) { $result.code = 'clipboard_empty'; return $result }
+        $text = [Windows.Forms.Clipboard]::GetText()
+        if ([string]::IsNullOrWhiteSpace($text) -or $text.Length -gt 500000) { $result.code = 'source_unconfirmed'; return $result }
+        $result.ok = $true; $result.code = $null; $result.clipboardText = $text
+        return $result
+    } finally {
+        # Put the user's plain text back only if nobody replaced our copy in the meantime.
+        if ($null -ne $ours) {
+            if ([FfCaptureWin32]::GetClipboardSequenceNumber() -eq $ours) {
+                for ($i = 0; $i -lt 5; $i++) {
+                    try {
+                        if ($hadText -and $saved.Length) { [Windows.Forms.Clipboard]::SetText($saved) } else { [Windows.Forms.Clipboard]::Clear() }
+                        $result.clipboard = 'restored'; break
+                    } catch { Start-Sleep -Milliseconds 50 }
+                }
+            } else {
+                $result.clipboard = 'user_changed'
+            }
+        }
+        $saved = $null
+    }
+}
+
+function Invoke-FfCapture {
+    param($Request)
+    $op = [string]$Request.op
+    $budget = [Math]::Min([Math]::Max([int]$Request.budgetMs, 1000), 60000)
+    $deadline = [DateTime]::UtcNow.AddMilliseconds($budget)
+    $frame = [ordered]@{ ev = 'result'; op = $op; ok = $false; code = $null }
+    $restore = 'not_needed'; $focus = 'unchanged'; $clipboard = 'untouched'
+    $target = $null; $before = $null; $left = $null; $mutated = $false
+    $foreground = [FfCaptureWin32]::GetForegroundWindow()
+    $ids = @()
+    try {
+        $ids = @(Get-FfProcessIds)
+        $observed = Get-FfObservation -ProcessIds $ids
+        if (!$observed.ok) { Stop-FfStep $observed.code }
+        $target = $observed.target; $before = $observed.state; $left = $observed.state
+        Send-FfFrame ([ordered]@{ ev = 'observed'; op = $op; target = $target; state = $before })
+        if ($before.panel -eq 'expanded' -and $before.tab -eq 'other' -and -not $before.tabName) {
+            # The original tab could not be identified, so it could not be restored: do not switch.
+            Stop-FfStep 'transcript_tab_required'
+        }
+        $current = $observed
+        if ($before.panel -eq 'collapsed') {
+            Test-FfExpired $deadline
+            $expect = [ordered]@{ panel = 'expanded'; tab = 'other'; tabName = $null }
+            Send-FfFrame ([ordered]@{ ev = 'intent'; op = $op; action = 'expand'; target = $target; before = $before; expect = $expect })
+            if (-not (Wait-FfHostReply $op)) { Stop-FfStep 'cancelled' }
+            $recheck = Get-FfObservation -ProcessIds $ids -WindowId $target.windowId
+            if (!$recheck.ok -or -not (Test-FfSameTarget $recheck.target $target) -or -not (Test-FfSameState $recheck.state $before)) { Stop-FfStep 'user_changed' }
+            $toggle = Get-FfToggle $recheck.notes
+            if ($null -eq $toggle) { Stop-FfStep 'expand_failed' }
+            $mutated = $true
+            $toggle.Toggle()
+            $current = Wait-FfPanel -ProcessIds $ids -WindowId $target.windowId -Panel 'expanded' -Deadline $deadline
+            if ($null -eq $current) { $left = $expect; Stop-FfStep 'expand_failed' }
+            $left = $current.state
+            Send-FfFrame ([ordered]@{ ev = 'mutated'; op = $op; action = 'expand'; state = $left })
+            if (-not (Test-FfSameTarget $current.target $target)) { Stop-FfStep 'source_changed' }
+        }
+        if ($left.tab -ne 'transcript') {
+            Test-FfExpired $deadline
+            $expect = [ordered]@{ panel = 'expanded'; tab = 'transcript'; tabName = $null }
+            Send-FfFrame ([ordered]@{ ev = 'intent'; op = $op; action = 'select_transcript'; target = $target; before = $before; expect = $expect })
+            if (-not (Wait-FfHostReply $op)) { Stop-FfStep 'cancelled' }
+            $recheck = Get-FfObservation -ProcessIds $ids -WindowId $target.windowId
+            if (!$recheck.ok -or -not (Test-FfSameState $recheck.state $left) -or $null -eq $recheck.transcript) { Stop-FfStep 'user_changed' }
+            $mutated = $true
+            if (-not (Invoke-FfElement $recheck.transcript)) { Stop-FfStep 'tab_switch_failed' }
+            $current = Wait-FfPanel -ProcessIds $ids -WindowId $target.windowId -Panel 'expanded' -Tab 'transcript' -Deadline $deadline
+            if ($null -eq $current) { $left = $expect; Stop-FfStep 'tab_switch_failed' }
+            $left = $current.state
+            Send-FfFrame ([ordered]@{ ev = 'mutated'; op = $op; action = 'select_transcript'; state = $left })
+        }
+        Test-FfExpired $deadline
+        Send-FfFrame ([ordered]@{ ev = 'checkpoint'; op = $op; step = 'read' })
+        if (-not (Wait-FfHostReply $op)) { Stop-FfStep 'cancelled' }
+        $current = Get-FfObservation -ProcessIds $ids -WindowId $target.windowId
+        if (!$current.ok -or -not (Test-FfSameTarget $current.target $target)) { Stop-FfStep 'source_changed' }
+        if (-not (Test-FfSameState $current.state $left)) { Stop-FfStep 'user_changed' }
+        $read = Get-FirefliesTranscript
+        if ($read.ok) {
+            $frame.ok = $true; $frame.sourceId = [string]$read.sourceId; $frame.rows = $read.rows
+        } elseif ([string]$Request.clipboard -eq 'text-only' -and $read.code -eq 'source_unconfirmed') {
+            Test-FfExpired $deadline
+            $clip = Read-FfClipboardTranscript -Observation $current -ProcessIds $ids
+            $clipboard = $clip.clipboard
+            if (!$clip.ok) { Stop-FfStep $clip.code }
+            $frame.ok = $true; $frame.sourceId = [string]$target.recordingId; $frame.clipboardText = $clip.clipboardText
+        } else {
+            Stop-FfStep $read.code
+        }
+    } catch {
+        $message = [string]$_.Exception.Message
+        $frame.ok = $false
+        $frame.code = $(if ($message.StartsWith('ff:')) { $message.Substring(3) } else { 'capture_unavailable' })
+        $frame.Remove('rows'); $frame.Remove('clipboardText'); $frame.Remove('sourceId')
+    } finally {
+        if ($mutated) {
+            $restoreMs = [Math]::Max(1500, [Math]::Min(2500, ($deadline.AddSeconds(2) - [DateTime]::UtcNow).TotalMilliseconds))
+            $restore = Restore-FfState -Target $target -Before $before -Left $left -TimeoutMs ([int]$restoreMs)
+        }
+        try {
+            $now = [FfCaptureWin32]::GetForegroundWindow()
+            if ($now -ne $foreground -and $foreground -ne [IntPtr]::Zero -and (Get-FfFocusPid $now) -in $ids -and [FfCaptureWin32]::IsWindow($foreground)) {
+                [void][FfCaptureWin32]::SetForegroundWindow($foreground)
+                Start-Sleep -Milliseconds 100
+                $focus = $(if ([FfCaptureWin32]::GetForegroundWindow() -eq $foreground) { 'restored' } else { 'not_restored' })
+            }
+        } catch { $focus = 'not_restored' }
+    }
+    $frame.restore = [ordered]@{ panel = $restore }
+    $frame.effects = [ordered]@{ focus = $focus; clipboard = $clipboard }
+    Send-FfFrame $frame
+    $frame = $null
+}
+
+function Invoke-FfVerify {
+    param($Request)
+    $op = [string]$Request.op
+    $frame = [ordered]@{ ev = 'verified'; op = $op; ok = $false; code = 'source_changed' }
+    try {
+        $now = Get-FfObservation -ProcessIds @(Get-FfProcessIds)
+        if (!$now.ok) { $frame.code = $now.code }
+        elseif ([string]$now.target.recordingId -eq [string]$Request.sourceId) { $frame.ok = $true; $frame.code = $null }
+    } catch { $frame.code = 'capture_unavailable' }
+    Send-FfFrame $frame
+}
+
+while ($null -ne ($line = [Console]::ReadLine())) {
+    if ($line.Length -gt 4096) { break }
+    try { $request = $line | ConvertFrom-Json } catch { break }
+    if ([string]$request.op -notmatch '^[a-f0-9]{32}$' -and [string]$request.cmd -ne 'exit') { break }
+    switch ([string]$request.cmd) {
+        'capture' { Invoke-FfCapture $request }
+        'verify' { Invoke-FfVerify $request }
+        default { exit 0 }
+    }
+    $request = $null
+}

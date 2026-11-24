@@ -1,3 +1,12 @@
+# FF Assistant — kanoniczne źródło (wersja eksperymentalna 0.8.3-p0.2)
+
+**NIE jest gotowe do spotkań.** Odczyt ze zwiniętej pastylki Fireflies Desktop i odporne przywracanie
+stanu (FF-009/010/011) są zaimplementowane, ale sprawdzone wyłącznie testami syntetycznymi.
+Odbiór na prawdziwym Windows i Fireflies: `docs/WINDOWS-ACCEPTANCE.md`. Projekt rozwiązania:
+`docs/CAPTURE-RECOVERY.md`. Pochodzenie kodu i mapa migracji: `docs/MIGRATION-MAP.md`.
+
+---
+
 # Ff Assistant — D1 mock integration candidate
 
 **Status: offline integration/recovery candidate, NOT a Windows release.** This workspace brings together the recovered Fireflies GPT v4 test-source candidate and the pre-existing Live Copilot v0.2 module in one source tree. Neither replaces the user's installed Windows files. No deployment, no keys, no GitHub push.

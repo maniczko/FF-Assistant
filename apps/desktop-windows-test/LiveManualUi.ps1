@@ -697,6 +697,8 @@ public sealed class FfLiveHintPopup : Form {
                         $DesktopPreview.Text = $msg.context.Replace("`n", "`r`n")
                         $approve.Enabled = $true
                         $resultLabel.Text = 'Sprawdź fragment w oknie FF Assistant.'
+                        $notices = @{ clipboard_not_restored='Uwaga: nie przywrócono poprzedniej zawartości schowka.'; focus_not_restored='Uwaga: nie przywrócono poprzednio aktywnego okna.'; previous_state_recovered='Przywrócono stan Fireflies po przerwanej operacji.' }
+                        if ($msg.notice -is [string] -and $notices.ContainsKey([string]$msg.notice)) { $resultLabel.Text = $resultLabel.Text + ' ' + $notices[[string]$msg.notice] }
                         $Status.Text = $resultLabel.Text
                         $popup.Present()
                     }
@@ -725,6 +727,13 @@ public sealed class FfLiveHintPopup : Form {
                             clipboard_owner_mismatch='Właścicielem schowka nie jest Fireflies.'
                             clipboard_empty='Fireflies nie udostępnił tekstu w schowku.'
                             source_changed='Źródło zmieniło się w trakcie odczytu.'
+                            restore_unconfirmed='Nie potwierdzono przywrócenia pastylki Fireflies. Nic nie wysłano. Sprawdź Fireflies i w razie potrzeby zwiń panel przyciskiem Notes.'
+                            user_changed='Stan Fireflies zmienił się w trakcie odczytu. Zmiana została zachowana, nic nie wysłano. Spróbuj ponownie.'
+                            panel_state_unknown='Nie rozpoznano stanu pastylki Fireflies. Niczego nie zmieniono.'
+                            expand_failed='Nie udało się otworzyć panelu Fireflies.'
+                            tab_switch_failed='Nie udało się przełączyć Fireflies na Transcript.'
+                            clipboard_rich_content='Schowek zawiera obraz lub pliki. Pominięto kopiowanie przez schowek, aby ich nie nadpisać.'
+                            journal_unavailable='Nie można zapisać danych odzyskiwania. Niczego w Fireflies nie zmieniono.'
                             source_unconfirmed='Nie udało się potwierdzić obszaru transkrypcji.'
                             capture_timeout='Fireflies nie odpowiedział w limicie czasu.'
                             capture_unavailable='Nie udało się odczytać transkrypcji.'

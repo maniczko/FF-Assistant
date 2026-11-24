@@ -19,6 +19,15 @@ test('desktop paid worker requires consent and configured key', () => {
   }
 });
 
+test('desktop paid worker refuses to start without a cost limit even with a key', () => {
+  const result=spawnSync(process.execPath,[worker,'--desktop','--consent','--send-to-openai'],{
+    env:{...process.env,OPENAI_API_KEY:'synthetic-key',FF_LIVE_BUDGET_FILE:'',NODE_OPTIONS:''},encoding:'utf8',timeout:5000
+  });
+  assert.equal(result.status,2);
+  assert.match(result.stderr,/requires FF_LIVE_BUDGET_FILE/);
+  assert.doesNotMatch(result.stderr+result.stdout,/synthetic-key/);
+});
+
 test('desktop UI protocol publishes a preview, then accepts only its matching decision', {timeout:8000}, async () => {
   const child=spawn(process.execPath,[worker,'--desktop-demo'],{
     env:{...process.env,NODE_OPTIONS:'',OPENAI_API_KEY:''},stdio:['pipe','pipe','ignore']

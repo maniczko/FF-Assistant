@@ -1,0 +1,352 @@
+/**
+ * Recoverable desktop capture host (FF-009 / FF-010 / FF-011).
+ *
+ * Problem solved: the UIA worker may be killed on timeout or cancellation.
+ * A `finally` block inside the killed worker never runs, so a Fireflies panel
+ * opened for the capture could stay expanded.
+ *
+ * Protocol (JSON lines, no transcript is ever logged):
+ *   host   -> worker  {cmd:'capture', op, budgetMs, clipboard}
+ *   worker -> host    {ev:'observed', op, target, state}
+ *   worker -> host    {ev:'intent', op, action, target, before, expect}   (waits)
+ *   host   -> worker  {cmd:'proceed'|'abort', op}  -- only after the journal is on disk
+ *   worker -> host    {ev:'mutated', op, action, state}
+ *   worker -> host    {ev:'checkpoint', op, step}                          (waits)
+ *   worker -> host    {ev:'result', op, ok, code?, sourceId?, rows?|clipboardText?, restore, effects}
+ *   host   -> worker  {cmd:'verify', op, sourceId}  -> {ev:'verified', op, ok, code?}
+ *
+ * Every UI mutation is journaled before it happens (write-ahead). If the worker
+ * does not return in time, the host kills it and starts a separate restore
+ * process with the journal. The operation lock is held until that restore
+ * has finished, so operations never overlap. Success is only reported when the
+ * source and the restoration of the Fireflies state are both confirmed.
+ */
+import {randomBytes} from 'node:crypto';
+import {createInterface} from 'node:readline';
+import {validTarget} from './capture-journal.mjs';
+
+const ID = /^-?\d+(?:\.-?\d+){0,15}$/;
+const PANEL = new Set(['expanded', 'collapsed']);
+const TAB = new Set(['transcript', 'other', 'none']);
+const ACTIONS = new Set(['expand', 'select_transcript']);
+const RESTORE_OK = new Set(['not_needed', 'restored']);
+const RESTORE_ALL = new Set(['not_needed', 'restored', 'user_changed', 'target_gone', 'unconfirmed']);
+const EFFECT = {
+  focus: new Set(['unchanged', 'restored', 'not_restored']),
+  clipboard: new Set(['untouched', 'restored', 'not_restored', 'user_changed'])
+};
+export const WORKER_CODES = new Set(['fireflies_not_running', 'no_active_recording', 'transcript_closed',
+  'transcript_tab_required', 'source_unconfirmed', 'capture_unavailable', 'multiple_windows',
+  'multiple_controls', 'copy_unavailable', 'clipboard_unchanged', 'clipboard_changed',
+  'clipboard_owner_missing', 'clipboard_owner_mismatch', 'clipboard_empty', 'clipboard_rich_content',
+  'source_changed', 'panel_state_unknown', 'expand_failed', 'tab_switch_failed', 'user_changed',
+  'capture_timeout', 'cancelled']);
+
+function state(s) {
+  if (!s || typeof s !== 'object' || !PANEL.has(s.panel) || !TAB.has(s.tab)) return null;
+  const tabName = typeof s.tabName === 'string' && s.tabName.length <= 40 && !s.tabName.includes('\0') ? s.tabName : null;
+  return {panel: s.panel, tab: s.tab, tabName};
+}
+function sameTarget(a, b) {
+  return validTarget(a) && validTarget(b) && a.pid === b.pid && a.windowId === b.windowId && a.recordingId === b.recordingId;
+}
+function restoreInfo(r) {
+  return {panel: RESTORE_ALL.has(r?.panel) ? r.panel : 'unconfirmed'};
+}
+function effectsInfo(e) {
+  return {
+    focus: EFFECT.focus.has(e?.focus) ? e.focus : 'unchanged',
+    clipboard: EFFECT.clipboard.has(e?.clipboard) ? e.clipboard : 'untouched'
+  };
+}
+function deferred() {
+  let resolve;
+  const promise = new Promise(r => { resolve = r; });
+  return {promise, resolve};
+}
+
+/**
+ * @param {object} o
+ * @param {() => import('node:child_process').ChildProcess} o.spawnWorker   persistent UIA worker
+ * @param {() => import('node:child_process').ChildProcess} o.spawnRestorer one-shot restore process
+ * @param {ReturnType<import('./capture-journal.mjs').createCaptureJournal>} o.journal
+ * @param {(data: object) => object} o.validate  validates the captured text frame
+ */
+export function createRecoverableReader({spawnWorker, spawnRestorer, journal, validate,
+  timeoutMs = 15000, graceMs = 3000, restoreTimeoutMs = 8000, verifyTimeoutMs = 5000,
+  allowClipboard = false, newOp = () => randomBytes(16).toString('hex'), now = () => Date.now()} = {}) {
+  if (typeof spawnWorker !== 'function' || typeof spawnRestorer !== 'function' || !journal || typeof validate !== 'function') {
+    throw Error('invalid_reader_configuration');
+  }
+  if (!(graceMs > 0 && timeoutMs > graceMs && restoreTimeoutMs > 0 && verifyTimeoutMs > 0)) throw Error('invalid_reader_timeouts');
+
+  let child = null;
+  let job = null;
+  let busy = false;
+  let stopping = false;
+
+  function send(message) {
+    if (!child) return false;
+    try { child.stdin.write(JSON.stringify(message) + '\n'); return true; } catch { return false; }
+  }
+  function killWorker() {
+    const p = child;
+    child = null;
+    try { p?.kill(); } catch { /* already gone */ }
+  }
+  function startWorker() {
+    const p = spawnWorker();
+    child = p;
+    const lost = () => { if (child === p) { child = null; job?.onLost(); } };
+    p.once('error', lost);
+    p.once('close', lost);
+    p.stdin.on('error', lost);
+    createInterface({input: p.stdout, crlfDelay: Infinity}).on('line', line => {
+      if (child !== p || !job) return;
+      let msg;
+      try {
+        if (line.length > 650000) throw Error('frame');
+        msg = JSON.parse(line);
+      } catch { job.onProtocolError(); return; }
+      if (!msg || typeof msg !== 'object' || msg.op !== job.op) return;
+      job.onMessage(msg);
+    });
+  }
+
+  /** Run the separate restore process for a journal entry. Never throws. */
+  function runRestorer(entry) {
+    return new Promise(resolve => {
+      let done = false, p = null;
+      const finish = result => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        try { p?.kill(); } catch { /* ignore */ }
+        resolve(restoreInfo(result));
+      };
+      const timer = setTimeout(() => finish({panel: 'unconfirmed'}), restoreTimeoutMs);
+      try {
+        p = spawnRestorer();
+        p.once('error', () => finish({panel: 'unconfirmed'}));
+        p.once('close', () => finish({panel: 'unconfirmed'}));
+        p.stdin.on('error', () => finish({panel: 'unconfirmed'}));
+        createInterface({input: p.stdout, crlfDelay: Infinity}).once('line', line => {
+          try {
+            const msg = JSON.parse(line);
+            finish(msg?.ev === 'restore' && msg.op === entry.op ? msg : {panel: 'unconfirmed'});
+          } catch { finish({panel: 'unconfirmed'}); }
+        });
+        p.stdin.write(JSON.stringify({cmd: 'restore', ...entry}) + '\n');
+      } catch { finish({panel: 'unconfirmed'}); }
+    });
+  }
+
+  /** Apply the journal left by an interrupted operation or a previous crash. */
+  async function recoverJournal() {
+    const entry = journal.read();
+    if (!entry) return {panel: 'not_needed', recovery: 'none'};
+    if (entry.invalid === true || journal.isStale(entry)) {
+      // Too old or unreadable: acting now could undo a deliberate user change.
+      journal.clear();
+      return {panel: 'not_needed', recovery: 'stale_discarded'};
+    }
+    const result = await runRestorer(entry);
+    if (result.panel !== 'unconfirmed') journal.clear();
+    return {...result, recovery: 'performed'};
+  }
+
+  async function settle(j, primary, workerResult) {
+    // Resolve the restoration first: it decides whether anything may be reported as success.
+    let restore = workerResult ? restoreInfo(workerResult.restore) : {panel: 'unconfirmed'};
+    const entry = journal.read();
+    const journaled = !!entry && !entry.invalid && entry.op === j.op;
+    if (!journaled && !j.intentSent) {
+      // No mutation was ever announced, so Fireflies was not changed by FF Assistant.
+      restore = {panel: 'not_needed'};
+    } else if (RESTORE_OK.has(restore.panel) || restore.panel === 'user_changed' || restore.panel === 'target_gone') {
+      journal.clear();
+    } else if (journaled) {
+      const recovered = await runRestorer(entry);
+      restore = recovered.panel === 'restored' ? {panel: 'restored_by_recovery'} : recovered;
+      if (recovered.panel !== 'unconfirmed') journal.clear();
+    } else {
+      // An intent was acknowledged but its journal entry is missing: cannot prove anything.
+      restore = {panel: 'unconfirmed'};
+    }
+    const effects = effectsInfo(workerResult?.effects);
+    const base = {restore, effects};
+    if (restore.panel === 'unconfirmed') return {ok: false, code: 'restore_unconfirmed', ...base};
+    if (restore.panel === 'user_changed') return {ok: false, code: 'user_changed', ...base};
+    if (primary) return {ok: false, code: primary, ...base};
+    if (!workerResult || workerResult.ok !== true) {
+      const code = WORKER_CODES.has(workerResult?.code) ? workerResult.code : 'capture_unavailable';
+      return {ok: false, code, ...base};
+    }
+    const frame = {ok: true, sourceId: workerResult.sourceId};
+    if (Object.hasOwn(workerResult, 'clipboardText')) frame.clipboardText = workerResult.clipboardText;
+    else frame.rows = workerResult.rows;
+    const checked = validate(frame);
+    if (!checked?.ok) return {ok: false, code: checked?.code || 'source_unconfirmed', ...base};
+    // The captured recording must be the one observed before any mutation.
+    if (!j.observedTarget || checked.sourceId !== j.observedTarget.recordingId) {
+      return {ok: false, code: 'source_changed', ...base};
+    }
+    const notices = [];
+    if (effects.clipboard === 'not_restored' || effects.clipboard === 'user_changed') notices.push('clipboard_not_restored');
+    if (effects.focus === 'not_restored') notices.push('focus_not_restored');
+    return {...checked, capturedAt: now(), ...base, notices};
+  }
+
+  function runCapture(signal) {
+    return new Promise(resolve => {
+      const op = newOp();
+      const done = deferred();
+      const j = {op, observedTarget: null, intentSent: false, cancelled: false, timedOut: false,
+        finished: false, awaiting: false, settled: done.promise};
+      let graceTimer = null;
+      const finish = async (primary, workerResult) => {
+        if (j.finished) return;
+        j.finished = true;
+        clearTimeout(hardTimer);
+        clearTimeout(graceTimer);
+        signal?.removeEventListener('abort', onAbort);
+        // Without a final frame the worker state is unknown: end it before any restore.
+        if (!workerResult) killWorker();
+        const result = await settle(j, primary, workerResult);
+        if (job === j) job = null;
+        done.resolve();
+        resolve(result);
+      };
+      const reply = cmd => {
+        j.awaiting = false;
+        if (!send({cmd, op})) finish(j.cancelled ? 'cancelled' : 'capture_unavailable');
+      };
+      const onAbort = () => {
+        if (j.finished || j.cancelled) return;
+        j.cancelled = true;
+        if (j.awaiting) reply('abort');
+        // Give the worker a bounded chance to restore by itself, then take over.
+        graceTimer = setTimeout(() => finish('cancelled'), graceMs);
+      };
+      const hardTimer = setTimeout(() => { j.timedOut = true; finish('capture_timeout'); }, timeoutMs);
+      j.cancel = onAbort;
+      j.onLost = () => finish(j.cancelled ? 'cancelled' : j.timedOut ? 'capture_timeout' : 'capture_unavailable');
+      j.onProtocolError = () => finish('capture_unavailable');
+      j.onMessage = msg => {
+        if (j.finished) return;
+        if (msg.ev === 'observed') {
+          if (!validTarget(msg.target) || !state(msg.state)) return j.onProtocolError();
+          j.observedTarget = {pid: msg.target.pid, windowId: msg.target.windowId, recordingId: msg.target.recordingId};
+        } else if (msg.ev === 'intent') {
+          const before = state(msg.before), expect = state(msg.expect);
+          if (!ACTIONS.has(msg.action) || !before || !expect ||
+              !j.observedTarget || !sameTarget(msg.target, j.observedTarget)) return j.onProtocolError();
+          j.awaiting = true;
+          if (j.cancelled || j.timedOut || stopping) return reply('abort');
+          try {
+            journal.record({op, target: j.observedTarget, before, expect, action: msg.action});
+          } catch { j.journalFailed = true; return reply('abort'); }
+          j.intentSent = true;
+          reply('proceed');
+        } else if (msg.ev === 'mutated') {
+          const after = state(msg.state);
+          if (after) { try { journal.confirm({op, expect: after}); } catch { /* the intent entry remains */ } }
+        } else if (msg.ev === 'checkpoint') {
+          j.awaiting = true;
+          reply(j.cancelled || j.timedOut || stopping ? 'abort' : 'proceed');
+        } else if (msg.ev === 'result') {
+          finish(j.cancelled ? 'cancelled' : j.journalFailed ? 'journal_unavailable' :
+            msg.code === 'capture_timeout' ? 'capture_timeout' : null, msg);
+        }
+      };
+      job = j;
+      signal?.addEventListener('abort', onAbort, {once: true});
+      try {
+        if (!child) startWorker();
+        if (!send({cmd: 'capture', op, budgetMs: timeoutMs - graceMs, clipboard: allowClipboard ? 'text-only' : 'never'})) {
+          finish('capture_unavailable');
+        }
+      } catch { finish('capture_unavailable'); }
+      if (signal?.aborted) onAbort();
+    });
+  }
+
+  function runVerify(sourceId, signal) {
+    return new Promise(resolve => {
+      const op = newOp();
+      const done = deferred();
+      const j = {op, finished: false, settled: done.promise};
+      const finish = result => {
+        if (j.finished) return;
+        j.finished = true;
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', onAbort);
+        if (job === j) job = null;
+        done.resolve();
+        resolve(result);
+      };
+      // Verification never changes Fireflies, so ending the worker is always safe.
+      const onAbort = () => { killWorker(); finish({ok: false, code: 'cancelled'}); };
+      const timer = setTimeout(() => { killWorker(); finish({ok: false, code: 'capture_timeout'}); }, verifyTimeoutMs);
+      j.cancel = onAbort;
+      j.onLost = () => finish({ok: false, code: 'capture_unavailable'});
+      j.onProtocolError = () => { killWorker(); finish({ok: false, code: 'capture_unavailable'}); };
+      j.onMessage = msg => {
+        if (msg.ev !== 'verified') return;
+        if (msg.ok === true) finish({ok: true});
+        else finish({ok: false, code: WORKER_CODES.has(msg.code) ? msg.code : 'source_changed'});
+      };
+      job = j;
+      signal?.addEventListener('abort', onAbort, {once: true});
+      try {
+        if (!child) startWorker();
+        if (!send({cmd: 'verify', op, sourceId})) finish({ok: false, code: 'capture_unavailable'});
+      } catch { finish({ok: false, code: 'capture_unavailable'}); }
+    });
+  }
+
+  return {
+    get busy() { return busy; },
+    /** Capture once. Never overlaps; the lock is held until restoration has finished. */
+    async capture({signal} = {}) {
+      if (signal?.aborted) return {ok: false, code: 'cancelled'};
+      if (busy || stopping) return {ok: false, code: 'busy'};
+      busy = true;
+      try {
+        const pre = await recoverJournal();
+        if (pre.panel === 'unconfirmed') return {ok: false, code: 'restore_unconfirmed', restore: {panel: 'unconfirmed'}, previous: true};
+        if (signal?.aborted) return {ok: false, code: 'cancelled'};
+        const result = await runCapture(signal);
+        if (pre.recovery === 'performed' && result.ok) result.notices = [...(result.notices || []), 'previous_state_recovered'];
+        return result;
+      } finally {
+        busy = false;
+      }
+    },
+    /** Observe only: confirm that the same recording is still active. No UI changes. */
+    async verify({signal, sourceId} = {}) {
+      if (signal?.aborted) return {ok: false, code: 'cancelled'};
+      if (busy || stopping) return {ok: false, code: 'busy'};
+      if (typeof sourceId !== 'string' || !ID.test(sourceId)) return {ok: false, code: 'source_unconfirmed'};
+      busy = true;
+      try { return await runVerify(sourceId, signal); } finally { busy = false; }
+    },
+    /** Run journal recovery explicitly, e.g. at application start. */
+    async recover() {
+      if (busy) return {panel: 'unconfirmed', recovery: 'busy'};
+      busy = true;
+      try { return await recoverJournal(); } finally { busy = false; }
+    },
+    /** Stop: cancel a running operation, wait for its restoration (bounded), end the worker. */
+    async stop() {
+      stopping = true;
+      const j = job;
+      if (j && !j.finished && typeof j.cancel === 'function') {
+        j.cancel();
+        await j.settled;
+      }
+      send({cmd: 'exit'});
+      killWorker();
+    }
+  };
+}
