@@ -452,3 +452,35 @@ test('FF-011 picture numbers in the stage codes are passed through; over-long co
     } finally { cleanup(); }
   }
 });
+
+test('FF-011 open time and backdrop-window counts in the stage codes are passed through', async () => {
+  const tokens = ['S', 'Speaker 1', '\u00b7', '03:14', 'Pierwsze zdanie.'];
+  const diag = 'v1:source_unconfirmed;v2:ok,root=panel,tokens=334;open=2104;vis:d=3,c=0,s0=41,s1=40,sz=0,w=190,h=52,cur=00,ul=1-1';
+  const ui = fakeUi('collapsed');
+  const {reader, cleanup} = setup(ui, {behaviour: {tokens, diag}});
+  try {
+    const result = await reader.capture();
+    assert.equal(result.ok, true);
+    assert.equal(result.diag, diag);
+    await reader.stop();
+  } finally { cleanup(); }
+});
+
+test('the separate restore process receives the journal time the panel was opened (FF-011 minimum open time)', async () => {
+  const ui = fakeUi('collapsed');
+  const seen = [];
+  const restorer = () => new FakeChild((msg, child) => {
+    seen.push(msg);
+    child.send({ev: 'restore', op: msg.op, panel: restoreOnUi(ui, msg)});
+  });
+  const {reader, cleanup} = setup(ui, {behaviour: {blockRead: true}, restorer});
+  try {
+    const result = await reader.capture();
+    assert.equal(result.code, 'capture_timeout');
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0].cmd, 'restore');
+    assert.equal(typeof seen[0].createdAt, 'number');
+    assert.ok(seen[0].createdAt <= Date.now() && Date.now() - seen[0].createdAt < 5000);
+    await reader.stop();
+  } finally { cleanup(); }
+});

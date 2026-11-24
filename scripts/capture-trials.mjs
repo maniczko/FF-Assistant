@@ -11,6 +11,8 @@
  *   add --repaint redraw|framechanged|resize|hover to try one FF-011 repaint nudge after collapsing
  *   FF-011 picture check of the collapsed pill is ON in trials (numbers only, see FirefliesVisual.ps1);
  *   add --no-visual to switch it off
+ *   add --min-open-ms N to set how long the panel stays open at least before it is collapsed again
+ *   (FF-011 hypothesis test; default 2000 in the worker, 0 switches the wait off)
  *   add --show-tail (TEST recordings only) to print the last 70 characters of each capture to the
  *   console so the newest utterance can be checked; it is never written to the report file
  */
@@ -42,6 +44,14 @@ if (repaint) env.FF_CAPTURE_REPAINT = repaint; else delete env.FF_CAPTURE_REPAIN
 // FF-011 measurement: compare the collapsed pill picture before/after each trial (numbers only).
 const visual = !argv.includes('--no-visual');
 if (visual) env.FF_CAPTURE_VISUAL = '1'; else delete env.FF_CAPTURE_VISUAL;
+// FF-011 hypothesis test: minimum time the panel stays open (worker default 2000 ms when unset).
+const minOpenRaw = option('--min-open-ms', '');
+if (minOpenRaw && !/^\d{1,4}$/.test(minOpenRaw)) {
+  process.stderr.write('--min-open-ms: 0-5000\n');
+  process.exit(2);
+}
+const minOpenMs = minOpenRaw ? Math.min(Number.parseInt(minOpenRaw, 10), 5000) : null;
+if (minOpenMs !== null) env.FF_CAPTURE_MIN_OPEN_MS = String(minOpenMs); else delete env.FF_CAPTURE_MIN_OPEN_MS;
 // Opt-in, TEST recordings only: print the last few characters of each capture to this console
 // so the operator can confirm it is the newest utterance. Never written to the report file.
 const showTail = argv.includes('--show-tail');
@@ -77,11 +87,13 @@ const summary = {
   clipboardFallback: env.FF_CAPTURE_CLIPBOARD_FALLBACK === '1',
   repaint: repaint || null,
   visual,
+  minOpenMs: minOpenMs ?? 'default (2000)',
   ok: trials.filter(t => t.ok).length,
   restoreConfirmed: trials.filter(t => ['not_needed', 'restored', 'restored_by_recovery'].includes(t.restore)).length,
   failures: trials.filter(t => !t.ok).map(t => ({trial: t.trial, code: t.code, restore: t.restore})),
   note: 'Metadata only. restore=restored is a UI Automation check and does NOT detect a grey (frozen) pill: observe the pill yourself after each trial without hovering it. ' +
-    'vis:d=..,c=.. compares the collapsed pill picture before and after (d = mean grey-level difference, c = percent of changed cells, s0/s1 = spread before/after, cur = cursor over the pill before/after); not calibrated yet.',
+    'vis:d=..,c=.. compares the collapsed pill picture before and after (d = mean grey-level difference, c = percent of changed cells, s0/s1 = spread before/after, cur = cursor over the pill before/after, ul = visible Fireflies backdrop windows before/after); not calibrated yet. ' +
+    'open=<ms> is how long the panel stayed open before it was collapsed again.',
   trials
 };
 if (out) {

@@ -5,9 +5,13 @@
    collapsed pill looks normal WITHOUT hovering it. It reads no transcript text, does not use the
    clipboard or the keyboard of other windows and never moves the real cursor. Next to each answer
    it records picture-comparison numbers of the collapsed pill (FirefliesVisual.ps1, numbers only),
-   so that a later automatic freeze check can be calibrated against the operator's answers. #>
+   so that a later automatic freeze check can be calibrated against the operator's answers.
+   Since 0.8.3-p0.7 the default run tests how long the panel stays open: 'none' keeps it open about
+   0.5 s after Transcript is shown, 'long' about 2.5 s; neither applies a nudge. Windows 24.11.2026,
+   Fireflies 2.0.9: none, redraw, framechanged and resize all left the pill grey (4 of 4), while 5
+   captures that kept the panel open longer did not. Other modes: -Modes redraw,hover,hover-around. #>
 [CmdletBinding()]
-param([string]$OutFile = '', [string[]]$Modes = @('none', 'redraw', 'framechanged', 'resize', 'hover', 'hover-around'))
+param([string]$OutFile = '', [string[]]$Modes = @('none', 'long', 'none', 'long', 'none', 'long'))
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'FirefliesUiaCommon.ps1')
 . (Join-Path $PSScriptRoot 'FirefliesRepaint.ps1')
@@ -26,7 +30,8 @@ function Wait-FfPanelState {
 
 function Invoke-FfCycle {
     param([string]$Mode)
-    $r = [ordered]@{ mode = $Mode; result = ''; detail = ''; nudge = ''; cursorOver = $false; answer = ''; visPre = ''; visPost = '' }
+    $r = [ordered]@{ mode = $Mode; result = ''; detail = ''; nudge = ''; cursorOver = $false; answer = ''; visPre = ''; visPost = ''; open = ''; ul = '' }
+    $dwellMs = $(if ($Mode -eq 'long') { 2500 } else { 500 })
     $ids = @(Get-FfProcessIds)
     $start = Get-FfObservation -ProcessIds $ids
     if (!$start.ok) { $r.result = [string]$start.code; $r.detail = [string]$start.detail; return $r }
@@ -35,6 +40,9 @@ function Invoke-FfCycle {
     $r.cursorOver = Test-FfCursorOverWindow $start.window
     # Picture of the normal collapsed pill (the operator has just unfrozen it), memory only.
     $base = Get-FfPillSignature -Window $start.window
+    $ul0 = Get-FfUnderlayCount $ids
+    $ul1 = -1
+    $openedAt = $null
     $expanded = $false
     try {
         if ($Mode -eq 'hover-around') {
@@ -44,6 +52,7 @@ function Invoke-FfCycle {
         $toggle = Get-FfToggle $start.notes
         if ($null -eq $toggle) { $r.result = 'notes_toggle_missing'; return $r }
         $toggle.Toggle()
+        $openedAt = [DateTime]::UtcNow
         $open = Wait-FfPanelState -Ids $ids -WindowId $windowId -Panel 'expanded'
         if ($null -eq $open) { $r.result = 'expand_failed'; return $r }
         $expanded = $true
@@ -54,7 +63,8 @@ function Invoke-FfCycle {
                 if ($null -ne $tabbed) { $open = $tabbed }
             }
         }
-        Start-Sleep -Milliseconds 500
+        Start-Sleep -Milliseconds $dwellMs
+        $ul1 = Get-FfUnderlayCount $ids
         if ($Mode -eq 'hover-around') {
             [void](Invoke-FfRepaintNudge -Window $open.window -Mode 'hover' -Hint $hint -Phase 'enter')
             Start-Sleep -Milliseconds 200
@@ -62,6 +72,7 @@ function Invoke-FfCycle {
         $toggle = Get-FfToggle $open.notes
         if ($null -eq $toggle) { $r.result = 'notes_toggle_missing'; return $r }
         $toggle.Toggle()
+        $r.open = [string][int]([DateTime]::UtcNow - $openedAt).TotalMilliseconds
         $closed = Wait-FfPanelState -Ids $ids -WindowId $windowId -Panel 'collapsed'
         if ($null -eq $closed) { $r.result = 'collapse_unconfirmed'; return $r }
         $expanded = $false
@@ -69,13 +80,14 @@ function Invoke-FfCycle {
         $r.visPre = Compare-FfPillSignature $base (Get-FfPillSignature -Window $closed.window)
         if ($Mode -eq 'hover-around') {
             $r.nudge = Invoke-FfRepaintNudge -Window $closed.window -Mode 'hover' -Hint $hint -Phase 'leave'
-        } elseif ($Mode -ne 'none') {
+        } elseif ($Mode -ne 'none' -and $Mode -ne 'long') {
             $r.nudge = Invoke-FfRepaintNudge -Window $closed.window -Mode $Mode -Hint $hint
         } else {
             $r.nudge = 'none'
         }
         Start-Sleep -Milliseconds 800
         $r.visPost = Compare-FfPillSignature $base (Get-FfPillSignature -Window $closed.window)
+        $r.ul = [string]$ul0 + '-' + $ul1 + '-' + (Get-FfUnderlayCount $ids)
         if (Test-FfCursorOverWindow $closed.window) { $r.cursorOver = $true }
         $r.result = 'cycle_done'
         return $r
@@ -159,7 +171,8 @@ foreach ($mode in $Modes) {
         if ($hint) { Write-Host $hint }
     }
     $line = 'mode=' + $r.mode + ' result=' + $r.result + $(if ($r.detail) { ' detail=' + $r.detail } else { '' }) + ' nudge=' + $r.nudge + ' cursorOver=' + $r.cursorOver + ' answer=' + $r.answer +
-        $(if ($r.visPre) { ' before_nudge=' + $r.visPre + ' after_nudge=' + $r.visPost } else { '' })
+        $(if ($r.visPre) { ' before_nudge=' + $r.visPre + ' after_nudge=' + $r.visPost } else { '' }) +
+        $(if ($r.open) { ' open=' + $r.open } else { '' }) + $(if ($r.ul) { ' ul=' + $r.ul } else { '' })
     $lines.Add($line)
     Write-Host $line
 }

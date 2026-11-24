@@ -163,8 +163,11 @@ function Wait-FfState {
 # $Before: state before the operation. $Left: state FF Assistant last put Fireflies into.
 # Returns one of: not_needed, restored, user_changed, target_gone, unconfirmed.
 function Restore-FfState {
-    param($Target, $Before, $Left, [int]$TimeoutMs = 5000)
+    param($Target, $Before, $Left, [int]$TimeoutMs = 5000, [int]$SettleMs = 0)
     try {
+        # FF-011: a panel opened moments ago is not closed at once; the wait comes BEFORE the state
+        # checks, so a change the user makes meanwhile is still detected and never reverted.
+        if ($SettleMs -gt 0 -and [string]$Before.panel -eq 'collapsed') { Start-Sleep -Milliseconds ([Math]::Min(3000, $SettleMs)) }
         $ids = @(Get-FfProcessIds)
         if ([int]$Target.pid -notin $ids) { return 'target_gone' }
         $now = Get-FfObservation -ProcessIds $ids -WindowId ([string]$Target.windowId)

@@ -18,6 +18,12 @@ Add-Type -AssemblyName System.Windows.Forms
 $script:FfRepaint = [string]$env:FF_CAPTURE_REPAINT
 # FF-011 measurement, off by default: compare the collapsed pill picture before and after (numbers only).
 $script:FfVisual = ([string]$env:FF_CAPTURE_VISUAL -eq '1')
+# FF-011: keep the panel open at least this long before collapsing it again (0 = off, max 5000).
+# Windows, Fireflies 2.0.9, 24.11.2026: open/close cycles of about 1 s left the collapsed pill grey
+# in 4 of 4 experiment cycles, while 5 captures that kept it open longer left it normal (operator's
+# observation). Hypothesis under test, not a confirmed cause; the diag field reports open=<ms>.
+$script:FfMinOpenMs = 2000
+if ([string]$env:FF_CAPTURE_MIN_OPEN_MS -match '^\d{1,5}$') { $script:FfMinOpenMs = [Math]::Min(5000, [int]$env:FF_CAPTURE_MIN_OPEN_MS) }
 Add-Type @"
 using System; using System.Runtime.InteropServices;
 public static class FfCaptureWin32 {
@@ -131,7 +137,7 @@ function Invoke-FfCapture {
     $frame = [ordered]@{ ev = 'result'; op = $op; ok = $false; code = $null }
     $restore = 'not_needed'; $focus = 'unchanged'; $clipboard = 'untouched'
     $target = $null; $before = $null; $left = $null; $mutated = $false; $diag = ''; $hoverHint = $null
-    $visualBase = $null; $visualCursor = '0'
+    $visualBase = $null; $visualCursor = '0'; $visualUnderlay = -1; $expandedAt = $null
     $foreground = [FfCaptureWin32]::GetForegroundWindow()
     $ids = @()
     try {
@@ -148,6 +154,7 @@ function Invoke-FfCapture {
             # Picture of the collapsed pill before any change (kept in memory only).
             $visualBase = Get-FfPillSignature -Window $observed.window
             if (Test-FfCursorOverWindow $observed.window) { $visualCursor = '1' }
+            $visualUnderlay = Get-FfUnderlayCount $ids
         }
         if ($before.panel -eq 'expanded' -and $before.tab -eq 'other' -and -not $before.tabName) {
             # The original tab could not be identified, so it could not be restored: do not switch.
@@ -165,6 +172,7 @@ function Invoke-FfCapture {
             if ($null -eq $toggle) { Stop-FfStep 'expand_failed' }
             $mutated = $true
             $toggle.Toggle()
+            $expandedAt = [DateTime]::UtcNow
             $current = Wait-FfPanel -ProcessIds $ids -WindowId $target.windowId -Panel 'expanded' -Deadline $deadline
             if ($null -eq $current) { $left = $expect; Stop-FfStep 'expand_failed' }
             $left = $current.state
@@ -222,8 +230,15 @@ function Invoke-FfCapture {
         $frame.Remove('rows'); $frame.Remove('tokens'); $frame.Remove('clipboardText'); $frame.Remove('sourceId')
     } finally {
         if ($mutated) {
+            $settleMs = 0
+            if ($null -ne $expandedAt -and [string]$before.panel -eq 'collapsed') {
+                # Time the panel has been open so far; wait the rest of FfMinOpenMs (at most 2 s) first.
+                $openMs = [int]([DateTime]::UtcNow - $expandedAt).TotalMilliseconds
+                $settleMs = [int][Math]::Max(0, [Math]::Min(2000, $script:FfMinOpenMs - $openMs))
+                $diag += $(if ($diag) { ';' } else { '' }) + 'open=' + ($openMs + $settleMs)
+            }
             $restoreMs = [Math]::Max(1500, [Math]::Min(2500, ($deadline.AddSeconds(2) - [DateTime]::UtcNow).TotalMilliseconds))
-            $restore = Restore-FfState -Target $target -Before $before -Left $left -TimeoutMs ([int]$restoreMs)
+            $restore = Restore-FfState -Target $target -Before $before -Left $left -TimeoutMs ([int]$restoreMs) -SettleMs $settleMs
             if ($script:FfRepaint -and $restore -eq 'restored' -and [string]$before.panel -eq 'collapsed') {
                 try {
                     $painted = Get-FfObservation -ProcessIds $ids -WindowId $target.windowId
@@ -238,6 +253,7 @@ function Invoke-FfCapture {
                     if ($seen.ok -and [string]$seen.state.panel -eq 'collapsed') {
                         $diag += ';' + (Compare-FfPillSignature $visualBase (Get-FfPillSignature -Window $seen.window))
                         $diag += ',cur=' + $visualCursor + $(if (Test-FfCursorOverWindow $seen.window) { '1' } else { '0' })
+                        $diag += ',ul=' + $visualUnderlay + '-' + (Get-FfUnderlayCount $ids)
                     } else {
                         $diag += ';vis:not_collapsed'
                     }

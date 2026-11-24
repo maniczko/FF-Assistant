@@ -15,7 +15,17 @@ try {
     $op = [string]$entry.op
     if ([string]$entry.cmd -ne 'restore' -or $op -notmatch '^[a-f0-9]{32}$') { throw 'invalid' }
     . (Join-Path $PSScriptRoot 'FirefliesUiaCommon.ps1')
-    $panel = Restore-FfState -Target $entry.target -Before $entry.before -Left $entry.expect -TimeoutMs 4000
+    # FF-011: same minimum open time as the worker (FF_CAPTURE_MIN_OPEN_MS, default 2000 ms), counted
+    # from the journal entry's createdAt (written just before the panel was opened); at most 2 s.
+    $minOpen = 2000
+    if ([string]$env:FF_CAPTURE_MIN_OPEN_MS -match '^\d{1,5}$') { $minOpen = [Math]::Min(5000, [int]$env:FF_CAPTURE_MIN_OPEN_MS) }
+    $settle = 0
+    $created = 0.0
+    if ([double]::TryParse([string]$entry.createdAt, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$created) -and $created -gt 0) {
+        $age = [double]([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) - $created
+        if ($age -ge 0) { $settle = [int][Math]::Max(0, [Math]::Min(2000, $minOpen - $age)) }
+    }
+    $panel = Restore-FfState -Target $entry.target -Before $entry.before -Left $entry.expect -TimeoutMs 4000 -SettleMs $settle
     # FF-011 experiment, off by default: same repaint nudge as the worker after a collapse.
     $repaint = [string]$env:FF_CAPTURE_REPAINT
     if ($repaint -and $panel -eq 'restored' -and [string]$entry.before.panel -eq 'collapsed') {

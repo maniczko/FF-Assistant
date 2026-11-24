@@ -1,6 +1,7 @@
 # Odbiór na prawdziwym Windows — FF-009, FF-010, FF-011, FF-049
 
-Pierwszy rzeczywisty przebieg A1 (24.11.2026) jest opisany w sekcji „Wyniki rzeczywiste”. Pozostałe testy są **do wykonania**.
+Rzeczywiste przebiegi z 24.11.2026 (A1 na 3f3a619, zbiorczy test na 35781b8) są opisane w sekcji „Wyniki rzeczywiste”.
+Pełne serie odbiorowe (A1 20/20, B 30/30, C, D) są nadal **do wykonania**.
 Zapisuj wyniki w tabeli na końcu i w Notion. Nie wklejaj treści transkrypcji ani kluczy.
 
 ## Przygotowanie (ok. 5 minut)
@@ -15,12 +16,13 @@ Zapisuj wyniki w tabeli na końcu i w Notion. Nie wklejaj treści transkrypcji a
 ## Najprościej: jeden skrypt (od 0.8.3-p0.6)
 
 `ZBIERZ-WYNIKI-WINDOWS.cmd` wykonuje po kolei: kontrolę składni PowerShell, diagnostykę układu
-(stan zwinięty i Transcript), test odmrażania pastylki i 5 prób odczytu przy zwiniętej pastylce,
-a na końcu zadaje dwa pytania (czy końcówka tekstu była najnowszą wypowiedzią, czy pastylka była
-szara). Wszystko trafia do jednego pliku `%LOCALAPPDATA%\FfAssistant-P0\wyniki-windows.txt`
+(stan zwinięty i Transcript), test odmrażania pastylki i próby odczytu przy zwiniętej pastylce
+(od 0.8.3-p0.7: **20 prób**, czyli seria A1 dla FF-009), a na końcu zadaje dwa pytania (czy
+końcówka tekstu była najnowszą wypowiedzią w każdej próbie, ile razy pastylka była szara).
+Wszystko trafia do jednego pliku `%LOCALAPPDATA%\FfAssistant-P0\wyniki-windows.txt`
 (tylko struktura, kody i liczby; końcówka tekstu jest pokazywana wyłącznie w oknie konsoli).
-Przy błędzie składni skrypt kończy pracę po kroku 1. Pełne serie (20 prób, 30 interakcji, OpenAI)
-nadal wykonuje się osobno według sekcji poniżej.
+Przy błędzie składni skrypt kończy pracę po kroku 1. Seria B (30 interakcji) i pełny przepływ
+z OpenAI (D) nadal wykonuje się osobno według sekcji poniżej.
 
 ## A. FF-009 / FF-010 — 20 prób odczytu (bez OpenAI)
 
@@ -54,15 +56,22 @@ typy kontrolek, flagi offscreen/enabled/fokus, dostępne wzorce i nazwy przycisk
 Węzły tekstowe są zastępowane rodzajem i długością (bez treści wypowiedzi i nazw mówców).
 Skrypt niczego nie klika, nie zmienia fokusu i nie używa schowka.
 
+Od 0.8.3-p0.7 panel otwarty przez FF Assistant pozostaje otwarty co najmniej 2 s, zanim zostanie
+zwinięty (`FF_CAPTURE_MIN_OPEN_MS`, 0 wyłącza; ta sama zasada w procesie naprawczym, liczona od
+zapisu w dzienniku). To test hipotezy FF-011, nie potwierdzona przyczyna. Czas otwarcia jest
+raportowany w polu diagnostycznym jako `open=<ms>`. Porównanie: `--min-open-ms 0` w
+`capture-trials.mjs`.
+
 ## Wyniki rzeczywiste (Windows, Fireflies Desktop)
 
 | Data | Kod | Seria | Wynik | Uwagi |
 |---|---|---|---|---|
 | 24.11.2026 | 3f3a619 (0.8.3-p0.2) | A1, pastylka zwinięta, 20 prób co 5 s, testowe nagranie | **0/20 OK** — każda próba `source_unconfirmed`, `chars=0`; przywrócenie potwierdzone **20/20** (`restore=restored`); fokus: 19 × `unchanged`, 1 × `not_restored` (próba 1); schowek nietknięty 20/20; czas próby ok. 1,4–1,6 s | Rozwijanie i zwijanie przez Notes działało w każdej próbie. Odczyt tekstu z układu p08 nie rozpoznał układu Fireflies (wersja wg użytkownika 2.0.9). Użytkownik zaobserwował interakcję przy ikonie lupy (Search), a nie Copy; kod w trybie domyślnym nie wywołuje ani Search, ani Copy — do wyjaśnienia diagnostyką układu (pole „keyboard focus”). Wcześniejszy przebieg przerwany ręcznie (widoczne próby 11–12: `no_active_recording`, `source_unconfirmed`). |
-
 | 24.11.2026 | 3f3a619 / 42c417e | Obserwacja użytkownika po operacji FF Assistant | **Zamrożenie pastylki**: po operacji zwinięta pastylka zostaje szarym, pustym prostokątem i nie odświeża się sama; wraca do normy dopiero po najechaniu kursorem myszy | To objaw FF-011. Kontrola `restore=restored` (UI Automation) go **nie wykrywa** — stan w drzewie UIA jest poprawny, obraz nie. Hipoteza (niepotwierdzona): przezroczyste okno Fireflies nie jest odmalowywane, gdy stan zmienia się bez prawdziwego najechania kursorem; to tłumaczyłoby też wcześniejsze zamrożenia po Minimize. |
-
 | 24.11.2026, 15:22 | 4129e4f (0.8.3-p0.4) | B0, `TEST-ODMRAZANIE-PASTYLKI.cmd`, 6 wariantów | **Brak danych** — każdy wariant pominięty z kodem `no_active_recording`; panel nie został ani razu otwarty, żaden wariant odświeżania nie został sprawdzony | Fireflies 2.0.9 był uruchomiony (wersja odczytana z procesu), ale skrypt nie znalazł widocznego okna Live Assist albo przycisku Stop recording. Wersja 0.8.3-p0.4 nie rozróżniała tych przypadków. Od 0.8.3-p0.5 wynik zawiera przyczynę (`detail=no_window`, `window_offscreen`, `no_assist_window,windows=N`, `no_stop_button`), a test pozwala poprawić stan i spróbować ponownie. Do powtórzenia przy trwającym nagraniu testowym. |
+| 24.11.2026, 21:07 | 35781b8 (0.8.3-p0.6) | `ZBIERZ-WYNIKI-WINDOWS.cmd`: składnia + diagnostyka układu | Składnia PowerShell 5.1 **PASS** (63 skrypty, pierwsza przesłana kontrola z prawdziwego Windows). Fireflies 2.0.9. Pastylka zwinięta: odczyt v1 `no_active_recording` (przycisk Stop recording jest wtedy poza ekranem), v2 `anchors`. Panel na Transcript: v2 `ok,root=panel,tokens=94`. Okna Fireflies: 4 przy zwiniętej pastylce (w tym 1 okno klasy `FirefliesDockGlassUnderlay`), 8 przy otwartym panelu (5 takich okien) | Tylko struktura, bez treści. Szary prostokąt widoczny przy zamrożeniu najpewniej odpowiada oknu tła (`FirefliesDockGlassUnderlay`) bez narysowanej na nim zawartości pastylki — hipoteza do sprawdzenia licznikiem `ul=` z 0.8.3-p0.7. |
+| 24.11.2026, 21:08 | 35781b8 (0.8.3-p0.6) | B0, test odmrażania, 6 wariantów po 1 cyklu (panel otwarty ok. 0,5 s po pokazaniu Transcript) | `none` → **szara**, `redraw` → **szara**, `framechanged` → **szara**, `resize` → **szara** (4/4 zamrożone); `hover` → „inaczej”; `hover-around` → „widać pasek przycisków”. Pomiar obrazu: `vis:base_capture_failed` we wszystkich cyklach | Zamrożenie odtwarza się powtarzalnie w krótkim cyklu. Odświeżenie okna komunikatami Win32 (`redraw`, `framechanged`, `resize`) **nie pomaga**. Komunikaty ruchu myszy zmieniają wygląd, ale zostawiają pastylkę w stanie „najechanej” (pasek przycisków) — nie nadają się jako poprawka. Pomiar obrazu nie działał: w .NET Framework `CopyFromScreen` odrzuca połączone flagi SourceCopy\|CaptureBlt (`InvalidEnumArgumentException`) — poprawione w 0.8.3-p0.7 (Win32 BitBlt). |
+| 24.11.2026, 21:13 | 35781b8 (0.8.3-p0.6) | A, 5 prób co 5 s, pastylka zwinięta, testowe nagranie, bez OpenAI | **5/5 OK** (odczyt v2, `root=panel`, 313–334 elementy; odczytane 104–111 wypowiedzi, z których wybrany ograniczony fragment miał 2939–2995 znaków); przywrócenie **5/5** `restored`; fokus 4 × `unchanged`, 1 × `not_restored` (próba 1); schowek nietknięty 5/5; czas próby 2896–5392 ms; kontrola po operacji 5/5 OK (90–107 ms). Ocena operatora: końcówka = najnowsza wypowiedź (**tak**); pastylka szara po próbach: **nigdy** | Pierwszy udany odczyt z prawdziwego Fireflies przy zwiniętej pastylce. To 5 prób, nie wymagane 20. Brak zamrożenia w tych próbach przy zamrożeniu 4/4 w krótkim cyklu B0 sugeruje wpływ czasu otwarcia panelu (w próbach panel był otwarty dłużej) — hipoteza, sprawdzana w 0.8.3-p0.7 (wariant `long` w B0, `open=` w próbach). Obraz pastylki nie był mierzony (ten sam błąd `capture_failed`). |
 
 Reakcja w 0.8.3-p0.3: dodany drugi, odporny na układ odczyt tekstu bez schowka (`v2`),
 kody etapów w wynikach prób i diagnostyka układu. Wymaga ponownego przebiegu A1.
@@ -96,6 +105,17 @@ zapisywany obok odpowiedzi operatora (`before_nudge=…`, `after_nudge=…`), a 
 domyślnie włączony (`--no-visual` wyłącza). Progi **nie są jeszcze skalibrowane** — liczby służą
 do kalibracji na podstawie odpowiedzi operatora i niczego nie rozstrzygają automatycznie.
 Poza próbami (zwykłe użycie FF Assistant) pomiar jest wyłączony, chyba że ustawiono `FF_CAPTURE_VISUAL=1`.
+
+Od 0.8.3-p0.7:
+- pomiar obrazu kopiuje piksele przez Win32 `BitBlt` (SRCCOPY | CAPTUREBLT) zamiast
+  `Graphics.CopyFromScreen`, który w Windows PowerShell 5.1 odrzucał te flagi; przy błędzie wynik
+  zawiera tylko typ wyjątku, np. `vis:base_capture_failed_Win32Exception`;
+- obok liczb obrazu raportowana jest liczba widocznych okien tła Fireflies
+  (`FirefliesDockGlassUnderlay`): `ul=<przed>-<po>` w próbach, `ul=<przed>-<otwarty>-<po>` w B0;
+- domyślny przebieg B0 to 6 cykli bez żadnego „odświeżania”, na przemian `none` (panel otwarty
+  ok. 0,5 s) i `long` (ok. 2,5 s); wynik zawiera `open=<ms>`. Jeżeli `none` daje szarą pastylkę,
+  a `long` normalną, hipoteza czasu otwarcia jest potwierdzona dla tej wersji Fireflies.
+  Poprzednie warianty są nadal dostępne: `-Modes redraw,framechanged,resize,hover,hover-around`.
 
 ## B. FF-011 — 30 interakcji bez zamrożenia
 

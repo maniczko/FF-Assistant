@@ -151,3 +151,50 @@ test('the one-step Windows runner writes no transcript text to its report', () =
   assert.doesNotMatch(trialsLine, />>?\s*"?%REPORT%/);
   assert.match(collect, /parse-powershell\.ps1" >> "%REPORT%" 2>&1/);
 });
+
+test('FF-011 picture copy uses Win32 BitBlt, not CopyFromScreen with combined flags (fails on .NET Framework)', () => {
+  // 24.11.2026, Windows PowerShell 5.1: every picture failed with vis:base_capture_failed because
+  // Graphics.CopyFromScreen rejects SourceCopy | CaptureBlt with InvalidEnumArgumentException.
+  assert.doesNotMatch(visual, /\.CopyFromScreen\(/);
+  assert.match(visual, /BitBlt\(dst, 0, 0, w, h, src, x, y, 0x40CC0020\)/);
+  assert.match(visual, /\$hdc = \$g\.GetHdc\(\)/);
+  assert.match(visual, /finally \{ \$g\.ReleaseHdc\(\$hdc\) \}/);
+  // A failure names the exception type only (letters and digits), never a message.
+  assert.match(visual, /code = \('capture_failed_' \+ \$kind\)/);
+  assert.match(visual, /-replace '\[\^A-Za-z0-9\]', ''/);
+  // Backdrop window count: class name comparison only, numbers out.
+  assert.match(visual, /CountVisible\(\[int\[\]\]\$ProcessIds, 'FirefliesDockGlassUnderlay'\)/);
+  assert.doesNotMatch(visual, /GetWindowText/);
+});
+
+test('FF-011 minimum open time: wait happens before the restore checks and is bounded', () => {
+  assert.match(worker, /\$script:FfMinOpenMs = 2000/);
+  assert.match(worker, /\$env:FF_CAPTURE_MIN_OPEN_MS -match '\^\\d\{1,5\}\$'/);
+  assert.match(worker, /\$toggle\.Toggle\(\)\s+\$expandedAt = \[DateTime\]::UtcNow/);
+  assert.match(worker, /\$settleMs = \[int\]\[Math\]::Max\(0, \[Math\]::Min\(2000, \$script:FfMinOpenMs - \$openMs\)\)/);
+  assert.match(worker, /Restore-FfState -Target \$target -Before \$before -Left \$left -TimeoutMs \(\[int\]\$restoreMs\) -SettleMs \$settleMs/);
+  assert.match(worker, /'open=' \+ \(\$openMs \+ \$settleMs\)/);
+  // Restore-FfState waits first, then checks the state, so a user change during the wait is kept.
+  const fn = common.slice(common.indexOf('function Restore-FfState'));
+  const wait = fn.indexOf('Start-Sleep -Milliseconds ([Math]::Min(3000, $SettleMs))');
+  assert.ok(wait > 0);
+  assert.ok(wait < fn.indexOf('Get-FfObservation'));
+  assert.ok(wait < fn.indexOf("return 'user_changed'"));
+  assert.match(fn, /if \(\$SettleMs -gt 0 -and \[string\]\$Before\.panel -eq 'collapsed'\)/);
+  // The separate restore process counts from the journal's createdAt, at most 2 s.
+  assert.match(restorer, /\$entry\.createdAt/);
+  assert.match(restorer, /\$settle = \[int\]\[Math\]::Max\(0, \[Math\]::Min\(2000, \$minOpen - \$age\)\)/);
+  assert.match(restorer, /-TimeoutMs 4000 -SettleMs \$settle/);
+  // Trials can override it for the hypothesis test.
+  assert.match(trials, /if \(minOpenMs !== null\) env\.FF_CAPTURE_MIN_OPEN_MS = String\(minOpenMs\); else delete env\.FF_CAPTURE_MIN_OPEN_MS;/);
+});
+
+test('FF-011 experiment alternates short and long open times by default and reports them', () => {
+  assert.match(repaintTest, /\$Modes = @\('none', 'long', 'none', 'long', 'none', 'long'\)/);
+  assert.match(repaintTest, /\$dwellMs = \$\(if \(\$Mode -eq 'long'\) \{ 2500 \} else \{ 500 \}\)/);
+  assert.match(repaintTest, /elseif \(\$Mode -ne 'none' -and \$Mode -ne 'long'\)/);
+  assert.match(repaintTest, /' open=' \+ \$r\.open/);
+  assert.match(repaintTest, /' ul=' \+ \$r\.ul/);
+  // The one-step runner now runs the 20-trial FF-009 series.
+  assert.match(collect, /capture-trials\.mjs" --count 20 /);
+});
