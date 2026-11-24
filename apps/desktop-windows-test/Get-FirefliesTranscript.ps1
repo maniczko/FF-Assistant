@@ -36,36 +36,9 @@ function Get-FirefliesTranscript {
         if(!$target){return @{ok=$false;code='no_unambiguous_expanded_transcript'}}
         $invoke=$null
         if(!$target.CopyElement.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$invoke)){return @{ok=$false;code='copy_unavailable'}}
-        # Preserve formats, not just text; never replace an unrelated newer copy.
-        $before=[FfCaptureClipboardSequence]::GetClipboardSequenceNumber()
-        $saved=[Windows.Forms.Clipboard]::GetDataObject()
-        if([FfCaptureClipboardSequence]::GetClipboardSequenceNumber() -ne $before){return @{ok=$false;code='clipboard_changed'}}
-        if($null -eq $saved){return @{ok=$false;code='clipboard_backup_unavailable'}}
-        $changed=$null;$text=$null;$failure=$null;$restored=$false
-        try {
-            $invoke.Invoke()
-            $watch=[Diagnostics.Stopwatch]::StartNew()
-            do {
-                Start-Sleep -Milliseconds 50
-                $now=[FfCaptureClipboardSequence]::GetClipboardSequenceNumber()
-            } while($now -eq $before -and $watch.ElapsedMilliseconds -lt $TimeoutMs)
-            if($now -eq $before){$failure='copy_timeout'}
-            else {
-                $changed=$now
-                if([Windows.Forms.Clipboard]::ContainsText()){$text=[Windows.Forms.Clipboard]::GetText()}
-                if([FfCaptureClipboardSequence]::GetClipboardSequenceNumber() -ne $changed){$failure='clipboard_changed'}
-                elseif([string]::IsNullOrWhiteSpace($text) -or $text.Contains([char]0)){$failure='empty_transcript'}
-            }
-        } catch {$failure='copy_failed'}
-        finally {
-            if($null -ne $changed -and [FfCaptureClipboardSequence]::GetClipboardSequenceNumber() -eq $changed) {
-                try {[Windows.Forms.Clipboard]::SetDataObject($saved,$true);$restored=$true} catch {$failure='clipboard_restore_failed'}
-            }
-        }
-        if($failure){return @{ok=$false;code=$failure}}
-        if(!$restored){return @{ok=$false;code='clipboard_restore_unconfirmed'}}
-        # A concurrent external copy could have produced the observed change.
-        # Do not release or transmit the text until provenance is independently verified.
-        return @{ok=$false;code='source_unconfirmed';clipboardRestored=$true}
+        # The currently available clipboard protocol cannot prove which process
+        # wrote the text or safely recover a late write after a timeout. Do not
+        # mutate the user's clipboard while this adapter cannot accept a result.
+        return @{ok=$false;code='source_unconfirmed'}
     } catch {return @{ok=$false;code='capture_unavailable'}}
 }
