@@ -6,13 +6,15 @@ Aktualizacja 24.11: dołączono wcześniejszy syntetyczny koordynator capture i 
 
 Aktualizacja diagnostyki na komputerze użytkownika 24.11: Fireflies działa (11 procesów, 2 okna, 1 aktywne nagranie). W stanie zwiniętym diagnostyka nie wykryła Copy ani Transcript. W rozwiniętym widoku Transcript w tym samym dokumencie Live Assist są Stop recording, Copy, Transcript i Search; Copy i Transcript udostępniają InvokePattern. Test syntetyczny `ci/test-observed-fireflies-selection.ps1` potwierdza, że istniejąca reguła akceptuje taki zestaw i odrzuca zwinięty lub niejednoznaczny. Nie uruchomiono kopiowania ani nie potwierdzono zachowania schowka, fokusu i pastylki. Skrypt z poprzedniej diagnostyki wykonanej w odizolowanym środowisku nie widział procesu mimo jego obecności w sesji użytkownika.
 
+Odzyskano `Documents/Codex/2026-11-21/new-chat/FirefliesCopy/copy.ps1`. Stara wersja szukała kontrolek w całym oknie, rozwijała Notes, zawsze wywoływała Transcript i po kopiowaniu próbowała użyć Minimize; nie zachowywała wcześniejszej zawartości schowka. Nowsza wersja wymaga jednego dokumentu z aktywnym nagrywaniem, Transcript, Search i Copy, oraz celowo nie zwija otwartej pastylki z uwagi na wcześniejsze zawieszenia. Obie wersje uznają zmianę schowka i niepusty tekst za sukces, co nie dowodzi pochodzenia. Nowy prototyp Get-FirefliesTranscript obsługuje tylko już rozwiniętą pastylkę i próbuje przywrócić schowek; jego działanie, opóźnione operacje schowka, równoległe zmiany i wszystkie formaty danych nie zostały zweryfikowane. Nie jest on podłączony do aplikacji ani gotowy do testów produkcyjnych.
+
 ## Ustalenia z analizy kodu
 
 * `Copy-Transcript.ps1` zwraca kod 0 po zmianie numeru sekwencji schowka i wykryciu niepustego tekstu. Nie dowodzi, że tekst pochodzi z właściwej transkrypcji ani że jest kompletny. Nie zabezpiecza i nie przywraca schowka.
 * W przypadku zwiniętej pastylki skrypt może ją rozwinąć i celowo nie zwija jej z powrotem: w komentarzu wskazano wcześniejsze zamrożenia. Nie spełnia to kryterium zachowania stanu.
 * Ten skrypt wymaga dokładnych nazw, typów kontrolek oraz jednego kandydata UIA. Wyjątki i różne niespełnione warunki są sprowadzane do tego samego komunikatu o otwarciu transkrypcji, więc nie pozwalają ustalić rzeczywistej przyczyny konkretnego błędu bez diagnostyki aktywnej aplikacji.
 * Host Premium ukrywa i wyłącza poprzednie przyciski capture; jego akcja Podpowiedz wysyła komendę `hint` do sesji demonstracyjnej albo Realtime. Istnieje osobny worker `--desktop`, ale nie jest połączony z tym przyciskiem ani skrótem. Nie stwierdzono kompletnej ścieżki desktop → widget.
-* Dostępna w historii paczka FirefliesCopy-test.zip została zidentyfikowana, lecz nie udało się pobrać jej do porównania z powodu braku działającego środowiska Python potrzebnego do transferu. Wniosek o konkretnej regresji względem copy.ps1 pozostaje niepotwierdzony.
+* Wcześniejszy `copy.ps1` odnaleziono lokalnie i porównano; nadal nie potwierdzono przyczyny konkretnego błędu na uruchomionej aplikacji.
 
 ## Wykonane
 
@@ -34,4 +36,4 @@ Aktualizacja diagnostyki na komputerze użytkownika 24.11: Fireflies działa (11
 
 ## Prace pozostałe
 
-Odzyskać `copy.ps1` i porównać selektory, uzyskać metadane UIA z aktywnej sesji testowej bez danych firmowych, wykonać adapter z ochroną schowka i kontrolą stanu, połączyć go z hostem oraz mechanizmem prywatności i zrealizować testy 20/20 na realnym Windows. Dopiero po uzyskaniu odrębnej zgody przeprowadzić płatną próbę OpenAI i test końcowy całego przepływu.
+Zweryfikować i poprawić prototyp adaptera oraz ochrony schowka, rozwiązać bezpieczne przywrócenie zwiniętej pastylki, połączyć adapter z hostem i mechanizmem prywatności oraz zrealizować testy 20/20 na realnym Windows. Dopiero po uzyskaniu odrębnej zgody przeprowadzić płatną próbę OpenAI i test końcowy całego przepływu.
