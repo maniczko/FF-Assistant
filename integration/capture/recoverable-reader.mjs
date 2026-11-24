@@ -176,7 +176,7 @@ export function createRecoverableReader({spawnWorker, spawnRestorer, journal, va
     const effects = effectsInfo(workerResult?.effects);
     const base = {restore, effects};
     // Reader stage codes from the worker (never text), kept for diagnostics of real runs.
-    if (typeof workerResult?.diag === 'string' && /^[A-Za-z0-9_:=;,.-]{1,200}$/.test(workerResult.diag)) base.diag = workerResult.diag;
+    if (typeof workerResult?.diag === 'string' && /^[A-Za-z0-9_:=;,.-]{1,300}$/.test(workerResult.diag)) base.diag = workerResult.diag;
     if (restore.panel === 'unconfirmed') return {ok: false, code: 'restore_unconfirmed', ...base};
     if (restore.panel === 'user_changed') return {ok: false, code: 'user_changed', ...base};
     if (primary) return {ok: false, code: primary, ...base};

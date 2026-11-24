@@ -437,3 +437,18 @@ test('token frame in an unknown layout fails closed and keeps the restore result
     await reader.stop();
   } finally { cleanup(); }
 });
+
+test('FF-011 picture numbers in the stage codes are passed through; over-long codes are dropped', async () => {
+  const tokens = ['S', 'Speaker 1', '\u00b7', '03:14', 'Pierwsze zdanie.'];
+  const vis = 'v1:source_unconfirmed;v2:ok,root=scroll,tokens=5;paint:hover;vis:d=41,c=78,s0=35,s1=3,sz=0,w=190,h=52,cur=00';
+  for (const [diag, expected] of [[vis, vis], ['v1:x;' + 'a'.repeat(300), undefined]]) {
+    const ui = fakeUi('collapsed');
+    const {reader, cleanup} = setup(ui, {behaviour: {tokens, diag}});
+    try {
+      const result = await reader.capture();
+      assert.equal(result.ok, true);
+      assert.equal(result.diag, expected);
+      await reader.stop();
+    } finally { cleanup(); }
+  }
+});

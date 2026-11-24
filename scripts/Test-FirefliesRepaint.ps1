@@ -3,12 +3,15 @@
    For each mode it opens the Fireflies panel through UI Automation (Notes), selects Transcript,
    closes the panel again (Notes), applies one repaint nudge and asks the operator whether the
    collapsed pill looks normal WITHOUT hovering it. It reads no transcript text, does not use the
-   clipboard or the keyboard of other windows and never moves the real cursor. #>
+   clipboard or the keyboard of other windows and never moves the real cursor. Next to each answer
+   it records picture-comparison numbers of the collapsed pill (FirefliesVisual.ps1, numbers only),
+   so that a later automatic freeze check can be calibrated against the operator's answers. #>
 [CmdletBinding()]
 param([string]$OutFile = '', [string[]]$Modes = @('none', 'redraw', 'framechanged', 'resize', 'hover', 'hover-around'))
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'FirefliesUiaCommon.ps1')
 . (Join-Path $PSScriptRoot 'FirefliesRepaint.ps1')
+. (Join-Path $PSScriptRoot 'FirefliesVisual.ps1')
 
 function Wait-FfPanelState {
     param([int[]]$Ids, [string]$WindowId, [string]$Panel, [string]$Tab = '', [int]$TimeoutMs = 4000)
@@ -23,13 +26,15 @@ function Wait-FfPanelState {
 
 function Invoke-FfCycle {
     param([string]$Mode)
-    $r = [ordered]@{ mode = $Mode; result = ''; detail = ''; nudge = ''; cursorOver = $false; answer = '' }
+    $r = [ordered]@{ mode = $Mode; result = ''; detail = ''; nudge = ''; cursorOver = $false; answer = ''; visPre = ''; visPost = '' }
     $ids = @(Get-FfProcessIds)
     $start = Get-FfObservation -ProcessIds $ids
     if (!$start.ok) { $r.result = [string]$start.code; $r.detail = [string]$start.detail; return $r }
     if ([string]$start.state.panel -ne 'collapsed') { $r.result = 'not_collapsed_at_start'; return $r }
     $windowId = [string]$start.target.windowId
     $r.cursorOver = Test-FfCursorOverWindow $start.window
+    # Picture of the normal collapsed pill (the operator has just unfrozen it), memory only.
+    $base = Get-FfPillSignature -Window $start.window
     $expanded = $false
     try {
         if ($Mode -eq 'hover-around') {
@@ -61,6 +66,7 @@ function Invoke-FfCycle {
         if ($null -eq $closed) { $r.result = 'collapse_unconfirmed'; return $r }
         $expanded = $false
         Start-Sleep -Milliseconds 800
+        $r.visPre = Compare-FfPillSignature $base (Get-FfPillSignature -Window $closed.window)
         if ($Mode -eq 'hover-around') {
             $r.nudge = Invoke-FfRepaintNudge -Window $closed.window -Mode 'hover' -Hint $hint -Phase 'leave'
         } elseif ($Mode -ne 'none') {
@@ -69,6 +75,7 @@ function Invoke-FfCycle {
             $r.nudge = 'none'
         }
         Start-Sleep -Milliseconds 800
+        $r.visPost = Compare-FfPillSignature $base (Get-FfPillSignature -Window $closed.window)
         if (Test-FfCursorOverWindow $closed.window) { $r.cursorOver = $true }
         $r.result = 'cycle_done'
         return $r
@@ -151,7 +158,8 @@ foreach ($mode in $Modes) {
         $hint = Get-FfStartHint $r
         if ($hint) { Write-Host $hint }
     }
-    $line = 'mode=' + $r.mode + ' result=' + $r.result + $(if ($r.detail) { ' detail=' + $r.detail } else { '' }) + ' nudge=' + $r.nudge + ' cursorOver=' + $r.cursorOver + ' answer=' + $r.answer
+    $line = 'mode=' + $r.mode + ' result=' + $r.result + $(if ($r.detail) { ' detail=' + $r.detail } else { '' }) + ' nudge=' + $r.nudge + ' cursorOver=' + $r.cursorOver + ' answer=' + $r.answer +
+        $(if ($r.visPre) { ' before_nudge=' + $r.visPre + ' after_nudge=' + $r.visPost } else { '' })
     $lines.Add($line)
     Write-Host $line
 }

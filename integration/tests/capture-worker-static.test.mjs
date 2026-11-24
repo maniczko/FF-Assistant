@@ -15,6 +15,9 @@ const tokens = read('scripts/FirefliesTranscriptTokens.ps1');
 const inspector = read('scripts/Inspect-FirefliesLayout.ps1');
 const repaint = read('scripts/FirefliesRepaint.ps1');
 const repaintTest = read('scripts/Test-FirefliesRepaint.ps1');
+const visual = read('scripts/FirefliesVisual.ps1');
+const trials = read('scripts/capture-trials.mjs');
+const collect = read('ZBIERZ-WYNIKI-WINDOWS.cmd');
 const ui = read('apps/desktop-windows-test/LiveManualUi.ps1');
 
 test('new capture scripts are ASCII-only for Windows PowerShell 5.1', () => {
@@ -116,4 +119,35 @@ test('a missing recording is reported with a reason code, never a window title',
   // The experiment lets the operator fix Fireflies and retry instead of skipping every variant.
   assert.match(repaintTest, /\$attempt -ge 3/);
   assert.match(repaintTest, /Get-FfStartHint \$r/);
+});
+
+test('FF-011 picture check keeps pixels in memory, reports numbers only and runs only while collapsed', () => {
+  assert.doesNotMatch(visual, /[^\x00-\x7F]/);
+  // No image is saved, encoded, logged or printed, and no input or clipboard use.
+  assert.doesNotMatch(visual, /\.Save\(|WriteAllBytes|WriteAllText|Out-File|Set-Content|Add-Content|Export-|ToBase64String|Write-Host|Write-Output|MemoryStream/);
+  assert.doesNotMatch(visual, /SetCursorPos|mouse_event|SendInput|keybd_event|SendKeys|SetForegroundWindow|PostMessage|Clipboard|GetText\(|DocumentRange|ClickablePoint/);
+  // The comparison returns a fixed-format summary string only.
+  assert.match(visual, /return \('vis:d=' \+/);
+  // Worker: off unless FF_CAPTURE_VISUAL=1, baseline only when collapsed, after-picture only when restored to collapsed.
+  assert.match(worker, /\$script:FfVisual = \(\[string\]\$env:FF_CAPTURE_VISUAL -eq '1'\)/);
+  assert.match(worker, /if \(\$script:FfVisual -and \[string\]\$before\.panel -eq 'collapsed'\) \{/);
+  assert.ok(worker.indexOf('Get-FfPillSignature -Window $observed.window') < worker.indexOf("action = 'expand'"),
+    'baseline picture is taken before the panel is opened');
+  assert.match(worker, /if \(\$script:FfVisual -and \$null -ne \$visualBase -and \$restore -eq 'restored' -and \[string\]\$before\.panel -eq 'collapsed'\)/);
+  assert.match(worker, /if \(\$seen\.ok -and \[string\]\$seen\.state\.panel -eq 'collapsed'\)/);
+  // The signature itself never enters a frame sent to the host.
+  for (const m of worker.matchAll(/Send-FfFrame[^\n]*/g)) assert.doesNotMatch(m[0], /visual|Signature/i);
+  assert.doesNotMatch(worker, /\$frame\.[A-Za-z]+ = \$visual/);
+  // Trials switch it on (numbers only), --no-visual switches it off.
+  assert.match(trials, /if \(visual\) env\.FF_CAPTURE_VISUAL = '1'; else delete env\.FF_CAPTURE_VISUAL;/);
+});
+
+test('the one-step Windows runner writes no transcript text to its report', () => {
+  assert.doesNotMatch(collect, /[^\x00-\x7F]/);
+  assert.match(collect, /\r\n/);
+  // The console-only tail (--show-tail) is never redirected into the report file.
+  const trialsLine = collect.split(/\r\n/).find(l => l.includes('capture-trials.mjs'));
+  assert.ok(trialsLine);
+  assert.doesNotMatch(trialsLine, />>?\s*"?%REPORT%/);
+  assert.match(collect, /parse-powershell\.ps1" >> "%REPORT%" 2>&1/);
 });

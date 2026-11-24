@@ -13,8 +13,11 @@ Add-Type -AssemblyName System.Windows.Forms
 . (Join-Path $PSScriptRoot '..\apps\desktop-windows-test\Get-FirefliesTranscript.ps1')
 . (Join-Path $PSScriptRoot 'FirefliesTranscriptTokens.ps1')
 . (Join-Path $PSScriptRoot 'FirefliesRepaint.ps1')
+. (Join-Path $PSScriptRoot 'FirefliesVisual.ps1')
 # FF-011 experiment, off by default: repaint nudge after the pill was collapsed again.
 $script:FfRepaint = [string]$env:FF_CAPTURE_REPAINT
+# FF-011 measurement, off by default: compare the collapsed pill picture before and after (numbers only).
+$script:FfVisual = ([string]$env:FF_CAPTURE_VISUAL -eq '1')
 Add-Type @"
 using System; using System.Runtime.InteropServices;
 public static class FfCaptureWin32 {
@@ -128,6 +131,7 @@ function Invoke-FfCapture {
     $frame = [ordered]@{ ev = 'result'; op = $op; ok = $false; code = $null }
     $restore = 'not_needed'; $focus = 'unchanged'; $clipboard = 'untouched'
     $target = $null; $before = $null; $left = $null; $mutated = $false; $diag = ''; $hoverHint = $null
+    $visualBase = $null; $visualCursor = '0'
     $foreground = [FfCaptureWin32]::GetForegroundWindow()
     $ids = @()
     try {
@@ -140,6 +144,11 @@ function Invoke-FfCapture {
         }
         $target = $observed.target; $before = $observed.state; $left = $observed.state
         Send-FfFrame ([ordered]@{ ev = 'observed'; op = $op; target = $target; state = $before })
+        if ($script:FfVisual -and [string]$before.panel -eq 'collapsed') {
+            # Picture of the collapsed pill before any change (kept in memory only).
+            $visualBase = Get-FfPillSignature -Window $observed.window
+            if (Test-FfCursorOverWindow $observed.window) { $visualCursor = '1' }
+        }
         if ($before.panel -eq 'expanded' -and $before.tab -eq 'other' -and -not $before.tabName) {
             # The original tab could not be identified, so it could not be restored: do not switch.
             Stop-FfStep 'transcript_tab_required'
@@ -220,6 +229,19 @@ function Invoke-FfCapture {
                     $painted = Get-FfObservation -ProcessIds $ids -WindowId $target.windowId
                     if ($painted.ok) { $diag += ';paint:' + (Invoke-FfRepaintNudge -Window $painted.window -Mode $script:FfRepaint -Hint $hoverHint) }
                 } catch { $diag += ';paint:failed' }
+            }
+            if ($script:FfVisual -and $null -ne $visualBase -and $restore -eq 'restored' -and [string]$before.panel -eq 'collapsed') {
+                # FF-011 measurement only: compare the collapsed pill with its picture before the operation.
+                try {
+                    Start-Sleep -Milliseconds 600
+                    $seen = Get-FfObservation -ProcessIds $ids -WindowId $target.windowId
+                    if ($seen.ok -and [string]$seen.state.panel -eq 'collapsed') {
+                        $diag += ';' + (Compare-FfPillSignature $visualBase (Get-FfPillSignature -Window $seen.window))
+                        $diag += ',cur=' + $visualCursor + $(if (Test-FfCursorOverWindow $seen.window) { '1' } else { '0' })
+                    } else {
+                        $diag += ';vis:not_collapsed'
+                    }
+                } catch { $diag += ';vis:failed' }
             }
         }
         try {

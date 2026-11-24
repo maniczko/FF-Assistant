@@ -9,6 +9,8 @@
  *   node scripts/capture-trials.mjs --count 20 --interval-ms 5000 --out C:\Temp\ff-trials.json
  *   add --clipboard-fallback to allow the plain-text clipboard fallback for this run only
  *   add --repaint redraw|framechanged|resize|hover to try one FF-011 repaint nudge after collapsing
+ *   FF-011 picture check of the collapsed pill is ON in trials (numbers only, see FirefliesVisual.ps1);
+ *   add --no-visual to switch it off
  *   add --show-tail (TEST recordings only) to print the last 70 characters of each capture to the
  *   console so the newest utterance can be checked; it is never written to the report file
  */
@@ -37,6 +39,9 @@ if (repaint && !['redraw', 'framechanged', 'resize', 'hover'].includes(repaint))
   process.exit(2);
 }
 if (repaint) env.FF_CAPTURE_REPAINT = repaint; else delete env.FF_CAPTURE_REPAINT;
+// FF-011 measurement: compare the collapsed pill picture before/after each trial (numbers only).
+const visual = !argv.includes('--no-visual');
+if (visual) env.FF_CAPTURE_VISUAL = '1'; else delete env.FF_CAPTURE_VISUAL;
 // Opt-in, TEST recordings only: print the last few characters of each capture to this console
 // so the operator can confirm it is the newest utterance. Never written to the report file.
 const showTail = argv.includes('--show-tail');
@@ -71,10 +76,12 @@ const summary = {
   tool: 'capture-trials', version: 1, count, intervalMs,
   clipboardFallback: env.FF_CAPTURE_CLIPBOARD_FALLBACK === '1',
   repaint: repaint || null,
+  visual,
   ok: trials.filter(t => t.ok).length,
   restoreConfirmed: trials.filter(t => ['not_needed', 'restored', 'restored_by_recovery'].includes(t.restore)).length,
   failures: trials.filter(t => !t.ok).map(t => ({trial: t.trial, code: t.code, restore: t.restore})),
-  note: 'Metadata only. restore=restored is a UI Automation check and does NOT detect a grey (frozen) pill: observe the pill yourself after each trial without hovering it.',
+  note: 'Metadata only. restore=restored is a UI Automation check and does NOT detect a grey (frozen) pill: observe the pill yourself after each trial without hovering it. ' +
+    'vis:d=..,c=.. compares the collapsed pill picture before and after (d = mean grey-level difference, c = percent of changed cells, s0/s1 = spread before/after, cur = cursor over the pill before/after); not calibrated yet.',
   trials
 };
 if (out) {

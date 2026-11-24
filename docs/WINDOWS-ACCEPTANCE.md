@@ -12,6 +12,16 @@ Zapisuj wyniki w tabeli na końcu i w Notion. Nie wklejaj treści transkrypcji a
    Odczekaj, aż w Transcript pojawią się co najmniej 3 wypowiedzi.
 4. Zanotuj wersję Fireflies Desktop (np. 2.0.9), rozdzielczość i skalowanie DPI.
 
+## Najprościej: jeden skrypt (od 0.8.3-p0.6)
+
+`ZBIERZ-WYNIKI-WINDOWS.cmd` wykonuje po kolei: kontrolę składni PowerShell, diagnostykę układu
+(stan zwinięty i Transcript), test odmrażania pastylki i 5 prób odczytu przy zwiniętej pastylce,
+a na końcu zadaje dwa pytania (czy końcówka tekstu była najnowszą wypowiedzią, czy pastylka była
+szara). Wszystko trafia do jednego pliku `%LOCALAPPDATA%\FfAssistant-P0\wyniki-windows.txt`
+(tylko struktura, kody i liczby; końcówka tekstu jest pokazywana wyłącznie w oknie konsoli).
+Przy błędzie składni skrypt kończy pracę po kroku 1. Pełne serie (20 prób, 30 interakcji, OpenAI)
+nadal wykonuje się osobno według sekcji poniżej.
+
 ## A. FF-009 / FF-010 — 20 prób odczytu (bez OpenAI)
 
 `RUN-CAPTURE-TRIALS.cmd` wykonuje 20 odczytów co 5 s i zapisuje **tylko metadane**
@@ -72,6 +82,20 @@ test pokazuje przyczynę i podpowiedź, pozwala poprawić stan i spróbować pon
 wariant) albo zakończyć test (`k`). Próby odczytu raportują przyczynę braku nagrania w polu
 diagnostycznym (`obs:no_stop_button` itp.), a diagnostyka układu wypisuje okna procesu Fireflies
 (tytuły inne niż nazwy aplikacji są zastąpione długością).
+
+Od 0.8.3-p0.6: pomiar obrazu zwiniętej pastylki (`FirefliesVisual.ps1`). UI Automation nie widzi
+zamrożenia, więc test porównuje obraz pastylki przed operacją i po niej: piksele z prostokąta okna
+Fireflies są od razu zmniejszane w pamięci do miniatury 32 × 8 w odcieniach szarości; żaden obraz
+nie jest zapisywany ani wysyłany, a na zewnątrz trafiają tylko liczby, np.
+`vis:d=41,c=78,s0=35,s1=3,sz=0,w=190,h=52,cur=00`:
+`d` — średnia różnica jasności (0–255), `c` — procent komórek miniatury zmienionych o więcej niż 32,
+`s0`/`s1` — zróżnicowanie jasności przed/po (jednolity szary prostokąt ma bardzo niskie),
+`sz` — zmiana rozmiaru okna, `w`/`h` — rozmiar okna, `cur` — kursor nad pastylką przed/po.
+Pomiar działa tylko przy zwiniętym panelu (bez transkrypcji na ekranie). W teście odmrażania jest
+zapisywany obok odpowiedzi operatora (`before_nudge=…`, `after_nudge=…`), a w próbach odczytu jest
+domyślnie włączony (`--no-visual` wyłącza). Progi **nie są jeszcze skalibrowane** — liczby służą
+do kalibracji na podstawie odpowiedzi operatora i niczego nie rozstrzygają automatycznie.
+Poza próbami (zwykłe użycie FF Assistant) pomiar jest wyłączony, chyba że ustawiono `FF_CAPTURE_VISUAL=1`.
 
 ## B. FF-011 — 30 interakcji bez zamrożenia
 
