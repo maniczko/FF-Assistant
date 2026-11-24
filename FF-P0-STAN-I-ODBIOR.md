@@ -18,6 +18,8 @@ Test znacznika tekstowego użytkownika: TextPattern wykrył znacznik 2468 w dwó
 
 W kolejnym nagraniu testowym wykryto pojedynczą widoczną kontrolkę Text z markerem, w dokumencie Live Assist, pod pięcioma widocznymi przodkami typu Group. Jest to dowód odczytu jednego znacznika bez schowka, ale typ Group nie identyfikuje unikalnie kontenera, a indeks 23 nie jest stabilnym selektorem. Brak dowodu, że można odczytać wszystkie wypowiedzi lub wybrać właściwy fragment przy zmianach treści. Nie podłączać tej obserwacji bezpośrednio do wysyłki. Realny capture 20/20 i pełny przepływ nadal BLOCKED.
 
+Kolejny wynik użytkownika po dodaniu wypowiedzi: ten sam syntetyczny znacznik został wykryty jako offscreen, mimo że był powyżej widocznego obszaru przewijania. To potwierdza dostępność tego fragmentu przez TextPattern poza widokiem, ale nie kompletny dostęp do wcześniejszych wypowiedzi ani stabilne rozpoznanie kontenera. Jeden z przodków zawiera wiele kontrolek Text, więc sam typ Group i liczba dzieci nie stanowią jednoznacznej identyfikacji transkrypcji. Rozszerzono metadane diagnostyczne o liczniki znanych kontrolek w kolejnych przodkach, bez ujawniania nazw innych elementów lub treści transkrypcji.
+
 ## Ustalenia z analizy kodu
 
 * `Copy-Transcript.ps1` zwraca kod 0 po zmianie numeru sekwencji schowka i wykryciu niepustego tekstu. Nie dowodzi, że tekst pochodzi z właściwej transkrypcji ani że jest kompletny. Nie zabezpiecza i nie przywraca schowka.

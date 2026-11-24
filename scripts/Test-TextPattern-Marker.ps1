@@ -36,7 +36,12 @@ try {
        if(!$childTypes.ContainsKey($typeName)){$childTypes[$typeName]=0}
        $childTypes[$typeName]++
       }
-      $parents+=@{type=$parent.Current.ControlType.ProgrammaticName;offscreen=$parent.Current.IsOffscreen;childTypes=$childTypes}
+      $anchors=@{}
+      foreach($anchor in @('Stop recording','Transcript','Search','Copy')) {
+       $condition=New-Object System.Windows.Automation.PropertyCondition($ae::NameProperty,$anchor)
+       $anchors[$anchor]=$parent.FindAll($scope::Descendants,$condition).Count
+      }
+      $parents+=@{type=$parent.Current.ControlType.ProgrammaticName;offscreen=$parent.Current.IsOffscreen;childTypes=$childTypes;anchors=$anchors}
       if($parent.Equals($doc)){break}
      }
      $out.matches+=@{document=$out.documents;ordinal=$i;type=$node.Current.ControlType.ProgrammaticName;offscreen=$node.Current.IsOffscreen;parents=$parents}
