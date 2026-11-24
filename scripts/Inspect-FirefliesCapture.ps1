@@ -5,6 +5,7 @@ clipboard, credentials or transcription. Emits counts and booleans only. #>
 param()
 $ErrorActionPreference='Stop'
 $result=[ordered]@{schemaVersion=1;mode='read-only';processCount=0;windowCount=0;documentCount=0;activeRecordingCount=0;copyCount=0;transcriptCount=0;notesToggleCount=0;errorCode=$null}
+$details=New-Object System.Collections.Generic.List[object]
 try {
  $processes=@(Get-Process -Name Fireflies -ErrorAction SilentlyContinue)
  $result.processCount=$processes.Count
@@ -19,14 +20,27 @@ try {
    $docCondition=New-Object System.Windows.Automation.PropertyCondition($ae::ControlTypeProperty,[System.Windows.Automation.ControlType]::Document)
    foreach($doc in $window.FindAll($scope::Descendants,$docCondition)){
     $result.documentCount++
-    foreach($name in @('Stop recording','Copy','Copy transcript','Transcript','Notes')){
+    $detail=[ordered]@{window=$window.Current.Name;document=$result.documentCount;controls=@{}}
+    foreach($name in @('Stop recording','Copy','Copy transcript','Transcript','Notes','Search')){
      $condition=New-Object System.Windows.Automation.PropertyCondition($ae::NameProperty,$name)
-     $count=@($doc.FindAll($scope::Descendants,$condition) | Where-Object {$_.Current.IsEnabled}).Count
+     $items=@($doc.FindAll($scope::Descendants,$condition) | Where-Object {$_.Current.IsEnabled})
+     $count=$items.Count
+     $controls=@()
+     foreach($item in $items){
+      $pattern=$null;$toggle='unavailable';$invoke=$false
+      if($item.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern,[ref]$pattern)){$toggle=[string]$pattern.Current.ToggleState}
+      $pattern=$null
+      if($item.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$pattern)){$invoke=$true}
+      $controls+=@{type=$item.Current.ControlType.ProgrammaticName;offscreen=$item.Current.IsOffscreen;invoke=$invoke;toggle=$toggle}
+     }
+     $detail.controls[$name]=$controls
      switch($name){'Stop recording' {$result.activeRecordingCount += $count} 'Copy' {$result.copyCount += $count} 'Copy transcript' {$result.copyCount += $count} 'Transcript' {$result.transcriptCount += $count} 'Notes' {$result.notesToggleCount += $count}}
     }
+    $details.Add([pscustomobject]$detail)
    }
   }
  }
 } catch {$result.errorCode='inspection_failed'}
-$result | ConvertTo-Json -Compress
+$result.details=@($details.ToArray())
+$result | ConvertTo-Json -Compress -Depth 8
 if($result.errorCode){exit 1}
