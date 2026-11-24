@@ -11,14 +11,16 @@ const read = rel => readFileSync(resolve(root, rel), 'utf8');
 const worker = read('scripts/FirefliesCaptureWorker.ps1');
 const common = read('scripts/FirefliesUiaCommon.ps1');
 const restorer = read('scripts/Restore-FirefliesState.ps1');
+const tokens = read('scripts/FirefliesTranscriptTokens.ps1');
+const inspector = read('scripts/Inspect-FirefliesLayout.ps1');
 const ui = read('apps/desktop-windows-test/LiveManualUi.ps1');
 
 test('new capture scripts are ASCII-only for Windows PowerShell 5.1', () => {
-  for (const source of [worker, common, restorer]) assert.doesNotMatch(source, /[^\x00-\x7F]/);
+  for (const source of [worker, common, restorer, tokens, inspector]) assert.doesNotMatch(source, /[^\x00-\x7F]/);
 });
 
 test('no Minimize button, screen coordinates or synthetic input are used', () => {
-  for (const source of [worker, common, restorer]) {
+  for (const source of [worker, common, restorer, tokens, inspector]) {
     assert.doesNotMatch(source, /['"]Minimize['"]/);
     assert.doesNotMatch(source, /SetCursorPos|mouse_event|SendInput|keybd_event|SendKeys|BoundingRectangle|ClickablePoint/);
   }
@@ -45,7 +47,7 @@ test('worker restores in finally and only undoes its own changes', () => {
 });
 
 test('worker never persists or prints transcript text outside the JSON frame', () => {
-  for (const source of [worker, common, restorer]) {
+  for (const source of [worker, common, restorer, tokens]) {
     assert.doesNotMatch(source, /Out-File|Set-Content|Add-Content|WriteAllText|Export-Csv|Export-Clixml|Write-Host|Write-Output|Start-Transcript/);
   }
   assert.match(worker, /clipboard_rich_content/);
@@ -64,4 +66,22 @@ test('worker error codes are known to the host and translated in the UI', () => 
 test('protocol event names match the host', () => {
   for (const ev of ['observed', 'intent', 'mutated', 'checkpoint', 'result', 'verified']) assert.match(worker, new RegExp(`ev = '${ev}'`));
   assert.match(restorer, /ev = 'restore'/);
+});
+
+test('the 2.x token reader and the layout probe are read-only', () => {
+  for (const source of [tokens, inspector]) {
+    assert.doesNotMatch(source, /\.Invoke\(\)|\.Toggle\(\)|\.Select\(\)|SetFocus|Clipboard|SetForegroundWindow|ScrollIntoView|\.Scroll\(|SetValue/);
+  }
+  // The probe never prints a text node's content except time stamps, separators and UI labels.
+  assert.match(inspector, /if \(\$kind -in @\('time', 'sep', 'label', 'footer'\)\)/);
+  assert.match(inspector, /' text=' \+ \$kind \+ ' len=' \+ \$Name\.Length/);
+  assert.doesNotMatch(inspector, /GetText\(|DocumentRange|\.tokens \|[^\n]*Add-Line \$_/);
+});
+
+test('worker tries the clipboard-free 2.x reader before the opt-in clipboard fallback', () => {
+  const v2 = worker.indexOf('Get-FfTranscriptTokens -Window $current.window');
+  const clip = worker.indexOf('Read-FfClipboardTranscript -Observation $current');
+  assert.ok(v2 > 0 && clip > v2);
+  assert.match(worker, /\. \(Join-Path \$PSScriptRoot 'FirefliesTranscriptTokens\.ps1'\)/);
+  assert.match(worker, /\$frame\.Remove\('tokens'\)/, 'no partial text is returned on failure');
 });

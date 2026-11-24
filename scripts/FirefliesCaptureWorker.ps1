@@ -11,6 +11,7 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
 . (Join-Path $PSScriptRoot 'FirefliesUiaCommon.ps1')
 . (Join-Path $PSScriptRoot '..\apps\desktop-windows-test\Get-FirefliesTranscript.ps1')
+. (Join-Path $PSScriptRoot 'FirefliesTranscriptTokens.ps1')
 Add-Type @"
 using System; using System.Runtime.InteropServices;
 public static class FfCaptureWin32 {
@@ -123,7 +124,7 @@ function Invoke-FfCapture {
     $deadline = [DateTime]::UtcNow.AddMilliseconds($budget)
     $frame = [ordered]@{ ev = 'result'; op = $op; ok = $false; code = $null }
     $restore = 'not_needed'; $focus = 'unchanged'; $clipboard = 'untouched'
-    $target = $null; $before = $null; $left = $null; $mutated = $false
+    $target = $null; $before = $null; $left = $null; $mutated = $false; $diag = ''
     $foreground = [FfCaptureWin32]::GetForegroundWindow()
     $ids = @()
     try {
@@ -175,12 +176,23 @@ function Invoke-FfCapture {
         if (!$current.ok -or -not (Test-FfSameTarget $current.target $target)) { Stop-FfStep 'source_changed' }
         if (-not (Test-FfSameState $current.state $left)) { Stop-FfStep 'user_changed' }
         $read = Get-FirefliesTranscript
-        if ($read.ok) {
+        $diag = 'v1:' + $(if ($read.ok) { 'ok' } else { [string]$read.code })
+        if (-not $read.ok -and ([string]$read.code -eq 'source_unconfirmed' -or [string]$read.code -eq 'capture_unavailable')) {
+            # Fireflies 2.x layout: read the text pieces of the Transcript tab without the clipboard.
+            Test-FfExpired $deadline
+            $alt = Get-FfTranscriptTokens -Window $current.window
+            $diag += ';' + [string]$alt.diag
+            if ($alt.ok) { $read = $alt } elseif ($read.code -eq 'capture_unavailable') { $read = $alt }
+        }
+        if ($read.ok -and $null -ne $read.tokens) {
+            $frame.ok = $true; $frame.sourceId = [string]$read.sourceId; $frame.tokens = $read.tokens
+        } elseif ($read.ok) {
             $frame.ok = $true; $frame.sourceId = [string]$read.sourceId; $frame.rows = $read.rows
-        } elseif ([string]$Request.clipboard -eq 'text-only' -and $read.code -eq 'source_unconfirmed') {
+        } elseif ([string]$Request.clipboard -eq 'text-only' -and ($read.code -eq 'source_unconfirmed' -or $read.code -eq 'capture_unavailable')) {
             Test-FfExpired $deadline
             $clip = Read-FfClipboardTranscript -Observation $current -ProcessIds $ids
             $clipboard = $clip.clipboard
+            $diag += ';clip:' + $(if ($clip.ok) { 'ok' } else { [string]$clip.code })
             if (!$clip.ok) { Stop-FfStep $clip.code }
             $frame.ok = $true; $frame.sourceId = [string]$target.recordingId; $frame.clipboardText = $clip.clipboardText
         } else {
@@ -190,7 +202,7 @@ function Invoke-FfCapture {
         $message = [string]$_.Exception.Message
         $frame.ok = $false
         $frame.code = $(if ($message.StartsWith('ff:')) { $message.Substring(3) } else { 'capture_unavailable' })
-        $frame.Remove('rows'); $frame.Remove('clipboardText'); $frame.Remove('sourceId')
+        $frame.Remove('rows'); $frame.Remove('tokens'); $frame.Remove('clipboardText'); $frame.Remove('sourceId')
     } finally {
         if ($mutated) {
             $restoreMs = [Math]::Max(1500, [Math]::Min(2500, ($deadline.AddSeconds(2) - [DateTime]::UtcNow).TotalMilliseconds))
@@ -207,6 +219,8 @@ function Invoke-FfCapture {
     }
     $frame.restore = [ordered]@{ panel = $restore }
     $frame.effects = [ordered]@{ focus = $focus; clipboard = $clipboard }
+    # Reader stage codes only (no text): which layout reader answered and why another one refused.
+    if ($diag) { $frame.diag = $diag }
     Send-FfFrame $frame
     $frame = $null
 }

@@ -1,6 +1,6 @@
 # Odbiór na prawdziwym Windows — FF-009, FF-010, FF-011, FF-049
 
-Wszystkie poniższe testy są **do wykonania**. Do 24.11.2026 żaden nie został wykonany na tej wersji.
+Pierwszy rzeczywisty przebieg A1 (24.11.2026) jest opisany w sekcji „Wyniki rzeczywiste”. Pozostałe testy są **do wykonania**.
 Zapisuj wyniki w tabeli na końcu i w Notion. Nie wklejaj treści transkrypcji ani kluczy.
 
 ## Przygotowanie (ok. 5 minut)
@@ -27,6 +27,31 @@ fokus, schowek, czasy, długość tekstu. Treść nie jest zapisywana.
 
 W trakcie A1 obserwuj pastylkę: czy nie miga ponad miarę, nie zostaje rozwinięta, nie znika.
 Kryterium FF-009: 20/20 poprawne źródło i najnowsza wypowiedź, pastylka w stanie wyjściowym.
+
+Przydatne opcje (od 0.8.3-p0.3):
+
+- `RUN-CAPTURE-TRIALS.cmd --count 5` — krótka seria kontrolna przed pełnymi 20 próbami.
+- `--show-tail` — **tylko przy testowym nagraniu**: po każdej udanej próbie konsola pokazuje
+  ostatnie 70 znaków odczytu, aby potwierdzić, że to najnowsza wypowiedź. Nie trafia do raportu.
+- W każdym wierszu w nawiasie `[...]` widać kody etapów odczytu (bez treści), np.
+  `v1:source_unconfirmed;v2:ok,root=scroll,tokens=42`.
+
+### Diagnostyka układu Fireflies (tylko odczyt)
+
+`DIAGNOSTYKA-UKLAD-FIREFLIES.cmd` zapisuje do `%LOCALAPPDATA%\FfAssistant-P0\fireflies-layout.txt`
+strukturę kontrolek UI Automation w dwóch stanach (pastylka zwinięta, panel na Transcript):
+typy kontrolek, flagi offscreen/enabled/fokus, dostępne wzorce i nazwy przycisków interfejsu.
+Węzły tekstowe są zastępowane rodzajem i długością (bez treści wypowiedzi i nazw mówców).
+Skrypt niczego nie klika, nie zmienia fokusu i nie używa schowka.
+
+## Wyniki rzeczywiste (Windows, Fireflies Desktop)
+
+| Data | Kod | Seria | Wynik | Uwagi |
+|---|---|---|---|---|
+| 24.11.2026 | 3f3a619 (0.8.3-p0.2) | A1, pastylka zwinięta, 20 prób co 5 s, testowe nagranie | **0/20 OK** — każda próba `source_unconfirmed`, `chars=0`; przywrócenie potwierdzone **20/20** (`restore=restored`); fokus: 19 × `unchanged`, 1 × `not_restored` (próba 1); schowek nietknięty 20/20; czas próby ok. 1,4–1,6 s | Rozwijanie i zwijanie przez Notes działało w każdej próbie. Odczyt tekstu z układu p08 nie rozpoznał układu Fireflies (wersja wg użytkownika 2.0.9). Użytkownik zaobserwował interakcję przy ikonie lupy (Search), a nie Copy; kod w trybie domyślnym nie wywołuje ani Search, ani Copy — do wyjaśnienia diagnostyką układu (pole „keyboard focus”). Wcześniejszy przebieg przerwany ręcznie (widoczne próby 11–12: `no_active_recording`, `source_unconfirmed`). |
+
+Reakcja w 0.8.3-p0.3: dodany drugi, odporny na układ odczyt tekstu bez schowka (`v2`),
+kody etapów w wynikach prób i diagnostyka układu. Wymaga ponownego przebiegu A1.
 
 ## B. FF-011 — 30 interakcji bez zamrożenia
 

@@ -12,7 +12,7 @@
  *   host   -> worker  {cmd:'proceed'|'abort', op}  -- only after the journal is on disk
  *   worker -> host    {ev:'mutated', op, action, state}
  *   worker -> host    {ev:'checkpoint', op, step}                          (waits)
- *   worker -> host    {ev:'result', op, ok, code?, sourceId?, rows?|clipboardText?, restore, effects}
+ *   worker -> host    {ev:'result', op, ok, code?, sourceId?, rows?|tokens?|clipboardText?, restore, effects, diag?}
  *   host   -> worker  {cmd:'verify', op, sourceId}  -> {ev:'verified', op, ok, code?}
  *
  * Every UI mutation is journaled before it happens (write-ahead). If the worker
@@ -175,6 +175,8 @@ export function createRecoverableReader({spawnWorker, spawnRestorer, journal, va
     }
     const effects = effectsInfo(workerResult?.effects);
     const base = {restore, effects};
+    // Reader stage codes from the worker (never text), kept for diagnostics of real runs.
+    if (typeof workerResult?.diag === 'string' && /^[A-Za-z0-9_:=;,.-]{1,200}$/.test(workerResult.diag)) base.diag = workerResult.diag;
     if (restore.panel === 'unconfirmed') return {ok: false, code: 'restore_unconfirmed', ...base};
     if (restore.panel === 'user_changed') return {ok: false, code: 'user_changed', ...base};
     if (primary) return {ok: false, code: primary, ...base};
@@ -184,6 +186,7 @@ export function createRecoverableReader({spawnWorker, spawnRestorer, journal, va
     }
     const frame = {ok: true, sourceId: workerResult.sourceId};
     if (Object.hasOwn(workerResult, 'clipboardText')) frame.clipboardText = workerResult.clipboardText;
+    else if (Object.hasOwn(workerResult, 'tokens')) frame.tokens = workerResult.tokens;
     else frame.rows = workerResult.rows;
     const checked = validate(frame);
     if (!checked?.ok) return {ok: false, code: checked?.code || 'source_unconfirmed', ...base};

@@ -116,7 +116,11 @@ function makeWorker(ui, behaviour = {}) {
       let panel = 'not_needed';
       if (mutated) panel = behaviour.selfRestoreFails ? 'unconfirmed' : restoreOnUi(ui, {target: ui.target, before, expect: left});
       const frame = {ev: 'result', op, ok: !code, code, restore: {panel}, effects: {focus: 'unchanged', clipboard: 'untouched'}};
-      if (!code) { frame.sourceId = behaviour.resultSource ?? ui.target.recordingId; frame.rows = rows; }
+      if (!code) {
+        frame.sourceId = behaviour.resultSource ?? ui.target.recordingId;
+        if (behaviour.tokens) frame.tokens = behaviour.tokens; else frame.rows = rows;
+      }
+      if (behaviour.diag) frame.diag = behaviour.diag;
       c.send(frame);
     }
     return child;
@@ -398,4 +402,38 @@ test('journal stores identifiers and states only and rejects malformed entries',
     journal.clear();
     assert.equal(existsSync(join(dir, 'j.json')), false);
   } finally { rmSync(dir, {recursive: true, force: true}); }
+});
+
+test('Fireflies 2.x token frame: newest utterance is read, stage codes are passed through, nothing else', async () => {
+  const ui = fakeUi('collapsed');
+  const tokens = ['Notes', 'Transcript', 'S', 'Speaker 1', '\u00b7', '03:14', SECRET_LINE,
+    'S', 'Speaker 2', '\u00b7', '03:22', 'Jakie sa', 'nastepne kroki?',
+    "System audio doesn't support speaker labels, audio & video recording."];
+  const {reader, cleanup} = setup(ui, {behaviour: {tokens, diag: 'v1:source_unconfirmed;v2:ok,root=scroll,tokens=14'}});
+  try {
+    const result = await reader.capture();
+    assert.equal(result.ok, true);
+    assert.equal(result.utteranceCount, 2);
+    assert.match(result.text, /Jakie sa nastepne kroki\?$/);
+    assert.doesNotMatch(result.text, /System audio|Speaker|03:22/);
+    assert.equal(result.diag, 'v1:source_unconfirmed;v2:ok,root=scroll,tokens=14');
+    assert.equal(result.restore.panel, 'restored');
+    await reader.stop();
+  } finally { cleanup(); }
+});
+
+test('token frame in an unknown layout fails closed and keeps the restore result', async () => {
+  const ui = fakeUi('collapsed');
+  // Speaker label missing (e.g. rendered as a button): the piece before the time is speech.
+  const tokens = ['Speaker 1', '03:14', 'Pierwsze zdanie.', '03:22', 'Drugie zdanie.'];
+  const {reader, cleanup} = setup(ui, {behaviour: {tokens, diag: 'bad diag with spaces'}});
+  try {
+    const result = await reader.capture();
+    assert.equal(result.ok, false);
+    assert.equal(result.code, 'source_unconfirmed');
+    assert.equal(result.restore.panel, 'restored');
+    assert.equal(result.diag, undefined, 'diag with unexpected characters is dropped');
+    assert.equal(ui.state.panel, 'collapsed');
+    await reader.stop();
+  } finally { cleanup(); }
 });

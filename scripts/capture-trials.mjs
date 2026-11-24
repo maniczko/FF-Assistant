@@ -8,6 +8,8 @@
  *
  *   node scripts/capture-trials.mjs --count 20 --interval-ms 5000 --out C:\Temp\ff-trials.json
  *   add --clipboard-fallback to allow the plain-text clipboard fallback for this run only
+ *   add --show-tail (TEST recordings only) to print the last 70 characters of each capture to the
+ *   console so the newest utterance can be checked; it is never written to the report file
  */
 import {mkdirSync, writeFileSync} from 'node:fs';
 import {dirname} from 'node:path';
@@ -15,7 +17,7 @@ import {createDesktopReader} from '../integration/capture/desktop-reader.mjs';
 
 const argv = process.argv.slice(2);
 const option = (name, fallback) => {
-  const i = argv.indexOf(name);
+  const i = argv.lastIndexOf(name);
   return i >= 0 && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[i + 1] : fallback;
 };
 const count = Math.min(Math.max(Number.parseInt(option('--count', '20'), 10) || 20, 1), 100);
@@ -27,6 +29,10 @@ if (process.platform !== 'win32') {
 }
 const env = {...process.env};
 if (argv.includes('--clipboard-fallback')) env.FF_CAPTURE_CLIPBOARD_FALLBACK = '1';
+// Opt-in, TEST recordings only: print the last few characters of each capture to this console
+// so the operator can confirm it is the newest utterance. Never written to the report file.
+const showTail = argv.includes('--show-tail');
+const tail = text => text.replace(/\s+/gu, ' ').trim().slice(-70);
 const reader = createDesktopReader({env});
 const trials = [];
 for (let i = 1; i <= count; i++) {
@@ -43,11 +49,13 @@ for (let i = 1; i <= count; i++) {
   }
   const row = {trial: i, at: new Date().toISOString(), ok: !!r.ok, code: r.ok ? null : r.code,
     restore: r.restore?.panel ?? null, focus: r.effects?.focus ?? null, clipboard: r.effects?.clipboard ?? null,
-    notices: r.notices ?? [], captureMs, textChars: r.ok ? r.text.length : 0,
+    notices: r.notices ?? [], diag: r.diag ?? null, captureMs, textChars: r.ok ? r.text.length : 0,
     utteranceCount: r.ok ? r.utteranceCount : 0, verifyOk, verifyMs};
   trials.push(row);
   process.stdout.write(`${i}/${count} ${row.ok ? 'OK' : 'FAIL ' + row.code} restore=${row.restore} focus=${row.focus} ` +
-    `clipboard=${row.clipboard} ${captureMs} ms chars=${row.textChars} verify=${verifyOk}\n`);
+    `clipboard=${row.clipboard} ${captureMs} ms chars=${row.textChars} utt=${row.utteranceCount} verify=${verifyOk}` +
+    `${row.diag ? ' [' + row.diag + ']' : ''}\n`);
+  if (showTail && r.ok) process.stdout.write(`      koniec: ...${tail(r.text)}\n`);
   if (i < count) await new Promise(resolve => setTimeout(resolve, intervalMs));
 }
 await reader.stop();
