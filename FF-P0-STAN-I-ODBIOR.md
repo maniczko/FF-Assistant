@@ -16,6 +16,8 @@ Kolejna kontrola wykazała, że prototyp wywoływał Copy i mógł zmienić scho
 
 Test znacznika tekstowego użytkownika: TextPattern wykrył znacznik 2468 w dwóch kontrolkach typu Text dokumentu Live Assist, jednej widocznej i jednej offscreen. Test wykazuje możliwość znalezienia fragmentu bez schowka, nie wskazuje stabilnego selektora kontenera ani nie dowodzi poprawnego odczytu pełnej lub najnowszej transkrypcji. Podane indeksy potomków są zmienne i nie mogą być selektorem produkcyjnym. Dla kolejnych prób wymagane odrębne nagranie wyłącznie syntetyczne; w widocznym kontekście poprzedniego testu były także inne wypowiedzi. Tekst w tym teście był przetwarzany wyłącznie w pamięci, bez wyjścia do logu lub API.
 
+W kolejnym nagraniu testowym wykryto pojedynczą widoczną kontrolkę Text z markerem, w dokumencie Live Assist, pod pięcioma widocznymi przodkami typu Group. Jest to dowód odczytu jednego znacznika bez schowka, ale typ Group nie identyfikuje unikalnie kontenera, a indeks 23 nie jest stabilnym selektorem. Brak dowodu, że można odczytać wszystkie wypowiedzi lub wybrać właściwy fragment przy zmianach treści. Nie podłączać tej obserwacji bezpośrednio do wysyłki. Realny capture 20/20 i pełny przepływ nadal BLOCKED.
+
 ## Ustalenia z analizy kodu
 
 * `Copy-Transcript.ps1` zwraca kod 0 po zmianie numeru sekwencji schowka i wykryciu niepustego tekstu. Nie dowodzi, że tekst pochodzi z właściwej transkrypcji ani że jest kompletny. Nie zabezpiecza i nie przywraca schowka.

@@ -28,7 +28,15 @@ try {
      for($level=0;$level -lt 5;$level++) {
       $parent=[System.Windows.Automation.TreeWalker]::RawViewWalker.GetParent($parent)
       if($null -eq $parent){break}
-      $parents+=@{type=$parent.Current.ControlType.ProgrammaticName;offscreen=$parent.Current.IsOffscreen}
+      $childScope=[System.Windows.Automation.TreeScope]::Children
+      $children=$parent.FindAll($childScope,[System.Windows.Automation.Condition]::TrueCondition)
+      $childTypes=@{}
+      foreach($child in $children) {
+       $typeName=$child.Current.ControlType.ProgrammaticName
+       if(!$childTypes.ContainsKey($typeName)){$childTypes[$typeName]=0}
+       $childTypes[$typeName]++
+      }
+      $parents+=@{type=$parent.Current.ControlType.ProgrammaticName;offscreen=$parent.Current.IsOffscreen;childTypes=$childTypes}
       if($parent.Equals($doc)){break}
      }
      $out.matches+=@{document=$out.documents;ordinal=$i;type=$node.Current.ControlType.ProgrammaticName;offscreen=$node.Current.IsOffscreen;parents=$parents}
