@@ -20,6 +20,8 @@ W kolejnym nagraniu testowym wykryto pojedynczą widoczną kontrolkę Text z mar
 
 Kolejny wynik użytkownika po dodaniu wypowiedzi: ten sam syntetyczny znacznik został wykryty jako offscreen, mimo że był powyżej widocznego obszaru przewijania. To potwierdza dostępność tego fragmentu przez TextPattern poza widokiem, ale nie kompletny dostęp do wcześniejszych wypowiedzi ani stabilne rozpoznanie kontenera. Jeden z przodków zawiera wiele kontrolek Text, więc sam typ Group i liczba dzieci nie stanowią jednoznacznej identyfikacji transkrypcji. Rozszerzono metadane diagnostyczne o liczniki znanych kontrolek w kolejnych przodkach, bez ujawniania nazw innych elementów lub treści transkrypcji.
 
+Następny wynik: najbliższy badany rodzic znacznika nie zawiera kontrolek Transcript, Search i Copy, natomiast następny przodek zawiera każdą z nich po jednej. To obiecująca relacja strukturalna; nie dowodzi, że w tej grupie jest dokładnie jeden kontener transkrypcji, ani że zawiera on wyłącznie wypowiedzi. Nie zastępuje walidacji i nie potwierdza możliwości wysłania tekstu. Próbny syntetyczny test takiej hipotezy nie jest testem rzeczywistego adaptera ani odbiorem.
+
 ## Ustalenia z analizy kodu
 
 * `Copy-Transcript.ps1` zwraca kod 0 po zmianie numeru sekwencji schowka i wykryciu niepustego tekstu. Nie dowodzi, że tekst pochodzi z właściwej transkrypcji ani że jest kompletny. Nie zabezpiecza i nie przywraca schowka.
