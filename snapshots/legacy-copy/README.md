@@ -1,0 +1,3 @@
+# Fireflies Copy — eksperymentalny test
+
+AutoHotkey v2: Ctrl+Alt+F10. Powstał osobno, nie zmienia oryginalnego Ctrl+Alt+F9. Wymaga uruchomionego skryptu fireflies_copy.ahk i aktywnego nagrywania Fireflies. Uruchamia osobny proces PowerShell, próbuje rozwinąć Notes i wywołać Transcript/Copy przez UI Automation, bez API. Tekst pozostaje w schowku. Dotychczasowa zawartość schowka zostaje zastąpiona. Po 12 sekundach zatrzymywany jest tylko proces kopiujący. Nie jest to naprawa samej aplikacji Fireflies i nie gwarantuje usunięcia zawieszania pastylki. Nie zapisuje transkrypcji do plików ani jej nie wysyła. Pełność, ponowne wywołanie i działanie w sesji użytkownika wymagają testu. Nie używaj skrótu z istniejącym F9 do czasu weryfikacji.

@@ -1,0 +1,6 @@
+{
+  "branch": "fix/ff-p0-desktop-capture",
+  "acceptance": "pending_fireflies_windows",
+  "version": "0.8.2-p0.1",
+  "commit": "2d9587563f8226997e461d32dcac679d47781f06"
+}
