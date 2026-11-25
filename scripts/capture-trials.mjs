@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /** Interactive Windows acceptance runner: one trial by default, no network, report metadata only. */
 import {execFile} from 'node:child_process';
-import {lstatSync, mkdirSync, writeFileSync} from 'node:fs';
-import {dirname, join, resolve} from 'node:path';
+import {lstatSync, mkdirSync, realpathSync, writeFileSync} from 'node:fs';
+import {dirname, join, relative} from 'node:path';
 import {createInterface} from 'node:readline';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
@@ -79,7 +79,8 @@ export async function windowsPreflight(env, signal, {waitFor, expectedTarget, ru
 
 export async function runCaptureTrials({reader, probe, ask, save, log, signal, count = 1, intervalMs = 5000,
   start = 'collapsed', showTail = false, settings = {}, compare = false, hasPendingJournal = () => false,
-  wait = () => sleep(intervalMs, undefined, {signal})}) {
+  profileGuard, wait = () => sleep(intervalMs, undefined, {signal})}) {
+  if (profileGuard && (compare || count !== 1 || start !== 'collapsed' || showTail)) throw Error('invalid_profile_trial');
   if (compare) count = 2;
   const report = {tool: 'capture-trials', version: 2, count, intervalMs: compare ? null : intervalMs,
     start: compare ? 'transcript' : start, ...settings, preflight: null,
@@ -88,6 +89,10 @@ export async function runCaptureTrials({reader, probe, ask, save, log, signal, c
     note: 'Metadata only. UIA restore and source verification do not measure responsiveness; BitBlt metrics are not calibrated.'};
   const finish = outcome => { report.outcome = outcome; save(report); return report; };
   const ready = async message => !signal?.aborted && (await ask(`${message}\nEnter = gotowe, k = zakoncz: `)) === '';
+  const ratePill = async () => {
+    const answer = await ask('Bez najezdzania ani ruchu myszy: t = zwykla pastylka BEZ paska, n = szara, p = pasek hover, ? = niepewne/inny wyglad: ');
+    return answer === 't' ? 'normal' : answer === 'n' ? 'grey' : answer === 'p' ? 'hover' : 'uncertain';
+  };
   let reference;
   try {
     save(report);
@@ -110,7 +115,9 @@ export async function runCaptureTrials({reader, probe, ask, save, log, signal, c
       }
       return finish(signal?.aborted ? 'operator_cancelled' : 'preflight_failed');
     }
-    if (!compare && !await ready(`${starts[start].prompt} Wroc do konsoli klawiatura. Plan: ${count} prob.`)) {
+    if (profileGuard && !(await profileGuard(raw.target.pid))) return finish('instance_unconfirmed');
+    const baseline = profileGuard ? ' Pastylka musi JUZ wygladac zwyczajnie, bez paska. Jesli nie, przerwij. Od teraz nie ruszaj mysza.' : '';
+    if (!compare && !await ready(`${starts[start].prompt}${baseline} Wroc do konsoli klawiatura. Plan: ${count} prob.`)) {
       return finish('operator_cancelled');
     }
     for (let trial = 1; trial <= count; trial++) {
@@ -129,8 +136,9 @@ export async function runCaptureTrials({reader, probe, ask, save, log, signal, c
         }
         save(report);
       }
-      // The reference must not trigger recovery of a previous interrupted capture.
-      if (compare && hasPendingJournal()) {
+      // A controlled trial must not trigger recovery of a previous interrupted capture.
+      if (profileGuard && !(await profileGuard(raw.target.pid))) return finish('instance_unconfirmed');
+      if ((compare || profileGuard) && hasPendingJournal()) {
         log('Przerwano: istnieje dziennik poprzedniego odczytu. Nie zostal zmieniony.');
         return finish('pending_recovery');
       }
@@ -139,7 +147,9 @@ export async function runCaptureTrials({reader, probe, ask, save, log, signal, c
       const started = performance.now();
       const r = await reader.capture({signal, expectedStart});
       const captureMs = Math.round(performance.now() - started);
-      const unexpectedSource = compare && r.ok && r.sourceId !== raw.target.recordingId;
+      // For the profile trial, rate the restored pill before any follow-up UIA observation.
+      const immediatePill = profileGuard && restored.has(r.restore?.panel) && !signal?.aborted ? await ratePill() : null;
+      const unexpectedSource = r.ok && r.sourceId !== raw.target.recordingId;
       let verifyOk = null, verifyMs = null, verifyCode = null;
       if (r.ok && !unexpectedSource) {
         const v0 = performance.now();
@@ -150,12 +160,14 @@ export async function runCaptureTrials({reader, probe, ask, save, log, signal, c
       }
       const restore = r.restore?.panel ?? null;
       const restoreValid = phase === 'manual' ? restore === 'not_needed' :
-        phase === 'automatic' ? restored.has(restore) : restoreOK.has(restore);
+        stepStart === 'collapsed' ? restored.has(restore) : restoreOK.has(restore);
       const sample = compare && r.ok ? tailSample(r) : null;
-      const captureValid = !compare || (sample && r.effects?.clipboard === 'untouched' &&
+      const profileRead = profileGuard && typeof r.text === 'string' && /\S/u.test(r.text) && Number.isSafeInteger(r.utteranceCount) && r.utteranceCount > 0;
+      const captureValid = (!compare && !profileGuard) || ((compare ? sample : profileRead) && r.effects?.clipboard === 'untouched' &&
         !r.notices?.includes('previous_state_recovered'));
-      const changed = compare && (unexpectedSource || [r.code, verifyCode, restore].some(c => c === 'source_changed' || c === 'target_gone'));
-      const code = changed ? 'source_changed' : !r.ok ? r.code : !restoreValid ? 'restore_unconfirmed' :
+      const changed = unexpectedSource || (compare && [r.code, verifyCode, restore].some(c => c === 'source_changed' || c === 'target_gone'));
+      const sameInstance = !profileGuard || await profileGuard(raw.target.pid);
+      const code = !sameInstance ? 'instance_unconfirmed' : changed ? 'source_changed' : !r.ok ? r.code : !restoreValid ? 'restore_unconfirmed' :
         !verifyOk ? 'verify_failed' : !captureValid ? 'invalid_read' : null;
       const ok = r.ok === true && code === null;
       if (compare) {
@@ -176,9 +188,8 @@ export async function runCaptureTrials({reader, probe, ask, save, log, signal, c
         `clipboard=${row.clipboard} ${captureMs} ms chars=${row.textChars} verify=${verifyOk}${row.diag ? ' [' + row.diag + ']' : ''}`);
       if (signal?.aborted) return finish('operator_cancelled');
       if (stepStart === 'collapsed' && (restored.has(restore) || ok)) {
-        const answer = await ask('Bez najezdzania: czy pastylka wyglada normalnie? t / n (szara) / ? (nie wiem): ');
+        row.pill = immediatePill ?? await ratePill();
         if (signal?.aborted) return finish('operator_cancelled');
-        row.pill = answer === 't' ? 'normal' : answer === 'n' ? 'grey' : 'uncertain';
         if (row.pill === 'grey') report.grey++;
         if (row.pill === 'uncertain') report.unknownPill++;
         save(report);
@@ -190,12 +201,14 @@ export async function runCaptureTrials({reader, probe, ask, save, log, signal, c
         save(report);
       }
       if (row.pill === 'grey') return finish('pill_grey');
+      if (row.pill === 'hover') return finish('pill_hover');
       if (row.pill === 'uncertain' || ['no', 'uncertain'].includes(row.latest)) return finish('operator_check_failed');
       if (phase === 'automatic' && report.comparison !== 'same_tail_and_time') return finish('comparison_not_matched');
       if (!compare && trial < count) await wait();
     }
     return finish('completed');
-  } catch {
+  } catch (e) {
+    if (profileGuard && ['storage_unsafe','storage_unavailable'].includes(e?.message)) return finish(e.message);
     return finish(signal?.aborted ? 'operator_cancelled' : 'runner_error');
   } finally {
     await reader.stop();
@@ -227,7 +240,7 @@ export function captureTrialOptions(argv, baseEnv = process.env) {
   const minOpenMs = minOpenRaw ? Math.min(Number.parseInt(minOpenRaw, 10), 5000) : null;
   const env = {...baseEnv};
   for (const key of Object.keys(env)) {
-    if (/^FF_CAPTURE_(?:CLIPBOARD_FALLBACK|REPAINT)$/i.test(key)) delete env[key];
+    if (/^FF_CAPTURE_(?:CLIPBOARD_FALLBACK|REPAINT|VISUAL|MIN_OPEN_MS)$/i.test(key)) delete env[key];
   }
   if (clipboardFallback) env.FF_CAPTURE_CLIPBOARD_FALLBACK = '1';
   if (repaint) env.FF_CAPTURE_REPAINT = repaint;
@@ -273,6 +286,11 @@ async function main() {
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+export function isEntrypoint(url) {
+  try { return !!process.argv[1] && relative(realpathSync.native(process.argv[1]), realpathSync.native(fileURLToPath(url))) === ''; }
+  catch { return false; }
+}
+
+if (isEntrypoint(import.meta.url)) {
   try { process.exitCode = await main(); } catch { console.error('capture_trials_failed'); process.exitCode = 1; }
 }

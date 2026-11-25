@@ -18,7 +18,7 @@ export function workerEnvironment(env = process.env) {
   return copy;
 }
 
-export function createDesktopReader({env = process.env, spawnProcess = spawn} = {}) {
+export function createDesktopReader({env = process.env, spawnProcess = spawn, preserveUnrestored = false} = {}) {
   const executable = join(env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const childEnv = workerEnvironment(env);
   const launch = file => spawnProcess(executable, ['-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-File', file],
@@ -26,7 +26,7 @@ export function createDesktopReader({env = process.env, spawnProcess = spawn} = 
   return createRecoverableReader({
     spawnWorker: () => launch(worker),
     spawnRestorer: () => launch(restorer),
-    journal: createCaptureJournal({path: defaultJournalPath(env)}),
+    journal: createCaptureJournal({path: defaultJournalPath(env)}), preserveUnrestored,
     validate: validateDesktopCapture,
     // Off by default: the plain-text clipboard fallback must be enabled explicitly.
     allowClipboard: env.FF_CAPTURE_CLIPBOARD_FALLBACK === '1',

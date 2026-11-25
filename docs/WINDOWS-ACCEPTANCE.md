@@ -1,10 +1,31 @@
 # Odbiór na prawdziwym Windows — FF-009, FF-010, FF-011, FF-049
 
-Rzeczywiste przebiegi z 24.11.2026 (3f3a619, 35781b8, df007c2, 9601cb3, fefc04b) opisano w sekcji „Wyniki rzeczywiste”.
+Rzeczywiste przebiegi z 24–25.11.2026, w tym wynik B0 na Fireflies Desktop 2.0.10, opisano w sekcji „Wyniki rzeczywiste”.
 Pełne serie odbiorowe (A1 20/20, B 30/30, C, D) są nadal **do wykonania**.
 Zapisuj wyniki w tabeli na końcu. Nie wklejaj treści transkrypcji ani kluczy.
 
-## Przygotowanie (ok. 5 minut)
+## FF-011 p0.12 — jeden start, jedna próba (zacznij tutaj)
+
+**Nie kończ nagrania na potrzeby testu.** Dopiero między nagraniami zamknij pozostałe klienty FF Assistant i inne przewodniki. Nie uruchamiaj ich równolegle z próbą: korzystałyby z tego samego panelu Fireflies. Uruchom w zwykłej konsoli Windows **`.\PROFIL-FIREFLIES.cmd`**, bez parametrów. Potrzebne: zainstalowane Fireflies Desktop, Node.js ≥20, Windows PowerShell 5.1 i lokalna polityka dopuszczająca skrypty. Nie uruchamiaj jako administrator. Nie uruchamiaj skryptów zbiorczych z dalszej części dokumentu.
+
+1. **Enter** wybiera kandydata: zwykły jednorazowy start z `--disable-features=CalculateNativeWinOcclusion`. **`b`** wybiera kontrolę bez argumentów. Sprawdź wyświetlonego wydawcę z niezależnie zaufanym źródłem (np. informacją od administratora o zatwierdzonej instalacji). Tylko `t` potwierdza wydawcę. Enter na **tym** pytaniu oznacza odmowę (`publisher_not_confirmed`), a nie zgodę. Brak czytelnej nazwy w podpisie (`publisher_unavailable`) zatrzymuje start bez pytania. Nie zgaduj nazwy wydawcy. Ważny podpis dowolnej firmy nie jest dowodem tożsamości Fireflies.
+2. Jeśli Fireflies działa, przewodnik pamięta ścieżkę **tylko do końca tego uruchomienia** i czeka. Możesz spokojnie dokończyć nagranie lub wpisać `k` i wrócić później. Dopiero **między nagraniami** ręcznie wybierz **Quit/Wyjdź** (także z zasobnika); potem Enter. Samo zamknięcie okna może zostawić proces. Jeżeli nadal działa, przewodnik odmawia startu. Nie zamyka procesów i nie ponawia startu za Ciebie.
+3. Po potwierdzeniu startu **Enter** wybiera jedną próbę; **`u`** zostawia uruchomioną aplikację do zwykłego korzystania, bez capture. Na próbę rozpocznij ręcznie **nowe testowe nagranie**, otwórz Notes → **Transcript**, poczekaj na niepoufną wypowiedź. Ustaw konsolę obok Fireflies i wróć do niej klawiaturą. Na pytania runner’a odpowiadaj dopiero po wykonaniu danego kroku. Na drugi komunikat zwiń Notes i odsuń kursor. Startuj tylko od zwykłej pastylki bez paska; od tej chwili nie poruszaj myszą.
+4. Reader wykonuje jeden rzeczywisty odczyt z wymaganej widocznej powierzchni Transcript (automatycznie rozwija, czyta i przywraca). **Oceń od razu po przywróceniu, przed ruchem kursora i przed końcową weryfikacją UIA**: `t` = zwykła, bez paska; `n` = szara; `p` = pasek hover; `?` = inna/nie wiem. Pasek, niepewność i niepotwierdzony odczyt nie zaliczają próby. Nie najeżdżaj „dla sprawdzenia”.
+
+**Co jest sprawdzane.** Przewodnik bierze jedną ścieżkę `Fireflies.exe` z procesów bieżącej sesji. Gdy aplikacja jest zamknięta, sprawdza tylko kilka nazw pod systemowymi katalogami Program Files, LocalAppData\\Programs i LocalAppData\\Fireflies — to wskazówki, nie lista gwarantowanych lokalizacji. Przy braku kandydata uruchom swoją zaufaną instalację zwykłym skrótem i ponów przewodnik między nagraniami. Nie podawaj ścieżki EXE. Odmowa m.in. przy niejednoznaczności, nieobsługiwanej lokalizacji/nazwie produktu, punkcie ponownej analizy, braku ważnego osadzonego podpisu Authenticode lub zmianie pliku przed startem. Bez wyszukiwania Fireflies w PATH, instalacji, pobierania czy zmian w rejestrze.
+
+CIM (tylko odczyt) sprawdza **nowy, nadal żywy proces główny**, jego ścieżkę i dokładny pojedynczy argument (kontrola: brak argumentów). Nie zalicza przekazania startu innej instancji ani flagi znalezionej w rendererze. PID okna testowego musi należeć do tego samego drzewa procesów przed i po odczycie. `argument_confirmed` potwierdza **obecność**, nie że dana wersja Electron/Fireflies honoruje przełącznik. Launcher nie steruje myszą, oknami ani schowkiem; zwykły start Fireflies może przejąć fokus. Przewodnik nie wywołuje OpenAI ani nie przesyła raportu. **Nie oznacza to, że Fireflies działa offline.** Podczas zwykłej walidacji Authenticode Windows może skontaktować się z dostawcą certyfikatu, np. w sprawie unieważnienia. To sprawdzenie nie zawiera treści spotkania. Nie wyłączaj walidacji podpisu ani nie zmieniaj zasad Windows.
+
+**Dzienniki i odmowy zapisu.** Profil odmawia przy niepustym `FF_CAPTURE_JOURNAL_DIR`: ta zmienna ma pierwszeństwo przed `%LOCALAPPDATA%` w zwykłym readerze. Profil nie zagląda pod podstawioną ścieżkę i nie pomija jej po cichu. Bez override sprawdza samo istnienie `%LOCALAPPDATA%\FfAssistant-P0\capture-journal.json`. `pending_recovery` oznacza, że próbę zablokowano lub unieważniono; odzyskanie tego pliku należy do zwykłego FF Assistant. Nie usuwaj go.
+
+Przed zapisem przewodnik wymaga systemowego `%LOCALAPPDATA%` i katalogu raportów na stałym lokalnym dysku, bez punktów ponownej analizy w istniejącym łańcuchu. W razie odmowy nie zmieniaj uprawnień ani polityki na potrzeby testu. Tylko dla odczytu testowego tworzy nowy katalog `ff011-run-<id>` pod `FfAssistant-P0`, zabezpiecza go uprawnieniami Windows i podaje go readerowi zamiast katalogu produkcyjnego. Ratunkowe przywrócenie dotyczy tylko tej operacji. Usuwany jest wyłącznie pusty katalog próby. Przy `own_recovery_pending` konsola wskazuje katalog i stan przywrócenia: pozostaw go na miejscu, nie kopiuj dziennika do produkcji, sprawdź panel dopiero między nagraniami. Po awarii całego przewodnika katalog o identyfikatorze pokazanym przed próbą może pozostać bez raportu; kolejny start go nie używa i nie odtwarza starej operacji.
+
+**Wynik i kontrola.** Bieżący raport to nowy plik `%LOCALAPPDATA%\FfAssistant-P0\ff011-profile-candidate-<id>.json` lub `…-control-<id>.json`; linia `Raport:` wskazuje który. Dopiero po udanym zapisie przewodnik wypisuje wynik; `report_write_failed` nie zalicza próby. Nie wczytuje ani nie nadpisuje wcześniejszych raportów. Tylko tryb, wersja, status startu/próby, preflight, liczba prób, wynik odczytu, przywrócenie, stan katalogu dziennika (`not_started`, `clear`, `retained` lub `unchecked`), schowek, fokus i wygląd; bez ścieżek, linii poleceń, PID, tekstu, hashy tekstu czy obrazu. `launch_only` nie jest próbą. `single_trial_passed` wymaga zwykłego `restored`, zachowanego/przywróconego fokusu i nietkniętego schowka. Ratunkowe przywracanie nadal działa, ale nie daje pozytywnej oceny czystej próby. Nawet pojedynczy sukces nie jest odbiorem FF-011. Brak raportu lub odczytu to brak wyniku, nie sukces. Nie ma OpenAI, podglądu tekstu, Copy, repaint ani serii 20/30.
+
+Opcjonalne A/B: w **innej sesji aplikacji**, po bezpiecznym ręcznym wyjściu między nagraniami, użyj tego samego polecenia, wybierz `b`, potem Enter. Zostaw tę samą instalację i wersję, układ okien, położenie kursora i początkowy stan pastylki. Porównuj tylko po jednej kompletnej produkcyjnej próbie na tryb; historyczny B0 nie jest taką kontrolą. Normalna pastylka w obu trybach nie wykazuje przewagi flagi. Szara/pasek przy potwierdzonej fladze to brak naprawy w tej próbie. **Wycofanie:** przy następnym naturalnym zamknięciu po nagraniu wróć do zwykłego skrótu. Niczego nie trzeba odinstalowywać.
+
+## Przygotowanie historycznych prób (ok. 5 minut)
 
 1. Rozpakuj tę gałąź do **nowego folderu** (nie nadpisuj działającej instalacji ani `FF-Assistant-copy-p07/p08`).
 2. Zamknij inne kopie FF Assistant (konflikt Ctrl+Alt+7).
@@ -122,6 +143,8 @@ raportowany w polu diagnostycznym jako `open=<ms>`. Porównanie: `--min-open-ms 
 `capture-trials.mjs`.
 
 ## Wyniki rzeczywiste (Windows, Fireflies Desktop)
+
+**25.11.2026, p0.11, Fireflies Desktop 2.0.10** (`pill-repaint-test.txt`, godz. 10:20): 6/6 cykli z potwierdzonym otwarciem i zamknięciem; **6/6 szarych**. W 3/3 `walk` odczyt `v2:ok`, w 3/3 `long` również szara. Sześć razy `after_probe=unchanged`; struktura UIA nadal obecna. Przy prawdziwym najechaniu pojawia się pasek; wygląd po zjechaniu **nieznany**. Ani odczyt v2, ani dłuższe otwarcie nie wystarczyły w tych cyklach. **p0.12: brak wyniku na Windows**, brak potwierdzenia działania flagi.
 
 | Data | Kod | Seria | Wynik | Uwagi |
 |---|---|---|---|---|

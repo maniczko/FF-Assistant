@@ -74,7 +74,7 @@ function deferred() {
  */
 export function createRecoverableReader({spawnWorker, spawnRestorer, journal, validate,
   timeoutMs = 15000, graceMs = 3000, restoreTimeoutMs = 8000, verifyTimeoutMs = 5000,
-  allowClipboard = false, newOp = () => randomBytes(16).toString('hex'), now = () => Date.now()} = {}) {
+  preserveUnrestored = false, allowClipboard = false, newOp = () => randomBytes(16).toString('hex'), now = () => Date.now()} = {}) {
   if (typeof spawnWorker !== 'function' || typeof spawnRestorer !== 'function' || !journal || typeof validate !== 'function') {
     throw Error('invalid_reader_configuration');
   }
@@ -141,17 +141,22 @@ export function createRecoverableReader({spawnWorker, spawnRestorer, journal, va
     });
   }
 
+  function clearAfter(panel) {
+    if (RESTORE_OK.has(panel) || (!preserveUnrestored && panel !== 'unconfirmed')) journal.clear();
+  }
+
   /** Apply the journal left by an interrupted operation or a previous crash. */
   async function recoverJournal() {
     const entry = journal.read();
     if (!entry) return {panel: 'not_needed', recovery: 'none'};
     if (entry.invalid === true || journal.isStale(entry)) {
       // Too old or unreadable: acting now could undo a deliberate user change.
+      if (preserveUnrestored) return {panel: 'unconfirmed', recovery: 'retained'};
       journal.clear();
       return {panel: 'not_needed', recovery: 'stale_discarded'};
     }
     const result = await runRestorer(entry);
-    if (result.panel !== 'unconfirmed') journal.clear();
+    clearAfter(result.panel);
     return {...result, recovery: 'performed'};
   }
 
@@ -164,11 +169,11 @@ export function createRecoverableReader({spawnWorker, spawnRestorer, journal, va
       // No mutation was ever announced, so Fireflies was not changed by FF Assistant.
       restore = {panel: 'not_needed'};
     } else if (RESTORE_OK.has(restore.panel) || restore.panel === 'user_changed' || restore.panel === 'target_gone') {
-      journal.clear();
+      clearAfter(restore.panel);
     } else if (journaled) {
       const recovered = await runRestorer(entry);
       restore = recovered.panel === 'restored' ? {panel: 'restored_by_recovery'} : recovered;
-      if (recovered.panel !== 'unconfirmed') journal.clear();
+      clearAfter(recovered.panel);
     } else {
       // An intent was acknowledged but its journal entry is missing: cannot prove anything.
       restore = {panel: 'unconfirmed'};

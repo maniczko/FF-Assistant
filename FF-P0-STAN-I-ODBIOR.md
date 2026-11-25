@@ -1,4 +1,14 @@
-# FF Assistant P0 — stan prac, 23.11.2026
+# FF Assistant P0 — dziennik stanu prac i odbioru
+
+## 25.11.2026 — FF-011: kandydat p0.12, odbiór Windows otwarty
+
+**Ostatni wynik z urządzenia** (`pill-repaint-test.txt`, 10:20, Fireflies Desktop 2.0.10, p0.11): 6/6 zwinięć skończyło się szarą pastylką przy poprawnej strukturze. Wszystkie 3 `walk` dotarły do `v2:ok`; wszystkie 3 `long` również były szare; 6/6 `after_probe=unchanged`. Fizyczne najechanie pokazuje pasek. Po zjechaniu brak obserwacji — nie jest to potwierdzone odblokowanie.
+
+**Zmiana w p0.12:** `PROFIL-FIREFLIES.cmd` uruchamia zaufaną lokalną instalację w nowej sesji aplikacji z argumentem `--disable-features=CalculateNativeWinOcclusion` albo — dla porównania — bez argumentów. Profil nie korzysta z produkcyjnego dziennika do zapisu ani odzyskiwania. Reader działa jak dotąd w zwykłym FF Assistant; tylko próba ma własny chroniony katalog i zachowuje nieodzyskany dziennik. Wynik pozytywny jest ogłaszany po zapisie raportu. To zmiana sposobu startu, nie modyfikacja aplikacji ani zastąpienie produkcyjnego odczytu diagnostyką. [Instrukcja i interpretacja pojedynczej próby](docs/WINDOWS-ACCEPTANCE.md#ff-011-p012--jeden-start-jedna-próba-zacznij-tutaj).
+
+**Weryfikacja lokalna p0.12:** pełny `npm test` na Linux, Node v24.22.1: Live 41/41, integracyjne 236/238 zaliczonych, 2 pominięte (wyłącznie Windows), 0 błędów. Kodowanie 66 skryptów PowerShell i obie kontrole integralności źródeł przeszły. Testy obejmowały m.in. produkcyjny dziennik pojawiający się po ostatnim sprawdzeniu, odzyskanie i zachowanie własnego dziennika, odmowę zapisu raportu, pustą odpowiedź o wydawcy oraz start przez alias ścieżki. Nie uruchamiano Fireflies. Natywny test PowerShell 5.1 z fikcyjnymi rekordami CIM i katalogiem testowym (atrybuty, ACL) pozostaje do wykonania na Windows.
+
+**Status:** brak rzeczywistego uruchomienia profilu, nagrania i wyniku A/B na Windows dla p0.12. Potwierdzenie argumentu nie dowodzi, że Fireflies honoruje flagę. Nie zamykamy FF-011. Następny krok: jedna próba z flagą między nagraniami; kontrola bez flagi jest dobrowolna i wymaga osobnej sesji.
 
 ## Stan paczki 0.8.2-p0.1 — 24.11.2026
 
