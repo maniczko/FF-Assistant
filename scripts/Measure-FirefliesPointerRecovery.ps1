@@ -1,36 +1,50 @@
 #requires -Version 5.1
 # FF-011: one passive observation; no Fireflies state is changed.
+# 0.8.3-p0.11: on Windows (25.11.2026, p0.10) the start check stopped at recording_unconfirmed with
+# the pill grey, so no phase ran. The check now records what UI Automation sees (counts and flags
+# only) and, when exactly one visible Live Assist window with a valid handle is collapsed or its
+# controls are not exposed, still runs the passive phases ('window_only'). Whether the recording
+# controls reappear in UIA once the pill looks normal again is itself evidence for FF-011.
 $ErrorActionPreference = 'Stop'
 
 function Get-FfPointerAnchor {
     $ids = @(Get-FfProcessIds)
     if (!$ids.Count) { return @{ code = 'fireflies_not_running' } }
     $windows = @(Get-FfLiveAssistWindows $ids)
-    if (!$windows.Count) { return @{ code = 'live_assist_missing' } }
+    if (!$windows.Count) { return @{ code = 'live_assist_missing'; reason = (Get-FfNoWindowDetail $ids) } }
     if ($windows.Count -ne 1) { return @{ code = 'multiple_live_assist' } }
     $window = $windows[0]
     $button = [System.Windows.Automation.ControlType]::Button
     $tab = [System.Windows.Automation.ControlType]::TabItem
-    $stop = @(Find-FfNamed $window 'Stop recording' | Where-Object { $_.Current.ControlType -eq $button })
-    if ($stop.Count -ne 1 -or !$stop[0].Current.IsEnabled) { return @{ code = 'recording_unconfirmed' } }
-    foreach ($name in @('Transcript', 'Search', 'Copy')) {
-        $visible = @(Find-FfNamed $window $name | Where-Object {
-            ($_.Current.ControlType -eq $button -or $_.Current.ControlType -eq $tab) -and !$_.Current.IsOffscreen
-        })
-        if ($visible.Count) { return @{ code = 'not_collapsed' } }
-    }
-    $notes = @(Find-FfNamed $window 'Notes' | Where-Object { $_.Current.IsEnabled -and $null -ne (Get-FfToggle $_) })
-    if ($notes.Count -ne 1) { return @{ code = 'collapse_unconfirmed' } }
     $hwnd = Get-FfWindowHandle $window
     $windowId = Get-FfRuntimeId $window
-    $recordingId = Get-FfRuntimeId $stop[0]
-    if ($hwnd -eq [IntPtr]::Zero -or ![FfPaintWin32]::IsWindow($hwnd) -or !$windowId -or !$recordingId) {
+    if ($hwnd -eq [IntPtr]::Zero -or ![FfPaintWin32]::IsWindow($hwnd) -or !$windowId) {
         return @{ code = 'target_unconfirmed' }
     }
-    return @{
-        code = 'collapsed'; hwnd = $hwnd; ids = $ids
-        target = @{ pid = [int]$window.Current.ProcessId; windowId = $windowId; recordingId = $recordingId }
+    $stop = @(Find-FfNamed $window 'Stop recording' | Where-Object { $_.Current.ControlType -eq $button })
+    $panelVisible = 0
+    foreach ($name in @('Transcript', 'Search', 'Copy')) {
+        $panelVisible += @(Find-FfNamed $window $name | Where-Object {
+            ($_.Current.ControlType -eq $button -or $_.Current.ControlType -eq $tab) -and !$_.Current.IsOffscreen
+        }).Count
     }
+    $notes = @(Find-FfNamed $window 'Notes' | Where-Object { $_.Current.IsEnabled -and $null -ne (Get-FfToggle $_) })
+    # Counts and flags only: no names, titles, text or identifiers leave this function's uia field.
+    $uia = [ordered]@{
+        stop = [int]$stop.Count
+        stopEnabled = $(if ($stop.Count -eq 1) { [int][bool]$stop[0].Current.IsEnabled } else { -1 })
+        stopOffscreen = $(if ($stop.Count -eq 1) { [int][bool]$stop[0].Current.IsOffscreen } else { -1 })
+        notes = [int]$notes.Count
+        panelVisible = [int]$panelVisible
+        nodes = [int]$window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition).Count
+    }
+    if ($panelVisible) { return @{ code = 'not_collapsed'; uia = $uia } }
+    $anchor = @{ code = 'window_only'; reason = $null; hwnd = $hwnd; windowId = $windowId; ids = $ids; uia = $uia; target = $null }
+    if ($stop.Count -ne 1 -or $uia.stopEnabled -ne 1) { $anchor.reason = 'recording_unconfirmed'; return $anchor }
+    if ($notes.Count -ne 1) { $anchor.reason = 'collapse_unconfirmed'; return $anchor }
+    $anchor.code = 'collapsed'
+    $anchor.target = @{ pid = [int]$window.Current.ProcessId; windowId = $windowId; recordingId = (Get-FfRuntimeId $stop[0]) }
+    return $anchor
 }
 
 function Get-FfPointerSample {
@@ -115,9 +129,12 @@ function Read-FfPillLook {
 
 function Get-FfPointerDecision {
     param($Report)
-    if ($Report.postflight -ne 'collapsed_same') { return 'target_unconfirmed' }
+    if ($Report.postflight -notin @('collapsed_same', 'same_window')) { return 'target_unconfirmed' }
     $looks = $Report.looks
     $phases = $Report.phases
+    # Grey when first asked, normal at the start of phase 1: in between only Enter in this console,
+    # one read-only UIA probe of Live Assist and about a second passed. No pointer was involved.
+    if ($looks.initial -eq 'grey' -and $looks.before -eq 'normal') { return 'recovered_before_phases' }
     if ($looks.before -eq 'normal') { return 'normal_at_start' }
     if ($looks.before -ne 'grey') { return 'inconclusive' }
     if (!$phases.idle.qualified) { return 'idle_unconfirmed' }
@@ -130,6 +147,19 @@ function Get-FfPointerDecision {
     if ($looks.enter_leave -eq 'normal') { return 'recovered_enter_leave' }
     if ($looks.enter_leave -eq 'grey') { return 'grey_throughout' }
     return 'inconclusive'
+}
+
+# Short Polish hint (no diacritics) for a start check that did not allow the phases.
+function Get-FfPointerStartHint {
+    param([string]$Code)
+    switch ($Code) {
+        'fireflies_not_running' { return 'Fireflies Desktop nie dziala.' }
+        'live_assist_missing' { return 'Nie widac okna Live Assist (pastylki). Sprawdz, czy nagranie testowe trwa.' }
+        'multiple_live_assist' { return 'Widac kilka okien Live Assist. Zostaw jedno nagranie.' }
+        'not_collapsed' { return 'Panel jest rozwiniety. Zwin go przyciskiem Notes i uruchom pomiar ponownie.' }
+        'target_unconfirmed' { return 'Nie udalo sie potwierdzic okna pastylki.' }
+        default { return '' }
+    }
 }
 
 function Save-FfPointerReport {
@@ -152,10 +182,14 @@ $confirmed = [string](Read-Host 'Czy trwa jedno TESTOWE nagranie ze zwinieta pas
 if ($confirmed.Trim() -ne 't') { exit 1 }
 
 $report = [ordered]@{
-    schema = 1; preflight = 'not_checked'; postflight = 'not_checked'; testRecordingConfirmed = $true
+    schema = 2; preflight = 'not_checked'; preflightReason = $null; postflight = 'not_checked'; postflightReason = $null
+    testRecordingConfirmed = $true; uiaBefore = $null; uiaAfter = $null
     underlayBefore = -1; underlayAfter = -1; physicalDpi = $false
     phases = [ordered]@{}; looks = [ordered]@{}; decision = 'not_run'
 }
+# First rating before any UI Automation call of this script, so a later change can be told apart.
+Write-Host 'Nie ruszaj mysza. Odpowiadaj tylko klawiatura.'
+$report.looks['initial'] = Read-FfPillLook 'Jak wyglada pastylka TERAZ, zanim program jej dotknie'
 $rc = 1
 try {
     . (Join-Path $PSScriptRoot 'FirefliesUiaCommon.ps1')
@@ -174,7 +208,14 @@ public static class FfPointerDiagWin32 {
 '@
     $before = Get-FfPointerAnchor
     $report.preflight = $before.code
-    if ($before.code -eq 'collapsed') {
+    $report.preflightReason = $before.reason
+    $report.uiaBefore = $before.uia
+    if ($before.code -eq 'window_only') {
+        Write-Host ('UIA nie potwierdza kontrolek pastylki (' + $before.reason + '). Pomiar biegnie dalej; to tez jest wynik.')
+    }
+    $startHint = Get-FfPointerStartHint $before.code
+    if ($startHint) { Write-Host $startHint }
+    if ($before.code -in @('collapsed', 'window_only')) {
         $report.underlayBefore = Get-FfUnderlayCount $before.ids
         $plan = @(
             @{ key = 'idle'; ms = 5000; cue = '1/3 (5 s) Patrz na pastylke TERAZ. Nie ruszaj kursorem. Zapamietaj wyglad pod koniec.' }
@@ -192,9 +233,12 @@ public static class FfPointerDiagWin32 {
         Write-Host 'Koniec ruchu. Podaj oceny zapamietane podczas pomiaru, nie oceniaj ponownie po najechaniu.'
         try { $after = Get-FfPointerAnchor } catch { $after = @{ code = 'probe_failed' } }
         $report.postflight = $after.code
-        if ($after.code -eq 'collapsed') {
-            if ($after.hwnd -eq $before.hwnd -and (Test-FfSameTarget $before.target $after.target)) {
-                $report.postflight = 'collapsed_same'
+        $report.postflightReason = $after.reason
+        $report.uiaAfter = $after.uia
+        if ($after.code -in @('collapsed', 'window_only')) {
+            if ($after.hwnd -eq $before.hwnd -and [string]$after.windowId -eq [string]$before.windowId) {
+                $report.postflight = $(if ($before.code -eq 'collapsed' -and $after.code -eq 'collapsed' -and
+                    (Test-FfSameTarget $before.target $after.target)) { 'collapsed_same' } else { 'same_window' })
                 $report.underlayAfter = Get-FfUnderlayCount $after.ids
             } else { $report.postflight = 'target_changed' }
         }

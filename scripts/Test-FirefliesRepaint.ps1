@@ -8,10 +8,17 @@
    so that a later automatic freeze check can be calibrated against the operator's answers.
    Since 0.8.3-p0.7 the default run tests how long the panel stays open: 'none' keeps it open about
    0.5 s after Transcript is shown, 'long' about 2.5 s; neither applies a nudge. Windows 24.11.2026,
-   Fireflies 2.0.9: none, redraw, framechanged and resize all left the pill grey (4 of 4), while 5
-   captures that kept the panel open longer did not. Other modes: -Modes redraw,hover,hover-around. #>
+   Fireflies 2.0.9: none, redraw, framechanged and resize all left the pill grey (4 of 4), and in a
+   later run 'none' and 'long' were grey 3/3 each. Since 0.8.3-p0.11 the default run alternates
+   'walk' and 'long'. 'walk' performs, while Transcript is open, the same read-only UI Automation
+   read as a capture (FirefliesTranscriptTokens.ps1); the text pieces stay in memory and only the
+   reader's fixed-format code with a count leaves the cycle. Then the panel stays open as long as in
+   'long'. Reason: every Windows run in which the pill stayed normal (5/5 and 2/2) included that
+   read, every grey run lacked it. After each answer a read-only UIA snapshot (counts and flags) is
+   taken and, for a grey pill, the operator is asked once more whether that snapshot changed it.
+   Other modes: -Modes none,redraw,hover,hover-around. #>
 [CmdletBinding()]
-param([string]$OutFile = '', [ValidateSet('none','long','redraw','framechanged','resize','hover','hover-around')][string[]]$Modes = @('none', 'long', 'none', 'long', 'none', 'long'))
+param([string]$OutFile = '', [ValidateSet('none','long','walk','redraw','framechanged','resize','hover','hover-around')][string[]]$Modes = @('walk', 'long', 'walk', 'long', 'walk', 'long'))
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'FirefliesUiaCommon.ps1')
 . (Join-Path $PSScriptRoot 'FirefliesTranscriptTokens.ps1')
@@ -32,8 +39,8 @@ function Wait-FfPanelState {
 
 function Invoke-FfCycle {
     param([string]$Mode)
-    $r = [ordered]@{ mode = $Mode; result = ''; detail = ''; nudge = ''; cursorOver = $false; answer = ''; visPre = ''; visPost = ''; open = ''; ul = ''; openVerified = $false; closeVerified = $false; cleanup = '' }
-    $dwellMs = $(if ($Mode -eq 'long') { 2500 } else { 500 })
+    $r = [ordered]@{ mode = $Mode; result = ''; detail = ''; nudge = ''; cursorOver = $false; answer = ''; visPre = ''; visPost = ''; open = ''; ul = ''; openVerified = $false; closeVerified = $false; cleanup = ''; walk = ''; uia = ''; afterProbe = '' }
+    $dwellMs = $(if ($Mode -in @('long', 'walk')) { 2500 } else { 500 })
     $ids = @(Get-FfProcessIds)
     $start = Get-FfObservation -ProcessIds $ids
     if (!$start.ok) { $r.result = [string]$start.code; $r.detail = [string]$start.detail; return $r }
@@ -74,6 +81,15 @@ function Invoke-FfCycle {
             $r.result = 'transcript_unconfirmed'; $r.detail = $surface.diag; return $r
         }
         $r.openVerified = $true
+        if ($Mode -eq 'walk') {
+            # The capture read itself (read-only UIA, no clipboard, nothing invoked). Text pieces stay in
+            # memory and are dropped at once; only the reader's code (e.g. v2:ok,root=scroll,tokens=94) is kept.
+            $walkClock = [Diagnostics.Stopwatch]::StartNew()
+            $walkRead = Get-FfTranscriptTokens -Window $open.window -ExpectedRecordingId ([string]$start.target.recordingId)
+            $r.walk = [string]$walkRead.diag
+            $walkRead = $null
+            $dwellMs = [int][Math]::Max([long]0, [long]$dwellMs - $walkClock.ElapsedMilliseconds)
+        }
         Start-Sleep -Milliseconds $dwellMs
         $ul1 = Get-FfUnderlayCount $ids
         if ($Mode -eq 'hover-around') {
@@ -96,7 +112,7 @@ function Invoke-FfCycle {
         $r.visPre = Compare-FfPillSignature $base (Get-FfPillSignature -Window $closed.window)
         if ($Mode -eq 'hover-around') {
             $r.nudge = Invoke-FfRepaintNudge -Window $closed.window -Mode 'hover' -Hint $hint -Phase 'leave'
-        } elseif ($Mode -ne 'none' -and $Mode -ne 'long') {
+        } elseif ($Mode -notin @('none', 'long', 'walk')) {
             $r.nudge = Invoke-FfRepaintNudge -Window $closed.window -Mode $Mode -Hint $hint
         } else {
             $r.nudge = 'none'
@@ -115,6 +131,27 @@ function Invoke-FfCycle {
             $r.cleanup = Restore-FfState -Target $start.target -Before $start.state -Left $left
         }
     }
+}
+
+# Read-only UIA snapshot of the Live Assist window, taken only AFTER the operator has rated the pill,
+# so it cannot change that rating. Counts and flags only (no names, titles or text): does UI Automation
+# still see the recording controls, and how many elements does the window expose, while it looks grey?
+function Get-FfUiaSnapshot {
+    try {
+        $ids = @(Get-FfProcessIds)
+        if (!$ids.Count) { return 'uia:fireflies_not_running' }
+        $windows = @(Get-FfLiveAssistWindows $ids)
+        if ($windows.Count -eq 0) { return ('uia:' + (Get-FfNoWindowDetail $ids)) }
+        if ($windows.Count -ne 1) { return ('uia:windows=' + $windows.Count) }
+        $w = $windows[0]
+        $button = [System.Windows.Automation.ControlType]::Button
+        $stop = @(Find-FfNamed $w 'Stop recording' | Where-Object { $_.Current.ControlType -eq $button })
+        $notes = @(Find-FfNamed $w 'Notes' | Where-Object { $_.Current.IsEnabled -and $null -ne (Get-FfToggle $_) })
+        $nodes = $w.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition).Count
+        $en = $(if ($stop.Count -eq 1) { [int][bool]$stop[0].Current.IsEnabled } else { -1 })
+        $off = $(if ($stop.Count -eq 1) { [int][bool]$stop[0].Current.IsOffscreen } else { -1 })
+        return ('uia:stop=' + $stop.Count + ',en=' + $en + ',off=' + $off + ',notes=' + $notes.Count + ',nodes=' + [int]$nodes)
+    } catch { return 'uia:failed' }
 }
 
 # Operator hint (Polish, no diacritics) for a cycle that could not start.
@@ -155,7 +192,7 @@ foreach ($mode in $Modes) {
     Write-Host ''
     Write-Host ('=== Wariant: ' + $mode + ' ===')
     Write-Host '1. Jesli pastylka jest szara, najedz na nia mysza i zjedz, az wyglada normalnie (zwinieta).'
-    Write-Host '2. Odsun kursor daleko od pastylki (np. na dol ekranu) i nie ruszaj mysza az do pytania.'
+    Write-Host '2. Odsun kursor daleko od pastylki (np. na dol ekranu) i nie ruszaj mysza az do ostatniego pytania w tym cyklu.'
     if ((Read-Host '3. Nacisnij Enter, aby rozpoczac (k = zakoncz)') -eq 'k') {
         $quit = $true; $lines.Add('mode=' + $mode + ' result=not_run'); continue
     }
@@ -179,7 +216,19 @@ foreach ($mode in $Modes) {
             $tries++
         }
         $r.answer = $(if ($answer -in @('t', 'n', 'p', 'i')) { $answer } else { '?' })
-        if ($r.answer -ne 't') { $quit = $true }
+        $r.uia = Get-FfUiaSnapshot
+        if ($r.answer -in @('n', 'p', 'i')) {
+            # Did the read-only snapshot above change a grey pill? (Mouse still untouched.)
+            $still = ''
+            $tries = 0
+            while ($still -notin @('s', 'n', '?') -and $tries -lt 5) {
+                $still = ([string](Read-Host 'Program odczytal teraz strukture okna (bez klikania). Pastylka: s = nadal szara/jak przed chwila, n = teraz normalna, ? = nie wiem')).Trim().ToLowerInvariant()
+                $tries++
+            }
+            $r.afterProbe = $(if ($still -eq 's') { 'unchanged' } elseif ($still -eq 'n') { 'normal' } else { 'unknown' })
+        }
+        # The comparison needs every cycle: the operator unfreezes the pill before the next one.
+        if ($r.answer -eq '?') { $quit = $true }
     } else {
         $quit = $true
         Write-Host ('Wariant niepotwierdzony: ' + $r.result + $(if ($r.detail) { ' (' + $r.detail + ')' } else { '' }))
@@ -189,7 +238,9 @@ foreach ($mode in $Modes) {
     }
     $line = 'mode=' + $r.mode + ' result=' + $r.result + $(if ($r.detail) { ' detail=' + $r.detail } else { '' }) + ' nudge=' + $r.nudge + ' cursorOver=' + $r.cursorOver + ' answer=' + $r.answer +
         $(if ($r.visPre) { ' before_nudge=' + $r.visPre + ' after_nudge=' + $r.visPost } else { '' }) +
-        $(if ($r.open) { ' open=' + $r.open } else { '' }) + $(if ($r.ul) { ' ul=' + $r.ul } else { '' })
+        $(if ($r.open) { ' open=' + $r.open } else { '' }) + $(if ($r.ul) { ' ul=' + $r.ul } else { '' }) +
+        $(if ($r.walk) { ' walk=' + $r.walk } else { '' }) + $(if ($r.uia) { ' ' + $r.uia } else { '' }) +
+        $(if ($r.afterProbe) { ' after_probe=' + $r.afterProbe } else { '' })
     $line += ' open_verified=' + $r.openVerified + ' close_verified=' + $r.closeVerified
     if ($r.cleanup) { $line += ' cleanup=' + $r.cleanup }
     $lines.Add($line)

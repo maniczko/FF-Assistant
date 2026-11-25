@@ -203,10 +203,11 @@ test('FF-011 minimum open time: wait happens before the restore checks and is bo
   assert.match(trials, /if \(minOpenMs !== null\) env\.FF_CAPTURE_MIN_OPEN_MS = String\(minOpenMs\); else delete env\.FF_CAPTURE_MIN_OPEN_MS;/);
 });
 
-test('FF-011 experiment alternates short and long open times by default and reports them', () => {
-  assert.match(repaintTest, /\$Modes = @\('none', 'long', 'none', 'long', 'none', 'long'\)/);
-  assert.match(repaintTest, /\$dwellMs = \$\(if \(\$Mode -eq 'long'\) \{ 2500 \} else \{ 500 \}\)/);
-  assert.match(repaintTest, /elseif \(\$Mode -ne 'none' -and \$Mode -ne 'long'\)/);
+test('FF-011 experiment alternates the capture read and an equally long open by default and reports them', () => {
+  assert.match(repaintTest, /\$Modes = @\('walk', 'long', 'walk', 'long', 'walk', 'long'\)/);
+  assert.match(repaintTest, /ValidateSet\('none','long','walk',/);
+  assert.match(repaintTest, /\$dwellMs = \$\(if \(\$Mode -in @\('long', 'walk'\)\) \{ 2500 \} else \{ 500 \}\)/);
+  assert.match(repaintTest, /elseif \(\$Mode -notin @\('none', 'long', 'walk'\)\)/);
   assert.match(repaintTest, /' open=' \+ \$r\.open/);
   assert.match(repaintTest, /' ul=' \+ \$r\.ul/);
   const cycle = repaintTest.slice(repaintTest.indexOf('function Invoke-FfCycle'), repaintTest.indexOf('function Get-FfStartHint'));
@@ -215,6 +216,35 @@ test('FF-011 experiment alternates short and long open times by default and repo
   assert.match(cycle, /-Panel 'collapsed'[\s\S]+\$r\.closeVerified = \$true[\s\S]+'cycle_verified'/);
   assert.match(repaintTest, /if \(\$r\.openVerified -and \$r\.closeVerified\) \{ \$verified\+\+ \}/);
   assert.doesNotMatch(collect, /--count 20|TEST-ODMRAZANIE-PASTYLKI/i);
+});
+
+test('FF-011 walk variant reads like a capture but keeps only the reader code, then pads to the long open time', () => {
+  const cycle = repaintTest.slice(repaintTest.indexOf('function Invoke-FfCycle'), repaintTest.indexOf('function Get-FfUiaSnapshot'));
+  const walk = cycle.slice(cycle.indexOf("if ($Mode -eq 'walk')"), cycle.indexOf('Start-Sleep -Milliseconds $dwellMs'));
+  assert.match(walk, /\$walkRead = Get-FfTranscriptTokens -Window \$open\.window -ExpectedRecordingId \(\[string\]\$start\.target\.recordingId\)/);
+  assert.match(walk, /\$r\.walk = \[string\]\$walkRead\.diag\s+\$walkRead = \$null/);
+  assert.match(walk, /\$dwellMs = \[int\]\[Math\]::Max\(\[long\]0, \[long\]\$dwellMs - \$walkClock\.ElapsedMilliseconds\)/);
+  // Text pieces never leave the walk block: no tokens/rows anywhere else in the experiment.
+  assert.doesNotMatch(repaintTest.replace(walk, ''), /\$walkRead|\.tokens\b|\.rows\b/);
+  assert.doesNotMatch(walk, /\.tokens\b|Write-Host|\$lines/);
+  // The read happens only after Transcript and the recording are confirmed, before the collapse.
+  assert.ok(cycle.indexOf('$r.openVerified = $true') < cycle.indexOf("if ($Mode -eq 'walk')"));
+  assert.ok(cycle.indexOf("if ($Mode -eq 'walk')") < cycle.indexOf('$collapseAttempted = $true'));
+  assert.match(repaintTest, /' walk=' \+ \$r\.walk/);
+});
+
+test('FF-011 experiment rates first, then takes a count-only UIA snapshot and asks whether it changed a grey pill', () => {
+  const snap = repaintTest.slice(repaintTest.indexOf('function Get-FfUiaSnapshot'), repaintTest.indexOf('function Get-FfStartHint'));
+  assert.doesNotMatch(snap, /\.Name\b|Get-FfRuntimeId|ClassName|BoundingRectangle|Toggle\(\)|Invoke-FfElement|\.Invoke\(|\.Select\(|Get-FfTranscript/);
+  assert.match(snap, /return \('uia:stop=' \+ \$stop\.Count \+ ',en=' \+ \$en \+ ',off=' \+ \$off \+ ',notes=' \+ \$notes\.Count \+ ',nodes=' \+ \[int\]\$nodes\)/);
+  const main = repaintTest.slice(repaintTest.indexOf("if ($r.result -eq 'cycle_verified') {"));
+  assert.ok(main.indexOf("Read-Host 'Jak wyglada pastylka TERAZ?") < main.indexOf('$r.uia = Get-FfUiaSnapshot'));
+  assert.ok(main.indexOf('$r.uia = Get-FfUiaSnapshot') < main.indexOf("$r.afterProbe = "));
+  assert.match(main, /if \(\$r\.answer -in @\('n', 'p', 'i'\)\) \{/);
+  // A grey answer no longer ends the comparison; only an unusable answer or an unverified cycle does.
+  assert.doesNotMatch(repaintTest, /if \(\$r\.answer -ne 't'\) \{ \$quit = \$true \}/);
+  assert.match(repaintTest, /if \(\$r\.answer -eq '\?'\) \{ \$quit = \$true \}/);
+  assert.match(repaintTest, /' after_probe=' \+ \$r\.afterProbe/);
 });
 
 test('v1 no-active falls through only to v2 on the locked Transcript, never Copy', () => {

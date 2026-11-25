@@ -145,6 +145,26 @@ zwrócił `transcript_tab_required`, `panel=collapsed`, `tab=none`, `active=true
 dowód, dlaczego Transcript był zwinięty. Operator zgłosił osobno, że fizyczny ruch kursora potrafi
 odwiesić pastylkę. Nie przypisujemy tego objawu do przebiegu 0/2.
 
+**p0.10 (`baeb926`), 25.11.2026 — `RUN-PILL-POINTER-DIAG.cmd`: fazy nie ruszyły.** Na zrzutach
+ekranu: `Start: recording_unconfirmed; koniec: not_checked; wniosek: not_run` (widać też koniec
+wcześniejszego uruchomienia z tym samym komunikatem końcowym). Skrypt nie znalazł dokładnie jednego
+aktywnego przycisku Stop recording w jedynym widocznym oknie Live Assist i zakończył się przed
+pierwszą fazą. Komunikat launchera o „lokalnej polityce PowerShell” był mylący: skrypt się uruchomił.
+Instrukcja kazała uruchomić ten pomiar przy **szarej** pastylce, a ta sama kontrola przy pastylce
+wyglądającej normalnie (p0.8, p0.9) przechodziła. Hipoteza do sprawdzenia, nie wniosek: w stanie
+„szarym” UI Automation nie pokazuje kontrolek nagrania. Wcześniejsze dane są z nią zgodne: każdy
+przebieg, w którym pastylka pozostała normalna (35781b8: 5/5, p0.8: 2/2), zawierał pełny odczyt v2
+przy otwartym Transcript; przebiegi z szarą pastylką (3f3a619, B0 w 35781b8 i df007c2, próby df007c2)
+go nie miały. Czas otwarcia panelu tego nie wyjaśnia (`long` ok. 3 s był szary 3/3).
+
+Reakcja w 0.8.3-p0.11 (bez zmian w produkcyjnym pobieraniu i przywracaniu):
+- pomiar kursora zapisuje, co widzi UIA (`uiaBefore`/`uiaAfter`: liczby i flagi), i przy jednym
+  widocznym, zwiniętym oknie Live Assist z poprawnym uchwytem wykonuje fazy także wtedy, gdy UIA nie
+  potwierdza Stop recording/Notes (`window_only`); pierwsza ocena wyglądu pada przed jakimkolwiek
+  wywołaniem UIA (`looks.initial`), nowy wynik `recovered_before_phases`;
+- B0 porównuje domyślnie `walk` (ten sam odczyt co przy pobraniu, tekst tylko w pamięci) i `long`
+  (bez odczytu, ten sam czas otwarcia), patrz niżej.
+
 Reakcja w 0.8.3-p0.3: dodany drugi, odporny na układ odczyt tekstu bez schowka (`v2`),
 kody etapów w wynikach prób i diagnostyka układu. Wymaga ponownego przebiegu A1.
 
@@ -153,7 +173,8 @@ kody etapów w wynikach prób i diagnostyka układu. Wymaga ponownego przebiegu 
 `TEST-ODMRAZANIE-PASTYLKI.cmd` to osobny, opcjonalny eksperyment, **nie** krok preflight.
 Od 0.8.3-p0.8 raport zlicza tylko cykle z `open_verified` i `close_verified` dla tego samego
 nagrania (potwierdzona powierzchnia Transcript i późniejsze zwinięcie). Po niepotwierdzonym
-cyklu lub wyglądzie innym niż normalny kończy przebieg i nie wymusza kolejnej próby. Gdy PowerShell
+cyklu kończy przebieg i nie wymusza kolejnej próby. Od 0.8.3-p0.11 szara pastylka nie kończy
+przebiegu (porównanie potrzebuje wszystkich cykli; przed każdym operator odmraża pastylkę). Gdy PowerShell
 nie uruchomi skryptu, kod błędu trafia do `pill-repaint-launch-failed.txt`; nie zmieniaj polityki.
 W starszych wersjach każdy cykl mógł stosować inny sposób wymuszenia odświeżenia: `none` (punkt odniesienia), `redraw`, `framechanged`, `resize`,
 `hover` (komunikaty ruchu i opuszczenia myszy wysłane wyłącznie do okna Fireflies, bez ruchu
@@ -191,6 +212,20 @@ Od 0.8.3-p0.7:
   ok. 0,5 s) i `long` (ok. 2,5 s); wynik zawiera `open=<ms>`. Jeżeli `none` daje szarą pastylkę,
   a `long` normalną, byłaby to przesłanka, nie dowód przyczyny. W df007c2 oba warianty dały szarą pastylkę.
   Poprzednie warianty są nadal dostępne: `-Modes redraw,framechanged,resize,hover,hover-around`.
+
+Od 0.8.3-p0.11:
+- domyślnie 6 cykli na przemian `walk` i `long`, zaczynając od `walk`. `walk` przy otwartym
+  Transcript wykonuje ten sam odczyt UIA co pobranie (`FirefliesTranscriptTokens.ps1`, bez schowka,
+  bez klikania); fragmenty tekstu zostają w pamięci i są od razu porzucane, do raportu trafia tylko kod
+  czytnika, np. `walk=v2:ok,root=scroll,tokens=94`. Potem panel pozostaje otwarty tak długo jak w `long`
+  (łącznie ok. 2,5 s od potwierdzenia Transcript), więc oba warianty różnią się tylko odczytem;
+- po odpowiedzi operatora skrypt robi migawkę UIA (tylko liczby i flagi, np.
+  `uia:stop=1,en=1,off=1,notes=1,nodes=57`; przy braku okna przyczyna, np. `uia:window_offscreen`).
+  Przy szarej pastylce pyta jeszcze raz, czy migawka ją zmieniła: `after_probe=unchanged|normal|unknown`.
+  Migawka następuje dopiero po ocenie, więc jej nie zmienia;
+- `walk` normalna i `long` szara we wszystkich cyklach byłoby mocną przesłanką, że brak odczytu przed
+  zwinięciem wywołuje zamrożenie; `after_probe=normal` — że sam odczyt struktury może odwiesić pastylkę.
+  Oba wyniki to nadal eksperyment, nie odbiór FF-011.
 
 ## B. FF-011 — 30 interakcji bez zamrożenia
 
