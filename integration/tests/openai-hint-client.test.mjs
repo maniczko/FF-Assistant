@@ -278,7 +278,12 @@ test('FF-165 SSE fails closed on truncated stream, oversized frame, idle timeout
       return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } });
     }
   });
-  await assert.rejects(() => genIdle({ context: 'Kontekst spotkania.', commandId: 'answer-short', onDelta: () => {} }), { message: 'openai_timeout' });
+  const keepIdleAlive = setTimeout(() => {}, 1000);
+  try {
+    await assert.rejects(() => genIdle({ context: 'Kontekst spotkania.', commandId: 'answer-short', onDelta: () => {} }), { message: 'openai_timeout' });
+  } finally {
+    clearTimeout(keepIdleAlive);
+  }
 
   const genRateLimit = createOpenAIHintGenerator({
     apiKey: 'sk-test-sse',

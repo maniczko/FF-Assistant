@@ -145,7 +145,15 @@ for (const mode of ['candidate','control']) test(`${mode}: actual child handshak
   try {
     assert.deepEqual(await host.exchange(),id); assert.equal(app,undefined); assert.equal((await host.exchange(mode)).status,'verified');
     assert.equal((await host.exchange('check 123')).status,'same_instance'); assert.equal((await host.exchange('check 9')).status,'instance_changed');
-  } finally { host.close(); if (app) { assert.equal(app.exitCode,null); app.stdin.end(); await exited; } }
+  } finally {
+    host.close();
+    if (app) {
+      assert.equal(app.exitCode,null);
+      app.ref?.();
+      const keepAlive=setTimeout(()=>{ try{app.kill();}catch{} },5000);
+      try { app.stdin.end(); await exited; } finally { clearTimeout(keepAlive); }
+    }
+  }
 });
 
 test('native bridge refuses a naked verified reply, invalid grant, or withdrawn consent without spawning', async () => {

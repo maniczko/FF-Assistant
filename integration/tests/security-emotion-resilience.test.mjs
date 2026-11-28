@@ -167,13 +167,18 @@ test('FF-032 / FF-028: maps HTTP 429 to openai_rate_limited -> ai_rate_limited, 
       });
     })
   });
-  await assert.rejects(
-    () => slowGen({
-      command: cmd,
-      context: 'Jan: Test timeoutu żądania OpenAI.'
-    }),
-    err => err instanceof Error && err.message === 'openai_timeout'
-  );
+  const keepSlowAlive = setTimeout(() => {}, 1000);
+  try {
+    await assert.rejects(
+      () => slowGen({
+        command: cmd,
+        context: 'Jan: Test timeoutu żądania OpenAI.'
+      }),
+      err => err instanceof Error && err.message === 'openai_timeout'
+    );
+  } finally {
+    clearTimeout(keepSlowAlive);
+  }
 
   await assert.rejects(
     () => makeGenForStatus(200)({
