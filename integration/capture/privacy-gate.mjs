@@ -11,6 +11,16 @@ export function createPrivacyGate({showPreview, requestDecision}) {
     if (signal?.aborted) return {approved:false};
     const decision = await requestDecision({id, signal});
     if (signal?.aborted || decision?.id !== id || decision?.action !== 'approve') return {approved:false};
+    if (decision.slice !== undefined && decision.slice !== null) {
+      const start = decision.slice?.start;
+      const end = decision.slice?.end;
+      if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end <= start || end > context.length) {
+        return {approved:false};
+      }
+      const selected = context.slice(start, end);
+      if (!selected.trim()) return {approved:false};
+      return {approved:true, context:selected, sliced:true};
+    }
     return {approved:true, context};
   };
 }

@@ -29,22 +29,15 @@ $timer.Add_Tick({
   if($script:phase -eq 0){$start.PerformClick();$script:phase=1}
   elseif($script:phase -eq 1 -and $hint.Enabled){$hint.PerformClick();$script:phase=2}
   elseif($script:phase -eq 2){
-   $popups=@([Windows.Forms.Application]::OpenForms | Where-Object {$_.GetType().Name -eq 'FfLiveHintPopup' -and $_.IsShown})
-   if($popups.Count -ne 1){return}
-   $popup=$popups[0];$button=$popup.Controls.Find('FfCloseButton',$true)[0]
-   if(-not [FfModalProbe]::IsWindowEnabled($popup.Handle)){throw 'popup disabled under modal main window'}
-   if(-not [FfModalProbe]::IsWindowEnabled($button.Handle)){throw 'close button disabled under modal main window'}
-   $full=$popup.Controls.Find('FfFullResultButton',$true)[0]
-   if(-not $full.Enabled){return}
-   $pin=$popup.Controls.Find('FfPinButton',$true)[0];$before=$popup.TopMost
-   [void][FfModalProbe]::SendMessage($pin.Handle,0x00F5,[IntPtr]::Zero,[IntPtr]::Zero)
-   if($popup.TopMost -eq $before){throw 'native pin button click failed'}
-   [void][FfModalProbe]::SendMessage($full.Handle,0x00F5,[IntPtr]::Zero,[IntPtr]::Zero)
-   $result=@([Windows.Forms.Application]::OpenForms | Where-Object {$_.Text -eq 'Ff Assistant - wynik'})
-   if($result.Count -ne 1){throw 'native full-result button click failed'}
-   $result[0].Close()
-   [void][FfModalProbe]::SendMessage($button.Handle,0x00F5,[IntPtr]::Zero,[IntPtr]::Zero)
-   if($popup.IsShown){throw 'native button click did not close popup'}
+   $wpf=$main.Tag.WpfNotification
+   if($null -eq $wpf -or -not (& $wpf.IsShown)){return}
+   if(-not (& $wpf.IsEnabled)){throw 'WPF popup disabled under modal main window'}
+   if(-not $wpf.Context.Controls.FullBtn.IsEnabled){return}
+   $before=$wpf.Context.Pinned
+   & $wpf.TogglePin
+   if($wpf.Context.Pinned -eq $before){throw 'pin toggle failed under modal dialog'}
+   & $wpf.Dismiss
+   if(& $wpf.IsShown){throw 'dismiss failed under modal dialog'}
    $timer.Stop();$main.Close()
   }
  } catch {$script:failed=$_.Exception.Message;$timer.Stop();$main.Close()}

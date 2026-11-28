@@ -502,3 +502,223 @@ test('the separate restore process receives the journal time the panel was opene
     await reader.stop();
   } finally { cleanup(); }
 });
+
+test('FF-150 / FF-149: warmUp pre-spawns once via ping and timingInfo propagates allowlisted metrics', async () => {
+  const { createRecoverableReader } = await import('../capture/recoverable-reader.mjs');
+  let spawns = 0;
+  const cmds = [];
+  const fakeJournal = { read: () => null, isStale: () => false, record() {}, confirm() {}, clear() {} };
+  const reader = createRecoverableReader({
+    journal: fakeJournal,
+    validate: frame => ({ ok: true, sourceId: frame.sourceId, text: 'Speaker: Cześć', chunks: [] }),
+    spawnRestorer: () => new FakeChild((_m, c) => c.send({ ev: 'restore', panel: 'not_needed' })),
+    spawnWorker: () => {
+      spawns++;
+      return new FakeChild((msg, child) => {
+        cmds.push(msg.cmd);
+        if (msg.cmd === 'ping') {
+          child.send({ ev: 'pong', op: msg.op });
+        } else if (msg.cmd === 'capture') {
+          child.send({
+            ev: 'observed',
+            op: msg.op,
+            target: { pid: 10, windowId: '1.1', recordingId: '1.2' },
+            state: { panel: 'expanded', tab: 'transcript' }
+          });
+          child.send({
+            ev: 'result',
+            op: msg.op,
+            ok: true,
+            sourceId: '1.2',
+            tokens: ['Speaker', 'Cześć'],
+            restore: { panel: 'not_needed' },
+            effects: { focus: 'unchanged', clipboard: 'untouched' },
+            timing: { observe_ms: 12.3456, read_ms: 8.5, obs_count: 1, reader: 'v2', secret_leak: 999, restore_ms: -4 }
+          });
+        }
+      });
+    }
+  });
+
+  assert.equal(reader.warmUp(), true);
+  assert.equal(reader.warmUp(), false);
+  assert.equal(spawns, 1);
+
+  const result = await reader.capture();
+  assert.equal(result.ok, true);
+  assert.equal(spawns, 1);
+  assert.deepEqual(cmds, ['ping', 'capture']);
+  assert.deepEqual(result.timing, {
+    worker_spawn_ms: 0,
+    observe_ms: 12.35,
+    read_ms: 8.5,
+    obs_count: 1,
+    reader: 'v2'
+  });
+  await reader.stop();
+});
+
+test('FF-157: pipelined captured frame delivers early transcript while holding busy and WAL until restore confirms', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ff-pipe-ok-'));
+  const journal = createCaptureJournal({ path: join(dir, 'capture-journal.json') });
+  let releaseRestore;
+  const restoreGate = new Promise(r => { releaseRestore = r; });
+  const reader = createRecoverableReader({
+    journal,
+    validate: validateDesktopCapture,
+    spawnRestorer: () => new FakeChild((m, c) => c.send({ ev: 'restore', op: m.op, panel: 'not_needed' })),
+    spawnWorker: () => new FakeChild((msg, child) => {
+      if (msg.cmd === 'capture') {
+        assert.equal(msg.pipeline, true);
+        child.send({ ev: 'observed', op: msg.op, target: TARGET, state: { panel: 'collapsed', tab: 'none' } });
+        child.send({ ev: 'intent', op: msg.op, action: 'expand', target: TARGET, before: { panel: 'collapsed', tab: 'none' }, expect: { panel: 'expanded', tab: 'transcript' } });
+      } else if (msg.cmd === 'proceed') {
+        if (!child.sentCaptured) {
+          child.sentCaptured = true;
+          child.send({ ev: 'checkpoint', op: msg.op, step: 'read' });
+        } else {
+          child.send({
+            ev: 'captured',
+            op: msg.op,
+            sourceId: TARGET.recordingId,
+            rows: [['', 'Jan', '0:12', 'Czy termin piątkowy aktualny?']],
+            timing: { observe_ms: 10, expand_ms: 20, read_ms: 5, obs_count: 2, reader: 'v1' },
+            diag: 'v1:ok'
+          });
+          restoreGate.then(() => {
+            child.send({
+              ev: 'result',
+              op: msg.op,
+              ok: true,
+              sourceId: TARGET.recordingId,
+              restore: { panel: 'restored' },
+              effects: { focus: 'restored', clipboard: 'untouched' },
+              timing: { settle_ms: 0, restore_ms: 35 }
+            });
+          });
+        }
+      }
+    })
+  });
+  try {
+    let early = null;
+    const capturePromise = reader.capture({
+      onCaptured: frame => { early = frame; }
+    });
+    for (let i = 0; i < 40 && !early; i++) await new Promise(r => setTimeout(r, 10));
+    assert.ok(early, 'onCaptured fired before result/restore finished');
+    assert.equal(early.ok, true);
+    assert.match(early.text, /Czy termin piątkowy aktualny\?/);
+    assert.equal(reader.busy, true);
+    assert.notEqual(journal.read(), null, 'WAL stays on disk while Fireflies is collapsing');
+    assert.equal((await reader.capture()).code, 'busy', 'concurrent capture stays locked until restore ends');
+
+    releaseRestore();
+    const finalRes = await capturePromise;
+    assert.equal(finalRes.ok, true);
+    assert.equal(finalRes.restore.panel, 'restored');
+    assert.equal(finalRes.effects.focus, 'restored');
+    assert.equal(finalRes.timing.observe_ms, 10);
+    assert.equal(finalRes.timing.restore_ms, 35);
+    assert.equal(journal.read(), null, 'WAL cleared once restore confirmed');
+    await reader.stop();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('FF-157: unconfirmed restore after early captured fails closed and retains WAL', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ff-pipe-fail-'));
+  const journal = createCaptureJournal({ path: join(dir, 'capture-journal.json') });
+  let releaseRestore;
+  const restoreGate = new Promise(r => { releaseRestore = r; });
+  const reader = createRecoverableReader({
+    journal,
+    validate: validateDesktopCapture,
+    spawnRestorer: () => new FakeChild((m, c) => c.send({ ev: 'restore', op: m.op, panel: 'unconfirmed' })),
+    spawnWorker: () => new FakeChild((msg, child) => {
+      if (msg.cmd === 'capture') {
+        child.send({ ev: 'observed', op: msg.op, target: TARGET, state: { panel: 'collapsed', tab: 'none' } });
+        child.send({ ev: 'intent', op: msg.op, action: 'expand', target: TARGET, before: { panel: 'collapsed', tab: 'none' }, expect: { panel: 'expanded', tab: 'transcript' } });
+      } else if (msg.cmd === 'proceed') {
+        if (!child.sentCaptured) {
+          child.sentCaptured = true;
+          child.send({ ev: 'checkpoint', op: msg.op, step: 'read' });
+        } else {
+          child.send({
+            ev: 'captured',
+            op: msg.op,
+            sourceId: TARGET.recordingId,
+            rows: [['', 'Jan', '0:12', 'Sekwencja testowa']]
+          });
+          restoreGate.then(() => {
+            child.send({
+              ev: 'result',
+              op: msg.op,
+              ok: true,
+              sourceId: TARGET.recordingId,
+              restore: { panel: 'unconfirmed' },
+              effects: { focus: 'unchanged', clipboard: 'untouched' }
+            });
+          });
+        }
+      }
+    })
+  });
+  try {
+    let early = null;
+    const p = reader.capture({ onCaptured: f => { early = f; } });
+    for (let i = 0; i < 40 && !early; i++) await new Promise(r => setTimeout(r, 10));
+    assert.ok(early);
+    releaseRestore();
+    const res = await p;
+    assert.equal(res.ok, false);
+    assert.equal(res.code, 'restore_unconfirmed');
+    assert.equal(Object.hasOwn(res, 'text'), false);
+    assert.notEqual(journal.read(), null, 'WAL kept for retry after unconfirmed restore');
+    await reader.stop();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('reader propagates and clamps bounded maxTokens and maxChars in capture requests', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ff-cap-bounds-'));
+  const journal = createCaptureJournal({ path: join(dir, 'capture-journal.json') });
+  const sentRequests = [];
+  const reader = createRecoverableReader({
+    journal,
+    validate: validateDesktopCapture,
+    spawnRestorer: () => new FakeChild((m, c) => c.send({ ev: 'restore', op: m.op, panel: 'not_needed' })),
+    spawnWorker: () => new FakeChild((msg, child) => {
+      if (msg.cmd === 'capture') {
+        sentRequests.push({ maxTokens: msg.maxTokens, maxChars: msg.maxChars });
+        child.send({ ev: 'observed', op: msg.op, target: TARGET, state: { panel: 'expanded', tab: 'transcript' } });
+        child.send({ ev: 'checkpoint', op: msg.op, step: 'read' });
+      } else if (msg.cmd === 'proceed') {
+        child.send({
+          ev: 'result',
+          op: msg.op,
+          ok: true,
+          sourceId: TARGET.recordingId,
+          tokens: ['Jan', '0:12', 'Test'],
+          restore: { panel: 'not_needed' },
+          effects: { focus: 'unchanged', clipboard: 'untouched' }
+        });
+      }
+    })
+  });
+  try {
+    const r1 = await reader.capture({ maxTokens: 700, maxChars: 24000 });
+    const r2 = await reader.capture({ maxTokens: 10, maxChars: 999999 });
+    assert.equal(r1.ok, true);
+    assert.equal(r2.ok, true);
+    assert.deepEqual(sentRequests, [
+      { maxTokens: 700, maxChars: 24000 },
+      { maxTokens: 100, maxChars: 400000 }
+    ]);
+    await reader.stop();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

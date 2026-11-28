@@ -24,11 +24,20 @@ test('new capture scripts are ASCII-only for Windows PowerShell 5.1', () => {
   for (const source of [worker, common, restorer, tokens, inspector]) assert.doesNotMatch(source, /[^\x00-\x7F]/);
 });
 
-test('no Minimize button, screen coordinates or synthetic input are used', () => {
+test('no physical cursor movement, coordinate clicks, or global synthetic input are used', () => {
   for (const source of [worker, common, restorer, tokens, inspector]) {
-    assert.doesNotMatch(source, /['"]Minimize['"]/);
-    assert.doesNotMatch(source, /SetCursorPos|mouse_event|SendInput|keybd_event|SendKeys|BoundingRectangle|ClickablePoint/);
+    assert.doesNotMatch(source, /SetCursorPos|mouse_event|SendInput|keybd_event|SendKeys|BoundingRectangle|ClickablePoint|0x0201|0x0202/);
   }
+  for (const source of [worker, restorer, tokens, inspector]) {
+    assert.doesNotMatch(source, /['"]Minimize['"]/);
+  }
+  // FF-011 verified fix: Minimize is invoked strictly via UIA inside Invoke-FfDirectMinimizeCollapse,
+  // called only from Restore-FfState when Before.panel is collapsed and state still matches Left.
+  assert.match(common, /function Invoke-FfDirectMinimizeCollapse/);
+  assert.match(common, /Invoke-FfElement \$minBtn/);
+  assert.match(common, /WS_EX_TRANSPARENT|0x20L/);
+  const restoreFn = common.slice(common.indexOf('function Restore-FfState'));
+  assert.ok(restoreFn.indexOf('Invoke-FfDirectMinimizeCollapse') > restoreFn.indexOf("return 'user_changed'"));
 });
 
 test('every UI change waits for the host journal acknowledgement first', () => {
@@ -247,12 +256,15 @@ test('FF-011 experiment rates first, then takes a count-only UIA snapshot and as
   assert.match(repaintTest, /' after_probe=' \+ \$r\.afterProbe/);
 });
 
-test('v1 no-active falls through only to v2 on the locked Transcript, never Copy', () => {
+test('v2 reads first on the locked Transcript, falls back cleanly, and gates Copy behind v2:empty', () => {
   const gate = worker.slice(worker.indexOf('function Get-FfLockedTranscriptObservation'), worker.indexOf('function Get-FfFocusPid'));
   assert.match(gate, /Test-FfSameTarget \$now\.target \$Target/);
   assert.match(gate, /state\.panel -ne 'expanded'[\s\S]+state\.tab -ne 'transcript'/);
+  assert.doesNotMatch(worker, /\[ref\]\$ObsCount\s*=\s*\$null/);
   const read = worker.slice(worker.indexOf("step = 'read'"), worker.indexOf('$frame.Remove'));
-  assert.match(read, /'no_active_recording', 'source_unconfirmed', 'capture_unavailable'\)\) \{[\s\S]+Get-FfLockedTranscriptObservation -Target \$target\s+\$read = Get-FfTranscriptTokens -Window \$current\.window -ExpectedRecordingId \$target\.recordingId/);
+  assert.match(read, /Wait-FfHostReply \$op[\s\S]+Get-FfLockedTranscriptObservation -Target \$target(?:\s+-ObsCount \(\[ref\]\$obsCount\))?(?:\s+-ProcessIds \$ids)?\s+\$read = Get-FfTranscriptTokens -Window \$current\.window -ExpectedRecordingId \$target\.recordingId/);
+  assert.match(read, /'source_unconfirmed', 'capture_unavailable'[\s\S]+Get-FirefliesTranscript/);
+  assert.match(read, /\$v1Offscreen[\s\S]+\$v1Code = 'no_active_recording'/);
   assert.match(read, /\$v1Code -ne 'no_active_recording' -and\s+\[string\]\$read\.diag -like 'v2:empty,\*'/);
   assert.match(read, /\$read\.sourceId -ne \[string\]\$target\.recordingId/);
   assert.match(tokens, /\$sourceId -ne \$ExpectedRecordingId[\s\S]+\$after\.panel\.Equals\(\$panel\)/);
@@ -267,4 +279,22 @@ test('manual preflight uses recording and panel anchors, not either reader or cl
   assert.match(probe, /Get-FfTranscriptSurface[\s\S]+Get-FfRuntimeId \$surface\.stop\) -ne \[string\]\$seen\.target\.recordingId/);
   assert.match(common, /\$stops\.Count -gt 1[\s\S]+!\$stops\[0\]\.Current\.IsEnabled/);
   assert.doesNotMatch(probe, /Get-FirefliesTranscript|Get-FfTranscriptTokens|Clipboard|OutFile|Invoke-FfElement/);
+});
+
+test('latency stage 1+2 invariants preserve safety while bounding UIA and prewarming TLS', () => {
+  assert.match(common, /\[string\]\$WindowId = '', \[switch\]\$SkipTabName/);
+  assert.match(common, /\$script:FfStopBtnCond[\s\S]+\$script:FfMinVisCond/);
+  assert.match(common, /Get-FfObservation -ProcessIds \$ProcessIds -WindowId \(\[string\]\$Target\.windowId\) -SkipTabName/);
+  assert.match(common, /function Find-FfSurfaceNamedFallback/);
+  assert.match(common, /function Get-FfStopMissingProbe[\s\S]+sz=.*sr=/);
+  assert.match(worker, /Invoke-FfHoverWake -ProcessIds \$ids/);
+  assert.match(tokens, /\[int\]\$MaxTokens = 600, \[int\]\$MaxChars = 36000/);
+  assert.match(tokens, /Get-FfTranscriptSurface -Window \$Window -ExpectedPanel \$panel/);
+  assert.match(worker, /Get-FfTranscriptTokens -Window \$current\.window -ExpectedRecordingId \$target\.recordingId -MaxTokens \$reqMaxTokens -MaxChars \$reqMaxChars/);
+  assert.match(worker, /\$script:FfLastVerifyWindowId/);
+  const hintClient = readFileSync(new URL('../live/openai-hint-client.mjs', import.meta.url), 'utf8');
+  const liveManual = readFileSync(new URL('../live-manual.mjs', import.meta.url), 'utf8');
+  assert.match(hintClient, /Object\.values\(free\)/);
+  assert.doesNotMatch(hintClient, /'api\.openai\.com:443::'/);
+  assert.match(liveManual, /generate\.prewarm\(\);[\s\S]+clearInterval\(prewarmTimer\)/);
 });

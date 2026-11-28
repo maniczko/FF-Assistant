@@ -17,6 +17,13 @@ foreach ($images in @(@(@{ExecutablePath=$null}),@(@{ExecutablePath=$p},@{Execut
     try { [void](Find-FfImage $images @('C:\Program Files')) } catch { $refused = $true }
     Assert-Profile $true $refused
 }
+$aiRoot = [IO.Path]::Combine($Fixture, 'ai')
+$aiVer = [IO.Path]::Combine($aiRoot, 'app-2.0.10')
+[void][IO.Directory]::CreateDirectory($aiVer)
+$aiApp = [IO.Path]::Combine($aiVer, 'Fireflies.exe')
+[IO.File]::WriteAllBytes($aiApp, @())
+Assert-Profile $aiApp (Find-FfImage @(@{ExecutablePath=$aiApp}) @('C:\Program Files', $aiRoot))
+Assert-Profile $aiApp (Find-FfImage @() @('C:\Program Files', $aiRoot))
 $root = @{Name='Fireflies.exe'; ProcessId=42; ParentProcessId=1; CreationDate=[datetime]'2025-01-01'; ExecutablePath=$p; CommandLine="$exe $flag"}
 $renderer = $root.Clone(); $renderer.ProcessId=50; $renderer.ParentProcessId=42; $renderer.CommandLine="$exe --type=renderer $flag"
 $process = @{Id=42; HasExited=$false}

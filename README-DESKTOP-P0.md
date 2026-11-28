@@ -1,13 +1,30 @@
-# FF Assistant 0.8.2-p0.1
+# FF Assistant 0.8.3-p0.12 — Desktop MVP / Odbiór na Windows
 
-Paczka eksperymentalna do odbioru odczytu z Fireflies Desktop na Windows. Wymaga dostępnych w PATH PowerShell 5.1 i Node.js 20 lub nowszego.
+Paczka testowo-odbiorowa integracji z **Fireflies Desktop**, **OpenAI Responses API**, **Command Studio** i nowoczesną kartą powiadomień **WPF**. Wymaga dostępnych w `PATH`: **Windows PowerShell 5.1** oraz **Node.js 20+**.
 
-1. Rozpakuj cały ZIP. Możesz uruchomić aplikację z rozpakowanego folderu albo wybrać **INSTALL-DESKTOP-P0.cmd**, aby skopiować wersję do osobnego katalogu w profilu użytkownika.
-2. Uruchom syntetyczne nagranie w Fireflies Desktop i otwórz rozwiniętą zakładkę **Transcript**. **DIAGNOSTYKA-ODCZYT-P0.cmd** sprawdza odczyt, wypisując status i liczniki.
-3. Uruchom **RUN-DESKTOP-P0.cmd** i kliknij **Uruchom Desktop**. Program korzysta z klucza OpenAI ze zmiennej środowiskowej, również zapisanej w profilu Windows.
-4. Wybierz polecenie i użyj **Podpowiedz** lub **Ctrl+Alt+7**. Zobaczysz fragment w oknie FF Assistant. Wybierz **Wyślij do OpenAI** wyłącznie wtedy, gdy podgląd zawiera syntetyczną treść testową. Pojawienie się kolejnej wypowiedzi przed wysłaniem może wymagać ponownego pobrania.
-5. W widgecie możesz otworzyć pełną odpowiedź lub skopiować ją ręcznie. **Eksportuj pomiary** zapisuje czasy, status i dostępne liczniki API.
+## 1. Instalacja, aktualizacja i rollback (`FF-045` / `FF-046`)
 
-**RUN-DESKTOP-P0-OFFLINE.cmd** ćwiczy przycisk, podgląd, zatwierdzanie i widget na stałym fragmencie oraz odpowiedzi testowej. W trybie Fireflies zwinięta pastylka daje komunikat o otwarciu zakładki **Transcript**. Sprawdzenie aktualnego układu UIA w dowolnej wersji Fireflies może zakończyć się kodem **source_unconfirmed**.
+- **Świeża instalacja:** uruchom **`INSTALL-DESKTOP-P0.cmd`** (instaluje do `%LOCALAPPDATA%\Programs\FfAssistant-P0\<wersja>-<sha>`, zapisuje `INSTALL-CHECKSUMS.sha256` i nie nadpisuje `%LOCALAPPDATA%\FirefliesGPT-v4` ani `%LOCALAPPDATA%\FfAssistant-P0\commands.json`).
+- **Aktualizacja bez utraty poleceń:** `powershell -NoProfile -File scripts\Install-DesktopP0.ps1 -Update`
+- **Cofnięcie (rollback) do poprzedniej wersji:** `powershell -NoProfile -File scripts\Install-DesktopP0.ps1 -Rollback`
+- **Opcjonalny autostart z Windows (opt-in):** dodaj parametr `-Autostart` (lub `-DisableAutostart`, aby wyłączyć).
 
-Skrót rejestruje się po uruchomieniu trybu Desktop. Jeśli jest zajęty przez drugą aplikację, użyj przycisku **Podpowiedz**. Stan rzeczywistego odbioru jest w pliku **FF-P0-STAN-I-ODBIOR.md**.
+## 2. Konfiguracja OpenAI, Logitech Options+ i skrótów (`FF-047`)
+
+1. **Klucz OpenAI:** zapisz w zmiennej środowiskowej użytkownika `OPENAI_API_KEY` (nigdy nie wpisuj go do repozytorium ani `commands.json`).
+2. **Polecenia i skróty (Command Studio):** kliknij przycisk **Polecenia** w aplikacji (otwiera `Edytor-polecen.ps1`).
+   - Domyślne polecenia: `Podsumuj` (`Ctrl+Alt+1`), `Przetłumacz na francuski` (`Ctrl+Alt+2`), `Oszacuj ryzyko` (`Ctrl+Alt+3`), `Odpowiedz krótko` (`Ctrl+Alt+7`).
+   - Kliknij **Nagraj skrót**, aby przechwycić kombinację `Ctrl+Alt+(Shift)+klawisz` (`Esc` anuluje nagrywanie). Edytor wykrywa konflikty między poleceniami i ostrzega o kolizji z polskim `AltGr` (`Ctrl+Alt+litera`).
+   - Dostępne są też **Duplikuj**, **Importuj**, **Eksportuj** (bez sekretów) oraz **Cofnij .bak**.
+3. **Logitech Options+:** przypnij dowolny przycisk myszy/klawiatury Logitech do akcji *Skrót klawiaturowy* (`Keyboard shortcut`), np. `Ctrl+Alt+1` lub `Ctrl+Alt+7`. Skróty działają globalnie z dowolnego okna, dopóki sesja Desktop w `FF Assistant` jest połączona.
+
+## 3. Uruchomienie i przepływ pracy
+
+- **Uruchomienie Fireflies z flagą FF-011 (1 klik):** uruchom **`START-FIREFLIES-FF011.cmd`** (automatycznie wybiera najnowszą zaufaną instalację `Fireflies.ai`, startuje z `--disable-features=CalculateNativeWinOcclusion`, a przy bezczynnym procesie w zasobniku bezpiecznie go restartuje; nigdy nie przerywa aktywnego nagrania).
+- **Test z prawdziwym Fireflies + OpenAI (z limitem budżetu sesji):** uruchom **`RUN-DESKTOP-ACCEPTANCE.cmd`** (lub **`RUN-DESKTOP-P0.cmd`**), kliknij **Uruchom Desktop** (w trybie Live host sprawdza/uruchamia bezpiecznie Fireflies przez `Start-FirefliesWithFlag.ps1 -EnsureOnly`).
+  - **Tryb szybki (domyślny w Live):** pojedynczy skrót -> odczyt pastylki -> OpenAI -> wynik w karcie WPF + automatyczne kopiowanie do schowka.
+  - **Tryb podglądu i wycinka (`FF-027`):** odznacz *Tryb szybki*, aby zobaczyć przechwycony tekst w oknie przed wysłaniem. Możesz zaznaczyć wycinek myszą -> **Wyślij zaznaczenie** (albo **Całość**, by wrócić do oryginału) -> **Wyślij do OpenAI**.
+  - **Karta WPF i Pełny wynik Markdown (`FF-080` / `FF-085`):** po otrzymaniu wyniku możesz przełączać polecenia pigułkami bez ponownego czytania pastylki, przeciągać kartę między monitorami (`FF-079`) lub kliknąć **Pełny wynik**, aby otworzyć widok Markdown z przyciskami **Kopiuj tekst** i **Kopiuj Markdown**.
+- **Test offline (bez Fireflies i bez opłat OpenAI):** uruchom **`RUN-DESKTOP-P0-OFFLINE.cmd`**.
+
+Szczegółowa procedura serii odbiorowych (`FF-009`, `FF-010`, `FF-011`, `FF-049`) znajduje się w `docs/WINDOWS-ACCEPTANCE.md` oraz `FF-P0-STAN-I-ODBIOR.md`.

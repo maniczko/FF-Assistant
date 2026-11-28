@@ -11,8 +11,9 @@ import { fileURLToPath } from 'node:url';
 import { TranscriptBuffer } from '../modules/live-copilot/src/transcript-buffer.js';
 import { RealtimeSession } from '../modules/live-copilot/src/realtime-session.js';
 import { DesktopSession } from './live/desktop-session.mjs';
+import { loadCommandsFromFile } from './live/commands.mjs';
 import { createOpenAIHintGenerator } from './live/openai-hint-client.mjs';
-import { ManualHintService } from './live/manual-hint-service.mjs';
+import { createDeltaEmitter, ManualHintService } from './live/manual-hint-service.mjs';
 import { createHeartbeatReporter } from './live/heartbeat.mjs';
 import {readLiveBudgetConfig,LiveBudgetGuard} from './live/budget-guard.mjs';
 import {HintFreshnessTracker} from './live/hint-freshness.mjs';
@@ -20,6 +21,7 @@ import {join} from 'node:path';
 import {createWindowsTextReader} from './capture/windows-text-reader.mjs';
 import {createDesktopReader} from './capture/desktop-reader.mjs';
 import {createDesktopRequests} from './capture/desktop-requests.mjs';
+import {buildEmotionRequestPayload,validateAndNormalizeEmotionResult} from './emotion/emotion-analyzer.mjs';
 
 const argv = new Set(process.argv.slice(2));
 const valid = new Set(['--demo', '--demo-openai', '--live', '--desktop', '--desktop-demo', '--consent', '--send-to-openai']);
@@ -43,14 +45,25 @@ let session;
 let generate;
 let socket;
 let budgetGuard=null;
+let commandRegistry = loadCommandsFromFile(process.env.FF_COMMANDS_FILE);
 const freshness=new HintFreshnessTracker();
 if (modeDesktopDemo) {
   session = new DesktopSession();
-  generate = async ({commandId}) => ({
-    'answer-short':'Potwierdźmy właściciela i harmonogram testowego wdrożenia.',
-    'ask-risk':'Które zależności mogą opóźnić testowe wdrożenie?',
-    'next-step':'Ustalmy, kto potwierdzi termin testowego wdrożenia.'
-  })[commandId];
+  const demoMap = {
+    'answer-short': 'Potwierdźmy właściciela i harmonogram testowego wdrożenia.',
+    'ask-risk': 'Które zależności mogą opóźnić testowe wdrożenie?',
+    'next-step': 'Ustalmy, kto potwierdzi termin testowego wdrożenia.',
+    'summarize': {
+      text: '• Testowe wdrożenie jest przygotowane do kolejnego etapu.\n• Otwarte pytanie dotyczy dokładnych następnych kroków i właścicieli.\n• Kolejny krok: potwierdzić harmonogram i listę ryzyk.',
+      fullText: '## Podsumowanie fragmentu rozmowy\n\n- **Status:** Testowe wdrożenie jest przygotowane do kolejnego etapu.\n- **Otwarte pytanie:** Jakie są dokładne następne kroki oraz odpowiedzialni?\n\n| Obszar | Stan | Działanie |\n| --- | --- | --- |\n| Wdrożenie testowe | Gotowe | Potwierdzić harmonogram |\n| Ryzyka | Do przeglądu | Uzgodnić listę i właścicieli |\n\n> Kolejny krok: potwierdzić harmonogram oraz właściciela zadania.'
+    },
+    'translate-fr': 'Le déploiement de test est prêt.\nQuelles sont les prochaines étapes ?',
+    'assess-risk': {
+      text: '• Brak wskazanego właściciela kolejnego kroku.\n• Brak potwierdzonego terminu i zależności przed produkcją.\n• Pytanie zabezpieczające: kto i do kiedy zatwierdzi gotowość?',
+      fullText: '## Ocena ryzyka\n\n1. **Brak właściciela** kolejnego kroku.\n2. **Brak terminu** i potwierdzonych zależności przed produkcją.\n\n> Pytanie zabezpieczające: kto i do kiedy zatwierdzi gotowość?'
+    }
+  };
+  generate = async ({commandId, command}) => demoMap[commandId] ?? `[Demo: ${command?.title || commandId}] Przetworzono testowy fragment rozmowy.`;
 } else if (modeDesktop) {
   const openaiKey = process.env.OPENAI_API_KEY?.trim();
   if (!openaiKey) fail('Missing OPENAI_API_KEY (not printed).');
@@ -63,7 +76,10 @@ if (modeDesktopDemo) {
     budgetGuard = new LiveBudgetGuard({ config, ledgerPath });
   } catch { fail('Invalid configured desktop budget.'); }
   session = new DesktopSession();
-  generate = createOpenAIHintGenerator({apiKey:openaiKey, model:process.env.FF_OPENAI_MODEL || 'gpt-5.4-mini', returnUsage:true});
+  generate = createOpenAIHintGenerator({
+    apiKey:openaiKey, model:process.env.FF_OPENAI_MODEL || 'gpt-5.4-mini', timeoutMs:20000, returnUsage:true, commandRegistry, maxOutputTokensCap: budgetGuard?.maxOutputTokens, dualOutput:true,
+    reasoningEffort: process.env.FF_OPENAI_REASONING_EFFORT
+  });
 } else if (modeDemo || modeDemoOpenAI) {
   const root=dirname(fileURLToPath(import.meta.url));
   const fixture=JSON.parse(readFileSync(resolve(root,'../modules/live-copilot/fixtures/demo-events.json'),'utf8'));
@@ -79,9 +95,12 @@ if (modeDesktopDemo) {
   const responses = Object.freeze({
     'answer-short': 'Możemy to rozważyć, ale najpierw potwierdźmy wpływ na zakres i termin.',
     'ask-risk': 'Dopytaj o wpływ zmiany terminu na koszty i dostępność zespołu.',
-    'next-step': 'Ustal, kto potwierdzi nowy termin i kiedy przekaże odpowiedź.'
+    'next-step': 'Ustal, kto potwierdzi nowy termin i kiedy przekaże odpowiedź.',
+    'summarize': '• Rozmowa dotyczy możliwości przesunięcia terminu i jego wpływu na zakres.\n• Do potwierdzenia pozostają dostępność zespołu oraz koszty.',
+    'translate-fr': 'Nous pouvons l’envisager, mais confirmons d’abord l’impact sur le périmètre et le calendrier.',
+    'assess-risk': '• Ryzyko poślizgu przy niepotwierdzonym zakresie.\n• Brak deklaracji wpływu na koszty i zasoby.\n• Dopytaj: jaki jest twardy termin i kto akceptuje zmianę?'
   });
-  if (modeDemo) generate=async ({commandId}) => responses[commandId];
+  if (modeDemo) generate=async ({commandId, command}) => responses[commandId] ?? `[Demo: ${command?.title || commandId}] Przykładowa odpowiedź testowa.`;
   else {
     const openaiKey=process.env.OPENAI_API_KEY?.trim();
     if (!openaiKey) fail('Missing OPENAI_API_KEY (not printed).');
@@ -91,7 +110,7 @@ if (modeDesktopDemo) {
       const ledgerPath=process.env.FF_LIVE_LEDGER_PATH || join(process.env.LOCALAPPDATA || process.env.HOME || '.', 'FfAssistant-Preview', 'Budzet', 'live-ledger.json');
       budgetGuard=new LiveBudgetGuard({config:budgetConfig,ledgerPath});
     } catch {fail('Live cost guard requires a fresh local FF_LIVE_BUDGET_FILE with official USD pricing. No API call performed.');}
-    generate=createOpenAIHintGenerator({apiKey:openaiKey,model:process.env.FF_OPENAI_MODEL || 'gpt-5.4-mini',returnUsage:true});
+    generate=createOpenAIHintGenerator({apiKey:openaiKey,model:process.env.FF_OPENAI_MODEL || 'gpt-5.4-mini',timeoutMs:20000,returnUsage:true,commandRegistry,maxOutputTokensCap: budgetGuard?.maxOutputTokens,dualOutput:true});
   }
 } else {
   const key=process.env.FIREFLIES_API_KEY?.trim();
@@ -128,22 +147,131 @@ if (modeDesktopDemo) {
       emit({type:'transcript.meta',kind,reasonCode:reasonCode??null,eventNumber,chunks:chunks??null});
     }
   });
-  generate=createOpenAIHintGenerator({apiKey:openaiKey,model:process.env.FF_OPENAI_MODEL || 'gpt-5.4-mini',returnUsage:true});
+  generate=createOpenAIHintGenerator({apiKey:openaiKey,model:process.env.FF_OPENAI_MODEL || 'gpt-5.4-mini',timeoutMs:20000,returnUsage:true,commandRegistry,maxOutputTokensCap: budgetGuard?.maxOutputTokens,dualOutput:true});
 }
-const service=new ManualHintService({session,generate,enabled:true,maxRequests:modeDemoOpenAI?1:20,cooldownMs:8000,origin:modeDemo||modeDesktopDemo?'synthetic-fixture-only':'openai-manual',budgetGuard});
-const desktop = modeDesktop ? createDesktopRequests({session,service,emit,demo:modeDesktopDemo,
+const service=new ManualHintService({session,generate,enabled:true,maxRequests:modeDemoOpenAI?1:(modeDesktop?60:20),cooldownMs:modeDesktop?1200:8000,rerunCooldownMs:modeDesktop?250:undefined,origin:modeDemo||modeDesktopDemo?'synthetic-fixture-only':'openai-manual',budgetGuard,commandRegistry});
+const desktop = modeDesktop ? createDesktopRequests({session,service,emit,demo:modeDesktopDemo,commandRegistry,
+  prewarmAi: modeDesktop && !modeDesktopDemo ? (() => generate?.prewarm?.()) : null,
   reader:modeDesktopDemo ? {
     capture:async()=>({ok:true,text:'Testowe wdrożenie jest gotowe.\nJakie są następne kroki?'}),
     stop() {}
   } : process.env.FF_CAPTURE_ENGINE === 'p08-clipboard' ? createWindowsTextReader() : createDesktopReader()}) : null;
+if (modeDesktop && !modeDesktopDemo && desktop?.warmUp) desktop.warmUp();
+let prewarmTimer = null;
+if (modeDesktop && !modeDesktopDemo && generate?.prewarm) {
+  generate.prewarm();
+  prewarmTimer = setInterval(() => {
+    if (!ended) generate.prewarm();
+  }, 45000);
+  prewarmTimer.unref?.();
+}
 const heartbeat=createHeartbeatReporter({emit,getStatus:()=>session.status});
 let ended=false;
+async function runEmotionAnalysis({ optIn = false, operationId = null, mode = 'analyze' } = {}) {
+  if (optIn !== true) {
+    emit({ type: 'hint.error', code: 'emotion_opt_in_required', jobId: null });
+    return;
+  }
+  const snap = session.safeSnapshot({ windowSeconds: 60, maxChars: 12000 });
+  let sourceText = snap.ok && snap.snapshot?.text ? snap.snapshot.text : '';
+  if (!sourceText.trim() && modeDesktopDemo) {
+    sourceText = 'Testowe wdrożenie jest gotowe.\nJakie są następne kroki?';
+  }
+  if (!sourceText.trim()) {
+    emit({ type: 'hint.error', code: 'empty_context', jobId: null });
+    return;
+  }
+  const built = buildEmotionRequestPayload(sourceText, mode);
+  if (!built.ok) {
+    emit({ type: 'hint.error', code: built.code, jobId: null });
+    return;
+  }
+  const origin = (modeDemo || modeDesktopDemo) ? 'synthetic-fixture-only' : 'openai-manual';
+  let rawModelOutput;
+  if (modeDemo || modeDesktopDemo) {
+    const firstQuote = sourceText.split(/\r?\n/).map(s => s.trim()).find(Boolean) || sourceText.trim().slice(0, 80);
+    rawModelOutput = {
+      tone: ['rzeczowy', 'ostrożny'],
+      valence: 'neutralny',
+      intensity: 'niska',
+      uncertainty: firstQuote.length < 40 ? 'wysoka' : 'średnia',
+      evidence: [{ quote: firstQuote, observation: 'Bezpośredni komunikat z analizowanego fragmentu.' }],
+      communicationRisks: ['Brak potwierdzonego terminu i właściciela działań'],
+      rewrite: 'Ustalmy konkretny zakres, termin i osobę odpowiedzialną za kolejny krok.',
+      coaching: ['Dopytaj o konkretne kryterium gotowości']
+    };
+  } else {
+    const openaiKey = process.env.OPENAI_API_KEY?.trim();
+    if (!openaiKey) {
+      emit({ type: 'hint.error', code: 'ai_unauthorized', jobId: null });
+      return;
+    }
+    const allowance = budgetGuard ? budgetGuard.reserve({ meetingId: snap.snapshot?.meetingId || 'desktop-emotion', context: sourceText }) : null;
+    if (allowance && !allowance.ok) {
+      emit({ type: 'hint.error', code: allowance.code, jobId: null });
+      return;
+    }
+    let settled = false;
+    try {
+      const response = await fetch('https://api.openai.com/v1/responses', {
+        method: 'POST',
+        signal: AbortSignal.timeout(20000),
+        headers: { Authorization: `Bearer ${openaiKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: process.env.FF_OPENAI_MODEL || 'gpt-5.4-mini',
+          store: false,
+          max_output_tokens: 700,
+          input: built.messages
+        })
+      });
+      if (!response.ok) {
+        if (response.status === 401 || response.status === 403) throw Error('openai_unauthorized');
+        if (response.status === 429) throw Error('openai_rate_limited');
+        throw Error('openai_request_failed');
+      }
+      const decoded = JSON.parse(await response.text());
+      const usage = decoded?.usage ?? null;
+      if (allowance && !budgetGuard.settle({ reservationId: allowance.reservationId, usage })) {
+        emit({ type: 'hint.error', code: 'budget_unavailable', jobId: null });
+        return;
+      }
+      settled = true;
+      rawModelOutput = (Array.isArray(decoded?.output) ? decoded.output : [])
+        .flatMap(item => Array.isArray(item.content) ? item.content : [])
+        .filter(part => part?.type === 'output_text' && typeof part.text === 'string')
+        .map(part => part.text).join('\n').trim();
+    } catch (cause) {
+      if (allowance && !settled) budgetGuard.settle({ reservationId: allowance.reservationId });
+      const code = cause?.message === 'openai_unauthorized' ? 'ai_unauthorized'
+        : cause?.message === 'openai_rate_limited' ? 'ai_rate_limited'
+        : cause?.name === 'TimeoutError' ? 'ai_timeout' : 'ai_unavailable';
+      emit({ type: 'hint.error', code, jobId: null });
+      return;
+    }
+  }
+  const validated = validateAndNormalizeEmotionResult(rawModelOutput, sourceText, { optIn: true });
+  if (!validated.ok) {
+    emit({ type: 'hint.error', code: validated.code, jobId: null });
+    return;
+  }
+  emit({
+    schemaVersion: 1,
+    type: 'emotion.ready',
+    operationId: operationId || null,
+    origin,
+    ephemeralOnly: true,
+    disclaimer: validated.disclaimer,
+    result: validated.result
+  });
+}
 function stop(){
   if(ended) return;
   ended=true;
+  clearInterval(prewarmTimer);
   heartbeat.stop();
   freshness.stop();
   desktop?.stop();
+  generate?.close?.();
   service.stop();
   session.stop();
   emit({type:'session.status',status:'stopped',reasonCode:'manual_stop'});
@@ -160,11 +288,26 @@ const rl=createInterface({input:process.stdin,crlfDelay:Infinity});
 rl.on('line',async line=>{
   if(ended) return;
   if (modeDesktop) {
-    if (line.length > 100) return;
-    const [action, first, second, ...rest] = line.trim().split(/\s+/);
+    if (line.length > 140) return;
+    const [action, first, second, third, ...rest] = line.trim().split(/\s+/);
     if (rest.length) return;
-    if (action === 'hint') await desktop.run(first,second);
-    else if (action === 'decide') desktop.decide(first,second);
+    if (action === 'hint' && (!third || third === 'fast')) await desktop.run(first, second, { fast: third === 'fast' });
+    else if (action === 'rerun' && !third) await desktop.rerun(first, second);
+    else if (action === 'emotion' && !third) await runEmotionAnalysis({ optIn: first === 'optin', operationId: second || null });
+    else if (action === 'decide' && (!third || /^\d{1,5}:\d{1,5}$/.test(third))) {
+      let slice = null;
+      if (third) {
+        const [sStr, eStr] = third.split(':');
+        slice = { start: Number.parseInt(sStr, 10), end: Number.parseInt(eStr, 10) };
+      }
+      desktop.decide(first, second, slice);
+    }
+    else if (action === 'reload-commands' && !first) {
+      commandRegistry = loadCommandsFromFile(process.env.FF_COMMANDS_FILE);
+      service.setCommandRegistry(commandRegistry);
+      desktop.setCommandRegistry(commandRegistry);
+      emit({ type: 'session.action', action: 'reload-commands', accepted: true, count: Object.keys(commandRegistry).length });
+    }
     else if (action === 'cancel' && !first) desktop.cancel();
     else if (action === 'stop' && !first) stop();
     return;
@@ -172,24 +315,40 @@ rl.on('line',async line=>{
   // Only a command ID and an optional random diagnostic ID are accepted.
   if(line.length > 200){emit({type:'command.error',code:'oversized_command'});return;}
   const [action,argument,operationId,...rest]=line.trim().split(/\s+/);
-  if(rest.length || (operationId && (action!=='hint' || !/^[a-f0-9]{32}$/.test(operationId)))){
+  if(rest.length || (operationId && ((action!=='hint' && action!=='emotion') || !/^[a-f0-9]{32}$/.test(operationId)))){
     emit({type:'command.error',code:'invalid_command'});return;
   }
+  const extendLatency = process.env.FF_LATENCY === '1';
   const latency = operationId ? {started:performance.now()} : undefined;
   function withLatency(message) {
     if (!latency) return message;
-    const {snapshot_ms,worker_to_snapshot_ms,generation_ms}=latency;
-    return {...message,latency:{operationId,snapshot_ms,worker_to_snapshot_ms,generation_ms,worker_ms:performance.now()-latency.started}};
+    const {snapshot_ms,worker_to_snapshot_ms,generation_ms,budget_reserve_ms,budget_settle_ms,ttft_ms,input_tokens,output_tokens,reasoning_tokens}=latency;
+    return {...message,latency:{
+      operationId,snapshot_ms,worker_to_snapshot_ms,generation_ms,
+      ...(extendLatency ? {budget_reserve_ms,budget_settle_ms,ttft_ms,input_tokens,output_tokens,reasoning_tokens} : {}),
+      worker_ms:performance.now()-latency.started
+    }};
   }
   try {
     if(action==='hint') {
-      const result=await service.request({
-        commandId:argument||'answer-short',latency,
-        onAccepted: ({commandId,requestNumber,jobId})=>emit({type:'hint.started',commandId,requestNumber,jobId})
-      });
+      const cmdIdArg = argument || 'answer-short';
+      const deltaEmitter = createDeltaEmitter({ emit, operationId: operationId || null, commandId: cmdIdArg });
+      let result;
+      try {
+        result = await service.request({
+          commandId: cmdIdArg,
+          latency,
+          onAccepted: ({commandId,requestNumber,jobId})=>emit({type:'hint.started',commandId,requestNumber,jobId}),
+          onDelta: ev => deltaEmitter.push(ev)
+        });
+      } finally {
+        deltaEmitter.stop();
+      }
       if(ended) return;
       if(result.ok) {freshness.accept(result.hint);emit(withLatency(result.hint));}
       else emit(withLatency({type:'hint.error',code:result.code,jobId:result.jobId??null}));
+    } else if (action==='emotion') {
+      await runEmotionAnalysis({ optIn: argument === 'optin', operationId: operationId || null });
     } else if (action==='status') {
       emit({type:'session.status',status:session.status,gapDetected:session.gapDetected,requests:service.stats.requests});
     } else if(action==='ack-gap') {

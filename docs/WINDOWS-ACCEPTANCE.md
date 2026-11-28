@@ -276,12 +276,16 @@ wykonaj jeden odczyt Podpowiedz. Kryterium: 0 zamrożeń, pastylka widoczna i re
 1. Uruchom `RUN-DESKTOP-ACCEPTANCE.cmd`. Ustawia tylko dla tego procesu:
    `FF_LIVE_BUDGET_FILE=config\acceptance-budget-2026-11-24.json` (gpt-5.4-mini: 0,75 USD / 1M tokenów
    wejściowych, 4,50 USD / 1M wyjściowych wg strony modelu OpenAI z 24.11.2026; ważne do 08.12.2026;
-   limit 0,10 USD na spotkanie, 0,25 USD dziennie), osobny licznik `acceptance-ledger.json`.
+   limit 0,10 USD na spotkanie, 0,25 USD dziennie, `maxOutputTokens: 1000`, `60 req/sesję`),
+   osobny licznik `acceptance-ledger.json`.
    Klucz OpenAI pobierany jest z istniejącej zmiennej użytkownika — nie jest wyświetlany ani zmieniany.
-2. Pastylka zwinięta → kliknij **Podpowiedz** → sprawdź podgląd (najnowsza wypowiedź, ograniczony
-   fragment) → **Zatwierdź** → odpowiedź w istniejącym widgecie → pastylka zwinięta.
-3. Powtórz osobno skrótem **Ctrl+Alt+7**.
-4. Odrzuć jeden podgląd: brak wysyłki. Pozwól wygasnąć jednemu podglądowi (60 s): brak wysyłki.
+2. **Tryb szybki (domyślny w Live po jednorazowej zgodzie sesyjnej):**
+   - Pastylka zwinięta → użyj skrótów **`Ctrl+Alt+1`** (Podsumuj), **`Ctrl+Alt+2`** (Przetłumacz na francuski), **`Ctrl+Alt+3`** (Oszacuj ryzyko) oraz **`Ctrl+Alt+7`** (Odpowiedz krótko).
+   - Sprawdź, czy odpowiedź pojawia się w nowej notyfikacji WPF w stylu Fireflies (formatowanie list/pogrubień, brak ucinania przy 230 znakach), wynik jest automatycznie kopiowany do schowka (`Skopiowano ✓` + `Ctrl+V`), a pastylka Fireflies pozostaje normalna (nie szara) po zwinięciu.
+   - Przetestuj przełączenie innego polecenia bezpośrednio pastylką w notyfikacji WPF (ponowna analiza już pobranego fragmentu bez otwierania Fireflies) oraz otwórz **Polecenia** (`Edytor-polecen.ps1`), zapisz zmianę i potwierdź przeładowanie w aktywnej sesji.
+3. **Tryb z podglądem (po odznaczeniu „Tryb szybki”):**
+   - Pastylka zwinięta → kliknij **Podpowiedź** lub skrót → sprawdź podgląd (najnowsza wypowiedź) → **Wyślij do OpenAI** → odpowiedź w notyfikacji WPF → pastylka zwinięta.
+   - Odrzuć/anuluj jeden podgląd: brak wysyłki do OpenAI.
 
 ## Formularz wyników
 
@@ -292,5 +296,5 @@ wykonaj jeden odczyt Podpowiedz. Kryterium: 0 zamrożeń, pastylka widoczna i re
 | A3 |  |  |  |  |  |  |
 | B |  |  |  | /30 |  |  |
 | C |  |  |  |  |  |  |
-| D przycisk |  |  |  |  |  |  |
-| D Ctrl+Alt+7 |  |  |  |  |  |  |
+| D Tryb szybki (3 polecenia + pastylka WPF) |  |  |  |  |  |  |
+| D Podgląd + anulowanie |  |  |  |  |  |  |

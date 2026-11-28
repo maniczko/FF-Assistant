@@ -1,5 +1,12 @@
 # FF Assistant P0 — dziennik stanu prac i odbioru
 
+## 28.11.2026 — Optymalizacje Stage 1+2, UIA 2.0.11 i 1-klik launcher FF-011
+
+- **Wydajność capture/OpenAI (Stage 1 + bezpieczny Stage 2):** odczyt `V2-first` z ograniczonym ogonem (`600` węzłów / `36000` znaków), buforowanie warunków i `CacheRequest` UIA, filtrowanie `-WindowId`/`-SkipTabName` w `Get-FfObservation`, przyspieszony `Invoke-FfDirectMinimizeCollapse` oraz poprawiona detekcja gniazda TLS i prewarm przy starcie `--desktop`.
+- **Odporność UIA i `FF-011` na Fireflies Desktop `2.0.11`:** zdiagnozowano przyczynę `[obs:no_stop_button]` (uruchomienie bez `--disable-features=CalculateNativeWinOcclusion` oraz stan zwiniętej pastylki), dodano `Find-FfSurfaceNamedFallback`, `Invoke-FfHoverWake` i numeryczną sondę `Get-FfStopMissingProbe`.
+- **Launcher 1-klik FF-011:** dodano `START-FIREFLIES-FF011.cmd` + `scripts/Start-FirefliesWithFlag.ps1` (wybór najnowszej podpisanej przez `Fireflies.ai` wersji bez błędu `ambiguous_image`, bezpieczny restart tylko bez aktywnego nagrania) oraz wywołanie `-EnsureOnly` w `Start-Windows-LiveManual.ps1`.
+- **Potwierdzenie live i dalsze kroki:** po starcie Fireflies `2.0.11` z flagą przez `PROFIL-FIREFLIES.cmd` ręczny test E2E (odczyt + podpowiedź OpenAI SSE) zadziałał poprawnie. Do formalnego zamknięcia bramek `FF-156`, `FF-159`, `FF-164` i `FF-170` pozostaje zapis pomiarów (`FF-041-pomiary.json`) / seria prób live z `FF_LATENCY=1` i `FF_CAPTURE_VISUAL=1`.
+
 ## 25.11.2026 — FF-011: kandydat p0.12, odbiór Windows otwarty
 
 **Ostatni wynik z urządzenia** (`pill-repaint-test.txt`, 10:20, Fireflies Desktop 2.0.10, p0.11): 6/6 zwinięć skończyło się szarą pastylką przy poprawnej strukturze. Wszystkie 3 `walk` dotarły do `v2:ok`; wszystkie 3 `long` również były szare; 6/6 `after_probe=unchanged`. Fizyczne najechanie pokazuje pasek. Po zjechaniu brak obserwacji — nie jest to potwierdzone odblokowanie.

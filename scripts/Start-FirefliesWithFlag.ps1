@@ -1,0 +1,195 @@
+#requires -Version 5.1
+# Safe 1-click Fireflies Desktop launcher with --disable-features=CalculateNativeWinOcclusion (FF-011).
+# ASCII-only source. Validates path safety, fixed drive, no reparse points, Authenticode signature,
+# and Fireflies.ai publisher before launch. Never terminates an active Live Assist meeting.
+[CmdletBinding()]
+param(
+    [switch]$EnsureOnly,
+    [switch]$RestartIfIdle,
+    [switch]$PassThruStatus
+)
+
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'FirefliesLaunchProfile.ps1')
+. (Join-Path $PSScriptRoot 'FirefliesUiaCommon.ps1')
+
+function Test-FfSafeExePath {
+    param([string]$Path, [string[]]$Roots)
+    if ([string]::IsNullOrWhiteSpace($Path) -or
+        $Path -notmatch '^[A-Z]:\\' -or
+        [IO.Path]::GetFullPath($Path) -cne $Path -or
+        [IO.Path]::GetFileName($Path) -cne 'Fireflies.exe' -or
+        -not @($Roots | Where-Object { $Path.StartsWith(($_.TrimEnd('\') + '\'), [StringComparison]::OrdinalIgnoreCase) }).Count) {
+        return $false
+    }
+    try {
+        if ([IO.DriveInfo]::new([IO.Path]::GetPathRoot($Path)).DriveType -ne 'Fixed') { return $false }
+        if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+        for ($part = $Path; $part; $part = [IO.Path]::GetDirectoryName($part)) {
+            if ([IO.File]::GetAttributes($part) -band [IO.FileAttributes]::ReparsePoint) { return $false }
+        }
+        return $true
+    } catch { return $false }
+}
+
+function Get-FfVersionTuple {
+    param([string]$FolderName, [string]$ExePath)
+    if ($FolderName -match '^app-(\d+)\.(\d+)\.(\d+)(?:\.(\d+))?$') {
+        $b = if ($matches[4]) { [int]$matches[4] } else { 0 }
+        return [version]::new([int]$matches[1], [int]$matches[2], [int]$matches[3], $b)
+    }
+    try {
+        $v = [Diagnostics.FileVersionInfo]::GetVersionInfo($ExePath)
+        return [version]::new([int]$v.FileMajorPart, [int]$v.FileMinorPart, [int]$v.FileBuildPart, [int]$v.FilePrivatePart)
+    } catch {
+        return [version]::new(0, 0, 0, 0)
+    }
+}
+
+function Resolve-FfLatestTrustedImage {
+    param($Rows, [string[]]$Roots)
+    if ($Rows -and $Rows.Count -gt 0) {
+        $path = Find-FfImage $Rows $Roots
+        $info = Get-FfSignedImage $path
+        if ($info.publisher -notmatch '^Fireflies\.ai\b') { throw 'untrusted_publisher' }
+        return @{ path = $path; publisher = $info.publisher; version = $info.version; hash = $info.hash }
+    }
+    $candidates = New-Object 'System.Collections.Generic.List[object]'
+    foreach ($root in $Roots) {
+        if ([string]::IsNullOrWhiteSpace($root) -or -not (Test-Path -LiteralPath $root -PathType Container)) { continue }
+        if ([IO.Path]::GetFileName($root) -eq 'ai') {
+            foreach ($verDir in @(Get-ChildItem -LiteralPath $root -Directory -Filter 'app-*' -ErrorAction SilentlyContinue)) {
+                $p = Join-Path $verDir.FullName 'Fireflies.exe'
+                if (-not (Test-FfSafeExePath -Path $p -Roots $Roots)) { continue }
+                try {
+                    $info = Get-FfSignedImage $p
+                    if ($info.publisher -notmatch '^Fireflies\.ai\b') { continue }
+                    [void]$candidates.Add(@{
+                        path = $p
+                        ver = (Get-FfVersionTuple -FolderName $verDir.Name -ExePath $p)
+                        publisher = $info.publisher
+                        version = $info.version
+                        hash = $info.hash
+                    })
+                } catch { continue }
+            }
+        } else {
+            $dir = if ([IO.Path]::GetFileName($root) -eq 'Fireflies') { $root } else { Join-Path $root 'Fireflies' }
+            $p = Join-Path $dir 'Fireflies.exe'
+            if (-not (Test-FfSafeExePath -Path $p -Roots $Roots)) { continue }
+            try {
+                $info = Get-FfSignedImage $p
+                if ($info.publisher -notmatch '^Fireflies\.ai\b') { continue }
+                [void]$candidates.Add(@{
+                    path = $p
+                    ver = (Get-FfVersionTuple -FolderName '' -ExePath $p)
+                    publisher = $info.publisher
+                    version = $info.version
+                    hash = $info.hash
+                })
+            } catch { continue }
+        }
+    }
+    if ($candidates.Count -eq 0) { throw 'image_not_found' }
+    $sorted = @($candidates.ToArray() | Sort-Object -Property @{ Expression = { $_.ver }; Descending = $true })
+    if ($sorted.Count -gt 1 -and $sorted[0].ver -eq $sorted[1].ver -and $sorted[0].path -cne $sorted[1].path) {
+        throw 'ambiguous_image'
+    }
+    return $sorted[0]
+}
+
+function Get-FfRootProcessRow {
+    param($Rows)
+    $pidSet = @{}
+    foreach ($r in $Rows) { $pidSet[[int]$r.ProcessId] = $true }
+    $roots = @($Rows | Where-Object { -not $pidSet.ContainsKey([int]$_.ParentProcessId) } | Sort-Object CreationDate)
+    if ($roots.Count -lt 1) { return $null }
+    $detail = @(Get-FfSessionProcesses ([int]$roots[0].ProcessId))
+    if ($detail.Count -ne 1) { return $null }
+    return $detail[0]
+}
+
+function Start-FfProcessWithFlag {
+    param($Picked)
+    $fresh = Get-FfSignedImage $Picked.path
+    if ($fresh.hash -cne $Picked.hash) { throw 'image_changed' }
+    $proc = Start-Process -FilePath $Picked.path -ArgumentList @($flag) -WorkingDirectory ([IO.Path]::GetDirectoryName($Picked.path)) -PassThru
+    try {
+        Start-Sleep -Milliseconds 400
+        if (-not (Test-FfInstance $proc $Picked.path 'candidate' $proc.Id)) {
+            throw 'launch_unconfirmed'
+        }
+    } finally {
+        if ($proc) { $proc.Dispose() }
+    }
+}
+
+function Invoke-FfEnsureWithFlag {
+    param([switch]$EnsureOnly, [switch]$RestartIfIdle)
+    Assert-FfUserSession
+    $roots = @(Get-FfInstallRoots)
+    $rows = @(Get-FfSessionProcesses)
+    if ($rows.Count -gt 0) {
+        $picked = Resolve-FfLatestTrustedImage -Rows $rows -Roots $roots
+        $main = Get-FfRootProcessRow -Rows $rows
+        if ($null -ne $main -and (Test-FfMainArguments $main.CommandLine $picked.path 'candidate')) {
+            return @{ ok = $true; status = 'already_flagged'; version = $picked.version; publisher = $picked.publisher }
+        }
+        if ($EnsureOnly -and -not $RestartIfIdle) {
+            return @{ ok = $true; status = 'already_unflagged'; version = $picked.version; publisher = $picked.publisher }
+        }
+        $procIds = @($rows | ForEach-Object { [int]$_.ProcessId })
+        $liveWins = @(Get-FfLiveAssistWindows -ProcessIds $procIds)
+        if ($liveWins.Count -gt 0) {
+            return @{ ok = $false; status = 'active_recording' }
+        }
+        # Re-check active UIA state before closing idle tray processes.
+        foreach ($p in @(Get-Process -Id $procIds -ErrorAction SilentlyContinue)) {
+            try { if ($p.MainWindowHandle -ne [IntPtr]::Zero) { [void]$p.CloseMainWindow() } } catch {}
+        }
+        Start-Sleep -Milliseconds 1200
+        $rem = @(Get-FfSessionProcesses)
+        if ($rem.Count -gt 0) {
+            $remIds = @($rem | ForEach-Object { [int]$_.ProcessId })
+            if (@(Get-FfLiveAssistWindows -ProcessIds $remIds).Count -gt 0) {
+                return @{ ok = $false; status = 'active_recording' }
+            }
+            foreach ($id in $remIds) {
+                Stop-Process -Id $id -Force -ErrorAction SilentlyContinue
+            }
+            $end = [DateTime]::UtcNow.AddSeconds(4)
+            while ([DateTime]::UtcNow -lt $end) {
+                if (@(Get-FfSessionProcesses).Count -eq 0) { break }
+                Start-Sleep -Milliseconds 120
+            }
+            if (@(Get-FfSessionProcesses).Count -gt 0) { throw 'still_running' }
+        }
+        Start-FfProcessWithFlag -Picked $picked
+        return @{ ok = $true; status = 'restarted_with_flag'; version = $picked.version; publisher = $picked.publisher }
+    }
+
+    $picked = Resolve-FfLatestTrustedImage -Rows @() -Roots $roots
+    Start-FfProcessWithFlag -Picked $picked
+    return @{ ok = $true; status = 'launched_with_flag'; version = $picked.version; publisher = $picked.publisher }
+}
+
+if ($MyInvocation.InvocationName -ne '.') {
+    try {
+        $res = Invoke-FfEnsureWithFlag -EnsureOnly:$EnsureOnly -RestartIfIdle:$RestartIfIdle
+        if ($PassThruStatus) { return $res }
+        switch ([string]$res.status) {
+            'already_flagged' { Write-Output ('Fireflies juz dziala z flaga ' + $flag + ' (' + $res.version + ').') }
+            'already_unflagged' { Write-Output ('UWAGA: Fireflies dziala bez flagi ' + $flag + '. Jesli nie wykrywa sesji, miedzy nagraniami zamknij Fireflies w zasobniku lub uruchom START-FIREFLIES-FF011.cmd.') }
+            'launched_with_flag' { Write-Output ('Uruchomiono Fireflies ' + $res.version + ' (' + $res.publisher + ') z flaga ' + $flag + '.') }
+            'restarted_with_flag' { Write-Output ('Zrestartowano Fireflies ' + $res.version + ' (' + $res.publisher + ') z flaga ' + $flag + '.') }
+            'active_recording' {
+                Write-Output 'Wykryto aktywne okno Live Assist - nie restartuje Fireflies podczas spotkania. Dokoncz nagranie i uruchom START-FIREFLIES-FF011.cmd ponownie.'
+                exit 2
+            }
+        }
+        if (-not $res.ok) { exit 1 }
+    } catch {
+        Write-Error ('Blad startu Fireflies FF-011: ' + [string]$_.Exception.Message)
+        exit 1
+    }
+}

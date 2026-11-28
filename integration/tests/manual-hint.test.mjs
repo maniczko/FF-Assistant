@@ -134,3 +134,69 @@ test('unknown stdin commands cannot be prompts',()=>{
  assert.equal(c.status,0);assert.equal(c.stdout.includes('hint.ready'),false);
  assert.match(c.stdout,/invalid_command/);
 });
+
+test('FF-166 createDeltaEmitter flushes first token immediately, batches at 50 ms, strips C0, caps 480 chars, and stops cleanly', async () => {
+ const { createDeltaEmitter } = await import('../live/manual-hint-service.mjs');
+ const events = [];
+ const emitter = createDeltaEmitter({
+  emit: ev => events.push(ev),
+  operationId: 'op-stream-1',
+  commandId: 'answer-short',
+  intervalMs: 50,
+  maxStreamChars: 480
+ });
+
+ emitter.push({ jobId: 'job-1', delta: 'A\x00\x07B' });
+ assert.equal(events.length, 1);
+ assert.deepEqual(events[0], {
+  schemaVersion: 1,
+  type: 'hint.delta',
+  operationId: 'op-stream-1',
+  jobId: 'job-1',
+  commandId: 'answer-short',
+  seq: 1,
+  delta: 'AB'
+ });
+
+ emitter.push({ jobId: 'job-1', delta: 'C' });
+ emitter.push({ jobId: 'job-1', delta: 'D' });
+ assert.equal(events.length, 1);
+ await new Promise(r => setTimeout(r, 85));
+ assert.equal(events.length, 2);
+ assert.equal(events[1].seq, 2);
+ assert.equal(events[1].delta, 'CD');
+
+ emitter.push({ jobId: 'job-1', delta: 'X'.repeat(500) });
+ await new Promise(r => setTimeout(r, 85));
+ const totalDeltaLen = events.reduce((n, ev) => n + ev.delta.length, 0);
+ assert.equal(totalDeltaLen, 480);
+ assert.equal(events.at(-1).truncated, true);
+
+ const countBeforeStop = events.length;
+ emitter.push({ jobId: 'job-1', delta: 'extra-ignored' });
+ emitter.stop();
+ await new Promise(r => setTimeout(r, 85));
+ assert.equal(events.length, countBeforeStop);
+});
+
+test('FF-166/FF-168 ManualHintService mid-stream cancel suppresses late deltas and returns cancelled', async () => {
+ const forwarded = [];
+ let svc = null;
+ svc = new ManualHintService({
+  session: makeSession(),
+  enabled: true,
+  cooldownMs: 0,
+  generate: async ({ signal, onDelta }) => {
+   onDelta({ delta: 'Pierwszy ', text: 'Pierwszy ' });
+   svc.cancel();
+   assert.equal(signal.aborted, true);
+   onDelta({ delta: 'spozniony', text: 'Pierwszy spozniony' });
+   return { text: 'Pierwszy spozniony', usage: { input_tokens: 10, output_tokens: 5 } };
+  }
+ });
+ const res = await svc.request({ commandId: 'answer-short', onDelta: ev => forwarded.push(ev) });
+ assert.equal(res.ok, false);
+ assert.equal(res.code, 'cancelled');
+ assert.equal(forwarded.length, 1);
+ assert.equal(forwarded[0].delta, 'Pierwszy ');
+});

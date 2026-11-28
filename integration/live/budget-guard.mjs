@@ -23,7 +23,7 @@ export function validateLiveBudgetConfig(input,{today=new Date().toISOString().s
     if(!integer(limits[key],1,max))throw Error('invalid_budget_limit_'+key);
   }
   if(limits.maxRequestsPerMinute>limits.maxRequestsPerDay || limits.maxRequestsPerSession>limits.maxRequestsPerDay) throw Error('invalid_budget_limits');
-  if(limits.maxOutputTokens!==240) throw Error('invalid_output_token_budget');
+  if(limits.maxOutputTokens<240||limits.maxOutputTokens>2000) throw Error('invalid_output_token_budget');
   if(limits.maxInputTokens<4096)throw Error('invalid_input_token_budget');
   if(!positive(limits.maxEstimatedCostPerMeetingUsd)||!positive(limits.maxEstimatedCostPerDayUsd))throw Error('invalid_budget_amount');
   if(!['USD'].includes(limits.currency))throw Error('invalid_budget_currency');
@@ -55,6 +55,7 @@ export class LiveBudgetGuard{
     this.#path=resolve(ledgerPath);this.#clock=clock;
   }
   get modelId(){return this.#cfg.pricing.modelId;}
+  get maxOutputTokens(){return this.#cfg.limits.maxOutputTokens;}
   #locked(action){
     const lock=this.#path+'.lock';
     try{mkdirSync(dirname(this.#path),{recursive:true,mode:0o700});mkdirSync(lock);}catch{throw Error('budget_unavailable');}

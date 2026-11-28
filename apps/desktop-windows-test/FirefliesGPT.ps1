@@ -44,7 +44,9 @@ try {
  $capture.Enabled=$false;$submit.Enabled=$false;$copyAgain.Enabled=$false;$settings.Enabled=$false;$mode.Enabled=$false
  $capture.Visible=$false;$mode.Visible=$false
  $submit.Visible=$false;$copyAgain.Visible=$false;$settings.Visible=$false
- $editor.ReadOnly=$true;$editor.Text='TRYB DEMONSTRACYJNY (bez API)' + [Environment]::NewLine + [Environment]::NewLine + '1. Wybierz rodzaj podpowiedzi z listy.' + [Environment]::NewLine + '2. Kliknij Uruchom demo.' + [Environment]::NewLine + '3. Kliknij Podpowiedź lub naciśnij Ctrl+Alt+7.' + [Environment]::NewLine + '4. Skopiuj wynik z okna podpowiedzi.' + [Environment]::NewLine + [Environment]::NewLine + 'Aby zakończyć sesję, kliknij Zatrzymaj.'
+ $instruction.SetBounds(24,138,646,20)
+ $editor.SetBounds(24,162,646,236)
+ $editor.ReadOnly=$true;$editor.Text='TRYB DEMONSTRACYJNY (bez API)' + [Environment]::NewLine + [Environment]::NewLine + '1. Wybierz polecenie z listy lub kliknij Polecenia, aby skonfigurować skróty.' + [Environment]::NewLine + '2. Kliknij Uruchom demo.' + [Environment]::NewLine + '3. Kliknij Podpowiedź lub użyj skrótu (Ctrl+Alt+1/2/3/7).' + [Environment]::NewLine + '4. Wynik pojawi się w notyfikacji w stylu Fireflies.' + [Environment]::NewLine + [Environment]::NewLine + 'Aby zakończyć sesję, kliknij Zatrzymaj.'
  $instruction.Text='Podpowiedzi testowe. Nie wysyłamy danych do Fireflies ani OpenAI.'
  if ($OpenAITest) {
   $editor.Text='TEST OPENAI: używany jest wyłącznie przykładowy tekst spotkania. Naciśnij Test OpenAI, a następnie Podpowiedz. Każda podpowiedź może być płatna.'
@@ -53,7 +55,7 @@ try {
  if ($DesktopMode) {
   $form.Text='FF Assistant P0 - Fireflies Desktop'
   $editor.Clear()
-  $instruction.Text=if ($DesktopMode -eq 'Live') {'Sprawdź fragment poniżej przed wysłaniem do OpenAI.'} else {'Test lokalny z przygotowanym fragmentem i odpowiedzią.'}
+  $instruction.Text=if ($DesktopMode -eq 'Live') {'Tryb szybki: 1 skrót wysyła do OpenAI i kopiuje odpowiedź. Odznacz Tryb szybki dla podglądu.'} else {'Test lokalny z przygotowanym fragmentem i odpowiedzią.'}
  }
  $title.Text='Ff Assistant'
  $status.Text='Tryb demonstracyjny. Gotowy do uruchomienia sesji.'

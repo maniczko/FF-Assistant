@@ -1,11 +1,11 @@
 {
   "version": 1,
   "limits": {
-    "maxRequestsPerMinute": 2,
-    "maxRequestsPerSession": 20,
-    "maxRequestsPerDay": 30,
+    "maxRequestsPerMinute": 10,
+    "maxRequestsPerSession": 60,
+    "maxRequestsPerDay": 100,
     "maxInputTokens": 16384,
-    "maxOutputTokens": 240,
+    "maxOutputTokens": 1000,
     "maxEstimatedCostPerMeetingUsd": 0.1,
     "maxEstimatedCostPerDayUsd": 0.25,
     "currency": "USD"

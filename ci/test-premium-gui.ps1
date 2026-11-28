@@ -21,42 +21,37 @@ function Wait-Until([scriptblock]$Check,[int]$Timeout=12000){
  throw ('timeout: '+$status.Text)
 }
 try {
- $created=@([Windows.Forms.Application]::OpenForms | Where-Object {$_.GetType().Name -eq 'FfLiveHintPopup'})
- if ($created.Count -ne 1 -or $created[0].IsShown) { throw 'widget should start hidden' }
+ $wpf = $main.Tag.WpfNotification
+ if ($null -eq $wpf -or (& $wpf.IsShown)) { throw 'WPF notification should start hidden' }
  $start.PerformClick();Wait-Until {$hint.Enabled}
  $main.Activate();[void]$inputBox.Focus();[Windows.Forms.Application]::DoEvents()
  if (-not $inputBox.Focused) { throw 'typing target did not receive initial focus before first display' }
- $hint.PerformClick();Wait-Until { @([Windows.Forms.Application]::OpenForms | Where-Object {$_.GetType().Name -eq 'FfLiveHintPopup' -and $_.Visible}).Count -eq 1 }
- if (-not $inputBox.Focused) { throw 'widget stole focus on first display' }
- $popup=@([Windows.Forms.Application]::OpenForms | Where-Object {$_.GetType().Name -eq 'FfLiveHintPopup' -and $_.Visible})[0]
- Wait-Until {$popup.Controls.Find('FfLiveCopyButton',$true)[0].Enabled}
- $answer=$popup.Controls.Find('FfLiveHintText',$true)[0]
- if([string]::IsNullOrWhiteSpace($answer.Text)){throw 'missing answer'}
- $original=$answer.Text
- $unicode='Polski: '+[char]0x017C+[char]0x00F3+[char]0x0142+'; English: test; Francais: '+[char]0x00E9+[char]0x00E8
- $long=($unicode+' - ')*25;$answer.Text=$long;[Windows.Forms.Application]::DoEvents()
- if($answer.Text -cne $long -or $answer.Height -le $answer.Parent.ClientSize.Height -or -not $answer.Parent.AutoScroll){throw 'long or Unicode result not scrollable'}
- $answer.Text=$original;[Windows.Forms.Application]::DoEvents()
+ $hint.PerformClick();Wait-Until { (& $wpf.IsShown) -and $wpf.Context.Controls.CopyBtn.IsEnabled }
+ if (-not $inputBox.Focused) { throw 'WPF widget stole focus on first display' }
+ if([string]::IsNullOrWhiteSpace($wpf.Context.PlainText)){throw 'missing answer'}
+ $original=$wpf.Context.PlainText
+ $unicode=('## Podsumowanie' + "`n" + '- Polski: ' + [char]0x017C+[char]0x00F3+[char]0x0142+'; **English**: test; Francais: '+[char]0x00E9+[char]0x00E8)
+ $long=($unicode+"`n")*8
+ & $wpf.SetState 'Podsumuj' $long 'Test' $true $true $false 'summarize' $true
+ [Windows.Forms.Application]::DoEvents()
+ if($wpf.Context.Controls.BodyPanel.Children.Count -lt 8){throw 'formatted Markdown body did not render blocks'}
+ if($wpf.Context.Controls.CommandPills.Children.Count -lt 2){throw 'quick command pills missing'}
+ & $wpf.SetState 'Podsumuj' $original 'Test' $true $false $false 'summarize' $true
+ [Windows.Forms.Application]::DoEvents()
  if(-not $SkipFocus){
  $main.Activate();[void]$inputBox.Focus();[Windows.Forms.Application]::DoEvents()
  if(-not $inputBox.Focused){throw 'typing target did not receive initial focus'}
  for($n=0;$n -lt 20;$n++){
-  $popup.Dismiss();$popup.Present();[Windows.Forms.Application]::DoEvents()
-  if(-not $inputBox.Focused){throw ('widget stole focus on iteration '+$n+'; mainFocused='+$main.ContainsFocus+'; popupFocused='+$popup.ContainsFocus)}
+  & $wpf.Dismiss;& $wpf.Present;[Windows.Forms.Application]::DoEvents()
+  if(-not $inputBox.Focused){throw ('WPF widget stole focus on iteration '+$n)}
   $inputBox.AppendText('x')
  }
  if($inputBox.Text.Length -ne 20){throw ('typing simulation lost characters; received=' + $inputBox.Text.Length)}
  }
- foreach($name in @('FfLiveCopyButton','FfFullResultButton','FfPinButton','FfCloseButton')){if($popup.Controls.Find($name,$true).Count -ne 1){throw ('missing '+$name)}}
  [void](New-Item -ItemType Directory -Path $OutputDir -Force)
- $bitmap=New-Object Drawing.Bitmap($popup.Width,$popup.Height)
- $popup.DrawToBitmap($bitmap,(New-Object Drawing.Rectangle(0,0,$popup.Width,$popup.Height)))
- $bitmap.Save((Join-Path $OutputDir 'widget-success.png'),[Drawing.Imaging.ImageFormat]::Png);$bitmap.Dispose()
- $pin=$popup.Controls.Find('FfPinButton',$true)[0];$before=$popup.TopMost;$pin.PerformClick();if($popup.TopMost -eq $before){throw 'pin failed'}
- $full=$popup.Controls.Find('FfFullResultButton',$true)[0];$full.PerformClick()
- if(@([Windows.Forms.Application]::OpenForms | Where-Object {$_.Text -eq 'Ff Assistant - wynik'}).Count -ne 1){throw 'full view failed'}
- $popup.Controls.Find('FfCloseButton',$true)[0].PerformClick();if($popup.IsShown){throw 'close failed'}
- $popup.Present();[Windows.Forms.Application]::DoEvents();if(-not $popup.IsShown){throw 'reopening after close failed'}
- $popup.Controls.Find('FfCloseButton',$true)[0].PerformClick();if($popup.IsShown){throw 'second close failed'}
- Write-Output 'PASS: synthetic demo widget: visible answer, pin, same-result full view, close; screenshot saved'
+ $beforePin=$wpf.Context.Pinned;& $wpf.TogglePin;if($wpf.Context.Pinned -eq $beforePin){throw 'pin toggle failed'}
+ & $wpf.Dismiss;[Windows.Forms.Application]::DoEvents();if(& $wpf.IsShown){throw 'close failed'}
+ & $wpf.Present;[Windows.Forms.Application]::DoEvents();if(-not (& $wpf.IsShown)){throw 'reopening after close failed'}
+ & $wpf.Dismiss;[Windows.Forms.Application]::DoEvents();if(& $wpf.IsShown){throw 'second close failed'}
+ Write-Output 'PASS: WPF Fireflies notification: formatted Markdown, quick pills, zero focus steal (20/20), pin, close'
 } finally {$main.Close();$main.Dispose()}

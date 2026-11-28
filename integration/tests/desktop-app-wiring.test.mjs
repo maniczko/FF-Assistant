@@ -65,8 +65,16 @@ test('untrusted child responses are bounded and origin-scoped',()=>{
   assert.match(manual,/\$line\.Length -gt 8192/);
   assert.match(manual,/\$msg\.type -eq 'hint.ready'/);
   assert.match(manual,/\$msg\.stale -ne \$false/);
-  assert.match(manual,/\$msg\.shortAnswer\)\.Length -gt 500/);
+  assert.match(manual,/\$maxAllowedChars = if \(\$readyProf -eq 'extended'\) \{ 4000 \} else \{ 500 \}/);
+  assert.match(manual,/\$msg\.shortAnswer\)\.Length -gt \$maxAllowedChars/);
   assert.match(manual,/\$msg\.origin -ne \$\(if\(\$isLive -or \$isOpenAITest -or \$DesktopMode -eq 'Live'\)/);
+});
+test('dynamic commands, per-command hotkeys, fast mode and WPF notification are wired',()=>{
+  assert.match(manual,/RegisterCommand\(/);
+  assert.match(manual,/WpfNotification\.ps1/);
+  assert.match(manual,/FfFastModeCheck/);
+  assert.match(manual,/FfLiveCommandsButton/);
+  assert.match(manual,/FF_COMMANDS_FILE/);
 });
 test('source declares no-activation styles and has one clipboard write in Copy handler',()=>{
   assert.match(manual,/ShowWithoutActivation/);
@@ -91,4 +99,30 @@ test('closing app terminates worker, hides popup and clears transient answer',()
 test('CI on Windows includes explicit launcher smoke alongside parser and worker tests',()=>{
   assert.match(winCi,/ci\\test-windows-live-ui\.ps1/);
   assert.match(winCi,/ci\\test-windows-live-manual\.ps1/);
+});
+
+test('FF-167/FF-168 WPF streaming locks Copy/Full, validates hint.delta ownership, and resets stream state on close/lock/cancel', () => {
+  const wpfSrc = read('apps/desktop-windows-test/WpfNotification.ps1');
+  assert.match(wpfSrc, /Set-FfWpfFormattedBody[\s\S]*?-PlainStream/);
+  assert.match(wpfSrc, /SetStream\s*=\s*\{/);
+  assert.match(wpfSrc, /if \(\$copyBtn\.IsEnabled\) \{ \$copyBtn\.IsEnabled = \$false \}/);
+  assert.match(wpfSrc, /if \(\$fullBtn\.IsEnabled\) \{ \$fullBtn\.IsEnabled = \$false \}/);
+  assert.match(manual, /\$msg\.type -eq 'hint\.delta'/);
+  assert.match(manual, /\[string\]\$msg\.jobId -ceq \$state\.PendingJobId/);
+  assert.match(manual, /\[string\]\$msg\.operationId -ceq \$state\.DesktopRequest/);
+  assert.match(manual, /\$presentStreamNotice\s*=\s*\{[\s\S]*?\$copy\.Enabled = \$false[\s\S]*?\$full\.Enabled = \$false[\s\S]*?& \$wpfNotice\.SetStream/);
+  assert.match(manual, /\$resetStream\s*=\s*\{[\s\S]*?\$state\.StreamText = ''[\s\S]*?\$state\.StreamSeq = 0/);
+  assert.match(manual, /\$handleSessionLock[\s\S]*?& \$resetStream/);
+});
+
+test('1-click Fireflies FF-011 flag launcher uses CRLF ASCII batch, safe startup check, and authentic image validation', () => {
+  const flagCmd = read('START-FIREFLIES-FF011.cmd');
+  const flagPs = read('scripts/Start-FirefliesWithFlag.ps1');
+  assert.doesNotMatch(flagCmd, /[^\x00-\x7F]|(?<!\r)\n|\r(?!\n)|ExecutionPolicy|Unblock-File/i);
+  assert.match(flagCmd, /Start-FirefliesWithFlag\.ps1" -RestartIfIdle/);
+  assert.doesNotMatch(flagPs, /[^\x00-\x7F]/);
+  assert.match(flagPs, /FirefliesLaunchProfile\.ps1/);
+  assert.match(flagPs, /\^Fireflies\\\.ai\\b/);
+  assert.match(flagPs, /Get-FfLiveAssistWindows[\s\S]+active_recording/);
+  assert.match(launcher, /if \(\$DesktopMode -eq 'Live'\)[\s\S]+Start-FirefliesWithFlag\.ps1[\s\S]+-EnsureOnly/);
 });

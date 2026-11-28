@@ -38,12 +38,18 @@ const legacyRoot = resolve(root,'legacy/v4-recovered-candidate');
 const appRoot = resolve(root,'apps/desktop-windows-test');
 const old = readdirSync(legacyRoot).filter(x=>x.endsWith('.ps1')).sort();
 const app = readdirSync(appRoot).filter(x=>x.endsWith('.ps1')).sort();
-const permittedExtra=['LiveMockUi.ps1','LiveManualUi.ps1','PremiumWidget.ps1','Get-FirefliesTranscript.ps1'];
+const permittedExtra=['LiveMockUi.ps1','LiveManualUi.ps1','PremiumWidget.ps1','Get-FirefliesTranscript.ps1','WpfNotification.ps1'];
 if(JSON.stringify(app)!==JSON.stringify([...old,...permittedExtra].sort())) throw Error('Unexpected PowerShell app files');
 for(const file of old){
  if (file === 'FirefliesGPT.ps1') {
    const modified=readFileSync(resolve(appRoot,file),'utf8');
    if (!modified.includes("Register-FfLiveManualUi -Form $form") || !modified.includes(". (Join-Path $PSScriptRoot 'LiveManualUi.ps1')")) throw Error('Missing manual Live UI hook');
+ } else if (file === 'Commands.ps1') {
+   const modified=readFileSync(resolve(appRoot,file),'utf8');
+   if (!modified.includes('Get-DefaultFirefliesCommands') || !modified.includes('Assert-FirefliesCommands')) throw Error('Missing command registry functions');
+ } else if (file === 'Edytor-polecen.ps1') {
+   const modified=readFileSync(resolve(appRoot,file),'utf8');
+   if (!modified.includes('ConfigPath') || !modified.includes('Save-FirefliesCommands')) throw Error('Missing command editor persistence hook');
  } else if (sha(resolve(appRoot,file))!==sha(resolve(legacyRoot,file))) throw Error(`Unexpected modified legacy app source: ${file}`);
 }
-console.log(`Source provenance PASS: ${expected.size} Live files SHA256 locked; ${old.length-1} inherited PowerShell scripts byte-identical; only app entry extended`);
+console.log(`Source provenance PASS: ${expected.size} Live files SHA256 locked; ${old.length-3} inherited PowerShell scripts byte-identical; app entry, commands & editor extended`);

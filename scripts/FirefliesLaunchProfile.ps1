@@ -91,6 +91,7 @@ function Get-FfInstallRoots {
         if ($folder -eq 'LocalApplicationData') {
             Join-Path $root 'Programs'
             Join-Path $root 'Fireflies'
+            Join-Path $root 'ai'
         } else { $root }
     }
 }
@@ -102,9 +103,16 @@ function Find-FfImage($rows, $roots) {
     } else {
         # Limited discovery hints, not a claim about any particular installed release.
         $paths = @(foreach ($root in $roots) {
-            $dir = if ([IO.Path]::GetFileName($root) -eq 'Fireflies') { $root } else { Join-Path $root 'Fireflies' }
-            $p = Join-Path $dir 'Fireflies.exe'
-            if (Test-Path -LiteralPath $p -PathType Leaf) { $p }
+            if ([IO.Path]::GetFileName($root) -eq 'ai') {
+                foreach ($verDir in @(Get-ChildItem -LiteralPath $root -Directory -Filter 'app-*' -ErrorAction SilentlyContinue)) {
+                    $p = Join-Path $verDir.FullName 'Fireflies.exe'
+                    if (Test-Path -LiteralPath $p -PathType Leaf) { $p }
+                }
+            } else {
+                $dir = if ([IO.Path]::GetFileName($root) -eq 'Fireflies') { $root } else { Join-Path $root 'Fireflies' }
+                $p = Join-Path $dir 'Fireflies.exe'
+                if (Test-Path -LiteralPath $p -PathType Leaf) { $p }
+            }
         }) | Sort-Object -Unique
     }
     if (@($paths).Count -ne 1 -or !$paths) { throw 'ambiguous_image' }

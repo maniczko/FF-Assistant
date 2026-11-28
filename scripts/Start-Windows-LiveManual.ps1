@@ -58,6 +58,10 @@ if ($DesktopMode) {
     if (-not [string]::IsNullOrWhiteSpace($value)) { [Environment]::SetEnvironmentVariable($name,$value,'Process') }
    }
   }
+  $ffEnsure = Join-Path $root 'scripts\Start-FirefliesWithFlag.ps1'
+  if ((Test-Path -LiteralPath $ffEnsure -PathType Leaf) -and [string]$env:FF_SKIP_FIREFLIES_FLAG_LAUNCH -ne '1') {
+   try { & $ffEnsure -EnsureOnly } catch { Write-Warning ('Start Fireflies FF-011 pominiety: ' + [string]$_.Exception.Message) }
+  }
  }
  $args += @('-DesktopMode',$DesktopMode)
 }

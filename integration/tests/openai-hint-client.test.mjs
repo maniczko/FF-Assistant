@@ -97,3 +97,205 @@ test('live preflight rejects missing or invalid prices, missing consent and miss
   }
  } finally {rmSync(dir,{recursive:true,force:true});}
 });
+
+test('FF-155 / FF-149: gpt-5 defaults reasoning.effort=none, respects off override, and measures headers_ms via timings', async () => {
+  const { createOpenAIHintGenerator } = await import('../live/openai-hint-client.mjs');
+  const seenBodies = [];
+  const fakeFetch = async (_url, init) => {
+    seenBodies.push(JSON.parse(init.body));
+    return {
+      ok: true,
+      async text() {
+        return JSON.stringify({
+          status: 'completed',
+          output: [{ content: [{ type: 'output_text', text: 'Krótka odpowiedź testowa.' }] }],
+          usage: { input_tokens: 90, output_tokens: 15, output_tokens_details: { reasoning_tokens: 0 } }
+        });
+      }
+    };
+  };
+
+  const timings = {};
+  const genGpt5 = createOpenAIHintGenerator({ apiKey: 'fake-key', model: 'gpt-5.4-mini', fetchImpl: fakeFetch, returnUsage: true });
+  const r1 = await genGpt5({ context: 'Testowy fragment rozmowy.', commandId: 'answer-short', timings });
+  assert.equal(r1.text, 'Krótka odpowiedź testowa.');
+  assert.equal('timings' in r1, false);
+  assert.equal(typeof timings.headers_ms, 'number');
+  assert.ok(timings.headers_ms >= 0);
+  assert.deepEqual(seenBodies[0].reasoning, { effort: 'none' });
+
+  const genOff = createOpenAIHintGenerator({ apiKey: 'fake-key', model: 'gpt-5.4-mini', fetchImpl: fakeFetch, reasoningEffort: 'off' });
+  await genOff({ context: 'Testowy fragment rozmowy.', commandId: 'answer-short' });
+  assert.equal('reasoning' in seenBodies[1], false);
+
+  const gen41 = createOpenAIHintGenerator({ apiKey: 'fake-key', model: 'gpt-4.1-mini', fetchImpl: fakeFetch });
+  await gen41({ context: 'Testowy fragment rozmowy.', commandId: 'answer-short' });
+  assert.equal('reasoning' in seenBodies[2], false);
+});
+
+test('FF-162 / FF-163: single-Markdown output omits JSON wrapper by default, derives preview, and exposes prewarm/close', async () => {
+  const { createOpenAIHintGenerator } = await import('../live/openai-hint-client.mjs');
+  const bodies = [];
+  const longMd = '## Kluczowe ustalenia\n\n- Pierwszy ważny punkt dotyczący harmonogramu i odpowiedzialności zespołu.\n- Drugi bardzo rozbudowany punkt o ryzykach wdrożenia, zależnościach od dostawców oraz wymaganej akceptacji prawnej.\n- Trzeci szczegółowy punkt z datami, kosztami oraz warunkami brzegowymi na kolejne tygodnie pracy.\n- Czwarty szczegółowy punkt przekraczający limit krótkiego podglądu dla karty widgetu FF Assistant.\n- Piąty końcowy punkt z pytaniem otwartym do decyzji zarządu i potwierdzeniem terminu.\n- Szósty dodatkowy punkt z pełną listą kontrolną weryfikacji końcowej przed wdrożeniem.';
+  assert.ok(longMd.length > 480);
+  let replyText = 'Bonjour, le déploiement est validé pour vendredi.';
+  const gen = createOpenAIHintGenerator({
+    apiKey: 'fake-key',
+    dualOutput: true,
+    returnUsage: true,
+    fetchImpl: async (_url, init) => {
+      bodies.push(JSON.parse(init.body));
+      return {
+        ok: true,
+        async text() {
+          return JSON.stringify({
+            status: 'completed',
+            output: [{ content: [{ type: 'output_text', text: replyText }] }],
+            usage: { input_tokens: 80, output_tokens: 30 }
+          });
+        }
+      };
+    }
+  });
+  assert.equal(typeof gen.prewarm, 'function');
+  assert.equal(typeof gen.close, 'function');
+  gen.close();
+  assert.doesNotThrow(() => gen.prewarm());
+
+  const tr = await gen({ context: 'Wdrożenie jest potwierdzone na piątek.', commandId: 'translate-fr' });
+  assert.doesNotMatch(bodies[0].input[0].content, /zwróć WYŁĄCZNIE poprawny obiekt JSON/);
+  assert.equal(tr.text, replyText);
+  assert.equal(tr.fullText, replyText);
+  assert.equal(tr.shortComplete, true);
+  assert.equal(tr.needsFull, false);
+
+  replyText = longMd;
+  const sum = await gen({ context: 'Długie spotkanie projektowe.', commandId: 'summarize' });
+  assert.doesNotMatch(bodies[1].input[0].content, /zwróć WYŁĄCZNIE poprawny obiekt JSON/);
+  assert.match(bodies[1].input[0].content, /czystym, zwięzłym Markdownem/);
+  assert.equal(sum.fullText, longMd);
+  assert.ok(sum.text.length <= 480 && sum.text.length > 50);
+  assert.equal(sum.shortComplete, false);
+  assert.equal(sum.needsFull, true);
+
+  const prevEnv = process.env.FF_OPENAI_DUAL_OUTPUT;
+  process.env.FF_OPENAI_DUAL_OUTPUT = 'json';
+  try {
+    await gen({ context: 'Spotkanie w trybie JSON.', commandId: 'summarize' });
+    assert.match(bodies[2].input[0].content, /zwróć WYŁĄCZNIE poprawny obiekt JSON/);
+  } finally {
+    if (prevEnv === undefined) delete process.env.FF_OPENAI_DUAL_OUTPUT;
+    else process.env.FF_OPENAI_DUAL_OUTPUT = prevEnv;
+  }
+});
+
+function sseResponseFromChunks(chunks) {
+  const enc = new TextEncoder();
+  const stream = new ReadableStream({
+    start(controller) {
+      for (const c of chunks) controller.enqueue(typeof c === 'string' ? enc.encode(c) : c);
+      controller.close();
+    }
+  });
+  return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream; charset=utf-8' } });
+}
+
+test('FF-165 SSE streams split UTF-8 deltas, sets stream=true store=false, ttft_ms and usage', async () => {
+  const calls = [];
+  const fullWord = 'Za\u017C\u00F3\u0142\u0107 ';
+  const wordBytes = new TextEncoder().encode(fullWord);
+  const sseHead = new TextEncoder().encode('event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"');
+  const sseMid = new TextEncoder().encode('"}\n\nevent: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"g\u0119\u015Bl\u0105"}\n\n');
+  const sseDone = new TextEncoder().encode('event: response.completed\ndata: {"type":"response.completed","response":{"status":"completed","output_text":"Za\u017C\u00F3\u0142\u0107 g\u0119\u015Bl\u0105","usage":{"input_tokens":12,"output_tokens":4,"total_tokens":16}}}\n\n');
+
+  // Split a multi-byte UTF-8 sequence across chunks to verify TextDecoder stream mode.
+  const splitAt = 3;
+  const partA = new Uint8Array(sseHead.length + splitAt);
+  partA.set(sseHead, 0);
+  partA.set(wordBytes.subarray(0, splitAt), sseHead.length);
+  const partB = new Uint8Array((wordBytes.length - splitAt) + sseMid.length);
+  partB.set(wordBytes.subarray(splitAt), 0);
+  partB.set(sseMid, wordBytes.length - splitAt);
+
+  const gen = createOpenAIHintGenerator({
+    apiKey: 'sk-test-sse',
+    model: 'gpt-5.4-mini',
+    returnUsage: true,
+    fetchImpl: async (url, init) => {
+      calls.push({ url, headers: init.headers, body: JSON.parse(init.body) });
+      return sseResponseFromChunks([partA, partB, sseDone]);
+    }
+  });
+
+  const deltas = [];
+  const timings = {};
+  const res = await gen({
+    context: 'Klient pyta o termin dostawy i SLA wdrozenia.',
+    commandId: 'answer-short',
+    timings,
+    onDelta: ev => deltas.push(ev.delta)
+  });
+
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].body.stream, true);
+  assert.equal(calls[0].body.store, false);
+  assert.equal(calls[0].headers.Accept, 'text/event-stream');
+  assert.deepEqual(deltas, ['Za\u017C\u00F3\u0142\u0107 ', 'g\u0119\u015Bl\u0105']);
+  assert.equal(res.text, 'Za\u017C\u00F3\u0142\u0107 g\u0119\u015Bl\u0105');
+  assert.deepEqual(res.usage, { input_tokens: 12, output_tokens: 4, total_tokens: 16 });
+  assert.equal(typeof timings.ttft_ms, 'number');
+  assert.equal(timings.ttft_ms >= 0, true);
+});
+
+test('FF-165 SSE fails closed on truncated stream, oversized frame, idle timeout, rate limit and NUL delta', async () => {
+  const genTruncated = createOpenAIHintGenerator({
+    apiKey: 'sk-test-sse',
+    fetchImpl: async () => sseResponseFromChunks([
+      'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"czesc"}\n\n'
+    ])
+  });
+  await assert.rejects(() => genTruncated({ context: 'Kontekst spotkania.', commandId: 'answer-short', onDelta: () => {} }), { message: 'incomplete_response' });
+
+  const genOversized = createOpenAIHintGenerator({
+    apiKey: 'sk-test-sse',
+    fetchImpl: async () => sseResponseFromChunks([': ' + 'x'.repeat(70000)])
+  });
+  await assert.rejects(() => genOversized({ context: 'Kontekst spotkania.', commandId: 'answer-short', onDelta: () => {} }), { message: 'oversized_response' });
+
+  const genIdle = createOpenAIHintGenerator({
+    apiKey: 'sk-test-sse',
+    timeoutMs: 2000,
+    idleTimeoutMs: 200,
+    fetchImpl: async (_url, init) => {
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"start"}\n\n'));
+          init.signal?.addEventListener('abort', () => {
+            try { controller.error(new DOMException('Aborted', 'AbortError')); } catch {}
+          }, { once: true });
+        }
+      });
+      return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    }
+  });
+  await assert.rejects(() => genIdle({ context: 'Kontekst spotkania.', commandId: 'answer-short', onDelta: () => {} }), { message: 'openai_timeout' });
+
+  const genRateLimit = createOpenAIHintGenerator({
+    apiKey: 'sk-test-sse',
+    fetchImpl: async () => sseResponseFromChunks([
+      'event: response.failed\ndata: {"type":"response.failed","response":{"error":{"code":"rate_limit_exceeded"}}}\n\n'
+    ])
+  });
+  await assert.rejects(() => genRateLimit({ context: 'Kontekst spotkania.', commandId: 'answer-short', onDelta: () => {} }), { message: 'openai_rate_limited' });
+
+  const genNul = createOpenAIHintGenerator({
+    apiKey: 'sk-secret-do-not-leak',
+    fetchImpl: async () => sseResponseFromChunks([
+      'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"bad\\u0000delta"}\n\n'
+    ])
+  });
+  await assert.rejects(
+    () => genNul({ context: 'Kontekst spotkania.', commandId: 'answer-short', onDelta: () => {} }),
+    err => err.message === 'invalid_answer' && !String(err.stack || err.message).includes('sk-secret-do-not-leak')
+  );
+});

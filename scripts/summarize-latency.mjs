@@ -2,11 +2,14 @@ import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 const stages = [
-  'click_to_capture_ms', 'capture_ms', 'restore_ms', 'worker_to_snapshot_ms',
-  'snapshot_ms', 'generation_ms', 'worker_ms', 'bridge_ms', 'present_ms',
-  'click_to_widget_ms', 'click_to_terminal_ms'
+  'click_to_busy_card_ms', 'click_to_capture_ms', 'capture_ms',
+  'worker_spawn_ms', 'observe_ms', 'expand_ms', 'tab_switch_ms', 'read_ms', 'settle_ms', 'restore_ms',
+  'context_ms', 'worker_to_snapshot_ms', 'snapshot_ms',
+  'budget_reserve_ms', 'ttft_ms', 'generation_ms', 'budget_settle_ms',
+  'worker_ms', 'bridge_ms', 'present_ms', 'clipboard_ms',
+  'click_to_first_token_ms', 'click_to_widget_ms', 'click_to_terminal_ms'
 ];
-const modes = ['offline_demo', 'openai_fixture', 'fireflies_live'];
+const modes = ['offline_demo', 'openai_fixture', 'fireflies_live', 'fireflies_desktop'];
 const outcomes = ['shown', 'error', 'timeout', 'cancelled', 'no_result'];
 
 export function summarizeLatency(rows) {

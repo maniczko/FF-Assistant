@@ -40,3 +40,104 @@ test('failed or cancelled generation is measured once, and missing context never
     assert.doesNotMatch(JSON.stringify(latency),/private|secret/);
   }
 });
+
+test('FF-149: ManualHintService records budget/ttft/reasoning metrics and summarizeLatency supports fireflies_desktop', async () => {
+  const snapshot = { meetingId: 'm1', epoch: 1, changeSequence: 1, latestEndSeconds: 12, chunks: [{ chunkId: 'c1', revision: 1 }], text: 'Klient pyta o cenę.' };
+  const budgetGuard = {
+    reserve: () => ({ ok: true, reservationId: 'res-1' }),
+    settle: () => true
+  };
+  const service = new ManualHintService({
+    enabled: true,
+    budgetGuard,
+    session: { safeSnapshot: () => ({ ok: true, snapshot }) },
+    generate: async ({ timings }) => {
+      if (timings) timings.headers_ms = 42.5;
+      return {
+        text: 'Odpowiedź testowa.',
+        usage: { input_tokens: 100, output_tokens: 25, output_tokens_details: { reasoning_tokens: 7 } }
+      };
+    }
+  });
+  const latency = { started: performance.now() };
+  const res = await service.request({ latency });
+  assert.equal(res.ok, true);
+  assert.ok(typeof latency.budget_reserve_ms === 'number' && latency.budget_reserve_ms >= 0);
+  assert.ok(typeof latency.budget_settle_ms === 'number' && latency.budget_settle_ms >= 0);
+  assert.equal(latency.ttft_ms, 42.5);
+  assert.equal(latency.input_tokens, 100);
+  assert.equal(latency.output_tokens, 25);
+  assert.equal(latency.reasoning_tokens, 7);
+
+  const summary = summarizeLatency([
+    {
+      mode: 'fireflies_desktop',
+      outcome: 'shown',
+      click_to_busy_card_ms: 14,
+      worker_spawn_ms: 0,
+      observe_ms: 120,
+      read_ms: 40,
+      ttft_ms: 210,
+      clipboard_ms: 2,
+      click_to_first_token_ms: 500,
+      click_to_widget_ms: 520
+    },
+    {
+      mode: 'fireflies_desktop',
+      outcome: 'shown',
+      click_to_busy_card_ms: 18,
+      worker_spawn_ms: -5,
+      observe_ms: 140,
+      read_ms: 60,
+      ttft_ms: 250,
+      clipboard_ms: 4,
+      click_to_first_token_ms: 600,
+      click_to_widget_ms: 620
+    }
+  ]);
+  assert.equal(summary.length, 1);
+  assert.equal(summary[0].mode, 'fireflies_desktop');
+  assert.deepEqual(summary[0].metrics.click_to_busy_card_ms, { n: 2, p50: 16, p95: 18 });
+  assert.deepEqual(summary[0].metrics.worker_spawn_ms, { n: 1, p50: 0, p95: 0 });
+  assert.deepEqual(summary[0].metrics.ttft_ms, { n: 2, p50: 230, p95: 250 });
+  assert.deepEqual(summary[0].metrics.clipboard_ms, { n: 2, p50: 3, p95: 4 });
+  assert.deepEqual(summary[0].metrics.click_to_first_token_ms, { n: 2, p50: 550, p95: 600 });
+});
+
+test('FF-163 / FF-158: ManualHintService supports rerunCooldownMs and external abort signal cleanly', async () => {
+  let nowMs = 1000;
+  let aborted = false;
+  const snapshot = { meetingId: 'm-cd', epoch: 1, changeSequence: 1, latestEndSeconds: 5, chunks: [{ chunkId: 'c1', revision: 1 }], text: 'Pytanie o termin.' };
+  const service = new ManualHintService({
+    enabled: true,
+    cooldownMs: 1200,
+    rerunCooldownMs: 250,
+    clock: () => nowMs,
+    session: { safeSnapshot: () => ({ ok: true, snapshot }) },
+    generate: ({ commandId, signal }) => {
+      if (commandId === 'translate-fr') {
+        return new Promise((_res, rej) => {
+          signal.addEventListener('abort', () => { aborted = true; rej(Error('abort')); }, { once: true });
+        });
+      }
+      return Promise.resolve('Krótka odpowiedź.');
+    }
+  });
+
+  assert.equal((await service.request({ commandId: 'answer-short' })).ok, true);
+  nowMs = 1100;
+  assert.equal((await service.request({ commandId: 'summarize', isRerun: true })).code, 'cooldown');
+  nowMs = 1300;
+  assert.equal((await service.request({ commandId: 'summarize', isRerun: true })).ok, true);
+  nowMs = 1800;
+  assert.equal((await service.request({ commandId: 'answer-short' })).code, 'cooldown');
+
+  nowMs = 4000;
+  const ctl = new AbortController();
+  const pending = service.request({ commandId: 'translate-fr', signal: ctl.signal });
+  ctl.abort();
+  const abortedRes = await pending;
+  assert.equal(aborted, true);
+  assert.equal(abortedRes.code, 'cancelled');
+  assert.equal(service.stats.active, false);
+});

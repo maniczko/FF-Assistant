@@ -18,7 +18,9 @@ test('required explicit price list, date, model, USD and budget amount; no price
  assert.throws(()=>validateLiveBudgetConfig({...conf(),pricing:{...conf().pricing,inputUsdPerMillionTokens:null}},{today:'2026-11-23'}),/pricing_unavailable/);
  assert.throws(()=>validateLiveBudgetConfig({...conf(),pricing:{...conf().pricing,validUntil:'2026-11-22'}},{today:'2026-11-23'}),/pricing_expired/);
  assert.throws(()=>validateLiveBudgetConfig({...conf(),limits:{...conf().limits,currency:'PLN'}},{today:'2026-11-23'}),/invalid_budget_currency/);
- assert.throws(()=>validateLiveBudgetConfig({...conf(),limits:{...conf().limits,maxOutputTokens:999}},{today:'2026-11-23'}),/invalid_output_token_budget/);
+ assert.throws(()=>validateLiveBudgetConfig({...conf(),limits:{...conf().limits,maxOutputTokens:2001}},{today:'2026-11-23'}),/invalid_output_token_budget/);
+ assert.throws(()=>validateLiveBudgetConfig({...conf(),limits:{...conf().limits,maxOutputTokens:100}},{today:'2026-11-23'}),/invalid_output_token_budget/);
+ assert.equal(validateLiveBudgetConfig({...conf(),limits:{...conf().limits,maxOutputTokens:1000}},{today:'2026-11-23'}).limits.maxOutputTokens,1000);
 });
 test('missing or invalid pricing file fails closed',()=>workspace((_ledger,file)=>{
  assert.throws(()=>readLiveBudgetConfig(file,NOW),/pricing_unavailable/);
@@ -122,3 +124,50 @@ test('UI implements provenance, stale invalidation and budget failures with bloc
  assert.match(s,/\$msg\.sourceRevision/);assert.match(s,/\$msg\.sessionId/);
  assert.match(s,/\$state\.LastAnswer = ''/);assert.match(s,/budget_cost_limit/);
 });
+test('FF-169 streaming mid-stream cancel keeps conservative hold, completed stream settles exact usage, ledger stays secret-free',async()=>workspace(async path=>{
+ const b=new TranscriptBuffer({meetingId:'PRIVATE-STREAM-MEETING'});
+ b.ingest({transcript_id:'PRIVATE-STREAM-MEETING',chunk_id:'1',text:'TAJNY-TOKEN-W-TRANSKRYPCIE',start_time:0,end_time:1});
+ const session={safeSnapshot:o=>({ok:true,snapshot:b.snapshot(o)})};
+ const cfg=conf();cfg.limits.maxRequestsPerDay=10;cfg.limits.maxRequestsPerMinute=5;cfg.limits.maxRequestsPerSession=5;
+ const g=guard(path,cfg,()=>NOW);
+ let svcCancel=null;
+ svcCancel=new ManualHintService({
+  session,
+  enabled:true,
+  cooldownMs:0,
+  clock:()=>NOW,
+  budgetGuard:g,
+  generate:async({signal,onDelta})=>{
+   onDelta?.({delta:'TAJNY-TOKEN-STREAM-DELTA',text:'TAJNY-TOKEN-STREAM-DELTA'});
+   svcCancel.cancel();
+   if (signal?.aborted) throw new Error('aborted');
+   return {text:'Odpowiedz po anulowaniu',usage:{input_tokens:60,output_tokens:20}};
+  }
+ });
+ const cancelled=await svcCancel.request({commandId:'answer-short',onDelta:()=>{}});
+ assert.equal(cancelled.ok,false);
+ assert.equal(cancelled.code,'cancelled');
+ const afterCancel=read(path);
+ assert(afterCancel.daily.micros>10000);
+ const heldMicros=afterCancel.daily.micros;
+
+ const svcOk=new ManualHintService({
+  session,
+  enabled:true,
+  cooldownMs:0,
+  clock:()=>NOW,
+  budgetGuard:g,
+  generate:async({onDelta})=>{
+   onDelta?.({delta:'TAJNY-TOKEN-OK ',text:'TAJNY-TOKEN-OK '});
+   return {text:'Finalny wynik',usage:{input_tokens:60,output_tokens:20}};
+  }
+ });
+ const okRes=await svcOk.request({commandId:'answer-short',onDelta:()=>{}});
+ assert.equal(okRes.ok,true);
+ assert.equal(okRes.hint.type,'hint.ready');
+ const afterOk=read(path);
+ assert.equal(afterOk.daily.micros,heldMicros+140);
+ const ledgerText=JSON.stringify(afterOk);
+ assert.equal(ledgerText.includes('PRIVATE-STREAM-MEETING'),false);
+ assert.equal(ledgerText.includes('TAJNY-TOKEN'),false);
+}));

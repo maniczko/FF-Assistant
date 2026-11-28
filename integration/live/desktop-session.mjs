@@ -13,7 +13,7 @@ export class DesktopSession {
       return false;
     }
     // Limit the amount kept in memory and preserve the most recent context.
-    this.#text = selectTranscriptContext(text, 3000);
+    this.#text = selectTranscriptContext(text, 12000);
     this.#revision++;
     return true;
   }

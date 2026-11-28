@@ -35,6 +35,8 @@ const EFFECT = {
   focus: new Set(['unchanged', 'restored', 'not_restored']),
   clipboard: new Set(['untouched', 'restored', 'not_restored', 'user_changed'])
 };
+const READERS = new Set(['v1', 'v2', 'clip', 'none']);
+const TIMING_NUM_KEYS = ['observe_ms', 'expand_ms', 'tab_switch_ms', 'read_ms', 'settle_ms', 'restore_ms', 'obs_count'];
 export const WORKER_CODES = new Set(['fireflies_not_running', 'no_active_recording', 'transcript_closed',
   'transcript_tab_required', 'source_unconfirmed', 'capture_unavailable', 'multiple_windows',
   'multiple_controls', 'copy_unavailable', 'clipboard_unchanged', 'clipboard_changed',
@@ -58,6 +60,28 @@ function effectsInfo(e) {
     focus: EFFECT.focus.has(e?.focus) ? e.focus : 'unchanged',
     clipboard: EFFECT.clipboard.has(e?.clipboard) ? e.clipboard : 'untouched'
   };
+}
+function timingInfo(raw, spawnMs) {
+  const out = {};
+  let hasAny = false;
+  if (Number.isFinite(spawnMs) && spawnMs >= 0) {
+    out.worker_spawn_ms = Math.round(spawnMs * 100) / 100;
+    hasAny = true;
+  }
+  if (raw && typeof raw === 'object') {
+    for (const k of TIMING_NUM_KEYS) {
+      const v = raw[k];
+      if (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 120000) {
+        out[k] = Math.round(v * 100) / 100;
+        hasAny = true;
+      }
+    }
+    if (typeof raw.reader === 'string' && READERS.has(raw.reader)) {
+      out.reader = raw.reader;
+      hasAny = true;
+    }
+  }
+  return hasAny ? out : null;
 }
 function deferred() {
   let resolve;
@@ -179,15 +203,33 @@ export function createRecoverableReader({spawnWorker, spawnRestorer, journal, va
       restore = {panel: 'unconfirmed'};
     }
     const effects = effectsInfo(workerResult?.effects);
-    const base = {restore, effects};
+    const mergedTimingRaw = j.earlyTiming || workerResult?.timing
+      ? {...(j.earlyTiming || {}), ...(workerResult?.timing || {})}
+      : null;
+    const timing = timingInfo(mergedTimingRaw, j.spawnMs);
+    const base = {restore, effects, ...(timing ? {timing} : {})};
     // Reader stage codes from the worker (never text), kept for diagnostics of real runs.
-    if (typeof workerResult?.diag === 'string' && /^[A-Za-z0-9_:=;,.-]{1,300}$/.test(workerResult.diag)) base.diag = workerResult.diag;
+    const diagStr = workerResult?.diag ?? j.earlyDiag;
+    if (typeof diagStr === 'string' && /^[A-Za-z0-9_:=;,.-]{1,300}$/.test(diagStr)) base.diag = diagStr;
     if (restore.panel === 'unconfirmed') return {ok: false, code: 'restore_unconfirmed', ...base};
     if (restore.panel === 'user_changed') return {ok: false, code: 'user_changed', ...base};
     if (primary) return {ok: false, code: primary, ...base};
     if (!workerResult || workerResult.ok !== true) {
       const code = WORKER_CODES.has(workerResult?.code) ? workerResult.code : 'capture_unavailable';
       return {ok: false, code, ...base};
+    }
+    const hasResultPayload = Object.hasOwn(workerResult, 'clipboardText') ||
+      Object.hasOwn(workerResult, 'tokens') ||
+      Object.hasOwn(workerResult, 'rows');
+    if (!hasResultPayload && j.earlyChecked) {
+      if (!j.earlyChecked.ok) return {ok: false, code: j.earlyChecked.code || 'source_unconfirmed', ...base};
+      if (!j.observedTarget || j.earlyChecked.sourceId !== j.observedTarget.recordingId) {
+        return {ok: false, code: 'source_changed', ...base};
+      }
+      const notices = [];
+      if (effects.clipboard === 'not_restored' || effects.clipboard === 'user_changed') notices.push('clipboard_not_restored');
+      if (effects.focus === 'not_restored') notices.push('focus_not_restored');
+      return {...j.earlyChecked, capturedAt: j.earlyCapturedAt ?? now(), ...base, notices};
     }
     const frame = {ok: true, sourceId: workerResult.sourceId};
     if (Object.hasOwn(workerResult, 'clipboardText')) frame.clipboardText = workerResult.clipboardText;
@@ -205,12 +247,15 @@ export function createRecoverableReader({spawnWorker, spawnRestorer, journal, va
     return {...checked, capturedAt: now(), ...base, notices};
   }
 
-  function runCapture(signal, expectedStart) {
+  function runCapture(signal, expectedStart, onCaptured, bounds) {
+    const boundedTokens = Number.isInteger(bounds?.maxTokens) ? Math.min(4000, Math.max(100, bounds.maxTokens)) : null;
+    const boundedChars = Number.isInteger(bounds?.maxChars) ? Math.min(400000, Math.max(4000, bounds.maxChars)) : null;
     return new Promise(resolve => {
       const op = newOp();
       const done = deferred();
       const j = {op, observedTarget: null, intentSent: false, cancelled: false, timedOut: false,
-        finished: false, awaiting: false, settled: done.promise};
+        finished: false, awaiting: false, spawnMs: 0, capturedSeen: false, earlyChecked: null,
+        earlyTiming: null, earlyDiag: null, earlyCapturedAt: null, settled: done.promise};
       let graceTimer = null;
       const finish = async (primary, workerResult, startDiag) => {
         if (j.finished) return;
@@ -269,6 +314,35 @@ export function createRecoverableReader({spawnWorker, spawnRestorer, journal, va
         } else if (msg.ev === 'checkpoint') {
           j.awaiting = true;
           reply(j.cancelled || j.timedOut || stopping ? 'abort' : 'proceed');
+        } else if (msg.ev === 'captured') {
+          if (j.capturedSeen || j.cancelled || j.timedOut || stopping || j.journalFailed || !j.observedTarget) return;
+          j.capturedSeen = true;
+          if (typeof msg.diag === 'string' && /^[A-Za-z0-9_:=;,.-]{1,300}$/.test(msg.diag)) j.earlyDiag = msg.diag;
+          j.earlyTiming = timingInfo(msg.timing, j.spawnMs);
+          const frame = {ok: true, sourceId: msg.sourceId};
+          if (Object.hasOwn(msg, 'clipboardText')) frame.clipboardText = msg.clipboardText;
+          else if (Object.hasOwn(msg, 'tokens')) frame.tokens = msg.tokens;
+          else frame.rows = msg.rows;
+          const checked = validate(frame);
+          if (!checked?.ok || checked.sourceId !== j.observedTarget.recordingId) {
+            j.earlyChecked = !checked?.ok
+              ? {ok: false, code: checked?.code || 'source_unconfirmed'}
+              : {ok: false, code: 'source_changed'};
+            return;
+          }
+          j.earlyChecked = checked;
+          j.earlyCapturedAt = now();
+          if (typeof onCaptured === 'function') {
+            try {
+              onCaptured({
+                ...checked,
+                capturedAt: j.earlyCapturedAt,
+                ...(j.earlyTiming ? {timing: j.earlyTiming} : {}),
+                ...(j.earlyDiag ? {diag: j.earlyDiag} : {}),
+                notices: []
+              });
+            } catch { /* host callback error must never interrupt worker restoration */ }
+          }
         } else if (msg.ev === 'result') {
           finish(j.cancelled ? 'cancelled' : j.journalFailed ? 'journal_unavailable' :
             msg.code === 'capture_timeout' ? 'capture_timeout' : null, msg);
@@ -277,8 +351,21 @@ export function createRecoverableReader({spawnWorker, spawnRestorer, journal, va
       job = j;
       signal?.addEventListener('abort', onAbort, {once: true});
       try {
-        if (!child) startWorker();
-        if (!send({cmd: 'capture', op, budgetMs: timeoutMs - graceMs, clipboard: allowClipboard ? 'text-only' : 'never'})) {
+        if (!child) {
+          const spawnStarted = performance.now();
+          startWorker();
+          j.spawnMs = performance.now() - spawnStarted;
+        }
+        const reqFrame = {
+          cmd: 'capture',
+          op,
+          budgetMs: timeoutMs - graceMs,
+          clipboard: allowClipboard ? 'text-only' : 'never',
+          ...(typeof onCaptured === 'function' ? {pipeline: true} : {}),
+          ...(boundedTokens !== null ? {maxTokens: boundedTokens} : {}),
+          ...(boundedChars !== null ? {maxChars: boundedChars} : {})
+        };
+        if (!send(reqFrame)) {
           finish('capture_unavailable');
         }
       } catch { finish('capture_unavailable'); }
@@ -323,7 +410,7 @@ export function createRecoverableReader({spawnWorker, spawnRestorer, journal, va
   return {
     get busy() { return busy; },
     /** Capture once; the lock covers restoration. Trials may pin the state/target before any intent. */
-    async capture({signal, expectedStart} = {}) {
+    async capture({signal, expectedStart, onCaptured, maxTokens, maxChars} = {}) {
       if (signal?.aborted) return {ok: false, code: 'cancelled'};
       if (busy || stopping) return {ok: false, code: 'busy'};
       if (expectedStart && (!validTarget(expectedStart.target) || !state(expectedStart))) {
@@ -334,7 +421,7 @@ export function createRecoverableReader({spawnWorker, spawnRestorer, journal, va
         const pre = await recoverJournal();
         if (pre.panel === 'unconfirmed') return {ok: false, code: 'restore_unconfirmed', restore: {panel: 'unconfirmed'}, previous: true};
         if (signal?.aborted) return {ok: false, code: 'cancelled'};
-        const result = await runCapture(signal, expectedStart);
+        const result = await runCapture(signal, expectedStart, onCaptured, {maxTokens, maxChars});
         if (pre.recovery === 'performed' && result.ok) result.notices = [...(result.notices || []), 'previous_state_recovered'];
         return result;
       } finally {
@@ -354,6 +441,16 @@ export function createRecoverableReader({spawnWorker, spawnRestorer, journal, va
       if (busy) return {panel: 'unconfirmed', recovery: 'busy'};
       busy = true;
       try { return await recoverJournal(); } finally { busy = false; }
+    },
+    /** Pre-warm the resident UIA worker process without touching Fireflies UI or WAL. */
+    warmUp() {
+      if (stopping || child) return false;
+      try {
+        startWorker();
+        return send({cmd: 'ping', op: newOp()});
+      } catch {
+        return false;
+      }
     },
     /** Stop: cancel a running operation, wait for its restoration (bounded), end the worker. */
     async stop() {
