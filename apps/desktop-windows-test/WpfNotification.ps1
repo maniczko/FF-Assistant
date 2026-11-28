@@ -474,7 +474,8 @@ function New-FfWpfNotification {
         [scriptblock]$OnCopy,
         [scriptblock]$OnFullResult,
         [scriptblock]$OnSwitchCommand,
-        [scriptblock]$OnClose
+        [scriptblock]$OnClose,
+        [scriptblock]$OnOpenNotionUrl
     )
     Initialize-FfWpfRuntime
     $xaml = @'
@@ -595,6 +596,7 @@ function New-FfWpfNotification {
         <RowDefinition Height="Auto"/>
         <RowDefinition Height="Auto"/>
         <RowDefinition Height="Auto"/>
+        <RowDefinition Height="Auto"/>
       </Grid.RowDefinitions>
       <!-- Header (draggable) -->
       <Grid x:Name="HeaderDrag" Grid.Row="0" Background="Transparent" Margin="0,0,0,9">
@@ -629,10 +631,12 @@ function New-FfWpfNotification {
       <ScrollViewer x:Name="BodyScroll" Grid.Row="2" MaxHeight="310" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,0,0,8">
         <StackPanel x:Name="BodyPanel"/>
       </ScrollViewer>
+      <!-- Notion Source Attribution Strip -->
+      <WrapPanel x:Name="NotionSourcesPanel" Grid.Row="3" Margin="0,0,0,4" Visibility="Collapsed"/>
       <!-- Quick command pills (re-run on same context) -->
-      <WrapPanel x:Name="CommandPills" Grid.Row="3" Margin="0,2,0,4" Visibility="Collapsed"/>
+      <WrapPanel x:Name="CommandPills" Grid.Row="4" Margin="0,2,0,4" Visibility="Collapsed"/>
       <!-- Footer -->
-      <Grid Grid.Row="4" Margin="0,4,0,0">
+      <Grid Grid.Row="5" Margin="0,4,0,0">
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="Auto"/>
           <ColumnDefinition Width="*"/>
@@ -660,6 +664,7 @@ function New-FfWpfNotification {
     $closeBtn = $win.FindName('CloseBtn')
     $bodyScroll = $win.FindName('BodyScroll')
     $bodyPanel = $win.FindName('BodyPanel')
+    $notionSourcesPanel = $win.FindName('NotionSourcesPanel')
     $commandPills = $win.FindName('CommandPills')
     $copyBtn = $win.FindName('CopyBtn')
     $fullBtn = $win.FindName('FullBtn')
@@ -711,6 +716,7 @@ function New-FfWpfNotification {
             CloseBtn = $closeBtn
             SourceText = $sourceText
             CommandPills = $commandPills
+            NotionSourcesPanel = $notionSourcesPanel
         }
     }
 
@@ -948,7 +954,9 @@ function New-FfWpfNotification {
                 [bool]$Busy = $false,
                 [string]$ActiveCommandId = '',
                 [bool]$AllowSwitch = $false,
-                [bool]$CanFull = $false
+                [bool]$CanFull = $false,
+                [object[]]$NotionSources = @(),
+                [object[]]$NotionConflicts = @()
             )
             $ctx.IsBusy = $Busy
             $ctx.PlainText = $Body
@@ -958,6 +966,47 @@ function New-FfWpfNotification {
             $fullBtn.IsEnabled = ($CanCopy -or $CanFull)
             $copiedBadge.Visibility = if ($Copied) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
             Set-FfWpfFormattedBody -Panel $bodyPanel -Text $Body
+            $notionSourcesPanel.Children.Clear()
+            $nsArr = @($NotionSources | Where-Object { $null -ne $_ })
+            $ncArr = @($NotionConflicts | Where-Object { $null -ne $_ })
+            if ($nsArr.Count -gt 0 -or $ncArr.Count -gt 0) {
+                $nOpenCb = $OnOpenNotionUrl
+                $srcIdx = 1
+                foreach ($ns in $nsArr) {
+                    if ($srcIdx -gt 3) { break }
+                    $sb = New-Object System.Windows.Controls.Button
+                    $sb.Style = $pillStyle
+                    $stitle = [string]$ns.title
+                    if ($stitle.Length -gt 24) { $stitle = $stitle.Substring(0, 23) + [char]0x2026 }
+                    $sb.Content = ('[N' + $srcIdx + '] ' + $stitle)
+                    $sb.Tag = [string]$ns.url
+                    $sb.ToolTip = ([string]$ns.title + ' (' + [string]$ns.meetingDate + ', ' + [string]$ns.evidenceKind + ')')
+                    $sb.Add_Click({
+                        param($sender, $e)
+                        if ($nOpenCb -and $sender.Tag) { & $nOpenCb ([string]$sender.Tag) }
+                    }.GetNewClosure())
+                    [void]$notionSourcesPanel.Children.Add($sb)
+                    $srcIdx++
+                }
+                if ($ncArr.Count -gt 0) {
+                    $warnBd = New-Object System.Windows.Controls.Border
+                    $warnBd.Background = New-FfWpfBrush '#362418'
+                    $warnBd.BorderBrush = New-FfWpfBrush '#D69E2E'
+                    $warnBd.BorderThickness = New-Object System.Windows.Thickness(1)
+                    $warnBd.CornerRadius = New-Object System.Windows.CornerRadius(10)
+                    $warnBd.Padding = New-Object System.Windows.Thickness(8, 3, 8, 3)
+                    $warnBd.Margin = New-Object System.Windows.Thickness(0, 0, 6, 6)
+                    $wt = New-Object System.Windows.Controls.TextBlock
+                    $wt.Text = ('Konflikt (' + $ncArr.Count + ')')
+                    $wt.Foreground = New-FfWpfBrush '#FBD38D'
+                    $wt.FontSize = 11
+                    $warnBd.Child = $wt
+                    [void]$notionSourcesPanel.Children.Add($warnBd)
+                }
+                $notionSourcesPanel.Visibility = [System.Windows.Visibility]::Visible
+            } else {
+                $notionSourcesPanel.Visibility = [System.Windows.Visibility]::Collapsed
+            }
             $bodyScroll.ScrollToTop()
             if ($ActiveCommandId) { $ctx.ActiveCommandId = $ActiveCommandId }
             & $rebuildPills $ctx.Commands $ctx.ActiveCommandId ($AllowSwitch -and (-not $Busy))
@@ -999,7 +1048,11 @@ function New-FfWpfFullResultWindow {
         [string]$Markdown = '',
         [scriptblock]$OnCopyText,
         [scriptblock]$OnCopyMarkdown,
-        [scriptblock]$OnEdited
+        [scriptblock]$OnEdited,
+        [object[]]$NotionSources = @(),
+        [object[]]$NotionConflicts = @(),
+        [string]$NotionClient = '',
+        [scriptblock]$OnOpenNotionUrl
     )
     Initialize-FfWpfRuntime
     $xaml = @'
@@ -1048,6 +1101,7 @@ function New-FfWpfFullResultWindow {
       <RowDefinition Height="*"/>
       <RowDefinition Height="Auto"/>
       <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
     </Grid.RowDefinitions>
     <Grid Grid.Row="0" Margin="0,0,0,12">
       <Grid.ColumnDefinitions>
@@ -1082,8 +1136,11 @@ function New-FfWpfFullResultWindow {
                FontFamily="Consolas, Segoe UI"
                FontSize="13"/>
     </Grid>
-    <TextBlock x:Name="FullNote" Grid.Row="2" Text="" Foreground="#B6B8CE" FontSize="11.5" Margin="0,10,0,10" TextWrapping="Wrap"/>
-    <Grid Grid.Row="3">
+    <Border x:Name="FullNotionBox" Grid.Row="2" Visibility="Collapsed" Background="#16182F" BorderBrush="#393D6B" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,10,0,0">
+      <StackPanel x:Name="FullNotionStack"/>
+    </Border>
+    <TextBlock x:Name="FullNote" Grid.Row="3" Text="" Foreground="#B6B8CE" FontSize="11.5" Margin="0,10,0,10" TextWrapping="Wrap"/>
+    <Grid Grid.Row="4">
       <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
         <Button x:Name="CopyPlainBtn" Style="{StaticResource FfFullBtn}" Background="#7552E8" BorderBrush="#9B7BFF" Content="Kopiuj tekst"/>
         <Button x:Name="CopyMdBtn" Style="{StaticResource FfFullBtn}" Content="Kopiuj Markdown"/>
@@ -1117,6 +1174,58 @@ function New-FfWpfFullResultWindow {
     $copyMdBtn = $win.FindName('CopyMdBtn')
     $editToggleBtn = $win.FindName('EditToggleBtn')
     $closeBtn = $win.FindName('FullCloseBtn')
+    $fullNotionBox = $win.FindName('FullNotionBox')
+    $fullNotionStack = $win.FindName('FullNotionStack')
+
+    $nsList = @($NotionSources | Where-Object { $null -ne $_ })
+    $ncList = @($NotionConflicts | Where-Object { $null -ne $_ })
+    if ($nsList.Count -gt 0 -or $ncList.Count -gt 0) {
+        $fullNotionBox.Visibility = [System.Windows.Visibility]::Visible
+        $hdr = New-Object System.Windows.Controls.TextBlock
+        $hdrTxt = ([string][char]0x0179) + 'r' + [char]0x00F3 + 'd' + [char]0x0142 + 'a Notion'
+        if ($NotionClient) { $hdrTxt += ' (' + $NotionClient + ')' }
+        $hdr.Text = $hdrTxt
+        $hdr.Foreground = New-FfWpfBrush '#D4C4FF'
+        $hdr.FontWeight = [System.Windows.FontWeights]::SemiBold
+        $hdr.FontSize = 12.5
+        $hdr.Margin = New-Object System.Windows.Thickness(0, 0, 0, 6)
+        [void]$fullNotionStack.Children.Add($hdr)
+        if ($ncList.Count -gt 0) {
+            $cfTb = New-Object System.Windows.Controls.TextBlock
+            $cfParts = @()
+            foreach ($cf in $ncList) { $cfParts += ([string]$cf.newer.title + ' vs ' + [string]$cf.older.title + ' [' + [string]$cf.reason + ']') }
+            $cfTb.Text = ('Uwaga — sprzeczno' + [char]0x015B + 'ci: ' + ($cfParts -join '; '))
+            $cfTb.Foreground = New-FfWpfBrush '#FBD38D'
+            $cfTb.FontSize = 11.5
+            $cfTb.TextWrapping = [System.Windows.TextWrapping]::Wrap
+            $cfTb.Margin = New-Object System.Windows.Thickness(0, 0, 0, 6)
+            [void]$fullNotionStack.Children.Add($cfTb)
+        }
+        $openFullCb = $OnOpenNotionUrl
+        $idxN = 1
+        foreach ($ns in $nsList) {
+            $rowWp = New-Object System.Windows.Controls.WrapPanel
+            $rowWp.Margin = New-Object System.Windows.Thickness(0, 2, 0, 2)
+            $sBtn = New-Object System.Windows.Controls.Button
+            $sBtn.Content = ('[N' + $idxN + '] ' + [string]$ns.title + ' (' + [string]$ns.meetingDate + ', ' + [string]$ns.evidenceKind + ')')
+            $sBtn.Tag = [string]$ns.url
+            $sBtn.Padding = New-Object System.Windows.Thickness(8, 3, 8, 3)
+            $sBtn.Margin = New-Object System.Windows.Thickness(0, 0, 8, 2)
+            $sBtn.Background = New-FfWpfBrush '#252745'
+            $sBtn.Foreground = New-FfWpfBrush '#E2E4F5'
+            $sBtn.BorderBrush = New-FfWpfBrush '#6D4AD8'
+            $sBtn.BorderThickness = New-Object System.Windows.Thickness(1)
+            $sBtn.FontSize = 11.5
+            $sBtn.Cursor = [System.Windows.Input.Cursors]::Hand
+            $sBtn.Add_Click({
+                param($sender, $e)
+                if ($openFullCb -and $sender.Tag) { & $openFullCb ([string]$sender.Tag) }
+            }.GetNewClosure())
+            [void]$rowWp.Children.Add($sBtn)
+            [void]$fullNotionStack.Children.Add($rowWp)
+            $idxN++
+        }
+    }
 
     $win.Title = 'FF Assistant - pe' + [char]0x0142 + 'ny wynik'
     $titleTb.Text = $Title
@@ -1626,6 +1735,7 @@ function New-FfWpfMainSurface {
         [scriptblock]$OnCommands,
         [scriptblock]$OnApiKey,
         [scriptblock]$OnEmotion,
+        [scriptblock]$OnKnowledge,
         [scriptblock]$OnToggleFast,
         [scriptblock]$OnSlice,
         [scriptblock]$OnRestoreSlice,
@@ -1863,7 +1973,8 @@ function New-FfWpfMainSurface {
             <TextBlock Text="Klucz API" VerticalAlignment="Center"/>
           </StackPanel>
         </Button>
-        <Button x:Name="BtnEmotion" Style="{StaticResource FfSecondaryBtn}" Content="Ton (opt-in)" Padding="11,5" FontSize="12"/>
+        <Button x:Name="BtnEmotion" Style="{StaticResource FfSecondaryBtn}" Content="Ton (opt-in)" Padding="11,5" FontSize="12" Margin="0,0,8,0"/>
+        <Button x:Name="BtnKnowledge" Style="{StaticResource FfSecondaryBtn}" Content="Wiedza (Notion)" Padding="11,5" FontSize="12"/>
       </WrapPanel>
     </StackPanel>
 
@@ -1993,6 +2104,7 @@ function New-FfWpfMainSurface {
     $btnApiKey = $root.FindName('BtnApiKey')
     $apiKeyDot = $root.FindName('ApiKeyDot')
     $btnEmotion = $root.FindName('BtnEmotion')
+    $btnKnowledge = $root.FindName('BtnKnowledge')
     $btnSession = $root.FindName('BtnSessionToggle')
     $cmdSectionLabel = $root.FindName('CmdSectionLabel')
     $toggleFast = $root.FindName('ToggleFastMode')
@@ -2305,6 +2417,7 @@ function New-FfWpfMainSurface {
     $btnCommands.Add_Click({ if ($OnCommands) { & $OnCommands } }.GetNewClosure())
     $btnApiKey.Add_Click({ if ($OnApiKey) { & $OnApiKey } }.GetNewClosure())
     $btnEmotion.Add_Click({ if ($OnEmotion) { & $OnEmotion } }.GetNewClosure())
+    $btnKnowledge.Add_Click({ if ($OnKnowledge) { & $OnKnowledge } }.GetNewClosure())
     $toggleFast.Add_Checked({ if (-not $ctx.SuppressToggle -and $OnToggleFast) { & $OnToggleFast $true } }.GetNewClosure())
     $toggleFast.Add_Unchecked({ if (-not $ctx.SuppressToggle -and $OnToggleFast) { & $OnToggleFast $false } }.GetNewClosure())
     $btnSlice.Add_Click({
@@ -2324,6 +2437,7 @@ function New-FfWpfMainSurface {
             BtnCommands = $btnCommands
             BtnApiKey = $btnApiKey
             BtnEmotion = $btnEmotion
+            BtnKnowledge = $btnKnowledge
             ToggleFast = $toggleFast
             CommandPills = $pillsPanel
             ShortcutsPanel = $shortcutsPanel

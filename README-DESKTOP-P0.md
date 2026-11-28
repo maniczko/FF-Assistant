@@ -27,4 +27,10 @@ Paczka testowo-odbiorowa integracji z **Fireflies Desktop**, **OpenAI Responses 
   - **Karta WPF i Pełny wynik Markdown (`FF-080` / `FF-085`):** po otrzymaniu wyniku możesz przełączać polecenia pigułkami bez ponownego czytania pastylki, przeciągać kartę między monitorami (`FF-079`) lub kliknąć **Pełny wynik**, aby otworzyć widok Markdown z przyciskami **Kopiuj tekst** i **Kopiuj Markdown**.
 - **Test offline (bez Fireflies i bez opłat OpenAI):** uruchom **`RUN-DESKTOP-P0-OFFLINE.cmd`**.
 
+## 4. V1.1 — Notion Knowledge Engine (`FF-171`–`FF-182`, opt-in)
+
+1. **Token Notion (tylko odczyt, DPAPI):** otwórz aplikację w trybie Desktop, kliknij przycisk **Wiedza (Notion)**, wklej swój Internal Integration Token Notion (`ntn_...` / `secret_...` z dostępem wyłącznie Read content) i kliknij **Zapisz token DPAPI** (zapisywany zaszyfrowanie w `%LOCALAPPDATA%\FfAssistant-P0\notion-token.dpapi`, nigdy w repozytorium ani `commands.json`).
+2. **Allowlista źródeł (`sources`):** w oknie **Wiedza (Notion)** wskaż wyłącznie dozwolone ID lub URL stron/baz Notion (np. strona główna notatek Fireflies `416e1de1-f67a-8003-bce0-ff431967e1d3`), zapisz konfigurację i kliknij **Testuj połączenie** oraz **Synchronizuj teraz**. Indeks wiedzy działa wyłącznie w pamięci RAM sesji (zero zapisu notatek lub transkrypcji na dysk).
+3. **Polecenia kontekstowe i cytowania (`Ctrl+Alt+7`):** w **Command Studio** (`Polecenia`) każde polecenie ma domyślnie `UseNotion = false`, aby nie zmieniać opóźnienia klasycznych skrótów. Włącz **Użyj bazy wiedzy Notion** wybranym skrótem (np. `Ctrl+Alt+7`) albo dodaj wbudowany szablon `notion-context`. W karcie WPF i oknie **Pełny wynik** otrzymasz źródła `[N1]`, datę, kategorię dowodu i bezpieczne klikalne linki `https://...notion...` oraz przypięcie aktywnego klienta przy niejednoznaczności.
+
 Szczegółowa procedura serii odbiorowych (`FF-009`, `FF-010`, `FF-011`, `FF-049`) znajduje się w `docs/WINDOWS-ACCEPTANCE.md` oraz `FF-P0-STAN-I-ODBIOR.md`.

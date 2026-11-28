@@ -9,9 +9,15 @@ import {createHash,randomUUID} from 'node:crypto';
 const ERROR_CODES = new Set([
   'ai_disabled', 'not_ready', 'busy', 'cooldown', 'quota_exceeded',
   'empty_context', 'stale_context', 'cancelled', 'ai_unavailable', 'ai_unauthorized', 'ai_rate_limited', 'ai_timeout',
-  'budget_unavailable','budget_rate_limit','budget_cost_limit','budget_input_too_large','pricing_unavailable'
+  'budget_unavailable','budget_rate_limit','budget_cost_limit','budget_input_too_large','pricing_unavailable',
+  'notion_unauthorized','notion_unavailable','notion_token_required','notion_no_sources','notion_ambiguous_client','stale_notion_index'
 ]);
-const error = (code, jobId = null) => Object.freeze(jobId ? { ok: false, code, jobId } : { ok: false, code });
+const error = (code, jobId = null, extra = null) => Object.freeze({
+  ok: false,
+  code,
+  ...(jobId ? { jobId } : {}),
+  ...(extra && typeof extra === 'object' ? extra : {})
+});
 
 export class ManualHintService {
   #session;
@@ -31,10 +37,11 @@ export class ManualHintService {
   #budgetGuard;
   #commandRegistry;
   #rerunCooldown;
+  #notionService;
   #sessionId = randomUUID();
 
   constructor({ session, generate, enabled = false, clock = () => Date.now(),
-    maxRequests = 20, cooldownMs = 8000, rerunCooldownMs = null, windowSeconds = 60, maxChars = 3000, origin = 'openai-manual', budgetGuard = null, commandRegistry = null } = {}) {
+    maxRequests = 20, cooldownMs = 8000, rerunCooldownMs = null, windowSeconds = 60, maxChars = 3000, origin = 'openai-manual', budgetGuard = null, commandRegistry = null, notionService = null } = {}) {
     if (!session || typeof session.safeSnapshot !== 'function') throw TypeError('session_required');
     if (typeof generate !== 'function') throw TypeError('generator_required');
     if (!Number.isInteger(maxRequests) || maxRequests < 1 || maxRequests > 1000) throw RangeError('invalid_request_limit');
@@ -46,6 +53,7 @@ export class ManualHintService {
     if (budgetGuard && (typeof budgetGuard.reserve !== 'function' || typeof budgetGuard.settle !== 'function')) throw TypeError('invalid_budget_guard');
     this.#budgetGuard = budgetGuard;
     this.#commandRegistry = commandRegistry;
+    this.#notionService = notionService;
     this.#origin = origin;
     this.#session = session;
     this.#generate = generate;
@@ -64,6 +72,9 @@ export class ManualHintService {
   setCommandRegistry(commandRegistry = null) {
     this.#commandRegistry = commandRegistry;
   }
+  setNotionService(notionService = null) {
+    this.#notionService = notionService;
+  }
   cancel() {
     if (!this.#active) return false;
     this.#active.cancelled = true;
@@ -75,7 +86,7 @@ export class ManualHintService {
     this.#closed = true;
     this.cancel();
   }
-  async request({ commandId = 'answer-short', onAccepted, onDelta, latency, signal, isRerun = false } = {}) {
+  async request({ commandId = 'answer-short', onAccepted, onDelta, latency, signal, isRerun = false, precomputedNotionContext = null } = {}) {
     const command = getCommand(commandId, this.#commandRegistry);
     if (onAccepted !== undefined && typeof onAccepted !== 'function') throw TypeError('invalid_acceptance_callback');
     if (onDelta !== undefined && typeof onDelta !== 'function') throw TypeError('invalid_delta_callback');
@@ -98,9 +109,30 @@ export class ManualHintService {
     const { snapshot } = source;
     if (!snapshot.chunks?.length || !snapshot.text?.trim()) return error('empty_context');
 
+    let notionCtx = null;
+    if (command.useNotion && this.#notionService) {
+      notionCtx = precomputedNotionContext || await this.#notionService.resolveContextForPrompt({
+        transcriptText: snapshot.text,
+        sessionId: snapshot.meetingId || '',
+        command
+      });
+      if (latency && typeof notionCtx?.retrievalMs === 'number') {
+        latency.retrieval_ms = notionCtx.retrievalMs;
+      }
+      if (!notionCtx || notionCtx.ok === false) {
+        return error(notionCtx?.code || 'notion_unavailable');
+      }
+      if (notionCtx.status === 'ambiguous') {
+        return error('notion_ambiguous_client', null, { candidates: notionCtx.candidates || [] });
+      }
+    }
+
     // Fail closed before the HTTP call; reserve accounting is persisted across restarts.
     const reserveStarted = latency ? performance.now() : null;
-    const allowance = this.#budgetGuard ? this.#budgetGuard.reserve({meetingId: snapshot.meetingId, context: snapshot.text}) : null;
+    const budgetContextText = notionCtx?.promptContextText
+      ? `${snapshot.text}\n${notionCtx.promptContextText}`.slice(0, 16384)
+      : snapshot.text;
+    const allowance = this.#budgetGuard ? this.#budgetGuard.reserve({meetingId: snapshot.meetingId, context: budgetContextText}) : null;
     if (latency && this.#budgetGuard) latency.budget_reserve_ms = performance.now() - reserveStarted;
     if (allowance && !allowance.ok) return error(allowance.code);
     const controller = new AbortController();
@@ -133,6 +165,7 @@ export class ManualHintService {
       try {
         response = await this.#generate({
           context: snapshot.text, commandId, command, signal: controller.signal,
+          ...(notionCtx ? { notionContext: notionCtx } : {}),
           ...(genTimings ? { timings: genTimings } : {}),
           ...(forwardDelta ? { onDelta: forwardDelta } : {})
         });
@@ -167,6 +200,13 @@ export class ManualHintService {
       if (!current.ok || current.snapshot.meetingId !== snapshot.meetingId ||
           current.snapshot.epoch !== snapshot.epoch ||
           current.snapshot.changeSequence !== snapshot.changeSequence) return error('stale_context', jobId);
+      if (notionCtx && this.#notionService) {
+        const curVersion = this.#notionService.getIndexVersion();
+        if (curVersion !== notionCtx.indexVersion) {
+          const stNow = this.#notionService.status?.();
+          return error(stNow?.errorCode === 'notion_unauthorized' ? 'notion_unauthorized' : 'stale_notion_index', jobId);
+        }
+      }
       const value = typeof response === 'string' ? response.trim() : typeof response?.text === 'string' ? response.text.trim() : '';
       const fullValue = typeof response === 'object' && typeof response?.fullText === 'string' ? response.fullText.trim() : '';
       const shortComplete = typeof response === 'object' && response?.shortComplete === false ? false : true;
@@ -187,6 +227,16 @@ export class ManualHintService {
         shortAnswerIsComplete: shortComplete,
         ...(needsFull ? { needsFullView: true } : {}),
         ...(fullValue && fullValue !== value ? { fullResultMarkdown: fullValue } : {}),
+        ...(notionCtx ? {
+          notionUsed: true,
+          notionStatus: notionCtx.status,
+          notionClient: notionCtx.resolvedClient || null,
+          notionIndexVersion: notionCtx.indexVersion,
+          notionSources: Object.freeze((notionCtx.snippets || []).map(s => ({
+            title: s.title, url: s.url, meetingDate: s.meetingDate, evidenceKind: s.evidenceKind, excerpt: s.excerpt
+          }))),
+          notionConflicts: notionCtx.conflicts || []
+        } : {}),
         outputMode: command.outputMode ?? 'both',
         stale: false, origin: this.#origin, commandId
       }) });

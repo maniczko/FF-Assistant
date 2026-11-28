@@ -1,16 +1,19 @@
 ﻿#requires -Version 5.1
-# FF-029: Windows DPAPI (CurrentUser) API key storage, masking, format check, and env fallback.
+# FF-029 / FF-180: Windows DPAPI (CurrentUser) API key & token storage, masking, and env fallback.
 
 Add-Type -AssemblyName System.Security
 
-function Get-FfDefaultApiSecretPath {
+function Get-FfProfileSecretPath {
     [CmdletBinding()]
-    param([string]$ProfileDirName = 'FfAssistant-P0')
+    param(
+        [Parameter(Mandatory=$true)][string]$FileName,
+        [string]$ProfileDirName = 'FfAssistant-P0'
+    )
     $localApp = $env:LOCALAPPDATA
     if ([string]::IsNullOrWhiteSpace($localApp)) {
         $localApp = [Environment]::GetFolderPath('LocalApplicationData')
     }
-    return [IO.Path]::Combine($localApp, $ProfileDirName, 'openai-api-key.dpapi')
+    return [IO.Path]::Combine($localApp, $ProfileDirName, $FileName)
 }
 
 function ConvertTo-FfMaskedSecret {
@@ -19,33 +22,31 @@ function ConvertTo-FfMaskedSecret {
     $trimmed = ([string]$Secret).Trim()
     if (-not $trimmed) { return '' }
     if ($trimmed.Length -le 8) { return '***' }
-    $prefixLen = if ($trimmed.StartsWith('sk-proj-', [StringComparison]::Ordinal)) { 8 } elseif ($trimmed.StartsWith('sk-', [StringComparison]::Ordinal)) { 3 } else { 2 }
+    $prefixLen = if ($trimmed.StartsWith('sk-proj-', [StringComparison]::Ordinal)) { 8 } elseif ($trimmed.StartsWith('secret_', [StringComparison]::Ordinal)) { 7 } elseif ($trimmed.StartsWith('ntn_', [StringComparison]::Ordinal)) { 4 } elseif ($trimmed.StartsWith('sk-', [StringComparison]::Ordinal)) { 3 } else { 2 }
     if ($trimmed.Length -le ($prefixLen + 4)) { return '***' + $trimmed.Substring($trimmed.Length - 2) }
     return ($trimmed.Substring(0, $prefixLen) + '...' + $trimmed.Substring($trimmed.Length - 4))
 }
 
-function Test-FfOpenAiKeyFormat {
+function Test-FfSecretTokenFormat {
     [CmdletBinding()]
-    param([AllowEmptyString()][string]$ApiKey = '')
-    $trimmed = ([string]$ApiKey).Trim()
+    param([AllowEmptyString()][string]$Secret = '')
+    $trimmed = ([string]$Secret).Trim()
     if ([string]::IsNullOrWhiteSpace($trimmed)) { return $false }
     if ($trimmed.Length -lt 16 -or $trimmed.Length -gt 512) { return $false }
     if ($trimmed -match '[\s\x00-\x1F\x7F]') { return $false }
     return $true
 }
 
-function Save-FfOpenAiApiKey {
+function Save-FfProtectedSecret {
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory=$true)][string]$ApiKey,
-        [string]$SecretPath = ''
+        [Parameter(Mandatory=$true)][string]$Secret,
+        [Parameter(Mandatory=$true)][string]$Path,
+        [string]$InvalidMessage = 'Nieprawidlowy format sekretu API (min. 16 znakow bez spacji).'
     )
-    $trimmed = ([string]$ApiKey).Trim()
-    if (-not (Test-FfOpenAiKeyFormat -ApiKey $trimmed)) {
-        throw 'Nieprawidłowy format klucza API OpenAI (min. 16 znaków bez spacji).'
-    }
-    $path = if ([string]::IsNullOrWhiteSpace($SecretPath)) { Get-FfDefaultApiSecretPath } else { $SecretPath }
-    $dir = [IO.Path]::GetDirectoryName($path)
+    $trimmed = ([string]$Secret).Trim()
+    if (-not (Test-FfSecretTokenFormat -Secret $trimmed)) { throw $InvalidMessage }
+    $dir = [IO.Path]::GetDirectoryName($Path)
     if (-not [IO.Directory]::Exists($dir)) { [void][IO.Directory]::CreateDirectory($dir) }
     $plainBytes = [Text.Encoding]::UTF8.GetBytes($trimmed)
     $protectedBytes = [System.Security.Cryptography.ProtectedData]::Protect(
@@ -58,11 +59,8 @@ function Save-FfOpenAiApiKey {
     $bak = [IO.Path]::Combine($dir, ('.secret-' + [guid]::NewGuid().ToString('N') + '.bak'))
     try {
         [IO.File]::WriteAllBytes($tmp, $protectedBytes)
-        if ([IO.File]::Exists($path)) {
-            [IO.File]::Replace($tmp, $path, $bak)
-        } else {
-            [IO.File]::Move($tmp, $path)
-        }
+        if ([IO.File]::Exists($Path)) { [IO.File]::Replace($tmp, $Path, $bak) }
+        else { [IO.File]::Move($tmp, $Path) }
     } finally {
         if ([IO.File]::Exists($tmp)) { [IO.File]::Delete($tmp) }
         if ([IO.File]::Exists($bak)) { [IO.File]::Delete($bak) }
@@ -71,29 +69,35 @@ function Save-FfOpenAiApiKey {
         Saved = $true
         Source = 'dpapi'
         Masked = (ConvertTo-FfMaskedSecret -Secret $trimmed)
-        Path = $path
+        Path = $Path
     }
 }
 
-function Read-FfOpenAiApiKey {
+function Read-FfEnvSecret {
+    [CmdletBinding()]
+    param([Parameter(Mandatory=$true)][string]$EnvVarName)
+    $val = [Environment]::GetEnvironmentVariable($EnvVarName, 'Process')
+    if ([string]::IsNullOrWhiteSpace($val)) {
+        $val = [Environment]::GetEnvironmentVariable($EnvVarName, 'User')
+    }
+    if (Test-FfSecretTokenFormat -Secret $val) { return ([string]$val).Trim() }
+    return ''
+}
+
+function Read-FfProtectedSecret {
     [CmdletBinding()]
     param(
-        [string]$SecretPath = '',
+        [Parameter(Mandatory=$true)][string]$Path,
+        [Parameter(Mandatory=$true)][string]$EnvVarName,
         [switch]$PreferEnv
     )
     if ($PreferEnv) {
-        $envVal = [Environment]::GetEnvironmentVariable('OPENAI_API_KEY', 'Process')
-        if ([string]::IsNullOrWhiteSpace($envVal)) {
-            $envVal = [Environment]::GetEnvironmentVariable('OPENAI_API_KEY', 'User')
-        }
-        if (Test-FfOpenAiKeyFormat -ApiKey $envVal) {
-            return ([string]$envVal).Trim()
-        }
+        $ev = Read-FfEnvSecret -EnvVarName $EnvVarName
+        if ($ev) { return $ev }
     }
-    $path = if ([string]::IsNullOrWhiteSpace($SecretPath)) { Get-FfDefaultApiSecretPath } else { $SecretPath }
-    if ([IO.File]::Exists($path)) {
+    if ([IO.File]::Exists($Path)) {
         try {
-            $blob = [IO.File]::ReadAllBytes($path)
+            $blob = [IO.File]::ReadAllBytes($Path)
             if ($blob -and $blob.Length -gt 0) {
                 $plainBytes = [System.Security.Cryptography.ProtectedData]::Unprotect(
                     $blob,
@@ -102,7 +106,7 @@ function Read-FfOpenAiApiKey {
                 )
                 try {
                     $decoded = ([Text.Encoding]::UTF8.GetString($plainBytes)).Trim()
-                    if (Test-FfOpenAiKeyFormat -ApiKey $decoded) { return $decoded }
+                    if (Test-FfSecretTokenFormat -Secret $decoded) { return $decoded }
                 } finally {
                     [Array]::Clear($plainBytes, 0, $plainBytes.Length)
                 }
@@ -112,57 +116,112 @@ function Read-FfOpenAiApiKey {
         }
     }
     if (-not $PreferEnv) {
-        $envFallback = [Environment]::GetEnvironmentVariable('OPENAI_API_KEY', 'Process')
-        if ([string]::IsNullOrWhiteSpace($envFallback)) {
-            $envFallback = [Environment]::GetEnvironmentVariable('OPENAI_API_KEY', 'User')
-        }
-        if (Test-FfOpenAiKeyFormat -ApiKey $envFallback) {
-            return ([string]$envFallback).Trim()
-        }
+        $ev = Read-FfEnvSecret -EnvVarName $EnvVarName
+        if ($ev) { return $ev }
     }
     return ''
 }
 
-function Get-FfOpenAiApiKeyStatus {
+function Get-FfProtectedSecretStatus {
     [CmdletBinding()]
-    param([string]$SecretPath = '')
-    $path = if ([string]::IsNullOrWhiteSpace($SecretPath)) { Get-FfDefaultApiSecretPath } else { $SecretPath }
-    $dpapiVal = Read-FfOpenAiApiKey -SecretPath $path
-    if ([IO.File]::Exists($path) -and -not [string]::IsNullOrWhiteSpace($dpapiVal)) {
+    param(
+        [Parameter(Mandatory=$true)][string]$Path,
+        [Parameter(Mandatory=$true)][string]$EnvVarName
+    )
+    $dpapiVal = Read-FfProtectedSecret -Path $Path -EnvVarName $EnvVarName
+    if ([IO.File]::Exists($Path) -and -not [string]::IsNullOrWhiteSpace($dpapiVal)) {
         return [pscustomobject]@{
             HasKey = $true
             Source = 'dpapi'
             Masked = (ConvertTo-FfMaskedSecret -Secret $dpapiVal)
-            Path = $path
+            Path = $Path
         }
     }
-    $envVal = [Environment]::GetEnvironmentVariable('OPENAI_API_KEY', 'Process')
-    if ([string]::IsNullOrWhiteSpace($envVal)) {
-        $envVal = [Environment]::GetEnvironmentVariable('OPENAI_API_KEY', 'User')
-    }
-    if (Test-FfOpenAiKeyFormat -ApiKey $envVal) {
+    $envVal = Read-FfEnvSecret -EnvVarName $EnvVarName
+    if ($envVal) {
         return [pscustomobject]@{
             HasKey = $true
             Source = 'env'
             Masked = (ConvertTo-FfMaskedSecret -Secret $envVal)
-            Path = $path
+            Path = $Path
         }
     }
-    return [pscustomobject]@{
-        HasKey = $false
-        Source = 'none'
-        Masked = ''
-        Path = $path
-    }
+    return [pscustomobject]@{ HasKey = $false; Source = 'none'; Masked = ''; Path = $Path }
 }
 
+function Remove-FfProtectedSecret {
+    [CmdletBinding()]
+    param([Parameter(Mandatory=$true)][string]$Path)
+    if ([IO.File]::Exists($Path)) { [IO.File]::Delete($Path); return $true }
+    return $false
+}
+
+function Get-FfDefaultApiSecretPath {
+    [CmdletBinding()]
+    param([string]$ProfileDirName = 'FfAssistant-P0')
+    return (Get-FfProfileSecretPath -FileName 'openai-api-key.dpapi' -ProfileDirName $ProfileDirName)
+}
+function Test-FfOpenAiKeyFormat {
+    [CmdletBinding()]
+    param([AllowEmptyString()][string]$ApiKey = '')
+    return (Test-FfSecretTokenFormat -Secret $ApiKey)
+}
+function Save-FfOpenAiApiKey {
+    [CmdletBinding()]
+    param([Parameter(Mandatory=$true)][string]$ApiKey, [string]$SecretPath = '')
+    $path = if ([string]::IsNullOrWhiteSpace($SecretPath)) { Get-FfDefaultApiSecretPath } else { $SecretPath }
+    return (Save-FfProtectedSecret -Secret $ApiKey -Path $path -InvalidMessage 'Nieprawidlowy format klucza API OpenAI (min. 16 znakow bez spacji).')
+}
+function Read-FfOpenAiApiKey {
+    [CmdletBinding()]
+    param([string]$SecretPath = '', [switch]$PreferEnv)
+    $path = if ([string]::IsNullOrWhiteSpace($SecretPath)) { Get-FfDefaultApiSecretPath } else { $SecretPath }
+    return (Read-FfProtectedSecret -Path $path -EnvVarName 'OPENAI_API_KEY' -PreferEnv:$PreferEnv)
+}
+function Get-FfOpenAiApiKeyStatus {
+    [CmdletBinding()]
+    param([string]$SecretPath = '')
+    $path = if ([string]::IsNullOrWhiteSpace($SecretPath)) { Get-FfDefaultApiSecretPath } else { $SecretPath }
+    return (Get-FfProtectedSecretStatus -Path $path -EnvVarName 'OPENAI_API_KEY')
+}
 function Remove-FfOpenAiApiKey {
     [CmdletBinding()]
     param([string]$SecretPath = '')
     $path = if ([string]::IsNullOrWhiteSpace($SecretPath)) { Get-FfDefaultApiSecretPath } else { $SecretPath }
-    if ([IO.File]::Exists($path)) {
-        [IO.File]::Delete($path)
-        return $true
-    }
-    return $false
+    return (Remove-FfProtectedSecret -Path $path)
+}
+
+function Get-FfDefaultNotionSecretPath {
+    [CmdletBinding()]
+    param([string]$ProfileDirName = 'FfAssistant-P0')
+    return (Get-FfProfileSecretPath -FileName 'notion-api-token.dpapi' -ProfileDirName $ProfileDirName)
+}
+function Test-FfNotionTokenFormat {
+    [CmdletBinding()]
+    param([AllowEmptyString()][string]$Token = '')
+    return (Test-FfSecretTokenFormat -Secret $Token)
+}
+function Save-FfNotionApiToken {
+    [CmdletBinding()]
+    param([Parameter(Mandatory=$true)][string]$Token, [string]$SecretPath = '')
+    $path = if ([string]::IsNullOrWhiteSpace($SecretPath)) { Get-FfDefaultNotionSecretPath } else { $SecretPath }
+    return (Save-FfProtectedSecret -Secret $Token -Path $path -InvalidMessage 'Nieprawidlowy format tokena Notion (min. 16 znakow bez spacji).')
+}
+function Read-FfNotionApiToken {
+    [CmdletBinding()]
+    param([string]$SecretPath = '', [switch]$PreferEnv)
+    $path = if ([string]::IsNullOrWhiteSpace($SecretPath)) { Get-FfDefaultNotionSecretPath } else { $SecretPath }
+    return (Read-FfProtectedSecret -Path $path -EnvVarName 'NOTION_API_KEY' -PreferEnv:$PreferEnv)
+}
+function Get-FfNotionApiTokenStatus {
+    [CmdletBinding()]
+    param([string]$SecretPath = '')
+    $path = if ([string]::IsNullOrWhiteSpace($SecretPath)) { Get-FfDefaultNotionSecretPath } else { $SecretPath }
+    return (Get-FfProtectedSecretStatus -Path $path -EnvVarName 'NOTION_API_KEY')
+}
+function Remove-FfNotionApiToken {
+    [CmdletBinding()]
+    param([string]$SecretPath = '')
+    $path = if ([string]::IsNullOrWhiteSpace($SecretPath)) { Get-FfDefaultNotionSecretPath } else { $SecretPath }
+    return (Remove-FfProtectedSecret -Path $path)
 }

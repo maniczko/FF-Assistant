@@ -11,6 +11,8 @@ The legacy/v4-recovered-candidate source tree is never changed by this module.
 . (Join-Path $PSScriptRoot 'WpfNotification.ps1')
 $apiSecretStoreScript = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'scripts\ApiSecretStore.ps1'
 if (Test-Path -LiteralPath $apiSecretStoreScript -PathType Leaf) { . $apiSecretStoreScript }
+$notionWindowScript = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'scripts\NotionKnowledgeWindow.ps1'
+if (Test-Path -LiteralPath $notionWindowScript -PathType Leaf) { . $notionWindowScript }
 
 function Register-FfLiveManualUi {
     [CmdletBinding()]
@@ -75,6 +77,13 @@ function Register-FfLiveManualUi {
         SuppressedTriggers = 0
         EmotionForm = $null
         EmotionOptInConsented = $false
+        KnowledgeForm = $null
+        NotionSources = @()
+        NotionConflicts = @()
+        NotionClient = ''
+        LastNotionStatus = $null
+        LastSearchOpId = ''
+        PendingPreviewNotion = $null
         WpfMainSurface = $null
         WpfElementHost = $null
         SyncWpfMainFn = $null
@@ -100,6 +109,11 @@ function Register-FfLiveManualUi {
         Join-Path (Join-Path $env:LOCALAPPDATA 'FfAssistant-P0') 'commands.json'
     } else {
         Join-Path (Join-Path $env:LOCALAPPDATA 'FfAssistant-Preview') 'commands.json'
+    }
+    $notionConfigPath = if ($env:FF_NOTION_CONFIG_FILE) {
+        [string]$env:FF_NOTION_CONFIG_FILE
+    } else {
+        Join-Path (Join-Path $env:LOCALAPPDATA 'FfAssistant-P0') 'notion-sources.json'
     }
     $loadCommandDefs = {
         try {
@@ -334,10 +348,22 @@ public static class FfStdoutWakeup {
     $btnEmotion.Font = New-Object Drawing.Font('Segoe UI',8.5)
     $Form.Controls.Add($btnEmotion)
 
+    $btnKnowledge = New-Object Windows.Forms.Button
+    $btnKnowledge.Name = 'FfLiveKnowledgeButton'
+    $btnKnowledge.Text = 'Wiedza'
+    $btnKnowledge.SetBounds(308,106,66,28)
+    $btnKnowledge.Anchor = 'Top, Left'
+    $btnKnowledge.FlatStyle = 'Flat'
+    $btnKnowledge.BackColor = [Drawing.Color]::FromArgb(42,38,58)
+    $btnKnowledge.ForeColor = [Drawing.Color]::FromArgb(228,220,248)
+    $btnKnowledge.FlatAppearance.BorderColor = [Drawing.Color]::FromArgb(88,71,126)
+    $btnKnowledge.Font = New-Object Drawing.Font('Segoe UI',8.5)
+    $Form.Controls.Add($btnKnowledge)
+
     $chkFastMode = New-Object Windows.Forms.CheckBox
     $chkFastMode.Name = 'FfFastModeCheck'
     $chkFastMode.Text = 'Tryb szybki (1 skrót → OpenAI)'
-    $chkFastMode.SetBounds(310,109,210,24)
+    $chkFastMode.SetBounds(380,109,180,24)
     $chkFastMode.Anchor = 'Top, Left'
     $chkFastMode.ForeColor = [Drawing.Color]::FromArgb(215,205,245)
     $chkFastMode.Font = New-Object Drawing.Font('Segoe UI',8.5)
@@ -444,6 +470,14 @@ public static class FfStdoutWakeup {
     }
     $popup.Controls.AddRange(@($header,$resultPanel,$sourceLabel,$copy,$full,$pin,$close))
 
+    $openSafeNotionUrl = {
+        param([string]$url)
+        if (-not (Get-Command Test-FfSafeNotionUrl -CommandType Function -ErrorAction SilentlyContinue)) { return }
+        if (Test-FfSafeNotionUrl -Url $url) {
+            try { Start-Process -FilePath $url } catch {}
+        }
+    }.GetNewClosure()
+
     $wpfNotice = New-FfWpfNotification -Desktop:$isDesktop -AutoHideSeconds 14 -OnCopy ({
         if ($state.OnCopyBridge) { & $state.OnCopyBridge }
     }.GetNewClosure()) -OnFullResult ({
@@ -451,6 +485,9 @@ public static class FfStdoutWakeup {
     }.GetNewClosure()) -OnSwitchCommand ({
         param([string]$cid)
         if ($state.OnSwitchBridge) { & $state.OnSwitchBridge $cid }
+    }.GetNewClosure()) -OnOpenNotionUrl ({
+        param([string]$u)
+        & $openSafeNotionUrl $u
     }.GetNewClosure())
     & $wpfNotice.SetCommands $state.CommandDefs ([string]$state.CommandDefs[0].Id) $false
     $Form.Tag = @{ WpfNotification = $wpfNotice; ConfigPath = $commandsConfigPath }
@@ -489,14 +526,16 @@ public static class FfStdoutWakeup {
             [bool]$Busy = $false,
             [string]$ActiveCommandId = '',
             [bool]$AllowSwitch = $false,
-            [bool]$CanFull = $false
+            [bool]$CanFull = $false,
+            [object[]]$NotionSources = @(),
+            [object[]]$NotionConflicts = @()
         )
         $header.Text = $Title
         $resultLabel.Text = $Body
         $sourceLabel.Text = $Source
         $copy.Enabled = $CanCopy
         $full.Enabled = ($CanCopy -or $CanFull)
-        & $wpfNotice.SetState $Title $Body $Source $CanCopy $Copied $Busy $ActiveCommandId $AllowSwitch $CanFull
+        & $wpfNotice.SetState $Title $Body $Source $CanCopy $Copied $Busy $ActiveCommandId $AllowSwitch $CanFull $NotionSources $NotionConflicts
         & $wpfNotice.Present
     }.GetNewClosure()
 
@@ -530,7 +569,7 @@ public static class FfStdoutWakeup {
         }
 
         $anchors = @{}
-        foreach ($c in @($btnStart,$btnHint,$btnStop,$btnCancel,$selector,$btnCommands,$btnApiKey,$btnEmotion,$lblHotkeys,$Status,$chkFastMode,$btnSlice,$btnRestoreSlice,$approve,$DesktopPreview,$badgeCtrl,$instrCtrl,$exportCtrl)) {
+        foreach ($c in @($btnStart,$btnHint,$btnStop,$btnCancel,$selector,$btnCommands,$btnApiKey,$btnEmotion,$btnKnowledge,$lblHotkeys,$Status,$chkFastMode,$btnSlice,$btnRestoreSlice,$approve,$DesktopPreview,$badgeCtrl,$instrCtrl,$exportCtrl)) {
             if ($null -ne $c) { $anchors[$c] = $c.Anchor; $c.Anchor = 'Top, Left' }
         }
 
@@ -539,11 +578,12 @@ public static class FfStdoutWakeup {
         $btnStop.SetBounds(310, 66, 102, 34)
         $btnCancel.SetBounds(420, 66, 90, 34)
         $selector.SetBounds(518, 66, 298, 34)
-        $btnCommands.SetBounds(24, 108, 102, 28)
-        $btnApiKey.SetBounds(132, 108, 86, 28)
-        $btnEmotion.SetBounds(224, 108, 98, 28)
-        if ($isDesktop) { $chkFastMode.SetBounds(330, 110, 232, 24) }
-        $lblHotkeys.SetBounds(568, 111, 248, 22)
+        $btnCommands.SetBounds(24, 108, 92, 28)
+        $btnApiKey.SetBounds(122, 108, 82, 28)
+        $btnEmotion.SetBounds(210, 108, 88, 28)
+        $btnKnowledge.SetBounds(304, 108, 72, 28)
+        if ($isDesktop) { $chkFastMode.SetBounds(384, 110, 198, 24) }
+        $lblHotkeys.SetBounds(588, 111, 228, 22)
         if ($null -ne $badgeCtrl) { $badgeCtrl.SetBounds(668, 22, 148, 24) }
         if ($null -ne $instrCtrl) { $instrCtrl.SetBounds(24, 142, 792, 22) }
         if ($null -ne $DesktopPreview) { $DesktopPreview.SetBounds(24, 170, 792, 232) }
@@ -575,6 +615,7 @@ public static class FfStdoutWakeup {
         $btnCommands.Anchor = 'Top, Left'
         $btnApiKey.Anchor = 'Top, Left'
         $btnEmotion.Anchor = 'Top, Left'
+        $btnKnowledge.Anchor = 'Top, Left'
         if ($isDesktop) {
             $chkFastMode.Anchor = 'Top, Left'
             $btnSlice.Anchor = 'Bottom, Right'
@@ -628,6 +669,12 @@ public static class FfStdoutWakeup {
         emotion_invalid_input = 'Fragment jest pusty lub zbyt długi do analizy tonu.'
         emotion_invalid_response = 'Nie udało się zweryfikować odpowiedzi analizy tonu.'
         emotion_diagnostic_rejected = 'Odrzucono wynik naruszający regułę braku diagnoz psychologicznych.'
+        notion_unauthorized = 'Notion odrzuciło dostęp (401/403). Wykluczono nieaktualne dane; sprawdź token i uprawnienia strony.'
+        notion_unavailable = 'Nie udało się połączyć z Notion.'
+        notion_token_required = 'Brak tokena Notion. Otwórz Wiedza (Notion) i zapisz token integracji w DPAPI.'
+        notion_no_sources = 'Brak dozwolonych źródeł na allowliście Notion. Dodaj stronę lub bazę w Wiedza (Notion).'
+        notion_ambiguous_client = 'Niejednoznaczny klient w Notion — wybierz właściwego klienta w oknie Wiedza (Notion).'
+        stale_notion_index = 'Indeks Notion zmienił się lub utracił ważność podczas zapytania. Spróbuj ponownie.'
         command_failed = 'Nie udało się wykonać polecenia.'
         unknown_command = 'Nieznane polecenie.'
         invalid_command = 'Niepoprawne polecenie.'
@@ -757,7 +804,8 @@ public static class FfStdoutWakeup {
         $traceMeta.Clear()
         & $resetStream
         $state.LastBusyNoticeKey = ''
-        $state.LastAnswer = ''; $state.LastMarkdown = ''; if($state.FullForm -and -not $state.FullForm.IsDisposed){& $state.FullForm.Close;$state.FullForm=$null}
+        $state.LastAnswer = ''; $state.LastMarkdown = ''; $state.NotionSources = @(); $state.NotionConflicts = @(); $state.NotionClient = ''; if($state.FullForm -and -not $state.FullForm.IsDisposed){& $state.FullForm.Close;$state.FullForm=$null}
+        if ($state.KnowledgeForm -and -not $state.KnowledgeForm.IsDisposed) { & $state.KnowledgeForm.Close; $state.KnowledgeForm = $null }
         $state.LastHintJobId = ''
         $sourceLabel.Text = ''
         $state.ActiveHint = $false
@@ -779,7 +827,8 @@ public static class FfStdoutWakeup {
     $sendCommand = {
         param([string]$command)
         if ($state.Stopping -or -not $state.Connected -or $null -eq $state.Process) { return $false }
-        if (-not $command -or $command.Length -gt 140) { return $false }
+        $maxCmdLen = if ($command.StartsWith('notion-', [StringComparison]::Ordinal)) { 1024 } else { 140 }
+        if (-not $command -or $command.Length -gt $maxCmdLen) { return $false }
         try {
             if ($state.Process.HasExited) { return $false }
             $state.Process.StandardInput.WriteLine($command)
@@ -1074,9 +1123,26 @@ public static class FfStdoutWakeup {
             } elseif ($psi.EnvironmentVariables.ContainsKey('FF_COMMANDS_FILE')) {
                 $psi.EnvironmentVariables.Remove('FF_COMMANDS_FILE')
             }
+            if ($DesktopMode -eq 'Live') {
+                $psi.EnvironmentVariables['FF_NOTION_CONFIG_FILE'] = $notionConfigPath
+                $resolvedNotionTok = if (Get-Command Read-FfNotionApiToken -CommandType Function -ErrorAction SilentlyContinue) {
+                    [string](Read-FfNotionApiToken -PreferEnv)
+                } else {
+                    [string][Environment]::GetEnvironmentVariable('NOTION_API_KEY', 'Process')
+                }
+                if (-not [string]::IsNullOrWhiteSpace($resolvedNotionTok)) {
+                    $psi.EnvironmentVariables['NOTION_API_KEY'] = $resolvedNotionTok.Trim()
+                } elseif ($psi.EnvironmentVariables.ContainsKey('NOTION_API_KEY')) {
+                    $psi.EnvironmentVariables.Remove('NOTION_API_KEY')
+                }
+            } else {
+                foreach ($nVar in @('NOTION_API_KEY','FF_NOTION_CONFIG_FILE')) {
+                    if ($psi.EnvironmentVariables.ContainsKey($nVar)) { $psi.EnvironmentVariables.Remove($nVar) }
+                }
+            }
             if (-not $isLive -and -not $isOpenAITest -and $DesktopMode -ne 'Live') {
                 # Demo child cannot inherit production Fireflies/OpenAI secrets.
-                foreach ($name in @('FIREFLIES_API_KEY','FIREFLIES_TRANSCRIPT_ID','OPENAI_API_KEY')) {
+                foreach ($name in @('FIREFLIES_API_KEY','FIREFLIES_TRANSCRIPT_ID','OPENAI_API_KEY','NOTION_API_KEY')) {
                     if ($psi.EnvironmentVariables.ContainsKey($name)) { $psi.EnvironmentVariables.Remove($name) }
                 }
             } else {
@@ -1125,7 +1191,8 @@ public static class FfStdoutWakeup {
         $state.PendingJobId = ''
         $state.CancelRequested = $false
         & $resetStream
-        $state.LastAnswer = ''; $state.LastMarkdown = ''; if($state.FullForm -and -not $state.FullForm.IsDisposed){& $state.FullForm.Close;$state.FullForm=$null}
+        $state.LastAnswer = ''; $state.LastMarkdown = ''; $state.NotionSources = @(); $state.NotionConflicts = @(); $state.NotionClient = ''; if($state.FullForm -and -not $state.FullForm.IsDisposed){& $state.FullForm.Close;$state.FullForm=$null}
+        if ($state.KnowledgeForm -and -not $state.KnowledgeForm.IsDisposed) { & $state.KnowledgeForm.Close; $state.KnowledgeForm = $null }
         $state.LastHintJobId = ''
         $sourceLabel.Text = ''
         & $dismissNotice
@@ -1186,7 +1253,7 @@ public static class FfStdoutWakeup {
         $fnCopy = $copyAnswerToClipboard
         $st = $state
         $lblStatus = $Status
-        $state.FullForm = New-FfWpfFullResultWindow -Title $viewTitle -Source $viewSource -Markdown $docMarkdown -OnCopyText ({
+        $state.FullForm = New-FfWpfFullResultWindow -Title $viewTitle -Source $viewSource -Markdown $docMarkdown -NotionSources $state.NotionSources -NotionConflicts $state.NotionConflicts -NotionClient $state.NotionClient -OnOpenNotionUrl $openSafeNotionUrl -OnCopyText ({
             param([string]$plain)
             [void](& $fnCopy $false $plain)
         }.GetNewClosure()) -OnCopyMarkdown ({
@@ -1284,6 +1351,99 @@ public static class FfStdoutWakeup {
         $null = & $getKeyStatus -Force
         if ($null -ne $state.SyncWpfMainFn) { & $state.SyncWpfMainFn }
     }.GetNewClosure())
+    $openKnowledgeWindow = {
+        if (-not (Get-Command New-FfWpfKnowledgeWindow -CommandType Function -ErrorAction SilentlyContinue)) {
+            $Status.Text = 'Moduł Wiedza (NotionKnowledgeWindow.ps1) nie został załadowany.'
+            return
+        }
+        if ($state.KnowledgeForm -and -not $state.KnowledgeForm.IsDisposed) {
+            & $state.KnowledgeForm.Activate
+            if ($state.Connected -and $isDesktop) { [void](& $sendCommand 'notion-status') }
+            return
+        }
+        $knIsDemo = ($DesktopMode -ne 'Live')
+        $fnSend = $sendCommand
+        $fnLoadCmds = $loadCommandDefs
+        $fnRefSel = $refreshCommandSelector
+        $fnUpdHk = $updateHotkeyHint
+        $fnSyncCmds = { if ($null -ne $state.SyncWpfCommandsFn) { & $state.SyncWpfCommandsFn }; & $wpfNotice.SetCommands $state.CommandDefs ([string]$state.CommandDefs[0].Id) ($state.Connected -and (-not $state.Stopping)) }.GetNewClosure()
+        $fnOpenUrl = $openSafeNotionUrl
+        $stRef = $state
+        $lblSt = $Status
+        $cmdCfg = $commandsConfigPath
+        $nCfg = $notionConfigPath
+
+        $state.KnowledgeForm = New-FfWpfKnowledgeWindow -SourcesConfigPath $nCfg -IsDemo $knIsDemo -OnSync ({
+            param($force)
+            if (-not $stRef.Connected) { $lblSt.Text = 'Najpierw uruchom sesję Desktop, aby zsynchronizować Notion.'; return }
+            $c = if ($force) { 'notion-sync force' } else { 'notion-sync' }
+            [void](& $fnSend $c)
+        }.GetNewClosure()) -OnTestConnection ({
+            if (-not $stRef.Connected) { $lblSt.Text = 'Najpierw uruchom sesję Desktop, aby przetestować Notion.'; return }
+            [void](& $fnSend 'notion-test')
+        }.GetNewClosure()) -OnSearch ({
+            param([string]$q, [string]$cl, [string]$dFrom)
+            if (-not $stRef.Connected) { $lblSt.Text = 'Uruchom sesję Desktop, aby przeszukiwać indeks Notion.'; return }
+            $opId = [Guid]::NewGuid().ToString('N')
+            $stRef.LastSearchOpId = $opId
+            $payload = (@{ query = $q; client = $cl; dateFrom = $dFrom; limit = 15 } | ConvertTo-Json -Compress)
+            $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($payload))
+            [void](& $fnSend ('notion-search ' + $opId + ' ' + $b64))
+        }.GetNewClosure()) -OnPinClient ({
+            param([string]$clVal)
+            if (-not $stRef.Connected) { return }
+            $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($clVal))
+            [void](& $fnSend ('notion-client ' + $b64))
+        }.GetNewClosure()) -OnReloadConfig ({
+            if ($stRef.Connected) { [void](& $fnSend 'notion-reload') }
+        }.GetNewClosure()) -OnSaveToken ({
+            param([string]$tok)
+            $res = Save-FfNotionApiToken -Token $tok
+            $lblSt.Text = 'Zapisano token Notion w DPAPI (' + [string]$res.Masked + '). Uruchom ponownie sesję lub kliknij Synchronizuj.'
+        }.GetNewClosure()) -OnClearToken ({
+            [void](Remove-FfNotionApiToken)
+            $lblSt.Text = 'Usunięto token Notion z DPAPI.'
+        }.GetNewClosure()) -OnGetTokenStatus ({
+            if (Get-Command Get-FfNotionApiTokenStatus -CommandType Function -ErrorAction SilentlyContinue) { return (Get-FfNotionApiTokenStatus) }
+            return [pscustomobject]@{ HasKey = $false; Source = 'none'; Masked = '' }
+        }.GetNewClosure()) -OnGetCtrlAlt7Notion ({
+            $list = @(Read-FirefliesCommands $cmdCfg)
+            $hit = @($list | Where-Object { $_.Id -ceq 'answer-short' -or [string]$_.Shortcut -ieq 'Ctrl+Alt+7' }) | Select-Object -First 1
+            if ($null -ne $hit -and $null -ne $hit.PSObject.Properties['UseNotion']) { return [bool]$hit.UseNotion }
+            return $false
+        }.GetNewClosure()) -OnToggleCtrlAlt7Notion ({
+            $list = @(Read-FirefliesCommands $cmdCfg)
+            $changed = $false
+            $nextState = $false
+            for ($k = 0; $k -lt $list.Count; $k++) {
+                if ($list[$k].Id -ceq 'answer-short' -or [string]$list[$k].Shortcut -ieq 'Ctrl+Alt+7') {
+                    $curU = if ($null -ne $list[$k].PSObject.Properties['UseNotion']) { [bool]$list[$k].UseNotion } else { $false }
+                    $nextState = -not $curU
+                    $list[$k].UseNotion = $nextState
+                    $changed = $true
+                }
+            }
+            if ($changed) {
+                Save-FirefliesCommands -Path $cmdCfg -Commands $list
+                & $fnLoadCmds; & $fnRefSel; & $fnUpdHk; & $fnSyncCmds
+                if ($stRef.Connected) { [void](& $fnSend 'reload-commands') }
+                $lblSt.Text = if ($nextState) { 'Włączono kontekst Notion dla Ctrl+Alt+7 (zapisano z kopią .bak).' } else { 'Wyłączono kontekst Notion dla Ctrl+Alt+7.' }
+            }
+        }.GetNewClosure()) -OnOpenUrl $fnOpenUrl
+
+        & $state.KnowledgeForm.Show
+        if ($null -ne $state.LastNotionStatus) { & $state.KnowledgeForm.UpdateStatus $state.LastNotionStatus }
+        if ($state.Connected -and $isDesktop) {
+            [void](& $sendCommand 'notion-status')
+            $opInit = [Guid]::NewGuid().ToString('N')
+            $state.LastSearchOpId = $opInit
+            $initB64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('{"query":"","limit":15}'))
+            [void](& $sendCommand ('notion-search ' + $opInit + ' ' + $initB64))
+        }
+    }.GetNewClosure()
+
+    $btnKnowledge.Add_Click({ & $openKnowledgeWindow }.GetNewClosure())
+
     $btnEmotion.Add_Click({
         if (-not $state.Connected -or $state.Stopping) {
             $Status.Text = 'Najpierw uruchom sesję (Demo lub Live), aby wykonać analizę tonu.'
@@ -1384,7 +1544,7 @@ public static class FfStdoutWakeup {
             # Once the user cancels, do not show a concurrently arriving hint.ready.
             $state.CancelRequested = $true
             & $resetStream
-            $state.LastAnswer = ''; $state.LastMarkdown = ''; if($state.FullForm -and -not $state.FullForm.IsDisposed){& $state.FullForm.Close;$state.FullForm=$null}
+            $state.LastAnswer = ''; $state.LastMarkdown = ''; $state.NotionSources = @(); $state.NotionConflicts = @(); $state.NotionClient = ''; if($state.FullForm -and -not $state.FullForm.IsDisposed){& $state.FullForm.Close;$state.FullForm=$null}
             $state.LastHintJobId = ''
             $sourceLabel.Text = ''
             $resultLabel.Text = ''
@@ -1445,7 +1605,7 @@ public static class FfStdoutWakeup {
                         $poll.Interval = 100
                         # A disconnected session must never leave an old hint visible/copyable.
                         & $resetStream
-                        $state.LastAnswer = ''; $state.LastMarkdown = ''; if($state.FullForm -and -not $state.FullForm.IsDisposed){& $state.FullForm.Close;$state.FullForm=$null}
+                        $state.LastAnswer = ''; $state.LastMarkdown = ''; $state.NotionSources = @(); $state.NotionConflicts = @(); $state.NotionClient = ''; if($state.FullForm -and -not $state.FullForm.IsDisposed){& $state.FullForm.Close;$state.FullForm=$null}
                         $state.LastHintJobId = ''
                         $sourceLabel.Text = ''
                         $state.ActiveHint = $false
@@ -1487,11 +1647,18 @@ public static class FfStdoutWakeup {
                         $state.ApprovalId = [string]$msg.approvalId
                         $state.FullCapturedPreview = ([string]$msg.context).Replace("`r`n", "`n")
                         $state.PreviewSlice = $null
+                        $state.PendingPreviewNotion = if ($null -ne $msg.PSObject.Properties['notion']) { $msg.notion } else { $null }
                         $DesktopPreview.Text = $state.FullCapturedPreview.Replace("`n", "`r`n")
                         $btnSlice.Enabled = $true
                         $btnRestoreSlice.Enabled = $false
                         $approve.Enabled = $true
                         $previewNote = 'Sprawdź fragment w oknie FF Assistant (możesz zaznaczyć wycinek) i kliknij Wyślij.'
+                        if ($null -ne $state.PendingPreviewNotion) {
+                            $pnSrcCount = @($state.PendingPreviewNotion.sources).Count
+                            $pnCl = [string]$state.PendingPreviewNotion.client
+                            $previewNote += (' + Notion: ' + $pnSrcCount + ' źródeł' + $(if($pnCl){' [' + $pnCl + ']'}else{''}) + '.')
+                            if ([int]$state.PendingPreviewNotion.conflictsCount -gt 0) { $previewNote += ' Uwaga: wykryto sprzeczność!' }
+                        }
                         $notices = @{ clipboard_not_restored='Uwaga: nie przywrócono poprzedniej zawartości schowka.'; focus_not_restored='Uwaga: nie przywrócono poprzednio aktywnego okna.'; previous_state_recovered='Przywrócono stan Fireflies po przerwanej operacji.' }
                         if ($msg.notice -is [string] -and $notices.ContainsKey([string]$msg.notice)) { $previewNote = $previewNote + ' ' + $notices[[string]$msg.notice] }
                         $Status.Text = $previewNote
@@ -1575,7 +1742,8 @@ public static class FfStdoutWakeup {
                         $state.PendingJobId = [string]$msg.jobId
                         $state.CancelRequested = $false
                         & $resetStream
-                        $state.LastAnswer = ''; $state.LastMarkdown = ''; if($state.FullForm -and -not $state.FullForm.IsDisposed){& $state.FullForm.Close;$state.FullForm=$null}
+                        $state.LastAnswer = ''; $state.LastMarkdown = ''; $state.NotionSources = @(); $state.NotionConflicts = @(); $state.NotionClient = ''; if($state.FullForm -and -not $state.FullForm.IsDisposed){& $state.FullForm.Close;$state.FullForm=$null}
+        if ($state.KnowledgeForm -and -not $state.KnowledgeForm.IsDisposed) { & $state.KnowledgeForm.Close; $state.KnowledgeForm = $null }
                         $state.LastHintJobId = ''
                         $cmdObj = & $findCommandDef ([string]$msg.commandId)
                         $startedTitle = if ($null -ne $cmdObj) { [string]$cmdObj.Name } elseif ($state.LastCommandTitle) { $state.LastCommandTitle } else { 'FF Assistant' }
@@ -1683,9 +1851,18 @@ public static class FfStdoutWakeup {
                         $hasFullMd = ($null -ne $msg.PSObject.Properties['fullResultMarkdown'] -and -not [string]::IsNullOrWhiteSpace([string]$msg.fullResultMarkdown))
                         $state.LastMarkdown = if ($hasFullMd) { [string]$msg.fullResultMarkdown } else { [string]$msg.shortAnswer }
                         $state.LastHintJobId = [string]$msg.jobId
+                        $state.NotionSources = if ($null -ne $msg.PSObject.Properties['notionSources'] -and $null -ne $msg.notionSources) { @($msg.notionSources) } else { @() }
+                        $state.NotionConflicts = if ($null -ne $msg.PSObject.Properties['notionConflicts'] -and $null -ne $msg.notionConflicts) { @($msg.notionConflicts) } else { @() }
+                        $state.NotionClient = if ($null -ne $msg.PSObject.Properties['notionClient'] -and $null -ne $msg.notionClient) { [string]$msg.notionClient } else { '' }
+                        $state.PendingPreviewNotion = $null
                         $readyTitle = if ($null -ne $readyCmd) { [string]$readyCmd.Name } elseif ($state.LastCommandTitle) { $state.LastCommandTitle } else { 'Podpowiedź' }
                         $srcText = 'Fragment: +' + ([int][Math]::Round([double]$msg.sourceEndSeconds)).ToString() + ' s  |  rewizja ' + [string]$msg.sourceRevision
                         if ($isDesktop) { $srcText = if ($msg.reusedContext -eq $true) { 'Fireflies Desktop (ten sam kontekst)' } else { 'Fireflies Desktop' } }
+                        if ($state.NotionSources.Count -gt 0) {
+                            $srcText += ' + Notion (' + $state.NotionSources.Count + $(if($state.NotionClient){', ' + $state.NotionClient}else{''}) + ')'
+                        } elseif ($null -ne $msg.PSObject.Properties['notionUsed'] -and $msg.notionUsed -eq $true) {
+                            $srcText += ' + Notion (brak trafień)'
+                        }
                         $state.LastSourceLabel = $srcText
                         $autoCopyProp = if ($null -ne $readyCmd) { $readyCmd.PSObject.Properties['AutoCopy'] } else { $null }
                         $cmdAutoCopy = ($null -ne $autoCopyProp -and $autoCopyProp.Value -eq $true)
@@ -1700,7 +1877,7 @@ public static class FfStdoutWakeup {
                             }
                         }
                         if ($isDesktop) { $state.HasCapturedContext = $true }
-                        & $presentNotice $readyTitle $state.LastAnswer $srcText $isShortComplete $autoCopied $false ([string]$msg.commandId) ($isDesktop -and $state.HasCapturedContext) $true
+                        & $presentNotice $readyTitle $state.LastAnswer $srcText $isShortComplete $autoCopied $false ([string]$msg.commandId) ($isDesktop -and $state.HasCapturedContext) $true $state.NotionSources $state.NotionConflicts
                         $outMode = if ($null -ne $msg.PSObject.Properties['outputMode'] -and $msg.outputMode) { [string]$msg.outputMode } elseif ($null -ne $readyCmd -and $null -ne $readyCmd.PSObject.Properties['OutputMode']) { [string]$readyCmd.OutputMode } else { 'both' }
                         if ($outMode -eq 'full') { & $openFullView }
                         if ($null -ne $arrived -and $traceId -and $traces.ContainsKey($traceId)) {
@@ -1721,7 +1898,7 @@ public static class FfStdoutWakeup {
                 } elseif ($msg.type -eq 'hint.error' -or $msg.type -eq 'command.error') {
                     # A second hotkey press can yield 'busy' while the first job is
                     # still running. Keep Cancel enabled for that original job.
-                    $allowed = @('ai_disabled','busy','cooldown','quota_exceeded','empty_context','not_ready','stale_context','cancelled','ai_unavailable','ai_unauthorized','ai_rate_limited','ai_timeout','command_failed','unknown_command','invalid_command','oversized_command','budget_unavailable','budget_rate_limit','budget_cost_limit','budget_input_too_large','pricing_unavailable','emotion_opt_in_required','emotion_invalid_input','emotion_invalid_response','emotion_diagnostic_rejected')
+                    $allowed = @('ai_disabled','busy','cooldown','quota_exceeded','empty_context','not_ready','stale_context','cancelled','ai_unavailable','ai_unauthorized','ai_rate_limited','ai_timeout','command_failed','unknown_command','invalid_command','oversized_command','budget_unavailable','budget_rate_limit','budget_cost_limit','budget_input_too_large','pricing_unavailable','emotion_opt_in_required','emotion_invalid_input','emotion_invalid_response','emotion_diagnostic_rejected','notion_unauthorized','notion_unavailable','notion_token_required','notion_no_sources','notion_ambiguous_client','stale_notion_index')
                     $code = [string]$msg.code
                     if ($code -notin $allowed) { $code = 'unknown_error' }
                     $outcome = if ($code -eq 'cancelled') {'cancelled'} elseif ($code -eq 'ai_timeout') {'timeout'} else {'error'}
@@ -1743,6 +1920,24 @@ public static class FfStdoutWakeup {
                     } elseif (-not $errorJobId -and -not $state.ActiveHint) {
                         $Status.Text = 'LIVE: ' + $errorText
                     }
+                } elseif ($msg.type -eq 'notion.status') {
+                    $state.LastNotionStatus = $msg
+                    if ($state.KnowledgeForm -and -not $state.KnowledgeForm.IsDisposed) { & $state.KnowledgeForm.UpdateStatus $msg }
+                    if ($null -ne $msg.PSObject.Properties['errorCode'] -and [string]$msg.errorCode -eq 'notion_unauthorized') {
+                        $Status.Text = 'Notion: odmowa dostępu (401/403) — zablokowano indeks.'
+                    }
+                } elseif ($msg.type -eq 'notion.connection') {
+                    if ($state.KnowledgeForm -and -not $state.KnowledgeForm.IsDisposed) { & $state.KnowledgeForm.UpdateConnectionTest $msg }
+                } elseif ($msg.type -eq 'notion.results') {
+                    if (-not $state.LastSearchOpId -or [string]$msg.operationId -ceq $state.LastSearchOpId) {
+                        if ($state.KnowledgeForm -and -not $state.KnowledgeForm.IsDisposed) { & $state.KnowledgeForm.UpdateResults $msg }
+                    }
+                } elseif ($msg.type -eq 'notion.ambiguous') {
+                    $cands = @($msg.candidates) -join ', '
+                    $Status.Text = 'Notion: niejednoznaczny klient (' + $cands + '). Wybierz klienta w oknie Wiedza.'
+                    if ($state.KnowledgeForm -and -not $state.KnowledgeForm.IsDisposed) {
+                        & $state.KnowledgeForm.ShowAmbiguousPrompt $msg.candidates
+                    }
                 } elseif ($msg.type -eq 'emotion.ready') {
                     if (($msg.schemaVersion -ne 1) -or ($msg.ephemeralOnly -ne $true) -or
                         ($null -eq $msg.result) -or
@@ -1754,7 +1949,7 @@ public static class FfStdoutWakeup {
                     $Status.Text = 'Emotion: zakończono analizę tonu (dane efemeryczne, bez zapisu).'
                 } elseif ($msg.type -eq 'hint.invalidate') {
                     if ($state.LastHintJobId -and [string]$msg.jobId -eq $state.LastHintJobId) {
-                        $state.LastAnswer = ''; $state.LastMarkdown = ''; if($state.FullForm -and -not $state.FullForm.IsDisposed){& $state.FullForm.Close;$state.FullForm=$null}
+                        $state.LastAnswer = ''; $state.LastMarkdown = ''; $state.NotionSources = @(); $state.NotionConflicts = @(); $state.NotionClient = ''; if($state.FullForm -and -not $state.FullForm.IsDisposed){& $state.FullForm.Close;$state.FullForm=$null}
                         $state.LastHintJobId = ''
                         $sourceLabel.Text = ''
                         $Status.Text = 'LIVE: podpowiedź nieaktualna po zmianie transkrypcji. Kopiowanie zablokowane.'
@@ -1765,7 +1960,7 @@ public static class FfStdoutWakeup {
                     if ($msg.type -eq 'session.action' -and $msg.action -eq 'cancel' -and $msg.accepted -eq $true) {
                         & $resetStream
                         $state.LastBusyNoticeKey = ''
-                        $state.LastAnswer = ''; $state.LastMarkdown = ''; if($state.FullForm -and -not $state.FullForm.IsDisposed){& $state.FullForm.Close;$state.FullForm=$null}
+                        $state.LastAnswer = ''; $state.LastMarkdown = ''; $state.NotionSources = @(); $state.NotionConflicts = @(); $state.NotionClient = ''; if($state.FullForm -and -not $state.FullForm.IsDisposed){& $state.FullForm.Close;$state.FullForm=$null}
                         $state.LastHintJobId = ''
                         $sourceLabel.Text = ''
                         $resultLabel.Text = ''
@@ -1844,6 +2039,11 @@ public static class FfStdoutWakeup {
         $state.LastSourceLabel = ''
         $state.LastHintJobId = ''
         $state.EmotionOptInConsented = $false
+        $state.NotionSources = @()
+        $state.NotionConflicts = @()
+        $state.NotionClient = ''
+        $state.PendingPreviewNotion = $null
+        $state.LastNotionStatus = $null
         if ($isDesktop -and $null -ne $DesktopPreview) {
             $DesktopPreview.Clear()
             $btnSlice.Enabled = $false
@@ -1852,6 +2052,7 @@ public static class FfStdoutWakeup {
         }
         if ($state.FullForm -and -not $state.FullForm.IsDisposed) { & $state.FullForm.Close; $state.FullForm = $null }
         if ($state.EmotionForm -and -not $state.EmotionForm.IsDisposed) { & $state.EmotionForm.Close; $state.EmotionForm = $null }
+        if ($state.KnowledgeForm -and -not $state.KnowledgeForm.IsDisposed) { & $state.KnowledgeForm.Close; $state.KnowledgeForm = $null }
         $sourceLabel.Text = ''
         $resultLabel.Text = ''
         & $wpfNotice.SetState 'FF Assistant' '' '' $false $false $false '' $false $false
@@ -1888,6 +2089,7 @@ public static class FfStdoutWakeup {
         $fCmds = $btnCommands
         $fApi = $btnApiKey
         $fEmo = $btnEmotion
+        $fKnowledge = $btnKnowledge
         $fFast = $chkFastMode
         $fPrev = $DesktopPreview
         $fSlice = $btnSlice
@@ -1941,6 +2143,8 @@ public static class FfStdoutWakeup {
                 $fApi.PerformClick()
             }.GetNewClosure()) -OnEmotion ({
                 $fEmo.PerformClick()
+            }.GetNewClosure()) -OnKnowledge ({
+                $fKnowledge.PerformClick()
             }.GetNewClosure()) -OnToggleFast ({
                 param([bool]$checked)
                 if ($fIsDesktop -and $fFast.Checked -ne $checked) { $fFast.Checked = $checked }
@@ -2051,6 +2255,7 @@ public static class FfStdoutWakeup {
         [Windows.Forms.Application]::RemoveMessageFilter($hotkey)
         $hotkey.Dispose()
         if ($state.EmotionForm -and -not $state.EmotionForm.IsDisposed) { & $state.EmotionForm.Close; $state.EmotionForm = $null }
+        if ($state.KnowledgeForm -and -not $state.KnowledgeForm.IsDisposed) { & $state.KnowledgeForm.Close; $state.KnowledgeForm = $null }
         if ($state.WpfElementHost -and -not $state.WpfElementHost.IsDisposed) { try { $state.WpfElementHost.Dispose() } catch {}; $state.WpfElementHost = $null }
         & $terminate 'okno zamknięte'
         $poll.Dispose()

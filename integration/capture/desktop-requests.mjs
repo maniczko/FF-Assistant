@@ -6,7 +6,7 @@ import {selectTranscriptContext} from '../live/transcript-context.mjs';
 const NOTICES = new Set(['clipboard_not_restored', 'focus_not_restored', 'previous_state_recovered']);
 const safeDiag = value => (typeof value === 'string' && /^[A-Za-z0-9_:=;,.-]{1,300}$/.test(value) ? value : null);
 
-const TIMING_FIELDS = ['worker_spawn_ms','observe_ms','expand_ms','tab_switch_ms','read_ms','settle_ms','restore_ms','obs_count','reader'];
+const TIMING_FIELDS = ['worker_spawn_ms','observe_ms','expand_ms','tab_switch_ms','read_ms','settle_ms','restore_ms','obs_count','reader','retrieval_ms'];
 function mergeTiming(latency, timing) {
   if (!timing || typeof timing !== 'object') return;
   for (const key of TIMING_FIELDS) {
@@ -14,7 +14,7 @@ function mergeTiming(latency, timing) {
   }
 }
 
-export function createDesktopRequests({reader, session, service, emit, demo=false, approvalMs=60000, maxContextAgeMs=90000, now=() => Date.now(), commandRegistry=null, prewarmAi=null}) {
+export function createDesktopRequests({reader, session, service, emit, demo=false, approvalMs=60000, maxContextAgeMs=90000, now=() => Date.now(), commandRegistry=null, prewarmAi=null, notionService=null}) {
   let active = null;
   let lastCaptured = null;
   const usedIds = new Set();
@@ -43,7 +43,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
       const cleanDiag = safeDiag(diag);
       emit({type:'desktop.error',operationId,code,jobId,...(cleanDiag ? {diag:cleanDiag} : {}),latency:{...latency,operationId,worker_ms:performance.now()-started}});
     };
-    const openPreviewGate = (previewText, notices) => {
+    const openPreviewGate = (previewText, notices, notionMeta = null) => {
       let pendingDecision;
       const waitDecision = id => new Promise(resolve => {
         const finish = decision => {
@@ -63,7 +63,14 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         showPreview: async ({id, context: shown}) => {
           pendingDecision = waitDecision(id);
           const notice = (notices ?? []).find(code => NOTICES.has(code));
-          emit({type:'desktop.preview',operationId,approvalId:id,context:shown,...(notice ? {notice} : {})});
+          emit({
+            type:'desktop.preview',
+            operationId,
+            approvalId:id,
+            context:shown,
+            ...(notice ? {notice} : {}),
+            ...(notionMeta ? { notion: notionMeta } : {})
+          });
         },
         requestDecision: () => pendingDecision
       });
@@ -121,8 +128,8 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
             },
             onDelta: ev => deltaEmitter.push(ev)
           }).finally(() => deltaEmitter.stop());
-        } else {
-          previewPromise = openPreviewGate(context, frame.notices);
+        } else if (!fast || !cmd.useNotion || !notionService) {
+          previewPromise = !fast ? openPreviewGate(context, frame.notices) : null;
         }
       };
 
@@ -163,7 +170,12 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         };
         const result = await fastAiPromise;
         if (signal.aborted) return error('cancelled', result?.jobId ?? result?.hint?.jobId);
-        if (!result.ok) return error(result.code, result.jobId);
+        if (!result.ok) {
+          if (result.code === 'notion_ambiguous_client' && result.candidates) {
+            emit({ type: 'notion.ambiguous', operationId, candidates: result.candidates });
+          }
+          return error(result.code, result.jobId);
+        }
         const notice = (captured.notices ?? []).find(code => NOTICES.has(code));
         emit({...result.hint,operationId,...(notice ? {notice} : {}),latency:{...latency,operationId,worker_ms:performance.now()-started,...(safeDiag(captured.diag) ? {diag:safeDiag(captured.diag)} : {})}});
         return;
@@ -172,11 +184,50 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
       if (fastEmptyError) return error('empty_context');
 
       let contextToSend = context;
+      let precomputedNotionContext = null;
+      let notionPreviewMeta = null;
+      if (!fast && cmd.useNotion && notionService) {
+        precomputedNotionContext = await notionService.resolveContextForPrompt({
+          transcriptText: context,
+          sessionId: captured.sourceId ?? early?.sourceId ?? '',
+          command: cmd
+        });
+        if (!precomputedNotionContext?.ok) {
+          return error(precomputedNotionContext?.code || 'notion_unavailable');
+        }
+        if (precomputedNotionContext.status === 'ambiguous') {
+          emit({ type: 'notion.ambiguous', operationId, candidates: precomputedNotionContext.candidates || [] });
+          return error('notion_ambiguous_client');
+        }
+        notionPreviewMeta = {
+          status: precomputedNotionContext.status,
+          client: precomputedNotionContext.resolvedClient || null,
+          indexVersion: precomputedNotionContext.indexVersion ?? 0,
+          conflictsCount: (precomputedNotionContext.conflicts || []).length,
+          sources: (precomputedNotionContext.snippets || []).map(s => ({
+            title: s.title, url: s.url, meetingDate: s.meetingDate, evidenceKind: s.evidenceKind, excerpt: s.excerpt
+          }))
+        };
+      }
       if (!fast) {
-        const approval = await (previewPromise ?? openPreviewGate(context, captured.notices));
+        const approval = await (previewPromise ?? openPreviewGate(context, captured.notices, notionPreviewMeta));
         if (signal.aborted) return error('cancelled');
         if (!approval.approved) return error('privacy_denied');
         contextToSend = approval.context;
+        if (approval.sliced && cmd.useNotion && notionService) {
+          precomputedNotionContext = await notionService.resolveContextForPrompt({
+            transcriptText: contextToSend,
+            sessionId: captured.sourceId ?? early?.sourceId ?? '',
+            command: cmd
+          });
+          if (!precomputedNotionContext?.ok) {
+            return error(precomputedNotionContext?.code || 'notion_unavailable');
+          }
+          if (precomputedNotionContext.status === 'ambiguous') {
+            emit({ type: 'notion.ambiguous', operationId, candidates: precomputedNotionContext.candidates || [] });
+            return error('notion_ambiguous_client');
+          }
+        }
         if (!demo) {
           if (typeof reader.verify === 'function') {
             // Recoverable reader: send exactly the approved preview, but only while the same
@@ -202,6 +253,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
       try {
         result = await service.request({
           commandId,
+          precomputedNotionContext,
           latency,
           signal,
           onAccepted: data => {
@@ -214,7 +266,12 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         deltaEmitter.stop();
       }
       if (signal.aborted) return error('cancelled',result.jobId ?? result.hint?.jobId);
-      if (!result.ok) return error(result.code,result.jobId);
+      if (!result.ok) {
+        if (result.code === 'notion_ambiguous_client' && result.candidates) {
+          emit({ type: 'notion.ambiguous', operationId, candidates: result.candidates });
+        }
+        return error(result.code,result.jobId);
+      }
       const notice = (captured.notices ?? []).find(code => NOTICES.has(code));
       emit({...result.hint,operationId,...(notice ? {notice} : {}),latency:{...latency,operationId,worker_ms:performance.now()-started,...(safeDiag(captured.diag) ? {diag:safeDiag(captured.diag)} : {})}});
     } catch {
@@ -271,7 +328,12 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         deltaEmitter.stop();
       }
       if (signal.aborted) return error('cancelled',result.jobId ?? result.hint?.jobId);
-      if (!result.ok) return error(result.code,result.jobId);
+      if (!result.ok) {
+        if (result.code === 'notion_ambiguous_client' && result.candidates) {
+          emit({ type: 'notion.ambiguous', operationId, candidates: result.candidates });
+        }
+        return error(result.code,result.jobId);
+      }
       emit({...result.hint,operationId,reusedContext:true,latency:{...latency,operationId,worker_ms:performance.now()-started}});
     } catch {
       error(signal.aborted ? 'cancelled' : 'command_failed');

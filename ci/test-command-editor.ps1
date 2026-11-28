@@ -107,17 +107,18 @@ try {
             throw ('Duplicate must create disabled shortcut-free clone, got count=' + $ed.Commands.Count)
         }
         $templates = @(Get-FirefliesCommandTemplates)
-        if ($templates.Count -ne 8) {
-            throw ('Expected 8 command templates, got ' + $templates.Count)
+        if ($templates.Count -ne 9) {
+            throw ('Expected 9 command templates, got ' + $templates.Count)
         }
         foreach ($tpl in $templates) {
             if ($tpl.Enabled -ne $false -or $tpl.Shortcut -cne '') {
                 throw ('Template must start disabled and without shortcut: ' + $tpl.Id)
             }
         }
-        if ($ed.TemplateBox.Items.Count -ne 8) {
-            throw ('Expected 8 items in TemplateBox, got ' + $ed.TemplateBox.Items.Count)
+        if ($ed.TemplateBox.Items.Count -ne 9) {
+            throw ('Expected 9 items in TemplateBox, got ' + $ed.TemplateBox.Items.Count)
         }
+        if ($migratedV4[0].UseNotion -ne $false) { throw 'Legacy v4 migration must keep UseNotion=false' }
         $ed.TemplateBox.SelectedIndex = 0
         $ed.AddTemplateBtn.PerformClick()
         [Windows.Forms.Application]::DoEvents()
@@ -126,15 +127,15 @@ try {
         }
         $lenPath = Join-Path $tmpDir 'length-roundtrip.json'
         $lenCmds = @(
-            [pscustomobject]@{ Id='len-brief'; Name='Krotko'; Prompt='Odpowiedz krotko'; Shortcut='Ctrl+Alt+1'; Enabled=$true; OutputMode='both'; Language='pl'; Style='plain'; TriggerMode='manual'; AutoCopy=$false; AutoHideSeconds=10; Length='brief' },
-            [pscustomobject]@{ Id='len-std'; Name='Standard'; Prompt='Standardowo'; Shortcut='Ctrl+Alt+2'; Enabled=$true; OutputMode='widget'; Language='en'; Style='structured'; TriggerMode='oneClick'; AutoCopy=$false; AutoHideSeconds=12; Length='standard' },
-            [pscustomobject]@{ Id='len-det'; Name='Szczegolowo'; Prompt='Szczegolowo'; Shortcut=''; Enabled=$false; OutputMode='full'; Language='fr'; Style='table'; TriggerMode='manual'; AutoCopy=$true; AutoHideSeconds=15; Length='detailed' }
+            [pscustomobject]@{ Id='len-brief'; Name='Krotko'; Prompt='Odpowiedz krotko'; Shortcut='Ctrl+Alt+1'; Enabled=$true; OutputMode='both'; Language='pl'; Style='plain'; TriggerMode='manual'; AutoCopy=$false; AutoHideSeconds=10; Length='brief'; UseNotion=$false },
+            [pscustomobject]@{ Id='len-std'; Name='Standard'; Prompt='Standardowo'; Shortcut='Ctrl+Alt+2'; Enabled=$true; OutputMode='widget'; Language='en'; Style='structured'; TriggerMode='oneClick'; AutoCopy=$false; AutoHideSeconds=12; Length='standard'; UseNotion=$true; NotionMode='decisions'; NotionLimit=3 },
+            [pscustomobject]@{ Id='len-det'; Name='Szczegolowo'; Prompt='Szczegolowo'; Shortcut=''; Enabled=$false; OutputMode='full'; Language='fr'; Style='table'; TriggerMode='manual'; AutoCopy=$true; AutoHideSeconds=15; Length='detailed'; UseNotion=$false }
         )
         $null = Save-FirefliesCommands -Path $lenPath -Commands $lenCmds
         $reloaded = Read-FirefliesCommands -Path $lenPath
         $reloadedList = if ($reloaded -is [System.Collections.IDictionary] -and $reloaded.Contains('Commands')) { @($reloaded['Commands']) } elseif ($reloaded -and $reloaded.PSObject.Properties['Commands']) { @($reloaded.Commands) } else { @($reloaded) }
-        if ($reloadedList.Count -ne 3 -or $reloadedList[0].Length -cne 'brief' -or $reloadedList[1].Length -cne 'standard' -or $reloadedList[2].Length -cne 'detailed') {
-            throw 'Length round-trip failed across Save-FirefliesCommands / Read-FirefliesCommands'
+        if ($reloadedList.Count -ne 3 -or $reloadedList[0].Length -cne 'brief' -or $reloadedList[1].Length -cne 'standard' -or $reloadedList[2].Length -cne 'detailed' -or $reloadedList[1].UseNotion -ne $true -or $reloadedList[1].NotionMode -cne 'decisions' -or $reloadedList[1].NotionLimit -ne 3) {
+            throw 'Length/Notion round-trip failed across Save-FirefliesCommands / Read-FirefliesCommands'
         }
     } finally {
         $ed.Form.Close()

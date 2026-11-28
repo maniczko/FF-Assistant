@@ -22,6 +22,7 @@ import {createWindowsTextReader} from './capture/windows-text-reader.mjs';
 import {createDesktopReader} from './capture/desktop-reader.mjs';
 import {createDesktopRequests} from './capture/desktop-requests.mjs';
 import {buildEmotionRequestPayload,validateAndNormalizeEmotionResult} from './emotion/emotion-analyzer.mjs';
+import {createNotionService} from './notion/notion-service.mjs';
 
 const argv = new Set(process.argv.slice(2));
 const valid = new Set(['--demo', '--demo-openai', '--live', '--desktop', '--desktop-demo', '--consent', '--send-to-openai']);
@@ -149,8 +150,41 @@ if (modeDesktopDemo) {
   });
   generate=createOpenAIHintGenerator({apiKey:openaiKey,model:process.env.FF_OPENAI_MODEL || 'gpt-5.4-mini',timeoutMs:20000,returnUsage:true,commandRegistry,maxOutputTokensCap: budgetGuard?.maxOutputTokens,dualOutput:true});
 }
-const service=new ManualHintService({session,generate,enabled:true,maxRequests:modeDemoOpenAI?1:(modeDesktop?60:20),cooldownMs:modeDesktop?1200:8000,rerunCooldownMs:modeDesktop?250:undefined,origin:modeDemo||modeDesktopDemo?'synthetic-fixture-only':'openai-manual',budgetGuard,commandRegistry});
-const desktop = modeDesktop ? createDesktopRequests({session,service,emit,demo:modeDesktopDemo,commandRegistry,
+let notionService = null;
+if (modeDesktop) {
+  notionService = createNotionService({
+    token: modeDesktopDemo ? '' : (process.env.NOTION_API_KEY?.trim() || ''),
+    configPath: process.env.FF_NOTION_CONFIG_FILE?.trim() || '',
+    demo: modeDesktopDemo,
+    budgetGuard
+  });
+}
+if (modeDesktopDemo && typeof generate === 'function') {
+  const baseDemoGenerate = generate;
+  generate = async ({ commandId, command, notionContext }) => {
+    if (command?.useNotion && notionContext) {
+      if (notionContext.snippets?.length) {
+        const s0 = notionContext.snippets[0];
+        const shortTxt = `[N1] ${s0.title} (${s0.meetingDate}): ${s0.excerpt.slice(0, 140)}`;
+        const refs = notionContext.snippets.map((s, idx) => `- **[N${idx + 1}] ${s.title}** (${s.meetingDate}, \`${s.evidenceKind}\`): ${s.excerpt}\n  Źródło: [Otwórz w Notion](${s.url})`).join('\n');
+        const conflictWarn = notionContext.conflicts?.length
+          ? `\n\n> **Uwaga — konflikt między notatkami Notion:** ${notionContext.conflicts.map(c => `${c.newer.title} (${c.newer.meetingDate}) vs ${c.older.title} (${c.older.meetingDate}) [${c.reason}]`).join('; ')}`
+          : '';
+        return {
+          text: shortTxt.slice(0, 320),
+          fullText: `## Podpowiedź z kontekstem Notion (${notionContext.resolvedClient || 'dozwolone źródło'})\n\n- **Bieżący fragment:** wdrożenie testowe — sprawdzenie harmonogramu i kolejnych kroków.\n\n### Źródła Notion\n${refs}${conflictWarn}`
+        };
+      }
+      return {
+        text: 'Brak danych w dozwolonych notatkach Notion dla tego kontekstu.',
+        fullText: '## Kontekst Notion\n\nBrak potwierdzenia w dozwolonych notatkach Notion dla bieżącego fragmentu rozmowy.'
+      };
+    }
+    return baseDemoGenerate({ commandId, command });
+  };
+}
+const service=new ManualHintService({session,generate,enabled:true,maxRequests:modeDemoOpenAI?1:(modeDesktop?60:20),cooldownMs:modeDesktop?1200:8000,rerunCooldownMs:modeDesktop?250:undefined,origin:modeDemo||modeDesktopDemo?'synthetic-fixture-only':'openai-manual',budgetGuard,commandRegistry,notionService});
+const desktop = modeDesktop ? createDesktopRequests({session,service,emit,demo:modeDesktopDemo,commandRegistry,notionService,
   prewarmAi: modeDesktop && !modeDesktopDemo ? (() => generate?.prewarm?.()) : null,
   reader:modeDesktopDemo ? {
     capture:async()=>({ok:true,text:'Testowe wdrożenie jest gotowe.\nJakie są następne kroki?'}),
@@ -271,6 +305,7 @@ function stop(){
   heartbeat.stop();
   freshness.stop();
   desktop?.stop();
+  notionService?.clear?.();
   generate?.close?.();
   service.stop();
   session.stop();
@@ -288,6 +323,40 @@ const rl=createInterface({input:process.stdin,crlfDelay:Infinity});
 rl.on('line',async line=>{
   if(ended) return;
   if (modeDesktop) {
+    if (line.startsWith('notion-') && line.length <= 1024 && notionService) {
+      const [nAct, nArg1, nArg2] = line.trim().split(/\s+/);
+      if (nAct === 'notion-status' && !nArg1) {
+        emit({ type: 'notion.status', ...notionService.status() });
+      } else if (nAct === 'notion-sync' && (!nArg1 || nArg1 === 'force') && !nArg2) {
+        const res = await notionService.sync({ force: nArg1 === 'force' });
+        emit({ type: 'notion.status', ...res });
+      } else if (nAct === 'notion-test' && !nArg1) {
+        const res = await notionService.testConnection();
+        emit({ type: 'notion.connection', ...res });
+        emit({ type: 'notion.status', ...notionService.status() });
+      } else if (nAct === 'notion-reload' && !nArg1) {
+        const st = notionService.reloadConfig(process.env.FF_NOTION_CONFIG_FILE?.trim() || '');
+        emit({ type: 'notion.status', ...st });
+      } else if (nAct === 'notion-client' && nArg1 && !nArg2) {
+        let clientName = '';
+        try { clientName = Buffer.from(nArg1, 'base64').toString('utf8'); } catch {}
+        const st = notionService.setPinnedClient(clientName);
+        emit({ type: 'notion.status', ...st });
+      } else if (nAct === 'notion-search' && /^[a-f0-9]{32}$/.test(nArg1 || '') && nArg2) {
+        let params = {};
+        try { params = JSON.parse(Buffer.from(nArg2, 'base64').toString('utf8')); } catch {}
+        const res = notionService.searchManual({
+          query: typeof params.query === 'string' ? params.query : '',
+          client: typeof params.client === 'string' ? params.client : '',
+          project: typeof params.project === 'string' ? params.project : '',
+          dateFrom: typeof params.dateFrom === 'string' ? params.dateFrom : '',
+          dateTo: typeof params.dateTo === 'string' ? params.dateTo : '',
+          limit: Number.isInteger(params.limit) ? params.limit : 15
+        });
+        emit({ type: 'notion.results', operationId: nArg1, ...res });
+      }
+      return;
+    }
     if (line.length > 140) return;
     const [action, first, second, third, ...rest] = line.trim().split(/\s+/);
     if (rest.length) return;

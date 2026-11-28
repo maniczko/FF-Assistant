@@ -6,12 +6,14 @@ const SHORT_IDS = new Set(['answer-short', 'ask-risk', 'next-step']);
 const OUTPUT_MODES = new Set(['widget', 'full', 'both']);
 const STYLES = new Set(['plain', 'structured', 'table']);
 const LENGTHS = new Set(['brief', 'standard', 'detailed']);
+const NOTION_MODES = new Set(['auto', 'decisions', 'tasks', 'risks', 'reply']);
 const MAX_COMMANDS = 200;
 
 function freezeCommand(id, {
   title, instruction, profile, maxOutputTokens, maxAnswerChars, maxContextChars,
   outputMode = 'both', language = 'auto', style = 'plain', length = 'standard',
-  triggerMode = 'manual', autoCopy = false, autoHideSeconds = 14, dualOutput = null
+  triggerMode = 'manual', autoCopy = false, autoHideSeconds = 14, dualOutput = null,
+  useNotion = false, notionMode = 'auto', notionLimit = 5
 }) {
   const isExtended = profile === 'extended';
   const normalizedOutputMode = OUTPUT_MODES.has(outputMode) ? outputMode : 'both';
@@ -23,6 +25,8 @@ function freezeCommand(id, {
   const normalizedTrigger = triggerMode === 'oneClick' ? 'oneClick' : 'manual';
   const normalizedHide = Number.isInteger(autoHideSeconds) && autoHideSeconds >= 0 && autoHideSeconds <= 120
     ? autoHideSeconds : 14;
+  const normalizedNotionMode = NOTION_MODES.has(notionMode) ? notionMode : 'auto';
+  const normalizedNotionLimit = Number.isInteger(notionLimit) && notionLimit >= 1 && notionLimit <= 8 ? notionLimit : 5;
   return Object.freeze({
     id,
     title,
@@ -35,6 +39,9 @@ function freezeCommand(id, {
     triggerMode: normalizedTrigger,
     autoCopy: autoCopy === true,
     autoHideSeconds: normalizedHide,
+    useNotion: useNotion === true,
+    notionMode: normalizedNotionMode,
+    notionLimit: normalizedNotionLimit,
     ...(typeof dualOutput === 'boolean' ? { dualOutput } : {}),
     maxOutputTokens: maxOutputTokens ?? (isExtended ? 900 : 240),
     maxAnswerChars: maxAnswerChars ?? (isExtended ? 4000 : 500),
@@ -121,6 +128,9 @@ export function createCommandRegistry(entries = []) {
     const rawAutoCopy = raw.AutoCopy ?? raw.autoCopy ?? false;
     const rawHide = raw.AutoHideSeconds ?? raw.autoHideSeconds ?? 14;
     const rawDual = raw.DualOutput ?? raw.dualOutput;
+    const rawUseNotion = raw.UseNotion ?? raw.useNotion ?? false;
+    const rawNotionMode = String(raw.NotionMode ?? raw.notionMode ?? 'auto').trim().toLowerCase();
+    const rawNotionLimit = raw.NotionLimit ?? raw.notionLimit ?? 5;
     map[id] = freezeCommand(id, {
       title, instruction, profile,
       outputMode: OUTPUT_MODES.has(rawOutput) ? rawOutput : 'both',
@@ -130,6 +140,9 @@ export function createCommandRegistry(entries = []) {
       triggerMode: rawTrig === 'oneClick' ? 'oneClick' : 'manual',
       autoCopy: rawAutoCopy === true,
       autoHideSeconds: Number.isInteger(rawHide) ? rawHide : 14,
+      useNotion: rawUseNotion === true,
+      notionMode: NOTION_MODES.has(rawNotionMode) ? rawNotionMode : 'auto',
+      notionLimit: Number.isInteger(rawNotionLimit) ? rawNotionLimit : 5,
       ...(typeof rawDual === 'boolean' ? { dualOutput: rawDual } : {})
     });
   }

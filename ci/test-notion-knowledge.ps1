@@ -1,0 +1,93 @@
+#requires -Version 5.1
+# V1.1 Notion Knowledge Engine Windows PowerShell 5.1 UI, DPAPI, Allowlist & Integration CI test (ASCII-only).
+[CmdletBinding()]
+param()
+$ErrorActionPreference = 'Stop'
+if ([Threading.Thread]::CurrentThread.ApartmentState -ne 'STA') { throw 'STA required' }
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+$root = Split-Path -Parent $PSScriptRoot
+
+. (Join-Path $root 'scripts\ApiSecretStore.ps1')
+. (Join-Path $root 'apps\desktop-windows-test\WpfNotification.ps1')
+. (Join-Path $root 'scripts\NotionKnowledgeWindow.ps1')
+. (Join-Path $root 'apps\desktop-windows-test\LiveManualUi.ps1')
+
+$tmpDir = Join-Path ([IO.Path]::GetTempPath()) ('ff-notion-ps-test-' + [guid]::NewGuid().ToString('N'))
+try {
+    [void][IO.Directory]::CreateDirectory($tmpDir)
+
+    # 1. DPAPI Notion token storage (CurrentUser isolated temp path)
+    $tokPath = Join-Path $tmpDir 'notion-token.dpapi'
+    $saved = Save-FfNotionApiToken -Token 'secret_test_notion_integration_token_123456' -SecretPath $tokPath
+    if (-not $saved.Saved -or $saved.Source -cne 'dpapi' -or $saved.Masked.Contains('123456')) {
+        throw 'DPAPI Notion token save/mask check failed'
+    }
+    $readBack = Read-FfNotionApiToken -SecretPath $tokPath
+    if ($readBack -cne 'secret_test_notion_integration_token_123456') {
+        throw 'DPAPI Notion token round-trip failed'
+    }
+    $st = Get-FfNotionApiTokenStatus -SecretPath $tokPath
+    if (-not $st.HasKey -or $st.Source -cne 'dpapi') { throw 'DPAPI status failed' }
+    if (-not (Remove-FfNotionApiToken -SecretPath $tokPath)) { throw 'DPAPI token cleanup failed' }
+
+    # 2. Safe Notion URL allowlist & config serialization
+    if (-not (Test-FfSafeNotionUrl 'https://app.notion.com/p/416e1de1f67a8003bce0ff431967e1d3')) { throw 'Valid app.notion.com URL rejected' }
+    if (Test-FfSafeNotionUrl 'http://notion.so/insecure') { throw 'HTTP Notion URL accepted' }
+    if (Test-FfSafeNotionUrl 'javascript:alert(1)') { throw 'Unsafe scheme accepted' }
+    $srcCfgPath = Join-Path $tmpDir 'notion-sources.json'
+    Save-FfNotionSourcesFile -Path $srcCfgPath -Sources @(
+        [pscustomobject]@{ id = 'https://www.notion.so/416e1de1f67a8003bce0ff431967e1d3'; kind = 'page'; label = 'Fireflies'; clientHint = 'Klient Alfa'; projectHint = ''; enabled = $true }
+    )
+    $loadedCfg = Read-FfNotionSourcesFile -Path $srcCfgPath
+    if ($loadedCfg.sources.Count -ne 1 -or $loadedCfg.sources[0].id -cne '416e1de1-f67a-8003-bce0-ff431967e1d3') {
+        throw 'Notion allowlist config round-trip failed'
+    }
+
+    # 3. WPF Wiedza window rendering (status, conflict banner, safe source URL cards)
+    $knWin = New-FfWpfKnowledgeWindow -SourcesConfigPath $srcCfgPath -IsDemo $true -OnOpenUrl { param($u) $null = $u }
+    try {
+        & $knWin.UpdateStatus ([pscustomobject]@{ state = 'synced'; noteCount = 3; chunkCount = 7; lastSyncedAt = '2026-11-28T07:00:00Z'; clients = @('Klient Alfa','Klient Beta'); pinnedClient = 'Klient Alfa'; errorCode = $null })
+        if ($knWin.Controls.IndexStatus.Text -notmatch 'Notatki w RAM: 3') { throw 'Knowledge status render failed' }
+        & $knWin.UpdateResults ([pscustomobject]@{
+            ok = $true; indexVersion = 2; retrievalMs = 1.8;
+            conflicts = @([pscustomobject]@{ reason = 'date_changed'; newer = @{ title = 'Nowsza'; meetingDate = '2026-11-26' }; older = @{ title = 'Starsza'; meetingDate = '2026-11-20' } });
+            items = @([pscustomobject]@{ title = 'Wdrozenie CPA'; url = 'https://www.notion.so/11111111111141118111111111111101'; meetingDate = '2026-11-26'; client = 'Klient Alfa'; project = 'CPA'; evidenceKind = 'decision'; heading = 'Overview'; excerpt = 'Decyzja testowa.' })
+        })
+        if ($knWin.Controls.ResultsStack.Children.Count -ne 1 -or $knWin.Controls.ConflictBanner.Visibility -ne [System.Windows.Visibility]::Visible) {
+            throw 'Knowledge results/conflict banner failed'
+        }
+    } finally {
+        & $knWin.Close
+    }
+
+    # 4. Notification card Notion citation strip & Full Result sources panel
+    $notice = New-FfWpfNotification -Desktop -AutoHideSeconds 10
+    try {
+        & $notice.SetState 'Test Notion' 'Odpowiedz testowa' 'Fireflies Desktop + Notion (1)' $true $false $false 'answer-short' $false $true @(
+            [pscustomobject]@{ title = 'Spotkanie CPA'; url = 'https://www.notion.so/11111111111141118111111111111101'; meetingDate = '2026-11-26'; evidenceKind = 'decision' }
+        ) @(
+            [pscustomobject]@{ reason = 'date_changed'; newer = @{ title = 'A' }; older = @{ title = 'B' } }
+        )
+        if ($notice.Context.Controls.NotionSourcesPanel.Visibility -ne [System.Windows.Visibility]::Visible -or $notice.Context.Controls.NotionSourcesPanel.Children.Count -lt 2) {
+            throw 'WPF Notification Notion source strip did not render'
+        }
+    } finally {
+        & $notice.Close
+    }
+
+    $fullWin = New-FfWpfFullResultWindow -Title 'Wynik z Notion' -Source 'Desktop + Notion' -Markdown '- Punkt [N1]' -NotionClient 'Klient Alfa' -NotionSources @(
+        [pscustomobject]@{ title = 'Spotkanie CPA'; url = 'https://www.notion.so/11111111111141118111111111111101'; meetingDate = '2026-11-26'; evidenceKind = 'decision' }
+    )
+    try {
+        if ($fullWin.Window.FindName('FullNotionBox').Visibility -ne [System.Windows.Visibility]::Visible) {
+            throw 'FullResultWindow Notion source panel did not render'
+        }
+    } finally {
+        & $fullWin.Close
+    }
+
+    Write-Output 'PASS: V1.1 Notion Knowledge Engine DPAPI, allowlist, WPF Wiedza browser, and source citations verified'
+} finally {
+    if (Test-Path -LiteralPath $tmpDir) { Remove-Item -LiteralPath $tmpDir -Recurse -Force }
+}

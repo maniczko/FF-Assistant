@@ -60,41 +60,53 @@ $name=New-Object Windows.Forms.TextBox;$name.Name='FfEdName';$name.SetBounds(306
 
 $promptLabel=New-Object Windows.Forms.Label;$promptLabel.Text='Instrukcja dla OpenAI';$promptLabel.SetBounds(306,108,320,20);$promptLabel.ForeColor=$fgMuted
 $promptCounter=New-Object Windows.Forms.Label;$promptCounter.SetBounds(750,108,148,20);$promptCounter.TextAlign='MiddleRight';$promptCounter.ForeColor=$fgMuted;$promptCounter.Anchor='Top, Right';$promptCounter.Font=New-Object Drawing.Font('Segoe UI',8.5)
-$prompt=New-Object Windows.Forms.TextBox;$prompt.Name='FfEdPrompt';$prompt.SetBounds(306,130,592,160);$prompt.Multiline=$true;$prompt.ScrollBars='Vertical';$prompt.AcceptsReturn=$true;$prompt.Anchor='Top, Left, Right';$prompt.MaxLength=12000
+$prompt=New-Object Windows.Forms.TextBox;$prompt.Name='FfEdPrompt';$prompt.SetBounds(306,130,592,130);$prompt.Multiline=$true;$prompt.ScrollBars='Vertical';$prompt.AcceptsReturn=$true;$prompt.Anchor='Top, Left, Right';$prompt.MaxLength=12000
 
-$shortcutLabel=New-Object Windows.Forms.Label;$shortcutLabel.Text='Skrót globalny (np. Ctrl+Alt+1, Ctrl+Alt+F12)';$shortcutLabel.SetBounds(306,302,380,20);$shortcutLabel.ForeColor=$fgMuted
-$shortcut=New-Object Windows.Forms.TextBox;$shortcut.Name='FfEdShortcut';$shortcut.SetBounds(306,324,230,28)
-$recordBtn=New-Object Windows.Forms.Button;$recordBtn.Name='FfEdRecord';$recordBtn.Text='Nagraj skrót';$recordBtn.SetBounds(544,323,124,30)
-$clearShortcutBtn=New-Object Windows.Forms.Button;$clearShortcutBtn.Name='FfEdClearSc';$clearShortcutBtn.Text='Wyczyść';$clearShortcutBtn.SetBounds(676,323,90,30)
-$enabled=New-Object Windows.Forms.CheckBox;$enabled.Name='FfEdEnabled';$enabled.Text='Polecenie włączone';$enabled.SetBounds(774,325,134,26)
+$shortcutLabel=New-Object Windows.Forms.Label;$shortcutLabel.Text='Skrót globalny (np. Ctrl+Alt+1, Ctrl+Alt+F12)';$shortcutLabel.SetBounds(306,268,380,20);$shortcutLabel.ForeColor=$fgMuted
+$shortcut=New-Object Windows.Forms.TextBox;$shortcut.Name='FfEdShortcut';$shortcut.SetBounds(306,290,230,28)
+$recordBtn=New-Object Windows.Forms.Button;$recordBtn.Name='FfEdRecord';$recordBtn.Text='Nagraj skrót';$recordBtn.SetBounds(544,289,124,30)
+$clearShortcutBtn=New-Object Windows.Forms.Button;$clearShortcutBtn.Name='FfEdClearSc';$clearShortcutBtn.Text='Wyczyść';$clearShortcutBtn.SetBounds(676,289,90,30)
+$enabled=New-Object Windows.Forms.CheckBox;$enabled.Name='FfEdEnabled';$enabled.Text='Polecenie włączone';$enabled.SetBounds(774,291,134,26)
 
-$shortcutWarn=New-Object Windows.Forms.Label;$shortcutWarn.Name='FfEdScWarn';$shortcutWarn.SetBounds(306,356,592,20);$shortcutWarn.ForeColor=$fgMuted;$shortcutWarn.Anchor='Top, Left, Right';$shortcutWarn.Font=New-Object Drawing.Font('Segoe UI',8.5)
+$shortcutWarn=New-Object Windows.Forms.Label;$shortcutWarn.Name='FfEdScWarn';$shortcutWarn.SetBounds(306,322,592,20);$shortcutWarn.ForeColor=$fgMuted;$shortcutWarn.Anchor='Top, Left, Right';$shortcutWarn.Font=New-Object Drawing.Font('Segoe UI',8.5)
 
-$profileLabel=New-Object Windows.Forms.Label;$profileLabel.Text='Długość odpowiedzi';$profileLabel.SetBounds(306,384,284,20);$profileLabel.ForeColor=$fgMuted
-$profileBox=New-Object Windows.Forms.ComboBox;$profileBox.Name='FfEdProfile';$profileBox.SetBounds(306,406,284,28);$profileBox.DropDownStyle='DropDownList'
+$profileLabel=New-Object Windows.Forms.Label;$profileLabel.Text='Długość odpowiedzi';$profileLabel.SetBounds(306,348,284,20);$profileLabel.ForeColor=$fgMuted
+$profileBox=New-Object Windows.Forms.ComboBox;$profileBox.Name='FfEdProfile';$profileBox.SetBounds(306,370,284,28);$profileBox.DropDownStyle='DropDownList'
 [void]$profileBox.Items.Add('Rozszerzona (podsumowanie / tłumaczenie)')
 [void]$profileBox.Items.Add('Krótka (1–2 zdania na żywo)')
 
-$outLabel=New-Object Windows.Forms.Label;$outLabel.Text='Gdzie pokazać wynik';$outLabel.SetBounds(610,384,288,20);$outLabel.ForeColor=$fgMuted
-$outBox=New-Object Windows.Forms.ComboBox;$outBox.Name='FfEdOutput';$outBox.SetBounds(610,406,288,28);$outBox.DropDownStyle='DropDownList'
+$outLabel=New-Object Windows.Forms.Label;$outLabel.Text='Gdzie pokazać wynik';$outLabel.SetBounds(610,348,288,20);$outLabel.ForeColor=$fgMuted
+$outBox=New-Object Windows.Forms.ComboBox;$outBox.Name='FfEdOutput';$outBox.SetBounds(610,370,288,28);$outBox.DropDownStyle='DropDownList'
 [void]$outBox.Items.Add('Karta + Pełny wynik (both)')
 [void]$outBox.Items.Add('Tylko mini-karta (widget)')
 [void]$outBox.Items.Add('Otwórz pełny wynik (full)')
 
-$styleLabel=New-Object Windows.Forms.Label;$styleLabel.Text='Styl odpowiedzi';$styleLabel.SetBounds(306,444,284,20);$styleLabel.ForeColor=$fgMuted
-$styleBox=New-Object Windows.Forms.ComboBox;$styleBox.Name='FfEdStyle';$styleBox.SetBounds(306,466,284,28);$styleBox.DropDownStyle='DropDownList'
+$styleLabel=New-Object Windows.Forms.Label;$styleLabel.Text='Styl odpowiedzi';$styleLabel.SetBounds(306,406,284,20);$styleLabel.ForeColor=$fgMuted
+$styleBox=New-Object Windows.Forms.ComboBox;$styleBox.Name='FfEdStyle';$styleBox.SetBounds(306,428,284,28);$styleBox.DropDownStyle='DropDownList'
 [void]$styleBox.Items.Add('Zwykły tekst (plain)')
 [void]$styleBox.Items.Add('Nagłówki i listy (structured)')
 [void]$styleBox.Items.Add('Tabela + punkty (table)')
 
-$langLabel=New-Object Windows.Forms.Label;$langLabel.Text='Język wyniku';$langLabel.SetBounds(610,444,180,20);$langLabel.ForeColor=$fgMuted
-$langBox=New-Object Windows.Forms.ComboBox;$langBox.Name='FfEdLang';$langBox.SetBounds(610,466,140,28);$langBox.DropDownStyle='DropDownList'
+$langLabel=New-Object Windows.Forms.Label;$langLabel.Text='Język wyniku';$langLabel.SetBounds(610,406,140,20);$langLabel.ForeColor=$fgMuted
+$langBox=New-Object Windows.Forms.ComboBox;$langBox.Name='FfEdLang';$langBox.SetBounds(610,428,140,28);$langBox.DropDownStyle='DropDownList'
 [void]$langBox.Items.Add('auto')
 [void]$langBox.Items.Add('pl')
 [void]$langBox.Items.Add('en')
 [void]$langBox.Items.Add('fr')
 
-$autoCopyChk=New-Object Windows.Forms.CheckBox;$autoCopyChk.Name='FfEdAutoCopy';$autoCopyChk.Text='Auto-kopiuj';$autoCopyChk.SetBounds(762,468,136,26)
+$autoCopyChk=New-Object Windows.Forms.CheckBox;$autoCopyChk.Name='FfEdAutoCopy';$autoCopyChk.Text='Auto-kopiuj';$autoCopyChk.SetBounds(762,430,136,26)
+
+$useNotionChk=New-Object Windows.Forms.CheckBox;$useNotionChk.Name='FfEdUseNotion';$useNotionChk.Text='Kontekst Notion (V1.1)';$useNotionChk.SetBounds(306,466,184,26)
+$notionModeLabel=New-Object Windows.Forms.Label;$notionModeLabel.Text='Tryb Notion:';$notionModeLabel.SetBounds(496,469,88,20);$notionModeLabel.ForeColor=$fgMuted
+$notionModeBox=New-Object Windows.Forms.ComboBox;$notionModeBox.Name='FfEdNotionMode';$notionModeBox.SetBounds(586,465,146,28);$notionModeBox.DropDownStyle='DropDownList'
+[void]$notionModeBox.Items.Add('auto')
+[void]$notionModeBox.Items.Add('decisions')
+[void]$notionModeBox.Items.Add('tasks')
+[void]$notionModeBox.Items.Add('risks')
+[void]$notionModeBox.Items.Add('reply')
+$notionLimitLabel=New-Object Windows.Forms.Label;$notionLimitLabel.Text='Źródła:';$notionLimitLabel.SetBounds(744,469,56,20);$notionLimitLabel.ForeColor=$fgMuted
+$notionLimitBox=New-Object Windows.Forms.ComboBox;$notionLimitBox.Name='FfEdNotionLimit';$notionLimitBox.SetBounds(804,465,94,28);$notionLimitBox.DropDownStyle='DropDownList'
+foreach ($nl in 1..8) { [void]$notionLimitBox.Items.Add([string]$nl) }
 
 $status=New-Object Windows.Forms.Label;$status.Name='FfEdStatus';$status.Text='Gotowe. Zmiany zapisywane są bezpiecznie z kopią .bak.';$status.SetBounds(306,508,592,48);$status.ForeColor=$fgMuted;$status.Anchor='Left, Right, Bottom'
 $discardBtn=New-Object Windows.Forms.Button;$discardBtn.Name='FfEdDiscard';$discardBtn.Text='Odrzuć zmiany';$discardBtn.SetBounds(630,572,130,34);$discardBtn.Anchor='Right, Bottom'
@@ -103,7 +115,7 @@ $save=New-Object Windows.Forms.Button;$save.Name='FfEdSave';$save.Text='Zapisz';
 foreach($tb in @($name,$prompt,$shortcut,$searchBox)){
     $tb.BackColor=$bgInput;$tb.ForeColor=$fgMain;$tb.BorderStyle='FixedSingle'
 }
-foreach($cb in @($profileBox,$outBox,$styleBox,$langBox,$templateBox)){
+foreach($cb in @($profileBox,$outBox,$styleBox,$langBox,$templateBox,$notionModeBox,$notionLimitBox)){
     $cb.BackColor=$bgInput;$cb.ForeColor=$fgMain;$cb.FlatStyle='Flat'
 }
 foreach($btn in @($add,$duplicate,$remove,$importBtn,$exportBtn,$rollbackBtn,$recordBtn,$clearShortcutBtn,$discardBtn,$addTemplateBtn)){
@@ -150,7 +162,10 @@ $saveFields = {
         $sVal = switch ($styleBox.SelectedIndex) { 1 {'structured'} 2 {'table'} default {'plain'} }
         $lVal = if ($langBox.SelectedIndex -ge 0) { [string]$langBox.SelectedItem } else { 'auto' }
         $acVal = [bool]$autoCopyChk.Checked
-        foreach($kv in @{Profile=$pVal;OutputMode=$oVal;Style=$sVal;Language=$lVal;AutoCopy=$acVal}.GetEnumerator()){
+        $unVal = [bool]$useNotionChk.Checked
+        $nmVal = if ($notionModeBox.SelectedIndex -ge 0) { [string]$notionModeBox.SelectedItem } else { 'auto' }
+        $nlVal = if ($notionLimitBox.SelectedIndex -ge 0) { [int][string]$notionLimitBox.SelectedItem } else { 5 }
+        foreach($kv in @{Profile=$pVal;OutputMode=$oVal;Style=$sVal;Language=$lVal;AutoCopy=$acVal;UseNotion=$unVal;NotionMode=$nmVal;NotionLimit=$nlVal}.GetEnumerator()){
             if ($null -eq $c.PSObject.Properties[$kv.Key]) { $c | Add-Member -NotePropertyName $kv.Key -NotePropertyValue $kv.Value }
             else { $c.($kv.Key) = $kv.Value }
         }
@@ -170,6 +185,11 @@ $loadSelected = {
             $li = $langBox.Items.IndexOf([string]$c.Language)
             $langBox.SelectedIndex = if ($li -ge 0) { $li } else { 0 }
             $autoCopyChk.Checked = [bool]$c.AutoCopy
+            $useNotionChk.Checked = [bool]$c.UseNotion
+            $nmi = $notionModeBox.Items.IndexOf([string]$c.NotionMode)
+            $notionModeBox.SelectedIndex = if ($nmi -ge 0) { $nmi } else { 0 }
+            $nli = $notionLimitBox.Items.IndexOf([string]$c.NotionLimit)
+            $notionLimitBox.SelectedIndex = if ($nli -ge 0) { $nli } else { 4 }
         }
     } finally { $edState.Updating=$false }
     & $updateValidation
@@ -221,6 +241,9 @@ $outBox.Add_SelectedIndexChanged($markDirty)
 $styleBox.Add_SelectedIndexChanged($markDirty)
 $langBox.Add_SelectedIndexChanged($markDirty)
 $autoCopyChk.Add_CheckedChanged($markDirty)
+$useNotionChk.Add_CheckedChanged($markDirty)
+$notionModeBox.Add_SelectedIndexChanged($markDirty)
+$notionLimitBox.Add_SelectedIndexChanged($markDirty)
 $searchBox.Add_TextChanged({
     if($edState.Current -ge 0){ & $saveFields }
     & $refreshList $edState.Current
@@ -254,6 +277,9 @@ $addTemplateBtn.Add_Click({
         Id=$candId;Name=[string]$tpl.Name;Prompt=[string]$tpl.Prompt;Shortcut='';Enabled=$false
         Profile=[string]$tpl.Profile;OutputMode=[string]$tpl.OutputMode;Language=[string]$tpl.Language
         Style=[string]$tpl.Style;Length=[string]$tpl.Length;TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14
+        UseNotion=$(if ($null -ne $tpl.PSObject.Properties['UseNotion']) { [bool]$tpl.UseNotion } else { $false })
+        NotionMode=$(if ($null -ne $tpl.PSObject.Properties['NotionMode']) { [string]$tpl.NotionMode } else { 'auto' })
+        NotionLimit=$(if ($null -ne $tpl.PSObject.Properties['NotionLimit']) { [int]$tpl.NotionLimit } else { 5 })
     }
     [void]$commands.Add($clone)
     $edState.Dirty=$true
@@ -276,9 +302,13 @@ $duplicate.Add_Click({
         OutputMode=[string]$src.OutputMode
         Language=[string]$src.Language
         Style=[string]$src.Style
+        Length=$(if ($null -ne $src.PSObject.Properties['Length'] -and [string]$src.Length) { [string]$src.Length } else { 'concise' })
         TriggerMode=[string]$src.TriggerMode
         AutoCopy=$false
         AutoHideSeconds=$src.AutoHideSeconds
+        UseNotion=$(if ($null -ne $src.PSObject.Properties['UseNotion']) { [bool]$src.UseNotion } else { $false })
+        NotionMode=$(if ($null -ne $src.PSObject.Properties['NotionMode'] -and [string]$src.NotionMode) { [string]$src.NotionMode } else { 'auto' })
+        NotionLimit=$(if ($null -ne $src.PSObject.Properties['NotionLimit'] -and [int]$src.NotionLimit -gt 0) { [int]$src.NotionLimit } else { 5 })
     }
     [void]$commands.Add($clone)
     $edState.Dirty=$true
@@ -462,7 +492,7 @@ $form.Add_FormClosing({
     }
 }.GetNewClosure())
 
-foreach($control in @($title,$templateBox,$addTemplateBtn,$countBadge,$searchLabel,$searchBox,$list,$add,$duplicate,$remove,$importBtn,$exportBtn,$rollbackBtn,$nameLabel,$nameCounter,$name,$promptLabel,$promptCounter,$prompt,$shortcutLabel,$shortcut,$recordBtn,$clearShortcutBtn,$enabled,$shortcutWarn,$profileLabel,$profileBox,$outLabel,$outBox,$styleLabel,$styleBox,$langLabel,$langBox,$autoCopyChk,$status,$discardBtn,$save)){
+foreach($control in @($title,$templateBox,$addTemplateBtn,$countBadge,$searchLabel,$searchBox,$list,$add,$duplicate,$remove,$importBtn,$exportBtn,$rollbackBtn,$nameLabel,$nameCounter,$name,$promptLabel,$promptCounter,$prompt,$shortcutLabel,$shortcut,$recordBtn,$clearShortcutBtn,$enabled,$shortcutWarn,$profileLabel,$profileBox,$outLabel,$outBox,$styleLabel,$styleBox,$langLabel,$langBox,$autoCopyChk,$useNotionChk,$notionModeLabel,$notionModeBox,$notionLimitLabel,$notionLimitBox,$status,$discardBtn,$save)){
     $form.Controls.Add($control)
 }
 
@@ -517,6 +547,9 @@ if ($PassThru) {
         StyleBox = $styleBox
         LangBox = $langBox
         AutoCopyBox = $autoCopyChk
+        UseNotionBox = $useNotionChk
+        NotionModeBox = $notionModeBox
+        NotionLimitBox = $notionLimitBox
     }
 }
 [void]$form.ShowDialog()
