@@ -1,5 +1,5 @@
 ﻿#requires -version 5.1
-function ConvertTo-NormalizedFirefliesCommand {
+function global:ConvertTo-NormalizedFirefliesCommand {
     param([Parameter(Mandatory=$true)]$Command)
     $id = [string]$Command.Id
     $shortDefaultIds = @('answer-short', 'ask-risk', 'next-step')
@@ -74,7 +74,7 @@ function ConvertTo-NormalizedFirefliesCommand {
         NotionLimit = $notionLimit
     }
 }
-function Get-FirefliesCommandTemplates {
+function global:Get-FirefliesCommandTemplates {
     @(
         [pscustomobject]@{Id='popraw-pl';Name='Popraw PL';Prompt='Zredaguj treść po polsku, zachowując fakty, znaczenie, stopień stanowczości, negacje, liczby, nazwy, skróty i zobowiązania. Usuń błędy ortograficzne, gramatyczne i interpunkcyjne; nie rozbudowuj bez powodu i nie zmieniaj sensu zdań przeczących.';Shortcut='';Enabled=$false;Profile='extended';OutputMode='both';Language='pl';Style='plain';Length='standard';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14;UseNotion=$false;NotionMode='auto';NotionLimit=5},
         [pscustomobject]@{Id='tlumacz-fr';Name='Tłumacz na francuski';Prompt='Przetłumacz źródło na naturalny francuski, dobierając poziom formalności do źródła. Zachowaj wszystkie nazwy produktów i firm, kwoty, daty, parametry techniczne, przeczenia i warunki; nie tłumacz kodów systemowych.';Shortcut='';Enabled=$false;Profile='extended';OutputMode='both';Language='fr';Style='plain';Length='standard';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14;UseNotion=$false;NotionMode='auto';NotionLimit=5},
@@ -87,7 +87,7 @@ function Get-FirefliesCommandTemplates {
         [pscustomobject]@{Id='notion-context';Name='Podpowiedź z Notion (ze źródłami)';Prompt='Odpowiedz krótko na ostatnie pytanie z bieżącej rozmowy, wykorzystując wyłącznie potwierdzone fakty z notatek Notion ([N1], [N2]...). Wyraźnie oznacz status (decyzja/propozycja/zadanie/niepotwierdzone) i wskaż konflikty źródeł; przy braku trafień napisz: Brak danych w Notion.';Shortcut='';Enabled=$false;Profile='extended';OutputMode='both';Language='auto';Style='structured';Length='standard';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14;UseNotion=$true;NotionMode='reply';NotionLimit=5}
     )
 }
-function Get-DefaultFirefliesCommands {
+function global:Get-DefaultFirefliesCommands {
     @(
         [pscustomobject]@{Id='summarize';Name='Podsumuj';Prompt='Podsumuj zwięźle ten fragment rozmowy w 3–5 krótkich punktach (kluczowe ustalenia, otwarte tematy i kolejne kroki). Nie wymyślaj faktów, dat ani decyzji spoza tekstu.';Shortcut='Ctrl+Alt+1';Enabled=$true;Profile='extended';OutputMode='both';Language='auto';Style='structured';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14},
         [pscustomobject]@{Id='translate-fr';Name='Przetłumacz na francuski';Prompt='Przetłumacz podany fragment rozmowy na naturalny, profesjonalny język francuski. Zachowaj znaczenie, nazwy własne, daty i liczby. Zwróć wyłącznie gotowe tłumaczenie po francusku.';Shortcut='Ctrl+Alt+2';Enabled=$true;Profile='extended';OutputMode='both';Language='fr';Style='plain';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14},
@@ -95,7 +95,7 @@ function Get-DefaultFirefliesCommands {
         [pscustomobject]@{Id='answer-short';Name='Odpowiedz krótko';Prompt='Zaproponuj jedno lub dwa krótkie, naturalne zdania do powiedzenia w odpowiedzi na ostatnie pytanie. Jeśli rozmowa nie zawiera pytania, zaproponuj jedno użyteczne dopytanie.';Shortcut='Ctrl+Alt+7';Enabled=$true;Profile='short';OutputMode='widget';Language='auto';Style='plain';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14}
     )
 }
-function ConvertTo-NormalizedFirefliesShortcut {
+function global:ConvertTo-NormalizedFirefliesShortcut {
     param([string]$Shortcut)
     $raw = ([string]$Shortcut).Trim()
     if ([string]::IsNullOrWhiteSpace($raw)) { return '' }
@@ -113,7 +113,7 @@ function ConvertTo-NormalizedFirefliesShortcut {
     if (-not ($hasCtrl -and $hasAlt -and $key)) { return $raw }
     return ('Ctrl+Alt+' + $(if ($hasShift) { 'Shift+' } else { '' }) + $key)
 }
-function Get-FirefliesShortcutWarning {
+function global:Get-FirefliesShortcutWarning {
     param(
         [string]$Shortcut,
         [object[]]$Commands = @(),
@@ -140,7 +140,7 @@ function Get-FirefliesShortcutWarning {
     }
     return @{ normalized = $norm; valid = [bool]$valid; altGr = [bool]$altGr; conflictName = $conflictName }
 }
-function Assert-FirefliesCommands {
+function global:Assert-FirefliesCommands {
     param([object[]]$Commands)
     if ($null -eq $Commands -or $Commands.Count -eq 0 -or $Commands.Count -gt 200) { throw 'Nieprawidłowa liczba poleceń (wymagane 1–200).' }
     $ids=@{}; $shortcuts=@{}
@@ -217,7 +217,7 @@ function Assert-FirefliesCommands {
     }
     return $true
 }
-function Save-FirefliesCommands {
+function global:Save-FirefliesCommands {
     param([Parameter(Mandatory=$true)][string]$Path,[Parameter(Mandatory=$true)][object[]]$Commands)
     [void](Assert-FirefliesCommands $Commands)
     $normalized = @($Commands | ForEach-Object { ConvertTo-NormalizedFirefliesCommand $_ })
@@ -234,7 +234,7 @@ function Save-FirefliesCommands {
         } else { [IO.File]::Move($tmp,$Path) }
     } finally { if ([IO.File]::Exists($tmp)) { [IO.File]::Delete($tmp) } }
 }
-function Read-FirefliesCommands {
+function global:Read-FirefliesCommands {
     param([Parameter(Mandatory=$true)][string]$Path)
     if (![IO.File]::Exists($Path)) { return @(Get-DefaultFirefliesCommands) }
     $raw = [IO.File]::ReadAllText($Path,[Text.Encoding]::UTF8)
@@ -245,7 +245,7 @@ function Read-FirefliesCommands {
     $migrated = @($rawList | ForEach-Object { ConvertTo-NormalizedFirefliesCommand $_ })
     return $migrated
 }
-function Export-FirefliesCommands {
+function global:Export-FirefliesCommands {
     param([Parameter(Mandatory=$true)][string]$Path,[Parameter(Mandatory=$true)][object[]]$Commands)
     [void](Assert-FirefliesCommands $Commands)
     $normalized = @($Commands | ForEach-Object { ConvertTo-NormalizedFirefliesCommand $_ })
@@ -254,14 +254,14 @@ function Export-FirefliesCommands {
     $json=ConvertTo-Json -InputObject @($normalized) -Depth 5
     [IO.File]::WriteAllText($Path,$json,(New-Object Text.UTF8Encoding($true)))
 }
-function Import-FirefliesCommands {
+function global:Import-FirefliesCommands {
     param([Parameter(Mandatory=$true)][string]$SourcePath,[Parameter(Mandatory=$true)][string]$TargetPath)
     if (![IO.File]::Exists($SourcePath)) { throw 'Wybrany plik importu nie istnieje.' }
     $imported = @(Read-FirefliesCommands -Path $SourcePath)
     Save-FirefliesCommands -Path $TargetPath -Commands $imported
     return $imported
 }
-function Restore-FirefliesCommandsBackup {
+function global:Restore-FirefliesCommandsBackup {
     param([Parameter(Mandatory=$true)][string]$Path)
     $directory=[IO.Path]::GetDirectoryName($Path)
     if (![IO.Directory]::Exists($directory)) { throw 'Brak katalogu kopii zapasowych.' }

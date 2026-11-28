@@ -3,7 +3,7 @@
 # Visual design: dark frosted card, subtle purple accent, formatted bullet/bold text,
 # quick-command switch pills, auto-hide paused on hover, zero focus stealing (WS_EX_NOACTIVATE).
 
-function Initialize-FfWpfRuntime {
+function global:Initialize-FfWpfRuntime {
     Add-Type -AssemblyName PresentationFramework
     Add-Type -AssemblyName PresentationCore
     Add-Type -AssemblyName WindowsBase
@@ -43,31 +43,32 @@ public static class FfWpfPopupWin32 {
     }
 }
 
-$script:FfBrushCache = @{}
-$script:FfBrushConverter = $null
-$script:FfConsolasFont = $null
+if ($null -eq $global:FfBrushCache) { $global:FfBrushCache = @{} }
+if ($null -eq $global:FfBrushConverter) { $global:FfBrushConverter = $null }
+if ($null -eq $global:FfConsolasFont) { $global:FfConsolasFont = $null }
 
-function Get-FfWpfConsolasFont {
-    if ($null -eq $script:FfConsolasFont) {
-        $script:FfConsolasFont = New-Object System.Windows.Media.FontFamily('Consolas')
+function global:Get-FfWpfConsolasFont {
+    if ($null -eq $global:FfConsolasFont) {
+        $global:FfConsolasFont = New-Object System.Windows.Media.FontFamily('Consolas')
     }
-    return $script:FfConsolasFont
+    return $global:FfConsolasFont
 }
 
-function New-FfWpfBrush {
+function global:New-FfWpfBrush {
     param([Parameter(Mandatory=$true)][string]$Hex)
     $key = $Hex.ToUpperInvariant()
-    if ($script:FfBrushCache.ContainsKey($key)) { return $script:FfBrushCache[$key] }
-    if ($null -eq $script:FfBrushConverter) {
-        $script:FfBrushConverter = [System.Windows.Media.BrushConverter]::new()
+    if ($null -eq $global:FfBrushCache) { $global:FfBrushCache = @{} }
+    if ($global:FfBrushCache.ContainsKey($key)) { return $global:FfBrushCache[$key] }
+    if ($null -eq $global:FfBrushConverter) {
+        $global:FfBrushConverter = [System.Windows.Media.BrushConverter]::new()
     }
-    $brush = $script:FfBrushConverter.ConvertFromString($Hex)
+    $brush = $global:FfBrushConverter.ConvertFromString($Hex)
     if ($null -ne $brush -and $brush.CanFreeze -and -not $brush.IsFrozen) { $brush.Freeze() }
-    $script:FfBrushCache[$key] = $brush
+    $global:FfBrushCache[$key] = $brush
     return $brush
 }
 
-function ConvertFrom-FfInlineMarkdown {
+function global:ConvertFrom-FfInlineMarkdown {
     param([string]$Text)
     $parts = [Collections.Generic.List[object]]::new()
     if ([string]::IsNullOrEmpty($Text)) { return $parts }
@@ -95,12 +96,12 @@ function ConvertFrom-FfInlineMarkdown {
     return $parts
 }
 
-function ConvertFrom-FfInlineBold {
+function global:ConvertFrom-FfInlineBold {
     param([string]$Text)
     return (ConvertFrom-FfInlineMarkdown -Text $Text)
 }
 
-function ConvertTo-FfPlainText {
+function global:ConvertTo-FfPlainText {
     param([string]$Markdown)
     if ([string]::IsNullOrWhiteSpace($Markdown)) { return '' }
     $lines = ($Markdown -replace "\r\n", "`n") -split "`n"
@@ -143,7 +144,7 @@ function ConvertTo-FfPlainText {
     return ($out -join [Environment]::NewLine)
 }
 
-function Add-FfInlineRuns {
+function global:Add-FfInlineRuns {
     param(
         [System.Windows.Controls.TextBlock]$TextBlock,
         [string]$Content,
@@ -166,7 +167,7 @@ function Add-FfInlineRuns {
     }
 }
 
-function Set-FfWpfFormattedBody {
+function global:Set-FfWpfFormattedBody {
     param(
         [System.Windows.Controls.StackPanel]$Panel,
         [string]$Text,
@@ -413,7 +414,7 @@ function Set-FfWpfFormattedBody {
     }
 }
 
-function Get-FfSystemDpiScale {
+function global:Get-FfSystemDpiScale {
     try {
         $g = [System.Drawing.Graphics]::FromHwnd([IntPtr]::Zero)
         try { return [Math]::Max(1.0, [double]$g.DpiX / 96.0) } finally { $g.Dispose() }
@@ -421,7 +422,7 @@ function Get-FfSystemDpiScale {
     return 1.0
 }
 
-function Get-FfWpfSavedPosition {
+function global:Get-FfWpfSavedPosition {
     param([switch]$Desktop, [double]$Width = 468, [double]$Height = 240)
     $folder = if ($Desktop) { 'FfAssistant-P0' } else { 'FfAssistant-Preview' }
     $path = Join-Path (Join-Path $env:LOCALAPPDATA $folder) 'widget-position.json'
@@ -456,7 +457,7 @@ function Get-FfWpfSavedPosition {
     return @{ x = [double]$defaultX; y = [double]$defaultY; saved = $false; screenWaHeight = [double]$defaultHeight }
 }
 
-function Save-FfWpfPosition {
+function global:Save-FfWpfPosition {
     param([double]$Left, [double]$Top, [switch]$Desktop)
     $profile = if ($Desktop) { 'FfAssistant-P0' } else { 'FfAssistant-Preview' }
     try {
@@ -467,7 +468,7 @@ function Save-FfWpfPosition {
     } catch {}
 }
 
-function New-FfWpfNotification {
+function global:New-FfWpfNotification {
     param(
         [switch]$Desktop,
         [int]$AutoHideSeconds = 14,
@@ -1041,7 +1042,7 @@ function New-FfWpfNotification {
     return $api
 }
 
-function New-FfWpfFullResultWindow {
+function global:New-FfWpfFullResultWindow {
     param(
         [string]$Title = 'FF Assistant',
         [string]$Source = '',
@@ -1330,7 +1331,7 @@ function New-FfWpfFullResultWindow {
     return $stateObj
 }
 
-function New-FfWpfEmotionWindow {
+function global:New-FfWpfEmotionWindow {
     param(
         [string]$Title = 'Analiza tonu (Emotion)',
         [string]$Source = 'Opt-in (tylko sesja)',
@@ -1642,7 +1643,7 @@ function New-FfWpfEmotionWindow {
     return $stateObj
 }
 
-function Set-FfWindowDarkChrome {
+function global:Set-FfWindowDarkChrome {
     param(
         [Parameter(Mandatory=$true)][System.Windows.Forms.Form]$Form,
         [int]$CaptionColorRef = 0x001E100F,
@@ -1720,7 +1721,7 @@ public static class FfDwmChromeWin32 {
     $Form.Add_HandleCreated($applyDwm)
 }
 
-function New-FfWpfMainSurface {
+function global:New-FfWpfMainSurface {
     param(
         [string]$ModeBadgeText = 'Desktop Live',
         [bool]$IsDesktop = $true,

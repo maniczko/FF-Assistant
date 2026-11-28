@@ -3,7 +3,7 @@
 
 Add-Type -AssemblyName System.Security
 
-function Get-FfProfileSecretPath {
+function global:Get-FfProfileSecretPath {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory=$true)][string]$FileName,
@@ -16,7 +16,7 @@ function Get-FfProfileSecretPath {
     return [IO.Path]::Combine($localApp, $ProfileDirName, $FileName)
 }
 
-function ConvertTo-FfMaskedSecret {
+function global:ConvertTo-FfMaskedSecret {
     [CmdletBinding()]
     param([AllowEmptyString()][string]$Secret = '')
     $trimmed = ([string]$Secret).Trim()
@@ -27,7 +27,7 @@ function ConvertTo-FfMaskedSecret {
     return ($trimmed.Substring(0, $prefixLen) + '...' + $trimmed.Substring($trimmed.Length - 4))
 }
 
-function Test-FfSecretTokenFormat {
+function global:Test-FfSecretTokenFormat {
     [CmdletBinding()]
     param([AllowEmptyString()][string]$Secret = '')
     $trimmed = ([string]$Secret).Trim()
@@ -37,7 +37,7 @@ function Test-FfSecretTokenFormat {
     return $true
 }
 
-function Save-FfProtectedSecret {
+function global:Save-FfProtectedSecret {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory=$true)][string]$Secret,
@@ -73,7 +73,7 @@ function Save-FfProtectedSecret {
     }
 }
 
-function Read-FfEnvSecret {
+function global:Read-FfEnvSecret {
     [CmdletBinding()]
     param([Parameter(Mandatory=$true)][string]$EnvVarName)
     $val = [Environment]::GetEnvironmentVariable($EnvVarName, 'Process')
@@ -84,7 +84,7 @@ function Read-FfEnvSecret {
     return ''
 }
 
-function Read-FfProtectedSecret {
+function global:Read-FfProtectedSecret {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory=$true)][string]$Path,
@@ -122,7 +122,7 @@ function Read-FfProtectedSecret {
     return ''
 }
 
-function Get-FfProtectedSecretStatus {
+function global:Get-FfProtectedSecretStatus {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory=$true)][string]$Path,
@@ -149,77 +149,77 @@ function Get-FfProtectedSecretStatus {
     return [pscustomobject]@{ HasKey = $false; Source = 'none'; Masked = ''; Path = $Path }
 }
 
-function Remove-FfProtectedSecret {
+function global:Remove-FfProtectedSecret {
     [CmdletBinding()]
     param([Parameter(Mandatory=$true)][string]$Path)
     if ([IO.File]::Exists($Path)) { [IO.File]::Delete($Path); return $true }
     return $false
 }
 
-function Get-FfDefaultApiSecretPath {
+function global:Get-FfDefaultApiSecretPath {
     [CmdletBinding()]
     param([string]$ProfileDirName = 'FfAssistant-P0')
     return (Get-FfProfileSecretPath -FileName 'openai-api-key.dpapi' -ProfileDirName $ProfileDirName)
 }
-function Test-FfOpenAiKeyFormat {
+function global:Test-FfOpenAiKeyFormat {
     [CmdletBinding()]
     param([AllowEmptyString()][string]$ApiKey = '')
     return (Test-FfSecretTokenFormat -Secret $ApiKey)
 }
-function Save-FfOpenAiApiKey {
+function global:Save-FfOpenAiApiKey {
     [CmdletBinding()]
     param([Parameter(Mandatory=$true)][string]$ApiKey, [string]$SecretPath = '')
     $path = if ([string]::IsNullOrWhiteSpace($SecretPath)) { Get-FfDefaultApiSecretPath } else { $SecretPath }
     return (Save-FfProtectedSecret -Secret $ApiKey -Path $path -InvalidMessage 'Nieprawidlowy format klucza API OpenAI (min. 16 znakow bez spacji).')
 }
-function Read-FfOpenAiApiKey {
+function global:Read-FfOpenAiApiKey {
     [CmdletBinding()]
     param([string]$SecretPath = '', [switch]$PreferEnv)
     $path = if ([string]::IsNullOrWhiteSpace($SecretPath)) { Get-FfDefaultApiSecretPath } else { $SecretPath }
     return (Read-FfProtectedSecret -Path $path -EnvVarName 'OPENAI_API_KEY' -PreferEnv:$PreferEnv)
 }
-function Get-FfOpenAiApiKeyStatus {
+function global:Get-FfOpenAiApiKeyStatus {
     [CmdletBinding()]
     param([string]$SecretPath = '')
     $path = if ([string]::IsNullOrWhiteSpace($SecretPath)) { Get-FfDefaultApiSecretPath } else { $SecretPath }
     return (Get-FfProtectedSecretStatus -Path $path -EnvVarName 'OPENAI_API_KEY')
 }
-function Remove-FfOpenAiApiKey {
+function global:Remove-FfOpenAiApiKey {
     [CmdletBinding()]
     param([string]$SecretPath = '')
     $path = if ([string]::IsNullOrWhiteSpace($SecretPath)) { Get-FfDefaultApiSecretPath } else { $SecretPath }
     return (Remove-FfProtectedSecret -Path $path)
 }
 
-function Get-FfDefaultNotionSecretPath {
+function global:Get-FfDefaultNotionSecretPath {
     [CmdletBinding()]
     param([string]$ProfileDirName = 'FfAssistant-P0')
     return (Get-FfProfileSecretPath -FileName 'notion-api-token.dpapi' -ProfileDirName $ProfileDirName)
 }
-function Test-FfNotionTokenFormat {
+function global:Test-FfNotionTokenFormat {
     [CmdletBinding()]
     param([AllowEmptyString()][string]$Token = '')
     return (Test-FfSecretTokenFormat -Secret $Token)
 }
-function Save-FfNotionApiToken {
+function global:Save-FfNotionApiToken {
     [CmdletBinding()]
     param([Parameter(Mandatory=$true)][string]$Token, [string]$SecretPath = '')
     $path = if ([string]::IsNullOrWhiteSpace($SecretPath)) { Get-FfDefaultNotionSecretPath } else { $SecretPath }
     return (Save-FfProtectedSecret -Secret $Token -Path $path -InvalidMessage 'Nieprawidlowy format tokena Notion (min. 16 znakow bez spacji).')
 }
-function Read-FfNotionApiToken {
+function global:Read-FfNotionApiToken {
     [CmdletBinding()]
     param([string]$SecretPath = '', [switch]$PreferEnv)
     $path = if ([string]::IsNullOrWhiteSpace($SecretPath)) { Get-FfDefaultNotionSecretPath } else { $SecretPath }
     return (Read-FfProtectedSecret -Path $path -EnvVarName 'NOTION_API_KEY' -PreferEnv:$PreferEnv)
 }
-function Get-FfNotionApiTokenStatus {
+function global:Get-FfNotionApiTokenStatus {
     [CmdletBinding()]
     param([string]$SecretPath = '')
     $path = if ([string]::IsNullOrWhiteSpace($SecretPath)) { Get-FfDefaultNotionSecretPath } else { $SecretPath }
     return (Get-FfProtectedSecretStatus -Path $path -EnvVarName 'NOTION_API_KEY')
 }
-function Remove-FfNotionApiToken {
+function global:Remove-FfNotionApiToken {
     [CmdletBinding()]
     param([string]$SecretPath = '')
     $path = if ([string]::IsNullOrWhiteSpace($SecretPath)) { Get-FfDefaultNotionSecretPath } else { $SecretPath }

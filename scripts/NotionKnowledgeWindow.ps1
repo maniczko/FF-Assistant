@@ -2,7 +2,7 @@
 # FF-172 / FF-174 / FF-177 / FF-180 (REQ-N01, REQ-N03, REQ-N07, REQ-N08):
 # Strictly READ-ONLY Notion Knowledge Browser, Client Resolver & Allowlist Setup WPF Window (ASCII-only source).
 
-function Test-FfSafeNotionUrl {
+function global:Test-FfSafeNotionUrl {
     param([string]$Url)
     if ([string]::IsNullOrWhiteSpace($Url)) { return $false }
     try {
@@ -13,7 +13,7 @@ function Test-FfSafeNotionUrl {
     } catch { return $false }
 }
 
-function ConvertTo-FfCanonicalNotionId {
+function global:ConvertTo-FfCanonicalNotionId {
     param([string]$Raw)
     if ([string]::IsNullOrWhiteSpace($Raw)) { return '' }
     $cand = $Raw.Trim()
@@ -25,7 +25,7 @@ function ConvertTo-FfCanonicalNotionId {
     return ($hex.Substring(0,8) + '-' + $hex.Substring(8,4) + '-' + $hex.Substring(12,4) + '-' + $hex.Substring(16,4) + '-' + $hex.Substring(20))
 }
 
-function Read-FfNotionSourcesFile {
+function global:Read-FfNotionSourcesFile {
     param([Parameter(Mandatory=$true)][string]$Path)
     if (-not [IO.File]::Exists($Path)) {
         return [pscustomobject]@{ schemaVersion = 1; readOnly = $true; strictIsolation = $true; accessScope = 'workspace'; sources = @() }
@@ -66,7 +66,7 @@ function Read-FfNotionSourcesFile {
     }
 }
 
-function Save-FfNotionSourcesFile {
+function global:Save-FfNotionSourcesFile {
     param(
         [Parameter(Mandatory=$true)][string]$Path,
         [AllowEmptyCollection()][object[]]$Sources = @(),
@@ -95,7 +95,7 @@ function Save-FfNotionSourcesFile {
     [IO.File]::WriteAllText($Path, $json, [Text.UTF8Encoding]::new($false))
 }
 
-function New-FfWpfKnowledgeWindow {
+function global:New-FfWpfKnowledgeWindow {
     param(
         [string]$SourcesConfigPath = '',
         [bool]$IsDemo = $false,

@@ -14,7 +14,7 @@ if (Test-Path -LiteralPath $apiSecretStoreScript -PathType Leaf) { . $apiSecretS
 $notionWindowScript = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'scripts\NotionKnowledgeWindow.ps1'
 if (Test-Path -LiteralPath $notionWindowScript -PathType Leaf) { . $notionWindowScript }
 
-function Register-FfLiveManualUi {
+function global:Register-FfLiveManualUi {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory=$true)]$Form,
