@@ -28,12 +28,12 @@ function ConvertTo-FfCanonicalNotionId {
 function Read-FfNotionSourcesFile {
     param([Parameter(Mandatory=$true)][string]$Path)
     if (-not [IO.File]::Exists($Path)) {
-        return [pscustomobject]@{ schemaVersion = 1; readOnly = $true; strictIsolation = $true; sources = @() }
+        return [pscustomobject]@{ schemaVersion = 1; readOnly = $true; strictIsolation = $true; accessScope = 'workspace'; sources = @() }
     }
     try {
         $raw = [IO.File]::ReadAllText($Path, [Text.UTF8Encoding]::new($true))
         if ([string]::IsNullOrWhiteSpace($raw)) {
-            return [pscustomobject]@{ schemaVersion = 1; readOnly = $true; strictIsolation = $true; sources = @() }
+            return [pscustomobject]@{ schemaVersion = 1; readOnly = $true; strictIsolation = $true; accessScope = 'workspace'; sources = @() }
         }
         $parsed = ConvertFrom-Json -InputObject $raw
         $list = @()
@@ -52,21 +52,25 @@ function Read-FfNotionSourcesFile {
                 }
             }
         }
+        $rawScope = if ($null -ne $parsed -and $null -ne $parsed.PSObject.Properties['accessScope']) { ([string]$parsed.accessScope).Trim().ToLowerInvariant() } else { '' }
+        $effScope = if ($rawScope -in @('workspace','allowlist')) { $rawScope } elseif ($list.Count -gt 0) { 'allowlist' } else { 'workspace' }
         return [pscustomobject]@{
             schemaVersion = 1
             readOnly = $true
             strictIsolation = $(if ($null -ne $parsed.PSObject.Properties['strictIsolation']) { [bool]$parsed.strictIsolation } else { $true })
+            accessScope = $effScope
             sources = @($list)
         }
     } catch {
-        return [pscustomobject]@{ schemaVersion = 1; readOnly = $true; strictIsolation = $true; sources = @() }
+        return [pscustomobject]@{ schemaVersion = 1; readOnly = $true; strictIsolation = $true; accessScope = 'workspace'; sources = @() }
     }
 }
 
 function Save-FfNotionSourcesFile {
     param(
         [Parameter(Mandatory=$true)][string]$Path,
-        [Parameter(Mandatory=$true)][object[]]$Sources
+        [AllowEmptyCollection()][object[]]$Sources = @(),
+        [string]$AccessScope = ''
     )
     $dir = [IO.Path]::GetDirectoryName($Path)
     if (-not [IO.Directory]::Exists($dir)) { [void][IO.Directory]::CreateDirectory($dir) }
@@ -84,7 +88,9 @@ function Save-FfNotionSourcesFile {
             enabled = [bool]$s.enabled
         }
     }
-    $obj = [pscustomobject]@{ schemaVersion = 1; readOnly = $true; strictIsolation = $true; sources = @($clean) }
+    $rawScope = ([string]$AccessScope).Trim().ToLowerInvariant()
+    $effScope = if ($rawScope -in @('workspace','allowlist')) { $rawScope } elseif ($clean.Count -gt 0) { 'allowlist' } else { 'workspace' }
+    $obj = [pscustomobject]@{ schemaVersion = 1; readOnly = $true; strictIsolation = $true; accessScope = $effScope; sources = @($clean) }
     $json = ConvertTo-Json -InputObject $obj -Depth 5
     [IO.File]::WriteAllText($Path, $json, [Text.UTF8Encoding]::new($false))
 }
@@ -250,8 +256,15 @@ function New-FfWpfKnowledgeWindow {
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
           </Grid.RowDefinitions>
-          <TextBlock x:Name="KnSrcHeader" Grid.Row="0" Text="Allowlista dozwolonych stron lub baz Notion (brak dostepu poza lista)" Foreground="#EDE9FE" FontSize="13.5" FontWeight="SemiBold" Margin="0,0,0,8"/>
-          <Grid Grid.Row="1" Margin="0,0,0,8">
+          <StackPanel Grid.Row="0" Margin="0,0,0,8">
+            <TextBlock x:Name="KnSrcHeader" Text="Zakres dostepu i zrodla Notion (wylacznie odczyt)" Foreground="#EDE9FE" FontSize="13.5" FontWeight="SemiBold"/>
+            <StackPanel Orientation="Horizontal" Margin="0,6,0,2">
+              <RadioButton x:Name="KnScopeWorkspaceRadio" GroupName="FfNotionScope" Foreground="#EDE9FE" FontSize="12.5" FontWeight="SemiBold" Margin="0,0,18,0" Content="Cale Notion udostepnione tokenowi"/>
+              <RadioButton x:Name="KnScopeAllowlistRadio" GroupName="FfNotionScope" Foreground="#EDE9FE" FontSize="12.5" Margin="0" Content="Tylko wybrana allowlista zrodel"/>
+            </StackPanel>
+            <TextBlock x:Name="KnScopeHintText" Text="W Notion kliknij ... -> Connections na glownych stronach/bazach, aby objelo caly obszar." Foreground="#9BA0C4" FontSize="11.5" TextWrapping="Wrap"/>
+          </StackPanel>
+          <Grid x:Name="KnAllowlistInputsGrid" Grid.Row="1" Margin="0,0,0,8">
             <Grid.ColumnDefinitions>
               <ColumnDefinition Width="2*"/>
               <ColumnDefinition Width="Auto"/>
@@ -312,6 +325,11 @@ function New-FfWpfKnowledgeWindow {
     $tokSaveBtn = $win.FindName('KnTokSaveBtn')
     $tokClearBtn = $win.FindName('KnTokClearBtn')
     $testConnBtn = $win.FindName('KnTestConnBtn')
+    $srcHeader = $win.FindName('KnSrcHeader')
+    $scopeWorkspaceRadio = $win.FindName('KnScopeWorkspaceRadio')
+    $scopeAllowlistRadio = $win.FindName('KnScopeAllowlistRadio')
+    $scopeHintText = $win.FindName('KnScopeHintText')
+    $allowlistInputsGrid = $win.FindName('KnAllowlistInputsGrid')
     $newSrcIdBox = $win.FindName('KnNewSrcIdBox')
     $newSrcKindBox = $win.FindName('KnNewSrcKindBox')
     $newSrcLabelBox = $win.FindName('KnNewSrcLabelBox')
@@ -327,6 +345,10 @@ function New-FfWpfKnowledgeWindow {
     $tabSearchBtn.Content = 'Przegl' + [char]0x0105 + 'darka notatek'
     $tabConfigBtn.Content = [string][char]0x0179 + 'r' + [char]0x00F3 + 'd' + [char]0x0142 + 'a i bezpiecze' + [char]0x0144 + 'stwo'
     $footerMsg.Text = 'Indeks dzia' + [char]0x0142 + 'a wy' + [char]0x0142 + [char]0x0105 + 'cznie w pami' + [char]0x0119 + 'ci RAM (brak zapisu tre' + [char]0x015B + 'ci notatek na dysk).'
+    $srcHeader.Text = 'Zakres dost' + [char]0x0119 + 'pu i ' + [char]0x017A + 'r' + [char]0x00F3 + 'd' + [char]0x0142 + 'a Notion (wy' + [char]0x0142 + [char]0x0105 + 'cznie odczyt)'
+    $scopeWorkspaceRadio.Content = 'Ca' + [char]0x0142 + 'e Notion udost' + [char]0x0119 + 'pnione tokenowi (Connections)'
+    $scopeAllowlistRadio.Content = 'Tylko wybrana allowlista ' + [char]0x017A + 'r' + [char]0x00F3 + 'de' + [char]0x0142 + ' poni' + [char]0x017C + 'ej'
+    $scopeHintText.Text = 'W Notion na g' + [char]0x0142 + [char]0x00F3 + 'wnych stronach/bazach kliknij ... -> Connections -> Twoja integracja (dziedziczy w g' + [char]0x0142 + [char]0x0105 + 'b podstron).'
 
     [void]$newSrcKindBox.Items.Add('page')
     [void]$newSrcKindBox.Items.Add('database')
@@ -340,6 +362,8 @@ function New-FfWpfKnowledgeWindow {
         Window = $win
         IsDisposed = $false
         SuppressClientEvent = $false
+        SuppressScopeEvent = $false
+        AccessScope = 'workspace'
         Sources = New-Object Collections.ArrayList
         Clients = @()
         Controls = @{
@@ -353,6 +377,8 @@ function New-FfWpfKnowledgeWindow {
             ConflictBanner = $conflictBanner
             ToggleCtrl7Btn = $toggleCtrl7Btn
             TokStatusText = $tokStatusText
+            ScopeWorkspaceRadio = $scopeWorkspaceRadio
+            ScopeAllowlistRadio = $scopeAllowlistRadio
             SourcesList = $sourcesList
             FooterMsg = $footerMsg
         }
@@ -397,11 +423,30 @@ function New-FfWpfKnowledgeWindow {
         }
     }.GetNewClosure()
 
+    $applyScopeUi = {
+        $isAllow = ($ctx.AccessScope -eq 'allowlist')
+        $allowlistInputsGrid.IsEnabled = $isAllow
+        $sourcesList.IsEnabled = $isAllow
+        $removeSrcBtn.IsEnabled = $isAllow
+        $op = if ($isAllow) { 1.0 } else { 0.45 }
+        $allowlistInputsGrid.Opacity = $op
+        $sourcesList.Opacity = $op
+        $removeSrcBtn.Opacity = $op
+    }.GetNewClosure()
+
     if (-not [string]::IsNullOrWhiteSpace($SourcesConfigPath)) {
         $loadedCfg = Read-FfNotionSourcesFile -Path $SourcesConfigPath
         foreach ($s in $loadedCfg.sources) { [void]$ctx.Sources.Add($s) }
+        $ctx.AccessScope = [string]$loadedCfg.accessScope
         & $refreshSourcesList
     }
+    $ctx.SuppressScopeEvent = $true
+    try {
+        if ($ctx.AccessScope -eq 'allowlist') { $scopeAllowlistRadio.IsChecked = $true } else { $scopeWorkspaceRadio.IsChecked = $true }
+    } finally {
+        $ctx.SuppressScopeEvent = $false
+    }
+    & $applyScopeUi
     & $refreshCtrl7Label
     & $refreshTokenLabel
 
@@ -413,8 +458,10 @@ function New-FfWpfKnowledgeWindow {
         $syncAt = if ($null -ne $st.PSObject.Properties['lastSyncedAt'] -and $st.lastSyncedAt) { [string]$st.lastSyncedAt } else { 'brak' }
         $pin = if ($null -ne $st.PSObject.Properties['pinnedClient'] -and $st.pinnedClient) { [string]$st.pinnedClient } else { '' }
         $err = if ($null -ne $st.PSObject.Properties['errorCode'] -and $st.errorCode) { [string]$st.errorCode } else { '' }
+        $scVal = if ($null -ne $st.PSObject.Properties['accessScope'] -and $st.accessScope) { [string]$st.accessScope } else { $ctx.AccessScope }
+        $scLbl = if ($scVal -eq 'workspace') { 'Ca' + [char]0x0142 + 'e Notion' } else { 'Allowlista' }
         $stateWord = if ($err) { 'B' + [char]0x0142 + [char]0x0105 + 'd: ' + $err } else { [string]$st.state }
-        $indexStatus.Text = ('Stan: ' + $stateWord + ' | Notatki w RAM: ' + $nCnt + ' (' + $cCnt + ' fragment' + [char]0x00F3 + 'w) | Ost. sync: ' + $syncAt)
+        $indexStatus.Text = ('Stan: ' + $stateWord + ' | Zakres: ' + $scLbl + ' | Notatki w RAM: ' + $nCnt + ' (' + $cCnt + ' fragment' + [char]0x00F3 + 'w) | Ost. sync: ' + $syncAt)
 
         $newClients = @()
         if ($null -ne $st.PSObject.Properties['clients'] -and $null -ne $st.clients) {
@@ -632,10 +679,31 @@ function New-FfWpfKnowledgeWindow {
     }.GetNewClosure())
     $saveSrcBtn.Add_Click({
         if ([string]::IsNullOrWhiteSpace($SourcesConfigPath)) { return }
-        Save-FfNotionSourcesFile -Path $SourcesConfigPath -Sources @($ctx.Sources.ToArray())
+        $ctx.AccessScope = if ($scopeAllowlistRadio.IsChecked -eq $true) { 'allowlist' } else { 'workspace' }
+        Save-FfNotionSourcesFile -Path $SourcesConfigPath -Sources @($ctx.Sources.ToArray()) -AccessScope $ctx.AccessScope
         if ($OnReloadConfig) { & $OnReloadConfig }
-        $footerMsg.Text = 'Zapisano allowliste Notion i przeladowano konfiguracje w sesji.'
+        $footerMsg.Text = if ($ctx.AccessScope -eq 'workspace') {
+            'Zapisano zakres: Ca' + [char]0x0142 + 'e Notion udost' + [char]0x0119 + 'pnione tokenowi i prze' + [char]0x0142 + 'adowano sesj' + [char]0x0119 + '.'
+        } else {
+            'Zapisano allowlist' + [char]0x0119 + ' Notion i prze' + [char]0x0142 + 'adowano konfiguracj' + [char]0x0119 + ' w sesji.'
+        }
     }.GetNewClosure())
+    $onScopeChecked = {
+        if ($ctx.SuppressScopeEvent) { return }
+        $ctx.AccessScope = if ($scopeAllowlistRadio.IsChecked -eq $true) { 'allowlist' } else { 'workspace' }
+        & $applyScopeUi
+        if (-not [string]::IsNullOrWhiteSpace($SourcesConfigPath) -and -not $IsDemo) {
+            Save-FfNotionSourcesFile -Path $SourcesConfigPath -Sources @($ctx.Sources.ToArray()) -AccessScope $ctx.AccessScope
+            if ($OnReloadConfig) { & $OnReloadConfig }
+            $footerMsg.Text = if ($ctx.AccessScope -eq 'workspace') {
+                'Prze' + [char]0x0142 + [char]0x0105 + 'czono na ca' + [char]0x0142 + 'e Notion udost' + [char]0x0119 + 'pnione tokenowi (Connections).'
+            } else {
+                'Prze' + [char]0x0142 + [char]0x0105 + 'czono na wybran' + [char]0x0105 + ' allowlist' + [char]0x0119 + ' ' + [char]0x017A + 'r' + [char]0x00F3 + 'de' + [char]0x0142 + '.'
+            }
+        }
+    }.GetNewClosure()
+    $scopeWorkspaceRadio.Add_Checked($onScopeChecked)
+    $scopeAllowlistRadio.Add_Checked($onScopeChecked)
 
     $closeBtn.Add_Click({ $win.Close() }.GetNewClosure())
     $win.Add_Closed({ $ctx.IsDisposed = $true }.GetNewClosure())
@@ -647,13 +715,25 @@ function New-FfWpfKnowledgeWindow {
         param($connRes)
         if ($null -eq $connRes) { return }
         if ($connRes.ok) {
+            $sc = if ($null -ne $connRes.PSObject.Properties['accessScope']) { [string]$connRes.accessScope } else { '' }
+            if ($sc -eq 'workspace') {
+                $accCnt = if ($null -ne $connRes.PSObject.Properties['accessibleCount']) { [int]$connRes.accessibleCount } else { 0 }
+                $pgCnt = if ($null -ne $connRes.PSObject.Properties['pagesDetected']) { [int]$connRes.pagesDetected } else { 0 }
+                $dbCnt = if ($null -ne $connRes.PSObject.Properties['databasesDetected']) { [int]$connRes.databasesDetected } else { 0 }
+                if ($accCnt -eq 0) {
+                    $footerMsg.Text = 'Token Notion dzia' + [char]0x0142 + 'a, ale integracja widzi 0 stron! W Notion na g' + [char]0x0142 + [char]0x00F3 + 'wnych stronach kliknij ... -> Connections i dodaj integracj' + [char]0x0119 + '.'
+                } else {
+                    $footerMsg.Text = ('Po' + [char]0x0142 + [char]0x0105 + 'czenie Notion OK (Ca' + [char]0x0142 + 'e Notion): ' + $pgCnt + ' stron, ' + $dbCnt + ' baz widocznych dla tokena.')
+                }
+                return
+            }
             $parts = @()
             foreach ($p in @($connRes.previews)) {
                 $parts += ([string]$p.label + $(if ($p.accessible) { ' (OK)' } else { ' (brak dostepu)' }))
             }
-            $footerMsg.Text = 'Polaczenie Notion OK: ' + ($parts -join ', ')
+            $footerMsg.Text = 'Po' + [char]0x0142 + [char]0x0105 + 'czenie Notion OK: ' + ($parts -join ', ')
         } else {
-            $footerMsg.Text = 'Test polaczenia Notion nieudany: ' + [string]$connRes.code
+            $footerMsg.Text = 'Test po' + [char]0x0142 + [char]0x0105 + 'czenia Notion nieudany: ' + [string]$connRes.code
         }
     }.GetNewClosure())
     $ctx | Add-Member -NotePropertyName ShowAmbiguousPrompt -NotePropertyValue ({

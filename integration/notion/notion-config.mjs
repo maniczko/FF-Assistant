@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 
 const NOTION_ID_RE = /^(?:[a-f0-9]{32}|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/i;
 const SOURCE_KINDS = new Set(['page', 'database', 'data_source']);
+const ACCESS_SCOPES = new Set(['workspace', 'allowlist']);
 const MAX_SOURCES = 25;
 
 export function normalizeNotionId(rawValue) {
@@ -79,9 +80,15 @@ export function normalizeNotionSourcesConfig(rawConfig = {}) {
     actionItems: sanitizeHint(rawMap.actionItems ?? DEFAULT_FIELD_MAPPING.actionItems, 120) || DEFAULT_FIELD_MAPPING.actionItems
   });
 
+  const rawScope = String(cfg.accessScope ?? '').trim().toLowerCase();
+  const accessScope = ACCESS_SCOPES.has(rawScope)
+    ? rawScope
+    : (sources.length > 0 ? 'allowlist' : 'workspace');
+
   return Object.freeze({
     schemaVersion: 1,
     readOnly: true,
+    accessScope,
     strictIsolation: cfg.strictIsolation !== false,
     allowUnmatchedGlobalSearch: false,
     sources: Object.freeze(sources),

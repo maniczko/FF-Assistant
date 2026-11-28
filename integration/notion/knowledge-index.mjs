@@ -368,7 +368,8 @@ export function createNotionKnowledgeIndex({ now = () => Date.now() } = {}) {
     limit = 5,
     dateFrom = '',
     dateTo = '',
-    requireClientWhenTagged = true
+    requireClientWhenTagged = true,
+    excludeTaggedClients = false
   } = {}) {
     const t0 = performance.now();
     const maxItems = Number.isInteger(limit) ? Math.min(8, Math.max(1, limit)) : 5;
@@ -378,7 +379,7 @@ export function createNotionKnowledgeIndex({ now = () => Date.now() } = {}) {
 
     // REQ-N03 / REQ-N11: if tagged clients exist in the index and caller required tenant resolution
     // without resolving a client, fail closed with 0 results instead of global search.
-    if (requireClientWhenTagged && hasTaggedClients && !clientNorm) {
+    if (requireClientWhenTagged && hasTaggedClients && !clientNorm && !excludeTaggedClients) {
       return {
         ok: true,
         blockedReason: 'client_not_resolved',
@@ -409,6 +410,7 @@ export function createNotionKnowledgeIndex({ now = () => Date.now() } = {}) {
     for (const item of entries) {
       const ch = item.chunk;
       if (allowedSourceIds.size > 0 && ch.sourceId && !allowedSourceIds.has(ch.sourceId)) continue;
+      if (excludeTaggedClients && ch.client) continue;
       if (clientNorm) {
         if (String(ch.client || '').trim().toLowerCase() !== clientNorm) continue;
       }
@@ -531,16 +533,22 @@ export function createNotionKnowledgeIndex({ now = () => Date.now() } = {}) {
     return arr.slice(0, limit);
   }
 
-  return {
-    applySync,
-    setAllowedSources,
-    invalidate,
-    clear: () => invalidate('cleared'),
-    listClients,
-    listProjects,
-    listNotesSummary,
-    resolveMeetingContext,
-    search,
-    status
-  };
+    return {
+      applySync,
+      setAllowedSources,
+      invalidate,
+      clear: () => invalidate('cleared'),
+      hasUntaggedNotes: () => {
+        for (const n of notesById.values()) {
+          if (!n.client) return true;
+        }
+        return false;
+      },
+      listClients,
+      listProjects,
+      listNotesSummary,
+      resolveMeetingContext,
+      search,
+      status
+    };
 }

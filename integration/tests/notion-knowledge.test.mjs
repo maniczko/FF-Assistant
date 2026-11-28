@@ -479,3 +479,112 @@ test('FF-177 / live-manual worker --desktop-demo runs Notion sync, manual search
   assert.equal(hintReady.notionSources.length >= 1, true);
   assert.equal(hintReady.notionConflicts.length >= 1, true);
 });
+
+test('Workspace-wide Notion accessScope syncs via read-only POST /search while keeping client isolation & token clear', async () => {
+  const defaultCfg = normalizeNotionSourcesConfig({});
+  assert.equal(defaultCfg.accessScope, 'workspace');
+  assert.equal(defaultCfg.readOnly, true);
+
+  const allowEmptyCfg = normalizeNotionSourcesConfig({ accessScope: 'allowlist', sources: [] });
+  assert.equal(allowEmptyCfg.accessScope, 'allowlist');
+
+  const pGeneral = '66666666-6666-4666-8666-666666666601';
+  const pTagged = '66666666-6666-4666-8666-666666666602';
+  const pArchived = '66666666-6666-4666-8666-666666666603';
+  const searchBodies = [];
+
+  const mockFetch = async (url, init = {}) => {
+    if (url.endsWith('/users/me')) {
+      return { ok: true, status: 200, async text() { return JSON.stringify({ type: 'bot' }); } };
+    }
+    if (url.endsWith('/search')) {
+      searchBodies.push(JSON.parse(init.body || '{}'));
+      return {
+        ok: true, status: 200,
+        async text() {
+          return JSON.stringify({
+            has_more: false,
+            results: [
+              {
+                object: 'page', id: pGeneral, archived: false,
+                url: `https://www.notion.so/${pGeneral.replace(/-/g, '')}`,
+                last_edited_time: '2026-11-28T06:00:00.000Z',
+                properties: { title: { type: 'title', title: [{ plain_text: 'Notatka robocza roadmapa Q1' }] } }
+              },
+              {
+                object: 'page', id: pTagged, archived: false,
+                url: `https://www.notion.so/${pTagged.replace(/-/g, '')}`,
+                last_edited_time: '2026-11-28T06:05:00.000Z',
+                properties: {
+                  Name: { type: 'title', title: [{ plain_text: 'Poufne dane Klient Alfa' }] },
+                  Client: { type: 'select', select: { name: 'Klient Alfa' } }
+                }
+              },
+              {
+                object: 'page', id: pArchived, archived: true,
+                url: `https://www.notion.so/${pArchived.replace(/-/g, '')}`,
+                last_edited_time: '2026-11-01T00:00:00.000Z',
+                properties: { title: { type: 'title', title: [{ plain_text: 'Zarchiwizowane' }] } }
+              }
+            ]
+          });
+        }
+      };
+    }
+    if (url.includes(`/blocks/${pGeneral}/children`)) {
+      return {
+        ok: true, status: 200,
+        async text() {
+          return JSON.stringify({
+            has_more: false,
+            results: [{ type: 'paragraph', has_children: false, paragraph: { rich_text: [{ plain_text: 'Decyzja: roadmapa Q1 skupia sie na stabilnosci API.' }] } }]
+          });
+        }
+      };
+    }
+    if (url.includes(`/blocks/${pTagged}/children`)) {
+      return {
+        ok: true, status: 200,
+        async text() {
+          return JSON.stringify({
+            has_more: false,
+            results: [{ type: 'paragraph', has_children: false, paragraph: { rich_text: [{ plain_text: 'Tajny budzet Klient Alfa 999000 EUR oraz roadmapa Q1.' }] } }]
+          });
+        }
+      };
+    }
+    return { ok: true, status: 200, async text() { return '{}'; } };
+  };
+
+  const svc = createNotionService({
+    token: 'ntn_test_workspace_token_123456',
+    config: { accessScope: 'workspace', sources: [] },
+    fetchImpl: mockFetch
+  });
+
+  const conn = await svc.testConnection();
+  assert.equal(conn.ok, true);
+  assert.equal(conn.accessScope, 'workspace');
+  assert.equal(conn.pagesDetected, 2);
+
+  const synced = await svc.sync();
+  assert.equal(synced.ok, true);
+  assert.equal(synced.accessScope, 'workspace');
+  assert.equal(synced.noteCount, 2); // archived skipped!
+  assert.equal(searchBodies.length >= 2, true);
+
+  // General conversation matches untagged workspace page and NEVER leaks tagged Client notes.
+  const ctxGeneral = await svc.resolveContextForPrompt({
+    transcriptText: 'Omówmy roadmapę Q1 i stabilność API.',
+    command: { useNotion: true, notionMode: 'auto', notionLimit: 5 }
+  });
+  assert.equal(ctxGeneral.ok, true);
+  assert.equal(ctxGeneral.snippets.length, 1);
+  assert.equal(ctxGeneral.snippets[0].title, 'Notatka robocza roadmapa Q1');
+  assert.equal(ctxGeneral.snippets.some(s => s.excerpt.includes('999000')), false);
+
+  // Hot-clearing token wipes RAM index fail-closed.
+  const clearedSt = svc.reloadConfig('', '');
+  assert.equal(clearedSt.hasToken, false);
+  assert.equal(clearedSt.noteCount, 0);
+});

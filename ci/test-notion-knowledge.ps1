@@ -36,18 +36,30 @@ try {
     if (Test-FfSafeNotionUrl 'http://notion.so/insecure') { throw 'HTTP Notion URL accepted' }
     if (Test-FfSafeNotionUrl 'javascript:alert(1)') { throw 'Unsafe scheme accepted' }
     $srcCfgPath = Join-Path $tmpDir 'notion-sources.json'
+    $missingCfg = Read-FfNotionSourcesFile -Path $srcCfgPath
+    if ($missingCfg.accessScope -cne 'workspace') { throw 'Missing config must default to workspace accessScope' }
+    Save-FfNotionSourcesFile -Path $srcCfgPath -AccessScope 'workspace' -Sources @()
+    $wsCfg = Read-FfNotionSourcesFile -Path $srcCfgPath
+    if ($wsCfg.accessScope -cne 'workspace' -or $wsCfg.sources.Count -ne 0) { throw 'Workspace scope save/read round-trip failed' }
     Save-FfNotionSourcesFile -Path $srcCfgPath -Sources @(
         [pscustomobject]@{ id = 'https://www.notion.so/416e1de1f67a8003bce0ff431967e1d3'; kind = 'page'; label = 'Fireflies'; clientHint = 'Klient Alfa'; projectHint = ''; enabled = $true }
     )
     $loadedCfg = Read-FfNotionSourcesFile -Path $srcCfgPath
-    if ($loadedCfg.sources.Count -ne 1 -or $loadedCfg.sources[0].id -cne '416e1de1-f67a-8003-bce0-ff431967e1d3') {
+    if ($loadedCfg.accessScope -cne 'allowlist' -or $loadedCfg.sources.Count -ne 1 -or $loadedCfg.sources[0].id -cne '416e1de1-f67a-8003-bce0-ff431967e1d3') {
         throw 'Notion allowlist config round-trip failed'
     }
 
-    # 3. WPF Wiedza window rendering (status, conflict banner, safe source URL cards)
+    # 3. WPF Wiedza window rendering (status, workspace/allowlist radio toggle, conflict banner, safe source URL cards)
     $knWin = New-FfWpfKnowledgeWindow -SourcesConfigPath $srcCfgPath -IsDemo $true -OnOpenUrl { param($u) $null = $u }
     try {
-        & $knWin.UpdateStatus ([pscustomobject]@{ state = 'synced'; noteCount = 3; chunkCount = 7; lastSyncedAt = '2026-11-28T07:00:00Z'; clients = @('Klient Alfa','Klient Beta'); pinnedClient = 'Klient Alfa'; errorCode = $null })
+        if ($knWin.Controls.ScopeAllowlistRadio.IsChecked -ne $true) { throw 'Allowlist radio expected checked for non-empty allowlist config' }
+        $knWin.Controls.ScopeWorkspaceRadio.IsChecked = $true
+        if ($knWin.Controls.SourcesList.IsEnabled -ne $false) { throw 'Sources list must disable when workspace scope active' }
+        & $knWin.UpdateConnectionTest ([pscustomobject]@{ ok = $true; accessScope = 'workspace'; accessibleCount = 0; pagesDetected = 0; databasesDetected = 0 })
+        if ($knWin.Controls.FooterMsg.Text -notmatch 'Connections') { throw 'Workspace 0-pages warning must explain Notion Connections' }
+        & $knWin.UpdateConnectionTest ([pscustomobject]@{ ok = $true; accessScope = 'workspace'; accessibleCount = 15; pagesDetected = 12; databasesDetected = 3 })
+        if ($knWin.Controls.FooterMsg.Text -notmatch '12 stron') { throw 'Workspace OK testConnection summary missing page count' }
+        & $knWin.UpdateStatus ([pscustomobject]@{ state = 'synced'; accessScope = 'workspace'; noteCount = 3; chunkCount = 7; lastSyncedAt = '2026-11-28T07:00:00Z'; clients = @('Klient Alfa','Klient Beta'); pinnedClient = 'Klient Alfa'; errorCode = $null })
         if ($knWin.Controls.IndexStatus.Text -notmatch 'Notatki w RAM: 3') { throw 'Knowledge status render failed' }
         & $knWin.UpdateResults ([pscustomobject]@{
             ok = $true; indexVersion = 2; retrievalMs = 1.8;

@@ -1399,9 +1399,21 @@ public static class FfStdoutWakeup {
         }.GetNewClosure()) -OnSaveToken ({
             param([string]$tok)
             $res = Save-FfNotionApiToken -Token $tok
-            $lblSt.Text = 'Zapisano token Notion w DPAPI (' + [string]$res.Masked + '). Uruchom ponownie sesję lub kliknij Synchronizuj.'
+            $trimmed = if ($null -eq $tok) { '' } else { $tok.Trim() }
+            if ($stRef.Connected -and $DesktopMode -eq 'Live' -and $trimmed) {
+                $b64Tok = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($trimmed))
+                [void](& $fnSend ('notion-set-token ' + $b64Tok))
+                [void](& $fnSend 'notion-test')
+                [void](& $fnSend 'notion-sync')
+                $lblSt.Text = 'Zapisano token Notion w DPAPI (' + [string]$res.Masked + ') i uruchomiono synchronizację w aktywnej sesji.'
+            } else {
+                $lblSt.Text = 'Zapisano token Notion w DPAPI (' + [string]$res.Masked + ').'
+            }
         }.GetNewClosure()) -OnClearToken ({
             [void](Remove-FfNotionApiToken)
+            if ($stRef.Connected -and $DesktopMode -eq 'Live') {
+                [void](& $fnSend 'notion-set-token clear')
+            }
             $lblSt.Text = 'Usunięto token Notion z DPAPI.'
         }.GetNewClosure()) -OnGetTokenStatus ({
             if (Get-Command Get-FfNotionApiTokenStatus -CommandType Function -ErrorAction SilentlyContinue) { return (Get-FfNotionApiTokenStatus) }

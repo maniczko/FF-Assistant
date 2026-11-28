@@ -337,6 +337,13 @@ rl.on('line',async line=>{
       } else if (nAct === 'notion-reload' && !nArg1) {
         const st = notionService.reloadConfig(process.env.FF_NOTION_CONFIG_FILE?.trim() || '');
         emit({ type: 'notion.status', ...st });
+      } else if (nAct === 'notion-set-token' && nArg1 && !nArg2) {
+        let nextTok = '';
+        if (nArg1 !== 'clear') {
+          try { nextTok = Buffer.from(nArg1, 'base64').toString('utf8'); } catch {}
+        }
+        const st = notionService.reloadConfig(process.env.FF_NOTION_CONFIG_FILE?.trim() || '', nextTok);
+        emit({ type: 'notion.status', ...st });
       } else if (nAct === 'notion-client' && nArg1 && !nArg2) {
         let clientName = '';
         try { clientName = Buffer.from(nArg1, 'base64').toString('utf8'); } catch {}

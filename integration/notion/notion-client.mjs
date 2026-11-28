@@ -9,7 +9,7 @@ import { normalizeNotionPageToNote } from './fireflies-note-parser.mjs';
 
 const NOTION_BASE = 'https://api.notion.com/v1';
 const NOTION_VERSION = '2022-06-28';
-const READ_ONLY_POST_RE = /^\/(?:databases|data_sources)\/[a-f0-9-]{32,36}\/query$/i;
+const READ_ONLY_POST_RE = /^\/(?:search|(?:databases|data_sources)\/[a-f0-9-]{32,36}\/query)$/i;
 
 function assertReadOnlyRequest(method, path) {
   const m = String(method || 'GET').toUpperCase();
@@ -157,8 +157,77 @@ export function createNotionClient({
     return pages;
   }
 
+  async function mapWithConcurrency(items, concurrency, fn) {
+    const out = new Array(items.length);
+    let cursorIdx = 0;
+    const workers = Array.from({ length: Math.min(Math.max(1, concurrency), Math.max(1, items.length)) }, async () => {
+      while (cursorIdx < items.length) {
+        const idx = cursorIdx++;
+        out[idx] = await fn(items[idx], idx);
+      }
+    });
+    await Promise.all(workers);
+    return out;
+  }
+
+  async function searchWorkspaceObjects({ filterObject = '', signal, maxItems = 200 } = {}) {
+    const found = [];
+    let cursor = undefined;
+    do {
+      const body = {
+        page_size: Math.min(100, Math.max(1, maxItems - found.length)),
+        sort: { timestamp: 'last_edited_time', direction: 'descending' },
+        ...(filterObject ? { filter: { property: 'object', value: filterObject } } : {}),
+        ...(cursor ? { start_cursor: cursor } : {})
+      };
+      const data = await requestJson('/search', { method: 'POST', signal, body });
+      const results = Array.isArray(data?.results) ? data.results : [];
+      for (const item of results) {
+        if (found.length >= maxItems) break;
+        if (item?.archived || item?.in_trash) continue;
+        found.push(item);
+      }
+      cursor = data?.has_more && found.length < maxItems ? data.next_cursor : undefined;
+    } while (cursor);
+    return found;
+  }
+
   async function testConnection({ config, signal } = {}) {
     const me = await requestJson('/users/me', { signal });
+    if (config?.accessScope === 'workspace') {
+      const visible = await searchWorkspaceObjects({ signal, maxItems: 25 });
+      let pagesDetected = 0;
+      let databasesDetected = 0;
+      const sampleTitles = [];
+      for (const item of visible) {
+        if (item?.object === 'page') pagesDetected++;
+        else databasesDetected++;
+        if (sampleTitles.length < 6) {
+          const parsedMeta = normalizeNotionPageToNote({ page: item, blocksOrMarkdown: [], mapping: config?.mapping });
+          if (parsedMeta?.title) sampleTitles.push(parsedMeta.title);
+        }
+      }
+      return {
+        ok: true,
+        accessScope: 'workspace',
+        botType: String(me?.type || 'bot'),
+        sourcesChecked: 1,
+        accessibleCount: visible.length,
+        pagesDetected,
+        databasesDetected,
+        previews: [{
+          id: 'workspace',
+          kind: 'workspace',
+          label: 'Całe Notion (Connections)',
+          accessible: true,
+          accessibleCount: visible.length,
+          pagesDetected,
+          databasesDetected,
+          sampleTitles
+        }]
+      };
+    }
+
     const sources = Array.isArray(config?.sources) ? config.sources.filter(s => s.enabled) : [];
     const previews = [];
 
@@ -212,7 +281,37 @@ export function createNotionClient({
     };
   }
 
-  async function syncAllowlistedNotes({ config, existingUpdatedAt = new Map(), signal, maxPagesPerSource = 100 } = {}) {
+  async function syncAllowlistedNotes({ config, existingUpdatedAt = new Map(), signal, maxPagesPerSource = 200 } = {}) {
+    if (config?.accessScope === 'workspace') {
+      const allPages = await searchWorkspaceObjects({ filterObject: 'page', signal, maxItems: maxPagesPerSource });
+      const notes = [];
+      const unchangedPageIds = [];
+      const toFetch = [];
+      const workspaceSrc = { id: 'workspace', label: 'Całe Notion', clientHint: '', projectHint: '' };
+
+      for (const p of allPages) {
+        if (signal?.aborted) throw Error('cancelled');
+        const pid = normalizeNotionId(p.id);
+        if (!pid) continue;
+        const updatedAt = String(p.last_edited_time || '');
+        if (updatedAt && existingUpdatedAt.get(pid) === updatedAt) {
+          unchangedPageIds.push(pid);
+          continue;
+        }
+        toFetch.push({ p, pid });
+      }
+
+      const fetched = await mapWithConcurrency(toFetch, 3, async ({ p, pid }) => {
+        if (signal?.aborted) throw Error('cancelled');
+        const blocks = await listBlockChildren(pid, { signal });
+        return normalizeNotionPageToNote({ page: p, blocksOrMarkdown: blocks, sourceConfig: workspaceSrc, mapping: config.mapping });
+      });
+      for (const parsed of fetched) {
+        if (parsed) notes.push(parsed);
+      }
+      return { ok: true, accessScope: 'workspace', notes, unchangedPageIds };
+    }
+
     const sources = Array.isArray(config?.sources) ? config.sources.filter(s => s.enabled) : [];
     if (sources.length === 0) {
       return { ok: true, notes: [], unchangedPageIds: [], removedSources: false };
