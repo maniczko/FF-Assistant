@@ -1,5 +1,15 @@
 # FF Assistant P0 — dziennik stanu prac i odbioru
 
+## 28.11.2026 (wieczór) — Zielone GitHub Actions CI (`dcd3d6f`, `bdef72c`) i pakiet przekazania dla GPT
+
+- **Naprawa kompatybilności Node 22 oraz PowerShell 5.1 `GetNewClosure()`:**
+  - `dcd3d6f`: utrzymanie aktywnej pętli zdarzeń Node 22 przy `unref`/timeoutach w `integration/tests/{ff011-profile,openai-hint-client,security-emotion-resilience}.test.mjs`.
+  - `bdef72c`: globalny eksport (`function global:...`) helperów UI/Commands/DPAPI/Notion w `apps/desktop-windows-test/{Commands,LiveManualUi,PremiumWidget,WpfNotification}.ps1` oraz `scripts/{ApiSecretStore,NotionKnowledgeWindow}.ps1`, aby callbacki `.GetNewClosure()` w Windows PowerShell 5.1 miały dostęp do funkcji pomocniczych.
+- **Zielone GitHub Actions CI (`maniczko/FF-Assistant` przełączone na PUBLIC, PR #2):**
+  - Runy `bdef72c` (`#46186105008` `pull_request` i `#46186099518` `push`) przeszły **w 100%** w obu zadaniach: `Node 22 offline tests, secret guard & source provenance` (Ubuntu, pełne `integration/tests/*.test.mjs` oraz `modules/live-copilot` 41/41) i `Windows PowerShell 5.1 full CI, UI contracts & QA smoke` (wszystkie 18 kroków, w tym `npm test`, `parse-powershell.ps1`, 14 skryptów `ci/*.ps1`, `windows-qa --smoke` i `Preflight-Windows.ps1`).
+- **Przekazanie prac dla GPT (`docs/HANDOVER-GPT.md`):** przygotowano uaktualniony dokument przekazania z mapą repozytorium, bilansem dowodów i listą pozostałych bramek odbiorowych na żywym Windows/Notion.
+- **Zakres nadal otwarty (bez zmian reguł release gate):** `FF-182` (test live z prawdziwym tokenem Notion w `Wiedza (Notion)` przeciw `416e1de1-f67a-8003-bce0-ff431967e1d3`), formalne serie live Windows (`FF-009`, `FF-010`, `FF-011`, `FF-049`, `FF-156`, `FF-159`, `FF-164`, `FF-170`, `FF-050`), wielomonitorowy focus (`FF-078`/`FF-079`/`FF-088`), fizyczny przycisk Logitech (`FF-022`/`FF-083`), restart Windows (`FF-013`/`FF-046`) oraz lokalna aktualizacja zainstalowanego pakietu przez `Install-DesktopP0.ps1 -Update` do aktualnego HEAD.
+
 ## 28.11.2026 — Porządek wydaniowy CI (`FF-140`, `FF-142`, `FF-050`) oraz stabilne meeting ID / selektory Fireflies (`FF-060`, `FF-070`)
 
 - **Stabilny identyfikator spotkania i granice sesji (`FF-060`):** dodano ulotny resolver w RAM (`integration/capture/meeting-identity.mjs`) łączący opcjonalny jawny URL/UUID Fireflies (`Get-FfExplicitMeetingIdHint` w `scripts/FirefliesUiaCommon.ps1` + `FirefliesCaptureWorker.ps1`, w aktualnym Desktop `2.0.9`–`2.0.11` opcjonalny) z nieodwracalnymi skrótami SHA-256 nakładających się wypowiedzi i `sourceId`. Zmiana nagrania automatycznie przydziela nowy koszyk `meetingId` w `DesktopSession`, `LiveBudgetGuard` i `NotionService` (`epoch++`) bez zapisywania treści transkrypcji na dysk.
