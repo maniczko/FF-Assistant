@@ -15,48 +15,56 @@ $ErrorActionPreference = 'Stop'
 function Get-FfInstalledAppVersions {
     param([string[]]$SearchRoots = @())
     if (-not $SearchRoots -or $SearchRoots.Count -eq 0) {
-        $SearchRoots = @(
-            (Join-Path $env:LOCALAPPDATA 'Programs\Fireflies\ai'),
-            (Join-Path $env:LOCALAPPDATA 'Programs\Fireflies'),
-            (Join-Path $env:LOCALAPPDATA 'Fireflies')
-        )
+        $roots = New-Object 'System.Collections.Generic.List[string]'
+        $local = [Environment]::GetFolderPath('LocalApplicationData')
+        if ($local) {
+            [void]$roots.Add((Join-Path $local 'ai'))
+            [void]$roots.Add((Join-Path $local 'Fireflies'))
+            [void]$roots.Add((Join-Path $local 'Programs\Fireflies'))
+        }
+        foreach ($pfFolder in @('ProgramFiles', 'ProgramFilesX86')) {
+            $pf = [Environment]::GetFolderPath($pfFolder)
+            if ($pf) { [void]$roots.Add((Join-Path $pf 'Fireflies')) }
+        }
+        $SearchRoots = @($roots.ToArray())
     }
     $found = New-Object 'System.Collections.Generic.List[object]'
+    $seenPaths = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
     foreach ($root in $SearchRoots) {
         if ([string]::IsNullOrWhiteSpace($root) -or -not (Test-Path -LiteralPath $root -PathType Container)) { continue }
         $appDirs = @(Get-ChildItem -LiteralPath $root -Directory -Filter 'app-*' -ErrorAction SilentlyContinue)
-        if ($appDirs.Count -gt 0) {
-            foreach ($dir in $appDirs) {
-                $exe = Join-Path $dir.FullName 'Fireflies.exe'
-                if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { continue }
-                $verStr = $dir.Name -replace '^app-', ''
-                $verObj = [version]'0.0.0.0'
-                if ($verStr -match '^(\d+)\.(\d+)\.(\d+)(?:\.(\d+))?$') {
-                    $b = if ($matches[4]) { [int]$matches[4] } else { 0 }
-                    $verObj = [version]::new([int]$matches[1], [int]$matches[2], [int]$matches[3], $b)
-                }
-                [void]$found.Add([pscustomobject]@{
-                    version = $verStr
-                    parsedVersion = $verObj
-                    folder = $dir.Name
-                    path = $exe
-                })
+        foreach ($dir in $appDirs) {
+            $exe = Join-Path $dir.FullName 'Fireflies.exe'
+            if (-not (Test-Path -LiteralPath $exe -PathType Leaf) -or -not $seenPaths.Add($exe)) { continue }
+            $verStr = $dir.Name -replace '^app-', ''
+            $verObj = [version]'0.0.0.0'
+            if ($verStr -match '^(\d+)\.(\d+)\.(\d+)(?:\.(\d+))?$') {
+                $b = if ($matches[4]) { [int]$matches[4] } else { 0 }
+                $verObj = [version]::new([int]$matches[1], [int]$matches[2], [int]$matches[3], $b)
             }
-        } else {
-            $exe = Join-Path $root 'Fireflies.exe'
-            if (Test-Path -LiteralPath $exe -PathType Leaf) {
-                $verStr = '0.0.0'
-                try {
-                    $vi = [Diagnostics.FileVersionInfo]::GetVersionInfo($exe)
-                    if ($vi.ProductVersion) { $verStr = ($vi.ProductVersion -split '\+')[0].Trim() }
-                } catch {}
-                [void]$found.Add([pscustomobject]@{
-                    version = $verStr
-                    parsedVersion = [version]::new(0,0,0,0)
-                    folder = [IO.Path]::GetFileName($root)
-                    path = $exe
-                })
-            }
+            [void]$found.Add([pscustomobject]@{
+                version = $verStr
+                parsedVersion = $verObj
+                folder = $dir.Name
+                path = $exe
+            })
+        }
+        $rootExe = Join-Path $root 'Fireflies.exe'
+        if ((Test-Path -LiteralPath $rootExe -PathType Leaf) -and $seenPaths.Add($rootExe)) {
+            $verStr = '0.0.0'
+            $verObj = [version]::new(0,0,0,0)
+            try {
+                $vi = [Diagnostics.FileVersionInfo]::GetVersionInfo($rootExe)
+                $rawVer = if ($vi.FileVersion) { "$($vi.FileMajorPart).$($vi.FileMinorPart).$($vi.FileBuildPart)" } else { '0.0.0' }
+                $verStr = $rawVer
+                $verObj = [version]::new([int]$vi.FileMajorPart, [int]$vi.FileMinorPart, [int]$vi.FileBuildPart, [int]$vi.FilePrivatePart)
+            } catch {}
+            [void]$found.Add([pscustomobject]@{
+                version = $verStr
+                parsedVersion = $verObj
+                folder = [IO.Path]::GetFileName($root)
+                path = $rootExe
+            })
         }
     }
     $sorted = @($found.ToArray() | Sort-Object -Property parsedVersion -Descending)
