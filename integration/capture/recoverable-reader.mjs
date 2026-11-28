@@ -211,6 +211,8 @@ export function createRecoverableReader({spawnWorker, spawnRestorer, journal, va
     // Reader stage codes from the worker (never text), kept for diagnostics of real runs.
     const diagStr = workerResult?.diag ?? j.earlyDiag;
     if (typeof diagStr === 'string' && /^[A-Za-z0-9_:=;,.-]{1,300}$/.test(diagStr)) base.diag = diagStr;
+    const rawHint = workerResult?.meetingHint ?? j.earlyMeetingHint;
+    if (typeof rawHint === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(rawHint)) base.meetingHint = rawHint;
     if (restore.panel === 'unconfirmed') return {ok: false, code: 'restore_unconfirmed', ...base};
     if (restore.panel === 'user_changed') return {ok: false, code: 'user_changed', ...base};
     if (primary) return {ok: false, code: primary, ...base};
@@ -255,7 +257,7 @@ export function createRecoverableReader({spawnWorker, spawnRestorer, journal, va
       const done = deferred();
       const j = {op, observedTarget: null, intentSent: false, cancelled: false, timedOut: false,
         finished: false, awaiting: false, spawnMs: 0, capturedSeen: false, earlyChecked: null,
-        earlyTiming: null, earlyDiag: null, earlyCapturedAt: null, settled: done.promise};
+        earlyTiming: null, earlyDiag: null, earlyMeetingHint: null, earlyCapturedAt: null, settled: done.promise};
       let graceTimer = null;
       const finish = async (primary, workerResult, startDiag) => {
         if (j.finished) return;
@@ -318,6 +320,7 @@ export function createRecoverableReader({spawnWorker, spawnRestorer, journal, va
           if (j.capturedSeen || j.cancelled || j.timedOut || stopping || j.journalFailed || !j.observedTarget) return;
           j.capturedSeen = true;
           if (typeof msg.diag === 'string' && /^[A-Za-z0-9_:=;,.-]{1,300}$/.test(msg.diag)) j.earlyDiag = msg.diag;
+          if (typeof msg.meetingHint === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(msg.meetingHint)) j.earlyMeetingHint = msg.meetingHint;
           j.earlyTiming = timingInfo(msg.timing, j.spawnMs);
           const frame = {ok: true, sourceId: msg.sourceId};
           if (Object.hasOwn(msg, 'clipboardText')) frame.clipboardText = msg.clipboardText;
@@ -339,6 +342,7 @@ export function createRecoverableReader({spawnWorker, spawnRestorer, journal, va
                 capturedAt: j.earlyCapturedAt,
                 ...(j.earlyTiming ? {timing: j.earlyTiming} : {}),
                 ...(j.earlyDiag ? {diag: j.earlyDiag} : {}),
+                ...(j.earlyMeetingHint ? {meetingHint: j.earlyMeetingHint} : {}),
                 notices: []
               });
             } catch { /* host callback error must never interrupt worker restoration */ }

@@ -2,6 +2,7 @@ import {createPrivacyGate} from './privacy-gate.mjs';
 import {getCommand} from '../live/commands.mjs';
 import {createDeltaEmitter} from '../live/manual-hint-service.mjs';
 import {selectTranscriptContext} from '../live/transcript-context.mjs';
+import {createMeetingIdentityResolver} from './meeting-identity.mjs';
 
 const NOTICES = new Set(['clipboard_not_restored', 'focus_not_restored', 'previous_state_recovered']);
 const safeDiag = value => (typeof value === 'string' && /^[A-Za-z0-9_:=;,.-]{1,300}$/.test(value) ? value : null);
@@ -14,7 +15,7 @@ function mergeTiming(latency, timing) {
   }
 }
 
-export function createDesktopRequests({reader, session, service, emit, demo=false, approvalMs=60000, maxContextAgeMs=90000, now=() => Date.now(), commandRegistry=null, prewarmAi=null, notionService=null}) {
+export function createDesktopRequests({reader, session, service, emit, demo=false, approvalMs=60000, maxContextAgeMs=90000, now=() => Date.now(), commandRegistry=null, prewarmAi=null, notionService=null, meetingIdentity=createMeetingIdentityResolver()}) {
   let active = null;
   let lastCaptured = null;
   const usedIds = new Set();
@@ -105,14 +106,23 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         const fullContext = selectTranscriptContext(frame.text, fullContextCap);
         const context = selectTranscriptContext(fullContext, maxContext);
         latency.context_ms = performance.now() - contextStart;
+        const capAt = Number.isFinite(frame.capturedAt) ? frame.capturedAt : now();
+        const idInfo = meetingIdentity.resolve({
+          sourceId: frame.sourceId ?? '',
+          text: fullContext,
+          externalMeetingId: frame.meetingHint ?? '',
+          nowMs: capAt
+        });
         early = {
           context,
           fullContext,
           sourceId: frame.sourceId ?? null,
-          capturedAt: Number.isFinite(frame.capturedAt) ? frame.capturedAt : now()
+          meetingHint: frame.meetingHint ?? '',
+          meetingMeta: idInfo,
+          capturedAt: capAt
         };
         if (fast) {
-          if (!session.update(context)) {
+          if (!session.update(context, { meetingId: idInfo.meetingId, epoch: idInfo.epoch })) {
             fastEmptyError = true;
             return;
           }
@@ -155,18 +165,32 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
 
       let fullContext = early?.fullContext;
       let context = early?.context;
+      const capTimestamp = Number.isFinite(captured.capturedAt) ? captured.capturedAt : (early?.capturedAt ?? now());
       if (!early) {
         const contextStart = performance.now();
         fullContext = selectTranscriptContext(captured.text, fullContextCap);
         context = selectTranscriptContext(fullContext, maxContext);
         latency.context_ms = performance.now() - contextStart;
       }
+      const idInfo = early?.meetingMeta ?? meetingIdentity.resolve({
+        sourceId: captured.sourceId ?? early?.sourceId ?? '',
+        text: fullContext,
+        externalMeetingId: captured.meetingHint ?? early?.meetingHint ?? '',
+        nowMs: capTimestamp
+      });
+      const meetingSummary = Object.freeze({
+        id: idInfo.meetingId,
+        epoch: idInfo.epoch,
+        stability: idInfo.stability,
+        changed: idInfo.changed
+      });
 
       if (fast && fastAiPromise) {
         lastCaptured = {
           text: fullContext,
           sourceId: early.sourceId ?? captured.sourceId ?? null,
-          capturedAt: Number.isFinite(captured.capturedAt) ? captured.capturedAt : early.capturedAt
+          meetingMeta: idInfo,
+          capturedAt: capTimestamp
         };
         const result = await fastAiPromise;
         if (signal.aborted) return error('cancelled', result?.jobId ?? result?.hint?.jobId);
@@ -177,7 +201,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
           return error(result.code, result.jobId);
         }
         const notice = (captured.notices ?? []).find(code => NOTICES.has(code));
-        emit({...result.hint,operationId,...(notice ? {notice} : {}),latency:{...latency,operationId,worker_ms:performance.now()-started,...(safeDiag(captured.diag) ? {diag:safeDiag(captured.diag)} : {})}});
+        emit({...result.hint,operationId,meeting:meetingSummary,...(notice ? {notice} : {}),latency:{...latency,operationId,worker_ms:performance.now()-started,...(safeDiag(captured.diag) ? {diag:safeDiag(captured.diag)} : {})}});
         return;
       }
 
@@ -189,7 +213,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
       if (!fast && cmd.useNotion && notionService) {
         precomputedNotionContext = await notionService.resolveContextForPrompt({
           transcriptText: context,
-          sessionId: captured.sourceId ?? early?.sourceId ?? '',
+          sessionId: idInfo.meetingId || captured.sourceId || early?.sourceId || '',
           command: cmd
         });
         if (!precomputedNotionContext?.ok) {
@@ -246,8 +270,8 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
           }
         }
       }
-      lastCaptured = { text: fullContext, sourceId: captured.sourceId ?? null, capturedAt: Number.isFinite(captured.capturedAt) ? captured.capturedAt : now() };
-      if (!session.update(contextToSend)) return error('empty_context');
+      lastCaptured = { text: fullContext, sourceId: captured.sourceId ?? null, meetingMeta: idInfo, capturedAt: capTimestamp };
+      if (!session.update(contextToSend, { meetingId: idInfo.meetingId, epoch: idInfo.epoch })) return error('empty_context');
       const deltaEmitter = createDeltaEmitter({ emit, operationId, commandId });
       let result;
       try {
@@ -273,7 +297,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         return error(result.code,result.jobId);
       }
       const notice = (captured.notices ?? []).find(code => NOTICES.has(code));
-      emit({...result.hint,operationId,...(notice ? {notice} : {}),latency:{...latency,operationId,worker_ms:performance.now()-started,...(safeDiag(captured.diag) ? {diag:safeDiag(captured.diag)} : {})}});
+      emit({...result.hint,operationId,meeting:meetingSummary,...(notice ? {notice} : {}),latency:{...latency,operationId,worker_ms:performance.now()-started,...(safeDiag(captured.diag) ? {diag:safeDiag(captured.diag)} : {})}});
     } catch {
       error(signal.aborted ? 'cancelled' : 'command_failed');
     } finally {
@@ -309,7 +333,8 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         if (!current.ok) return error(current.code === 'source_changed' ? 'stale_context' : current.code, undefined, current.diag);
       }
       const context = selectTranscriptContext(lastCaptured.text, cmd.maxContextChars ?? 3000);
-      if (!session.update(context)) return error('empty_context');
+      const rerunMeta = lastCaptured.meetingMeta;
+      if (!session.update(context, rerunMeta ? { meetingId: rerunMeta.meetingId, epoch: rerunMeta.epoch } : {})) return error('empty_context');
       const deltaEmitter = createDeltaEmitter({ emit, operationId, commandId });
       let result;
       try {
@@ -361,6 +386,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     cancel,
     stop() {
       lastCaptured = null;
+      meetingIdentity?.reset?.();
       cancel();
       return reader.stop();
     }

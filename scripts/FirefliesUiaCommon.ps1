@@ -172,6 +172,33 @@ function Get-FfRuntimeId {
     return ($Element.GetRuntimeId() -join '.')
 }
 
+# FF-060: Read-only probe for any explicit Fireflies URL/UUID exposed on non-speech window/hyperlink elements.
+# Never reads or emits raw speech text. Returns empty string if UIA exposes no cloud meeting identifier.
+function Get-FfExplicitMeetingIdHint {
+    param($Window)
+    if ($null -eq $Window) { return '' }
+    try {
+        $autoId = [string]$Window.Current.AutomationId
+        if ($autoId -match '([A-Za-z0-9_-]{12,48})' -and $autoId -notmatch '^(?:Chrome|Root|LiveAssist|Electron)') {
+            if ($autoId -match '^[0-9A-Za-z]{20,36}$' -or $autoId -match '^[a-fA-F0-9-]{36}$') {
+                return $Matches[0]
+            }
+        }
+        $hlCond = [System.Windows.Automation.PropertyCondition]::new($script:FfAE::ControlTypeProperty, $script:FfCT::Hyperlink)
+        $links = @($Window.FindAll($script:FfScope::Descendants, $hlCond))
+        foreach ($lnk in $links) {
+            $cand = [string]$lnk.Current.Name
+            if ($cand -match 'fireflies\.ai/(?:view|live)/([A-Za-z0-9_-]{8,64})') { return $Matches[1] }
+            $vp = $null
+            if ($lnk.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$vp)) {
+                $val = [string]$vp.Current.Value
+                if ($val -match 'fireflies\.ai/(?:view|live)/([A-Za-z0-9_-]{8,64})') { return $Matches[1] }
+            }
+        }
+    } catch { }
+    return ''
+}
+
 function Test-FfVisible {
     param($Element)
     try { return ([bool]$Element.Current.IsEnabled -and -not [bool]$Element.Current.IsOffscreen) } catch { return $false }

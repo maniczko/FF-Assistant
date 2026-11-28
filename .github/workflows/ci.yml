@@ -6,13 +6,15 @@ permissions:
   contents: read
 jobs:
   live-node-tests:
-    name: Node 22 offline tests & source provenance
+    name: Node 22 offline tests, secret guard & source provenance
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Scan repository for leaked secrets or credential blobs
+        run: node ci/verify-secrets.mjs
       - name: Check Windows PowerShell 5.1 encodings
         run: node ci/verify-ps-encodings.mjs
       - name: Check source hashes
@@ -21,30 +23,66 @@ jobs:
         run: node ci/verify-artifacts.mjs
       - name: Live Copilot existing tests
         run: npm --prefix modules/live-copilot test
-      - name: Cross-process JSON mock tests
+      - name: Node integration & feature tests (P0, FF-011, FF-060, FF-070, V1.1 Notion)
         run: node --test integration/tests/*.test.mjs
-  powershell-static-parse:
-    name: Windows PowerShell 5.1 parse (no execution)
+
+  windows-powershell-ci:
+    name: Windows PowerShell 5.1 full CI, UI contracts & QA smoke
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Parse all recovered and integration scripts
+      - name: Node secret guard, encodings, provenance & integration suite
+        run: npm test
+      - name: Parse all recovered and integration scripts (PowerShell 5.1)
         shell: powershell
         run: .\ci\parse-powershell.ps1
-      - name: Run Node to PowerShell 5.1 bridge and baseline audit
+      - name: Node to PowerShell 5.1 bridge and baseline audit
         shell: powershell
         run: .\ci\test-windows-integration.ps1
-      - name: Run interactive manual hint worker smoke offline
+      - name: Interactive manual hint worker smoke offline
         shell: powershell
         run: .\ci\test-windows-live-manual.ps1
-
       - name: Compile WinForms hotkey filter and popup helper (no GUI)
         shell: powershell
         run: .\ci\test-windows-live-ui.ps1
-
-      - name: Offline Windows preflight (no installed comparison)
+      - name: Command Studio registry, templates, migrations & GUI
         shell: powershell
-        run: .\scripts\Preflight-Windows.ps1
+        run: .\ci\test-command-editor.ps1
+      - name: Desktop P0 WinForms + WPF GUI, PrivacyGate & Emotion contracts
+        shell: powershell
+        run: .\ci\test-desktop-p0-gui.ps1
+      - name: V1.1 Notion Knowledge Engine DPAPI, workspace/allowlist & WPF Wiedza GUI
+        shell: powershell
+        run: .\ci\test-notion-knowledge.ps1
+      - name: Fireflies FF-011 1-click launcher & active-meeting guard
+        shell: powershell
+        run: .\ci\test-fireflies-flag-launcher.ps1
+      - name: Fireflies FF-070 version upgrade & UIA selector resilience matrix
+        shell: powershell
+        run: .\ci\test-fireflies-selectors.ps1
+      - name: Installer, SHA-256 checksums, non-destructive update & rollback
+        shell: powershell
+        run: .\ci\test-install-desktop-p0.ps1
+      - name: Observed Fireflies UIA selection & copy target contracts
+        shell: powershell
+        run: |
+          .\ci\test-observed-fireflies-selection.ps1
+          .\ci\test-copy-full-target.ps1
+      - name: Premium WPF notification modal & focus checks
+        shell: powershell
+        run: |
+          .\ci\test-premium-modal.ps1
+          .\ci\test-premium-gui.ps1 -OutputDir .ci-premium-gui
+          if (Test-Path .ci-premium-gui) { Remove-Item -Recurse -Force .ci-premium-gui }
+      - name: Offline Windows QA smoke
+        run: |
+          node ci/windows-qa.mjs --smoke --output-dir=.ci-qa-smoke
+        shell: powershell
+      - name: Cleanup QA smoke temp output & run Offline Windows preflight
+        shell: powershell
+        run: |
+          if (Test-Path .ci-qa-smoke) { Remove-Item -Recurse -Force .ci-qa-smoke }
+          .\scripts\Preflight-Windows.ps1

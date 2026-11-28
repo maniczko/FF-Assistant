@@ -124,6 +124,31 @@ function Start-FfProcessWithFlag {
     }
 }
 
+function Get-FfVersionStateNotice {
+    param([string]$CurrentVersion, [string[]]$AllVersions = @())
+    $out = @{ versionChanged = $false; previousVersion = '' }
+    if ([string]::IsNullOrWhiteSpace($CurrentVersion)) { return $out }
+    try {
+        $dir = Join-Path $env:LOCALAPPDATA 'FfAssistant-P0'
+        $statePath = Join-Path $dir 'fireflies-version-state.json'
+        $cleanCur = ($CurrentVersion -split '\s')[0].Trim()
+        if ([IO.File]::Exists($statePath)) {
+            $raw = [IO.File]::ReadAllText($statePath, [Text.Encoding]::UTF8) | ConvertFrom-Json
+            if ($null -ne $raw -and $null -ne $raw.PSObject.Properties['lastVersion'] -and $raw.lastVersion) {
+                $prev = [string]$raw.lastVersion
+                if ($prev -cne $cleanCur) {
+                    $out.versionChanged = $true
+                    $out.previousVersion = $prev
+                }
+            }
+        }
+        if (-not [IO.Directory]::Exists($dir)) { [void][IO.Directory]::CreateDirectory($dir) }
+        $payload = [ordered]@{ schemaVersion = 1; lastVersion = $cleanCur; observedVersions = @($AllVersions); checkedAtUtc = [DateTime]::UtcNow.ToString('o') }
+        [IO.File]::WriteAllText($statePath, (ConvertTo-Json -InputObject $payload -Depth 3), [Text.UTF8Encoding]::new($false))
+    } catch { }
+    return $out
+}
+
 function Invoke-FfEnsureWithFlag {
     param([switch]$EnsureOnly, [switch]$RestartIfIdle)
     Assert-FfUserSession
@@ -131,12 +156,13 @@ function Invoke-FfEnsureWithFlag {
     $rows = @(Get-FfSessionProcesses)
     if ($rows.Count -gt 0) {
         $picked = Resolve-FfLatestTrustedImage -Rows $rows -Roots $roots
+        $verNotice = Get-FfVersionStateNotice -CurrentVersion ([string]$picked.version)
         $main = Get-FfRootProcessRow -Rows $rows
         if ($null -ne $main -and (Test-FfMainArguments $main.CommandLine $picked.path 'candidate')) {
-            return @{ ok = $true; status = 'already_flagged'; version = $picked.version; publisher = $picked.publisher }
+            return @{ ok = $true; status = 'already_flagged'; version = $picked.version; publisher = $picked.publisher; versionChanged = $verNotice.versionChanged; previousVersion = $verNotice.previousVersion }
         }
         if ($EnsureOnly -and -not $RestartIfIdle) {
-            return @{ ok = $true; status = 'already_unflagged'; version = $picked.version; publisher = $picked.publisher }
+            return @{ ok = $true; status = 'already_unflagged'; version = $picked.version; publisher = $picked.publisher; versionChanged = $verNotice.versionChanged; previousVersion = $verNotice.previousVersion }
         }
         $procIds = @($rows | ForEach-Object { [int]$_.ProcessId })
         $liveWins = @(Get-FfLiveAssistWindows -ProcessIds $procIds)
@@ -177,6 +203,9 @@ if ($MyInvocation.InvocationName -ne '.') {
     try {
         $res = Invoke-FfEnsureWithFlag -EnsureOnly:$EnsureOnly -RestartIfIdle:$RestartIfIdle
         if ($PassThruStatus) { return $res }
+        if ($res.versionChanged) {
+            Write-Output ('UWAGA (FF-070): wykryto aktualizacje Fireflies Desktop (' + [string]$res.previousVersion + ' -> ' + [string]$res.version + '). W razie zmian UI uruchom ci\test-fireflies-selectors.ps1 lub uzyj przycisku Copy w Fireflies.')
+        }
         switch ([string]$res.status) {
             'already_flagged' { Write-Output ('Fireflies juz dziala z flaga ' + $flag + ' (' + $res.version + ').') }
             'already_unflagged' { Write-Output ('UWAGA: Fireflies dziala bez flagi ' + $flag + '. Jesli nie wykrywa sesji, miedzy nagraniami zamknij Fireflies w zasobniku lub uruchom START-FIREFLIES-FF011.cmd.') }

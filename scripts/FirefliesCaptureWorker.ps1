@@ -287,6 +287,8 @@ function Invoke-FfCapture {
                 $frame.rows = $read.rows
             }
             $frame.ok = $true; $frame.sourceId = [string]$read.sourceId
+            $meetingHint = Get-FfExplicitMeetingIdHint -Window $current.window
+            if ($meetingHint) { $frame.meetingHint = $meetingHint }
         } elseif ([string]$Request.clipboard -eq 'text-only' -and $v1Code -ne 'no_active_recording' -and
             [string]$read.diag -like 'v2:empty,*') {
             # Only a recognized but textless UIA surface can take the opt-in Copy path.
@@ -302,6 +304,8 @@ function Invoke-FfCapture {
             [void](Get-FfLockedTranscriptObservation -Target $target -ObsCount ([ref]$obsCount))
             $readerUsed = 'clip'
             $frame.ok = $true; $frame.sourceId = [string]$target.recordingId; $frame.clipboardText = $clip.clipboardText
+            $meetingHint = Get-FfExplicitMeetingIdHint -Window $current.window
+            if ($meetingHint) { $frame.meetingHint = $meetingHint }
         } else {
             Stop-FfStep $read.code
         }
@@ -319,6 +323,7 @@ function Invoke-FfCapture {
                     reader = $readerUsed
                 }
             }
+            if ($frame.Contains('meetingHint')) { $capFrame.meetingHint = $frame.meetingHint }
             if ($null -ne $frame.tokens) { $capFrame.tokens = $frame.tokens }
             elseif ($null -ne $frame.rows) { $capFrame.rows = $frame.rows }
             elseif ($null -ne $frame.clipboardText) { $capFrame.clipboardText = $frame.clipboardText }
@@ -326,6 +331,7 @@ function Invoke-FfCapture {
             Send-FfFrame $capFrame
             $capFrame = $null
             $frame = [ordered]@{ ev = 'result'; op = $op; ok = $true; sourceId = $frame.sourceId }
+            if ($meetingHint) { $frame.meetingHint = $meetingHint }
         }
     } catch {
         $message = [string]$_.Exception.Message

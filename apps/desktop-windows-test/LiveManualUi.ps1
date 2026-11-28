@@ -1727,6 +1727,9 @@ public static class FfStdoutWakeup {
                             $state.HasCapturedContext = $true
                         }
                         $message = if ($friendly.ContainsKey($code)) {$friendly[$code]} elseif ($errorMessages.ContainsKey($code)) {$errorMessages[$code]} else {$errorMessages.unknown_error}
+                        if ($code -in @('panel_state_unknown','source_unconfirmed','expand_failed','tab_switch_failed','capture_unavailable','multiple_controls')) {
+                            $message += ' Możesz tymczasowo użyć przycisku Copy bezpośrednio w Fireflies.'
+                        }
                         $diagTag = ''
                         if ($null -ne $msg.PSObject.Properties['diag'] -and [string]$msg.diag -match '^[A-Za-z0-9_:=;,.-]{1,120}$') {
                             $diagTag = [string]$msg.diag
@@ -1755,7 +1758,6 @@ public static class FfStdoutWakeup {
                         $state.CancelRequested = $false
                         & $resetStream
                         $state.LastAnswer = ''; $state.LastMarkdown = ''; $state.NotionSources = @(); $state.NotionConflicts = @(); $state.NotionClient = ''; if($state.FullForm -and -not $state.FullForm.IsDisposed){& $state.FullForm.Close;$state.FullForm=$null}
-        if ($state.KnowledgeForm -and -not $state.KnowledgeForm.IsDisposed) { & $state.KnowledgeForm.Close; $state.KnowledgeForm = $null }
                         $state.LastHintJobId = ''
                         $cmdObj = & $findCommandDef ([string]$msg.commandId)
                         $startedTitle = if ($null -ne $cmdObj) { [string]$cmdObj.Name } elseif ($state.LastCommandTitle) { $state.LastCommandTitle } else { 'FF Assistant' }

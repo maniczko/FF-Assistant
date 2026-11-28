@@ -9,11 +9,11 @@ import {validateDesktopCapture} from './windows-text-reader.mjs';
 const worker = fileURLToPath(new URL('../../scripts/FirefliesCaptureWorker.ps1', import.meta.url));
 const restorer = fileURLToPath(new URL('../../scripts/Restore-FirefliesState.ps1', import.meta.url));
 
-/** Child processes never receive OpenAI or Fireflies credentials. */
+/** Child processes never receive OpenAI, Fireflies, or Notion credentials. */
 export function workerEnvironment(env = process.env) {
   const copy = {...env};
   for (const key of Object.keys(copy)) {
-    if (/^(?:openai_|fireflies_|ff_live_|node_options$)/i.test(key)) delete copy[key];
+    if (/^(?:openai_|fireflies_|notion_|ff_live_|node_options$)/i.test(key)) delete copy[key];
   }
   return copy;
 }

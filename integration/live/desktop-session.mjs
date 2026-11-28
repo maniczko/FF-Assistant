@@ -3,14 +3,22 @@ import { selectTranscriptContext } from './transcript-context.mjs';
 export class DesktopSession {
   #text = '';
   #revision = 0;
+  #meetingId = 'fireflies-desktop';
+  #epoch = 0;
   #stopped = false;
 
   get status() { return this.#stopped ? 'stopped' : 'connected'; }
   get gapDetected() { return false; }
 
-  update(text) {
+  update(text, { meetingId = null, epoch = null } = {}) {
     if (this.#stopped || typeof text !== 'string' || !text.trim() || text.includes('\0')) {
       return false;
+    }
+    if (typeof meetingId === 'string' && meetingId.trim() && meetingId.trim().length <= 80 && !meetingId.includes('\0')) {
+      this.#meetingId = meetingId.trim();
+    }
+    if (Number.isInteger(epoch) && epoch >= 0) {
+      this.#epoch = epoch;
     }
     // Limit the amount kept in memory and preserve the most recent context.
     this.#text = selectTranscriptContext(text, 12000);
@@ -22,8 +30,8 @@ export class DesktopSession {
     if (this.#stopped) return { ok: false };
     const text = selectTranscriptContext(this.#text, maxChars);
     return { ok: true, snapshot: {
-      // Without a reliable desktop meeting ID, share a conservative budget bucket.
-      meetingId: 'fireflies-desktop', epoch: 0, changeSequence: this.#revision,
+      // Uses the resolved recording/session bucket (FF-060) when identified, else conservative default.
+      meetingId: this.#meetingId, epoch: this.#epoch, changeSequence: this.#revision,
       latestEndSeconds: 0, text,
       chunks: text ? [{ chunkId: 'desktop', revision: this.#revision }] : []
     } };
@@ -31,5 +39,5 @@ export class DesktopSession {
 
   acknowledgeGap() { return false; }
   clear() { this.#text = ''; }
-  stop() { this.#stopped = true; this.#text = ''; }
+  stop() { this.#stopped = true; this.#text = ''; this.#meetingId = 'fireflies-desktop'; this.#epoch = 0; }
 }

@@ -1,0 +1,188 @@
+/**
+ * FF-060 (Stable Fireflies Meeting ID) & FF-070 (Fireflies UI Version & Selector Resilience)
+ * comprehensive offline & protocol tests (no secrets, no live Fireflies/OpenAI calls).
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { createMeetingIdentityResolver, extractExternalMeetingId } from '../capture/meeting-identity.mjs';
+import { createDesktopRequests } from '../capture/desktop-requests.mjs';
+import { workerEnvironment } from '../capture/desktop-reader.mjs';
+import { DesktopSession } from '../live/desktop-session.mjs';
+import { ManualHintService } from '../live/manual-hint-service.mjs';
+import { segmentTranscriptTokens, validateDesktopCapture } from '../capture/windows-text-reader.mjs';
+
+test('FF-060: preserves same meeting across progress & UIA RuntimeId churn, isolates across >=3 recordings, and detects external Fireflies IDs', () => {
+  assert.equal(extractExternalMeetingId('https://app.fireflies.ai/view/01KB0X2G37H613M589M877N015'), '01KB0X2G37H613M589M877N015');
+  assert.equal(extractExternalMeetingId('invalid / value'), '');
+
+  const resolver = createMeetingIdentityResolver();
+  let t = 1_700_000_000_000;
+
+  // Recording #1: initial capture
+  const m1a = resolver.resolve({
+    sourceId: '42.100.1',
+    text: 'Jan: Omówmy harmonogram wdrożenia CPA na piątek.\nAnia: Potwierdzam przygotowanie paczki testowej.',
+    nowMs: t
+  });
+  assert.equal(m1a.changed, true);
+  assert.equal(m1a.epoch, 1);
+  assert.equal(m1a.stability, 'session_scoped');
+
+  // Same recording #1 later, EVEN IF Chromium re-rendered Stop button RuntimeId (42.100.1 -> 42.100.9)
+  const m1b = resolver.resolve({
+    sourceId: '42.100.9',
+    text: 'Ania: Potwierdzam przygotowanie paczki testowej.\nKrzysiek: Testy Playwright startują w Azure DevOps.',
+    nowMs: t + 20_000
+  });
+  assert.equal(m1b.changed, false);
+  assert.equal(m1b.meetingId, m1a.meetingId);
+  assert.equal(m1b.epoch, 1);
+
+  // Recording #2: brand new meeting started -> must allocate distinct isolated meetingId & increment epoch
+  const m2 = resolver.resolve({
+    sourceId: '42.200.1',
+    text: 'Marcin: Zaczynamy przegląd architektury portalu francuskiego.\nClaire: SLA pozostaje na poziomie 99.9%.',
+    nowMs: t + 120_000
+  });
+  assert.equal(m2.changed, true);
+  assert.equal(m2.epoch, 2);
+  assert.notEqual(m2.meetingId, m1a.meetingId);
+
+  // Recording #3: even with same Stop RuntimeId reused after meeting swap, zero content overlap forces safe switch
+  const m3 = resolver.resolve({
+    sourceId: '42.200.1',
+    text: 'Karol: Rozmawiamy o nowym kontrakcie logistycznym na styczeń.\nZofia: Budżet roczny wymaga akceptacji zarządu.',
+    nowMs: t + 300_000
+  });
+  assert.equal(m3.changed, true);
+  assert.equal(m3.epoch, 3);
+  assert.notEqual(m3.meetingId, m2.meetingId);
+  assert.notEqual(m3.meetingId, m1a.meetingId);
+
+  // Confirmed external Fireflies view ID (when/if exposed) promotes stability to confirmed_cloud_id
+  const m4 = resolver.resolve({
+    sourceId: '42.300.1',
+    externalMeetingId: 'https://app.fireflies.ai/view/01TESTCLOUDMEETINGID999999',
+    text: 'Dowolny tekst spotkania z potwierdzonym URL.',
+    nowMs: t + 400_000
+  });
+  assert.equal(m4.changed, true);
+  assert.equal(m4.stability, 'confirmed_cloud_id');
+  assert.equal(m4.meetingId, 'ff-01TESTCLOUDMEETINGID999999');
+
+  resolver.reset();
+  assert.equal(resolver.current(), null);
+});
+
+test('FF-060 / DesktopRequests + DesktopSession + BudgetGuard isolate distinct recordings & strip NOTION_API_KEY from worker env', async () => {
+  const sanitized = workerEnvironment({
+    PATH: 'C:\\Windows',
+    OPENAI_API_KEY: 'sk-test-1234',
+    FIREFLIES_API_KEY: 'ff-secret',
+    NOTION_API_KEY: 'ntn_secret_should_not_leak',
+    FF_LIVE_BUDGET_FILE: 'C:\\budget.json'
+  });
+  assert.equal(sanitized.NOTION_API_KEY, undefined);
+  assert.equal(sanitized.OPENAI_API_KEY, undefined);
+  assert.equal(sanitized.FIREFLIES_API_KEY, undefined);
+  assert.equal(sanitized.PATH, 'C:\\Windows');
+
+  const session = new DesktopSession();
+  const seenMeetings = [];
+  const events = [];
+  let capTurn = 0;
+
+  const reader = {
+    async capture() {
+      capTurn++;
+      if (capTurn === 1) {
+        return { ok: true, sourceId: '50.1.1', capturedAt: 1000, text: 'Piotr: Temat pierwszego spotkania budżetowego.' };
+      }
+      return { ok: true, sourceId: '50.2.1', capturedAt: 2000, text: 'Ewa: Zupełnie inne drugie spotkanie o umowie.' };
+    },
+    stop() {}
+  };
+
+  const service = new ManualHintService({
+    session,
+    enabled: true,
+    cooldownMs: 0,
+    generate: async ({ meetingId }) => {
+      seenMeetings.push(meetingId);
+      return `Podpowiedź dla ${meetingId}`;
+    }
+  });
+  // Capture resolved meetingId from session snapshots via budgetGuard hook cleanly
+  const reservedMeetingIds = [];
+  const guardedService = new ManualHintService({
+    session,
+    enabled: true,
+    cooldownMs: 0,
+    budgetGuard: {
+      reserve({ meetingId }) { reservedMeetingIds.push(meetingId); return { ok: true, reservationId: 'r1' }; },
+      settle() { return true; }
+    },
+    generate: async () => 'Podpowiedź OK.'
+  });
+
+  const desktop = createDesktopRequests({
+    reader,
+    session,
+    service: guardedService,
+    emit: ev => events.push(ev),
+    now: () => 5000
+  });
+
+  await desktop.run('answer-short', '1'.repeat(32), { fast: true });
+  await desktop.run('answer-short', '2'.repeat(32), { fast: true });
+  void service;
+  void seenMeetings;
+
+  assert.equal(reservedMeetingIds.length, 2);
+  assert.notEqual(reservedMeetingIds[0], reservedMeetingIds[1], 'Distinct Fireflies recordings must use distinct budget buckets');
+  const readyEvs = events.filter(e => e.type === 'hint.ready');
+  assert.equal(readyEvs.length, 2);
+  assert.equal(readyEvs[0].meeting.epoch, 1);
+  assert.equal(readyEvs[1].meeting.epoch, 2);
+  assert.equal(readyEvs[1].meeting.changed, true);
+});
+
+test('FF-070: JS transcript token & row validator supports Fireflies 2.0.9 / 2.0.10 / 2.0.11 layouts and fails closed on UI drift', () => {
+  // 2.0.9 V1 Image + Text rows
+  const v209 = validateDesktopCapture({
+    ok: true,
+    sourceId: '9.1.1',
+    rows: [['Krzysiek', '0:12', 'Uruchamiamy serię testową na preprodukcji CPA.']]
+  });
+  assert.equal(v209.ok, true);
+  assert.match(v209.text, /preprodukcji CPA/);
+
+  // 2.0.10 V2 split avatar + speaker + middle dot + timestamp
+  const v2010 = validateDesktopCapture({
+    ok: true,
+    sourceId: '10.1.1',
+    tokens: ['A', 'Ania', '·', '0:24', 'Sprawdzimy integrację oraz schowek po zwinięciu.']
+  });
+  assert.equal(v2010.ok, true);
+  assert.match(v2010.text, /schowek po zwinięciu/);
+
+  // 2.0.11 V2 combined header "Speaker · 1:05"
+  const v2011 = validateDesktopCapture({
+    ok: true,
+    sourceId: '11.1.1',
+    tokens: ['I', 'Iwo · 1:05', 'Potwierdzamy odporność selektorów UIA w 2.0.11.']
+  });
+  assert.equal(v2011.ok, true);
+  assert.match(v2011.text, /selektorów UIA/);
+
+  // Simulated Fireflies UI breaking change (missing timestamps / altered DOM labels) -> must fail closed!
+  assert.equal(segmentTranscriptTokens(['Nieznany przycisk', 'Nowy element UI bez znacznika czasu']), null);
+  const broken = validateDesktopCapture({
+    ok: true,
+    sourceId: '12.0.0',
+    tokens: ['Copy', 'Transcript', 'Zupełnie zmieniony layout 2.1.0']
+  });
+  assert.equal(broken.ok, false);
+  assert.equal(broken.code, 'source_unconfirmed');
+});
