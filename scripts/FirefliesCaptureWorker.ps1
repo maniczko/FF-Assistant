@@ -50,7 +50,7 @@ function Test-FfExpired {
 }
 
 function Wait-FfPanel {
-    param([int[]]$ProcessIds, $Target, [string]$Panel, [string]$Tab = '', [DateTime]$Deadline, $ObsCount = $null)
+    param([int[]]$ProcessIds, $Target, [string]$Panel, [string]$Tab = '', [DateTime]$Deadline, $ObsCount = $null, $LastCheck = $null)
     $limit = [DateTime]::UtcNow.AddSeconds(4)
     if ($Deadline -lt $limit) { $limit = $Deadline }
     $delays = @(15, 30, 60)
@@ -60,7 +60,15 @@ function Wait-FfPanel {
         $step++
         if ($ObsCount -is [ref]) { $ObsCount.Value++ }
         $now = Get-FfObservation -ProcessIds $ProcessIds -WindowId ([string]$Target.windowId) -SkipTabName
-        if ($now.ok -and (Test-FfSameTarget $now.target $Target) -and [string]$now.state.panel -eq $Panel -and
+        $same = $now.ok -and (Test-FfSameTarget $now.target $Target)
+        if ($LastCheck -is [ref]) {
+            $LastCheck.Value = if (!$now.ok -and $now.detail) { [string]$now.code + ',' + [string]$now.detail }
+                elseif (!$now.ok) { [string]$now.code }
+                elseif (!$same) { 'source_changed' }
+                elseif ($now.state.panel -ne $Panel) { 'panel_changed' }
+                else { 'anchors,search=' + [int]$now.searchCount + ',copy=' + [int]$now.copyCount }
+        }
+        if ($same -and [string]$now.state.panel -eq $Panel -and
             (!$Tab -or [string]$now.state.tab -eq $Tab)) { return $now }
     } while ([DateTime]::UtcNow -lt $limit)
     return $null
@@ -243,10 +251,11 @@ function Invoke-FfCapture {
                 -not (Test-FfSameState $recheck.state $left) -or $null -eq $recheck.transcript) { Stop-FfStep 'user_changed' }
             $mutated = $true
             if (-not (Invoke-FfElement $recheck.transcript)) { $diag = 'tab:invoke_unavailable'; Stop-FfStep 'tab_switch_failed' }
-            $current = Wait-FfPanel -ProcessIds $ids -Target $target -Panel 'expanded' -Tab 'transcript' -Deadline $deadline -ObsCount ([ref]$obsCount)
+            $lastCheck = ''
+            $current = Wait-FfPanel -ProcessIds $ids -Target $target -Panel 'expanded' -Tab 'transcript' -Deadline $deadline -ObsCount ([ref]$obsCount) -LastCheck ([ref]$lastCheck)
             $swTab.Stop()
             $tabSwitchMs = $swTab.Elapsed.TotalMilliseconds
-            if ($null -eq $current) { $left = $expect; $diag = 'tab:unconfirmed'; Stop-FfStep 'tab_switch_failed' }
+            if ($null -eq $current) { $left = $expect; $diag = 'tab:unconfirmed,last=' + $lastCheck; Stop-FfStep 'tab_switch_failed' }
             $left = $current.state
             Send-FfFrame ([ordered]@{ ev = 'mutated'; op = $op; action = 'select_transcript'; state = $left })
         }

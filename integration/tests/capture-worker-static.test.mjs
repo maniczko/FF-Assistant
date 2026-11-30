@@ -269,7 +269,7 @@ test('v2 reads first on the locked Transcript, falls back cleanly, and gates Cop
   assert.match(read, /\$read\.sourceId -ne \[string\]\$target\.recordingId/);
   assert.match(tokens, /\$sourceId -ne \$ExpectedRecordingId[\s\S]+\$after\.panel\.Equals\(\$panel\)/);
   assert.match(worker, /'expand:unconfirmed'; Stop-FfStep 'expand_failed'/);
-  assert.match(worker, /'tab:unconfirmed'; Stop-FfStep 'tab_switch_failed'/);
+  assert.match(worker, /'tab:unconfirmed,last=' \+ \$lastCheck; Stop-FfStep 'tab_switch_failed'/);
 });
 
 test('manual preflight uses recording and panel anchors, not either reader or clipboard', () => {

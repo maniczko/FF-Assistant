@@ -20,6 +20,7 @@ public static class FfUiaCollapseWin32 {
     [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
     [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+    [DllImport("user32.dll")] public static extern IntPtr MonitorFromRect(ref RECT rect, uint flags);
     [DllImport("user32.dll")] public static extern bool ScreenToClient(IntPtr h, ref POINT p);
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr l);
@@ -256,7 +257,8 @@ function Get-FfLiveAssistWindows {
                 if ($h -eq [IntPtr]::Zero -or -not [FfUiaCollapseWin32]::IsWindowVisible($h)) { continue }
                 $r = New-Object FfUiaCollapseWin32+RECT
                 if ([FfUiaCollapseWin32]::GetWindowRect($h, [ref]$r) -and
-                    ($r.R - $r.L) -ge 100 -and ($r.B - $r.T) -ge 40 -and $r.R -gt 20 -and $r.B -gt 10) {
+                    ($r.R - $r.L) -ge 100 -and ($r.B - $r.T) -ge 40 -and
+                    [FfUiaCollapseWin32]::MonitorFromRect([ref]$r, 0) -ne [IntPtr]::Zero) {
                     $win32Visible += $w
                 }
             } catch { }
@@ -368,7 +370,7 @@ function Get-FfObservation {
     $search = $buckets.search
     $copy = $buckets.copy
     if ($transcript.Count -gt 1 -or $notes.Count -gt 1 -or $search.Count -gt 1 -or $copy.Count -gt 1) {
-        return @{ok = $false; code = 'multiple_controls' }
+        return @{ok = $false; code = 'multiple_controls'; detail = ('t=' + $transcript.Count + ',n=' + $notes.Count + ',search=' + $search.Count + ',copy=' + $copy.Count) }
     }
     $panel = $null; $tab = 'none'; $tabName = $null
     if ($transcript.Count -eq 1) {
@@ -398,6 +400,8 @@ function Get-FfObservation {
     return @{
         ok = $true
         window = $window
+        searchCount = $search.Count
+        copyCount = $copy.Count
         stop = $stops[0]
         notes = $(if ($notes.Count) { $notes[0] } else { $null })
         transcript = $(if ($transcript.Count) { $transcript[0] } else { $null })
