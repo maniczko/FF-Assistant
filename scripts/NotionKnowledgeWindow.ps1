@@ -28,12 +28,12 @@ function global:ConvertTo-FfCanonicalNotionId {
 function global:Read-FfNotionSourcesFile {
     param([Parameter(Mandatory=$true)][string]$Path)
     if (-not [IO.File]::Exists($Path)) {
-        return [pscustomobject]@{ schemaVersion = 1; readOnly = $true; strictIsolation = $true; accessScope = 'workspace'; sources = @() }
+        return [pscustomobject]@{ schemaVersion = 1; readOnly = $true; strictIsolation = $true; accessScope = 'allowlist'; sources = @() }
     }
     try {
         $raw = [IO.File]::ReadAllText($Path, [Text.UTF8Encoding]::new($true))
         if ([string]::IsNullOrWhiteSpace($raw)) {
-            return [pscustomobject]@{ schemaVersion = 1; readOnly = $true; strictIsolation = $true; accessScope = 'workspace'; sources = @() }
+            return [pscustomobject]@{ schemaVersion = 1; readOnly = $true; strictIsolation = $true; accessScope = 'allowlist'; sources = @() }
         }
         $parsed = ConvertFrom-Json -InputObject $raw
         $list = @()
@@ -53,7 +53,7 @@ function global:Read-FfNotionSourcesFile {
             }
         }
         $rawScope = if ($null -ne $parsed -and $null -ne $parsed.PSObject.Properties['accessScope']) { ([string]$parsed.accessScope).Trim().ToLowerInvariant() } else { '' }
-        $effScope = if ($rawScope -in @('workspace','allowlist')) { $rawScope } elseif ($list.Count -gt 0) { 'allowlist' } else { 'workspace' }
+        $effScope = if ($rawScope -in @('workspace','allowlist')) { $rawScope } else { 'allowlist' }
         return [pscustomobject]@{
             schemaVersion = 1
             readOnly = $true
@@ -62,7 +62,7 @@ function global:Read-FfNotionSourcesFile {
             sources = @($list)
         }
     } catch {
-        return [pscustomobject]@{ schemaVersion = 1; readOnly = $true; strictIsolation = $true; accessScope = 'workspace'; sources = @() }
+        return [pscustomobject]@{ schemaVersion = 1; readOnly = $true; strictIsolation = $true; accessScope = 'allowlist'; sources = @() }
     }
 }
 
@@ -89,7 +89,7 @@ function global:Save-FfNotionSourcesFile {
         }
     }
     $rawScope = ([string]$AccessScope).Trim().ToLowerInvariant()
-    $effScope = if ($rawScope -in @('workspace','allowlist')) { $rawScope } elseif ($clean.Count -gt 0) { 'allowlist' } else { 'workspace' }
+    $effScope = if ($rawScope -in @('workspace','allowlist')) { $rawScope } else { 'allowlist' }
     $obj = [pscustomobject]@{ schemaVersion = 1; readOnly = $true; strictIsolation = $true; accessScope = $effScope; sources = @($clean) }
     $json = ConvertTo-Json -InputObject $obj -Depth 5
     [IO.File]::WriteAllText($Path, $json, [Text.UTF8Encoding]::new($false))
@@ -363,7 +363,7 @@ function global:New-FfWpfKnowledgeWindow {
         IsDisposed = $false
         SuppressClientEvent = $false
         SuppressScopeEvent = $false
-        AccessScope = 'workspace'
+        AccessScope = 'allowlist'
         Sources = New-Object Collections.ArrayList
         Clients = @()
         Controls = @{

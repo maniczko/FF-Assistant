@@ -87,16 +87,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
       if (!demo && typeof prewarmAi === 'function') prewarmAi();
 
       let early = null;
-      let earlyPipelineAbort = null;
-      let fastAiPromise = null;
-      let fastEmptyError = false;
       let previewPromise = null;
-
-      const onEarlyAbort = () => {
-        earlyPipelineAbort?.abort();
-        service.cancel();
-      };
-      signal.addEventListener('abort', onEarlyAbort, {once: true});
 
       const onCaptured = frame => {
         if (!frame?.ok || early || signal.aborted) return;
@@ -121,39 +112,16 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
           meetingMeta: idInfo,
           capturedAt: capAt
         };
-        if (fast) {
-          if (!session.update(context, { meetingId: idInfo.meetingId, epoch: idInfo.epoch })) {
-            fastEmptyError = true;
-            return;
-          }
-          earlyPipelineAbort = new AbortController();
-          const deltaEmitter = createDeltaEmitter({ emit, operationId, commandId });
-          fastAiPromise = service.request({
-            commandId,
-            latency,
-            signal: earlyPipelineAbort.signal,
-            onAccepted: data => {
-              if (!demo) latency.api_attempts = 1;
-              emit({type:'hint.started',...data,operationId});
-            },
-            onDelta: ev => deltaEmitter.push(ev)
-          }).finally(() => deltaEmitter.stop());
-        } else if (!fast || !cmd.useNotion || !notionService) {
-          previewPromise = !fast ? openPreviewGate(context, frame.notices) : null;
+        if (!fast && (!cmd.useNotion || !notionService)) {
+          previewPromise = openPreviewGate(context, frame.notices);
         }
       };
 
       const captured = await reader.capture({signal, onCaptured, maxTokens: rawTokens, maxChars: rawChars});
-      signal.removeEventListener('abort', onEarlyAbort);
       if (!early) latency.capture_ms = performance.now() - started;
       mergeTiming(latency, captured?.timing);
 
       if (signal.aborted || !captured.ok) {
-        if (fastAiPromise) {
-          earlyPipelineAbort?.abort();
-          service.cancel();
-          await fastAiPromise.catch(() => {});
-        }
         if (previewPromise) {
           const dec = job.decision;
           if (dec) dec.finish(null);
@@ -184,28 +152,6 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         stability: idInfo.stability,
         changed: idInfo.changed
       });
-
-      if (fast && fastAiPromise) {
-        lastCaptured = {
-          text: fullContext,
-          sourceId: early.sourceId ?? captured.sourceId ?? null,
-          meetingMeta: idInfo,
-          capturedAt: capTimestamp
-        };
-        const result = await fastAiPromise;
-        if (signal.aborted) return error('cancelled', result?.jobId ?? result?.hint?.jobId);
-        if (!result.ok) {
-          if (result.code === 'notion_ambiguous_client' && result.candidates) {
-            emit({ type: 'notion.ambiguous', operationId, candidates: result.candidates });
-          }
-          return error(result.code, result.jobId);
-        }
-        const notice = (captured.notices ?? []).find(code => NOTICES.has(code));
-        emit({...result.hint,operationId,meeting:meetingSummary,...(notice ? {notice} : {}),latency:{...latency,operationId,worker_ms:performance.now()-started,...(safeDiag(captured.diag) ? {diag:safeDiag(captured.diag)} : {})}});
-        return;
-      }
-
-      if (fastEmptyError) return error('empty_context');
 
       let contextToSend = context;
       let precomputedNotionContext = null;

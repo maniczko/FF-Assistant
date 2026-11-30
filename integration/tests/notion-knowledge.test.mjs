@@ -482,7 +482,7 @@ test('FF-177 / live-manual worker --desktop-demo runs Notion sync, manual search
 
 test('Workspace-wide Notion accessScope syncs via read-only POST /search while keeping client isolation & token clear', async () => {
   const defaultCfg = normalizeNotionSourcesConfig({});
-  assert.equal(defaultCfg.accessScope, 'workspace');
+  assert.equal(defaultCfg.accessScope, 'allowlist');
   assert.equal(defaultCfg.readOnly, true);
 
   const allowEmptyCfg = normalizeNotionSourcesConfig({ accessScope: 'allowlist', sources: [] });

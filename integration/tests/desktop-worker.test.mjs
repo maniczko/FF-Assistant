@@ -106,7 +106,7 @@ test('desktop coordinator revalidates approved text and blocks stale or cancelle
   }
 });
 
-test('FF-158: pipelined fast mode starts OpenAI before restore resolves and aborts cleanly if restore fails', async () => {
+test('FF-158: fast mode sends only after capture and restoration succeed', async () => {
   const sessionOk = new DesktopSession();
   const eventsOk = [];
   let aiStartedAt = 0;
@@ -159,7 +159,7 @@ test('FF-158: pipelined fast mode starts OpenAI before restore resolves and abor
   assert.equal(prewarmed, 1);
   assert.ok(Number.isInteger(capturedOpts?.maxTokens) && capturedOpts.maxTokens >= 600 && capturedOpts.maxTokens <= 1500);
   assert.ok(Number.isInteger(capturedOpts?.maxChars) && capturedOpts.maxChars >= 36000);
-  assert.ok(aiStartedAt > 0 && captureDoneAt > 0 && aiStartedAt < captureDoneAt, 'OpenAI started in parallel before capture/restore ended');
+  assert.ok(aiStartedAt >= captureDoneAt && captureDoneAt > 0, 'OpenAI starts after capture and restoration');
   const ready = eventsOk.find(e => e.type === 'hint.ready');
   assert.ok(ready);
   assert.equal(ready.latency.restore_ms, 45);
@@ -167,14 +167,12 @@ test('FF-158: pipelined fast mode starts OpenAI before restore resolves and abor
 
   const sessionFail = new DesktopSession();
   const eventsFail = [];
-  let aiAborted = false;
+  let generationCalls = 0;
   const serviceFail = new ManualHintService({
     session: sessionFail,
     enabled: true,
     cooldownMs: 0,
-    generate: ({ signal }) => new Promise((_res, rej) => {
-      signal.addEventListener('abort', () => { aiAborted = true; rej(Error('abort')); }, { once: true });
-    })
+    generate: async () => { generationCalls++; return 'unexpected'; }
   });
   const readerFail = {
     capture: async ({ onCaptured }) => {
@@ -191,7 +189,7 @@ test('FF-158: pipelined fast mode starts OpenAI before restore resolves and abor
     emit: m => eventsFail.push(m)
   });
   await desktopFail.run('answer-short', '2'.repeat(32), { fast: true });
-  assert.equal(aiAborted, true, 'in-flight OpenAI request aborted on restore failure');
+  assert.equal(generationCalls, 0, 'restore failure must prevent the OpenAI request');
   assert.equal(serviceFail.stats.active, false);
   assert.equal(eventsFail.some(e => e.type === 'hint.ready'), false);
   const errEvt = eventsFail.at(-1);
@@ -270,20 +268,16 @@ test('FF-166/FF-168 desktop fast stream emits hint.delta before hint.ready, supp
   assert.equal(eventsFast.find(e => e.type === 'hint.delta').commandId, 'ask-risk');
   assert.equal(eventsFast.at(-1).type, 'hint.ready');
 
-  // Pipelined captured event followed by restore_unconfirmed must abort generation and block hint.ready.
+  // A captured event followed by restore_unconfirmed must never start generation.
   const sessionAbort = new DesktopSession();
   const eventsAbort = [];
-  let signalAborted = false;
-  let releaseGenerate;
-  const generateGate = new Promise(r => { releaseGenerate = r; });
+  let generationCalls = 0;
   const svcAbort = new ManualHintService({
     session: sessionAbort,
     enabled: true,
     cooldownMs: 0,
-    generate: async ({ signal, onDelta }) => {
-      signal.addEventListener('abort', () => { signalAborted = true; releaseGenerate(); }, { once: true });
-      onDelta?.({ delta: 'Wczesny token', text: 'Wczesny token' });
-      await generateGate;
+    generate: async () => {
+      generationCalls++;
       return { text: 'Niepowinno dotrzec' };
     }
   });
@@ -302,7 +296,7 @@ test('FF-166/FF-168 desktop fast stream emits hint.delta before hint.ready, supp
     emit: m => eventsAbort.push(m)
   });
   await desktopAbort.run('answer-short', 'c'.repeat(32), { fast: true });
-  assert.equal(signalAborted, true);
+  assert.equal(generationCalls, 0);
   assert.equal(eventsAbort.some(e => e.type === 'hint.ready'), false);
   assert.equal(eventsAbort.at(-1).type, 'desktop.error');
   assert.equal(eventsAbort.at(-1).code, 'restore_unconfirmed');

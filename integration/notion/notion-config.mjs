@@ -83,7 +83,7 @@ export function normalizeNotionSourcesConfig(rawConfig = {}) {
   const rawScope = String(cfg.accessScope ?? '').trim().toLowerCase();
   const accessScope = ACCESS_SCOPES.has(rawScope)
     ? rawScope
-    : (sources.length > 0 ? 'allowlist' : 'workspace');
+    : 'allowlist';
 
   return Object.freeze({
     schemaVersion: 1,

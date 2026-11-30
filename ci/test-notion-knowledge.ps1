@@ -37,7 +37,12 @@ try {
     if (Test-FfSafeNotionUrl 'javascript:alert(1)') { throw 'Unsafe scheme accepted' }
     $srcCfgPath = Join-Path $tmpDir 'notion-sources.json'
     $missingCfg = Read-FfNotionSourcesFile -Path $srcCfgPath
-    if ($missingCfg.accessScope -cne 'workspace') { throw 'Missing config must default to workspace accessScope' }
+    if ($missingCfg.accessScope -cne 'allowlist') { throw 'Missing config must default to allowlist accessScope' }
+    [IO.File]::WriteAllText($srcCfgPath, '{invalid', [Text.UTF8Encoding]::new($false))
+    $invalidCfg = Read-FfNotionSourcesFile -Path $srcCfgPath
+    if ($invalidCfg.accessScope -cne 'allowlist') { throw 'Invalid config must not widen accessScope' }
+    Save-FfNotionSourcesFile -Path $srcCfgPath -Sources @()
+    if ((Read-FfNotionSourcesFile -Path $srcCfgPath).accessScope -cne 'allowlist') { throw 'Default save must not widen accessScope' }
     Save-FfNotionSourcesFile -Path $srcCfgPath -AccessScope 'workspace' -Sources @()
     $wsCfg = Read-FfNotionSourcesFile -Path $srcCfgPath
     if ($wsCfg.accessScope -cne 'workspace' -or $wsCfg.sources.Count -ne 0) { throw 'Workspace scope save/read round-trip failed' }
