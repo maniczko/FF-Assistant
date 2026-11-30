@@ -22,6 +22,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
 
   function cancel() {
     if (!active || active.controller.signal.aborted) return false;
+    lastCaptured = null;
     active.controller.abort();
     service.cancel();
     return true;
@@ -35,6 +36,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
       return;
     }
     usedIds.add(operationId);
+    lastCaptured = null;
     const job = {controller:new AbortController(),decision:null};
     const {signal} = job.controller;
     active = job;
@@ -216,7 +218,6 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
           }
         }
       }
-      lastCaptured = { text: fullContext, sourceId: captured.sourceId ?? null, meetingMeta: idInfo, capturedAt: capTimestamp };
       if (!session.update(contextToSend, { meetingId: idInfo.meetingId, epoch: idInfo.epoch })) return error('empty_context');
       const deltaEmitter = createDeltaEmitter({ emit, operationId, commandId });
       let result;
@@ -242,6 +243,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         }
         return error(result.code,result.jobId);
       }
+      lastCaptured = { text: fast ? fullContext : contextToSend, sourceId: captured.sourceId ?? early?.sourceId ?? null, meetingMeta: idInfo, capturedAt: capTimestamp };
       const notice = (captured.notices ?? []).find(code => NOTICES.has(code));
       emit({...result.hint,operationId,meeting:meetingSummary,...(notice ? {notice} : {}),latency:{...latency,operationId,worker_ms:performance.now()-started,...(safeDiag(captured.diag) ? {diag:safeDiag(captured.diag)} : {})}});
     } catch {
@@ -271,12 +273,18 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     try {
       const cmd = getCommand(commandId, commandRegistry);
       if (!lastCaptured || !lastCaptured.text) return error('empty_context');
-      if (now() - lastCaptured.capturedAt > maxContextAgeMs * 2) return error('stale_context');
+      if (now() - lastCaptured.capturedAt > maxContextAgeMs * 2) {
+        lastCaptured = null;
+        return error('stale_context');
+      }
       if (!demo && typeof prewarmAi === 'function') prewarmAi();
       if (!demo && typeof reader.verify === 'function' && lastCaptured.sourceId) {
         const current = await reader.verify({signal,sourceId:lastCaptured.sourceId});
         if (signal.aborted) return error('cancelled');
-        if (!current.ok) return error(current.code === 'source_changed' ? 'stale_context' : current.code, undefined, current.diag);
+        if (!current.ok) {
+          lastCaptured = null;
+          return error(current.code === 'source_changed' ? 'stale_context' : current.code, undefined, current.diag);
+        }
       }
       const context = selectTranscriptContext(lastCaptured.text, cmd.maxContextChars ?? 3000);
       const rerunMeta = lastCaptured.meetingMeta;

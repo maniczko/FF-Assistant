@@ -111,6 +111,36 @@ test('desktop fast mode skips preview gate and rerun switches command without se
   assert.match(secondReady.shortAnswer, /déploiement/);
 });
 
+test('rerun uses only the approved slice and a denied replacement clears it', async () => {
+  const session = new DesktopSession();
+  const sent = [];
+  const messages = [];
+  let decision = 'approve';
+  const reader = {
+    capture: async () => ({ok:true, sourceId:'1.2', capturedAt:1000, text:'private APPROVED private'}),
+    verify: async () => ({ok:true})
+  };
+  const service = new ManualHintService({session, enabled:true, cooldownMs:0, rerunCooldownMs:0,
+    generate: async ({context}) => { sent.push(context); return 'OK'; }});
+  const desktop = createDesktopRequests({reader, session, service, now:() => 1000, emit(event) {
+    messages.push(event);
+    if (event.type === 'desktop.preview') {
+      if (decision === 'approve') {
+        const start = event.context.indexOf('APPROVED');
+        desktop.decide(event.approvalId, 'approve', {start, end:start + 8});
+      } else desktop.decide(event.approvalId, 'deny');
+    }
+  }});
+  await desktop.run('answer-short', '1'.repeat(32));
+  await desktop.rerun('summarize', '2'.repeat(32));
+  assert.deepEqual(sent, ['APPROVED', 'APPROVED']);
+  decision = 'deny';
+  await desktop.run('answer-short', '3'.repeat(32));
+  await desktop.rerun('summarize', '4'.repeat(32));
+  assert.equal(messages.at(-1).code, 'empty_context');
+  assert.equal(sent.length, 2);
+});
+
 test('desktop rerun fails closed on empty_context, stale_context, and cancellation', async () => {
   let clock = 1000;
   const session = new DesktopSession();
