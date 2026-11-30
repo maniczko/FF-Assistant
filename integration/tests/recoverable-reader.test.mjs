@@ -288,6 +288,32 @@ test('worker-side restore failure is retried once by the separate restore proces
   } finally { cleanup(); }
 });
 
+test('fast mode blocks generation when the Fireflies window disappears during restoration', async () => {
+  const ui = fakeUi('collapsed');
+  const restorer = () => new FakeChild((msg, child) => {
+    ui.target.windowId = '42.2001';
+    child.send({ev: 'restore', op: msg.op, panel: restoreOnUi(ui, msg)});
+  });
+  const {reader, cleanup} = setup(ui, {behaviour: {selfRestoreFails: true}, restorer});
+  let generationCalls = 0;
+  const messages = [];
+  const desktop = createDesktopRequests({
+    reader,
+    session: {update: () => true, clear() {}},
+    service: {async request() { generationCalls++; return {ok: false, code: 'unexpected_request'}; }},
+    emit: message => messages.push(message)
+  });
+  try {
+    await desktop.run('answer-short', 'a'.repeat(32), {fast: true});
+    assert.equal(generationCalls, 0);
+    assert.equal(messages.at(-1).type, 'desktop.error');
+    assert.equal(messages.at(-1).code, 'source_changed');
+  } finally {
+    await reader.stop();
+    cleanup();
+  }
+});
+
 test('after a host crash a fresh journal is applied before the next capture; a stale one is discarded', async () => {
   const ui = fakeUi('collapsed');
   ui.state = {panel: 'expanded', tab: 'transcript', tabName: null}; // left open by a crashed host

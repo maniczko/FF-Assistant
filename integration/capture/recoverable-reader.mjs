@@ -216,6 +216,7 @@ export function createRecoverableReader({spawnWorker, spawnRestorer, journal, va
     if (restore.panel === 'unconfirmed') return {ok: false, code: 'restore_unconfirmed', ...base};
     if (restore.panel === 'user_changed') return {ok: false, code: 'user_changed', ...base};
     if (primary) return {ok: false, code: primary, ...base};
+    if (restore.panel === 'target_gone') return {ok: false, code: 'source_changed', ...base};
     if (!workerResult || workerResult.ok !== true) {
       const code = WORKER_CODES.has(workerResult?.code) ? workerResult.code : 'capture_unavailable';
       return {ok: false, code, ...base};
