@@ -11,7 +11,10 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'FirefliesLaunchProfile.ps1')
-. (Join-Path $PSScriptRoot 'FirefliesUiaCommon.ps1')
+if (-not $EnsureOnly -or $RestartIfIdle) {
+    # UI Automation is only needed to protect an existing recording before a restart.
+    . (Join-Path $PSScriptRoot 'FirefliesUiaCommon.ps1')
+}
 
 function Test-FfSafeExePath {
     param([string]$Path, [string[]]$Roots)
@@ -110,13 +113,15 @@ function Get-FfRootProcessRow {
 }
 
 function Start-FfProcessWithFlag {
-    param($Picked)
+    param($Picked, [ValidateSet('candidate','accessibility')][string]$Mode = 'candidate')
     $fresh = Get-FfSignedImage $Picked.path
     if ($fresh.hash -cne $Picked.hash) { throw 'image_changed' }
-    $proc = Start-Process -FilePath $Picked.path -ArgumentList @($flag) -WorkingDirectory ([IO.Path]::GetDirectoryName($Picked.path)) -PassThru
+    $launchArgs = @($flag)
+    if ($Mode -eq 'accessibility') { $launchArgs += $accessibilityFlag }
+    $proc = Start-Process -FilePath $Picked.path -ArgumentList $launchArgs -WorkingDirectory ([IO.Path]::GetDirectoryName($Picked.path)) -PassThru
     try {
         Start-Sleep -Milliseconds 400
-        if (-not (Test-FfInstance $proc $Picked.path 'candidate' $proc.Id)) {
+        if (-not (Test-FfInstance $proc $Picked.path $Mode $proc.Id)) {
             throw 'launch_unconfirmed'
         }
     } finally {
@@ -154,10 +159,16 @@ function Invoke-FfEnsureWithFlag {
     Assert-FfUserSession
     $roots = @(Get-FfInstallRoots)
     $rows = @(Get-FfSessionProcesses)
+    $accessibilityTrial = $EnsureOnly -and -not $RestartIfIdle -and $env:FF_DESKTOP_AX_TRIAL -eq '1'
     if ($rows.Count -gt 0) {
         $picked = Resolve-FfLatestTrustedImage -Rows $rows -Roots $roots
         $verNotice = Get-FfVersionStateNotice -CurrentVersion ([string]$picked.version)
         $main = Get-FfRootProcessRow -Rows $rows
+        if ($accessibilityTrial) {
+            $confirmed = $null -ne $main -and (Test-FfMainArguments $main.CommandLine $picked.path 'accessibility')
+            $status = if ($confirmed) { 'accessibility_confirmed' } else { 'accessibility_pending' }
+            return @{ ok = $true; status = $status; version = $picked.version }
+        }
         if ($null -ne $main -and (Test-FfMainArguments $main.CommandLine $picked.path 'candidate')) {
             return @{ ok = $true; status = 'already_flagged'; version = $picked.version; publisher = $picked.publisher; versionChanged = $verNotice.versionChanged; previousVersion = $verNotice.previousVersion }
         }
@@ -195,6 +206,10 @@ function Invoke-FfEnsureWithFlag {
     }
 
     $picked = Resolve-FfLatestTrustedImage -Rows @() -Roots $roots
+    if ($accessibilityTrial) {
+        Start-FfProcessWithFlag -Picked $picked -Mode accessibility
+        return @{ ok = $true; status = 'accessibility_confirmed'; version = $picked.version }
+    }
     Start-FfProcessWithFlag -Picked $picked
     return @{ ok = $true; status = 'launched_with_flag'; version = $picked.version; publisher = $picked.publisher }
 }
@@ -207,6 +222,8 @@ if ($MyInvocation.InvocationName -ne '.') {
             Write-Output ('UWAGA (FF-070): wykryto aktualizacje Fireflies Desktop (' + [string]$res.previousVersion + ' -> ' + [string]$res.version + '). W razie zmian UI uruchom ci\test-fireflies-selectors.ps1 lub uzyj przycisku Copy w Fireflies.')
         }
         switch ([string]$res.status) {
+            'accessibility_confirmed' { Write-Output 'Test UIA: potwierdzono uruchomienie Fireflies z flaga dostepnosci.' }
+            'accessibility_pending' { Write-Output 'Test UIA: Fireflies juz dziala. Proba wymaga pelnego zamkniecia Fireflies po nagraniu i ponownego startu ze skrotu FF Assistant.' }
             'already_flagged' { Write-Output ('Fireflies juz dziala z flaga ' + $flag + ' (' + $res.version + ').') }
             'already_unflagged' { Write-Output ('UWAGA: Fireflies dziala bez flagi ' + $flag + '. Jesli nie wykrywa sesji, miedzy nagraniami zamknij Fireflies w zasobniku lub uruchom START-FIREFLIES-FF011.cmd.') }
             'launched_with_flag' { Write-Output ('Uruchomiono Fireflies ' + $res.version + ' (' + $res.publisher + ') z flaga ' + $flag + '.') }

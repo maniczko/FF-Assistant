@@ -3,6 +3,7 @@
 param([ValidateSet('prepare','check','seal')][string]$Storage, [guid]$RunId = [guid]::Empty)
 $ErrorActionPreference = 'Stop'
 $flag = '--disable-features=CalculateNativeWinOcclusion'
+$accessibilityFlag = '--force-renderer-accessibility=complete'
 
 function Assert-FfUserSession {
     $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
@@ -138,10 +139,11 @@ function Get-FfSignedImage($path) {
 }
 
 function Test-FfMainArguments($line, $path, $mode) {
-    if (!$line -or $mode -cnotin @('candidate','control')) { return $false }
+    if (!$line -or $mode -cnotin @('candidate','control','accessibility')) { return $false }
     $image = [regex]::Escape($path)
     $exe = if ($path -match '\s') { '"' + $image + '"' } else { '(?:"' + $image + '"|' + $image + ')' }
-    $arg = if ($mode -ceq 'candidate') { '[ \t]+(?:' + [regex]::Escape($flag) + '|"' + [regex]::Escape($flag) + '")' } else { '' }
+    $arg = if ($mode -cne 'control') { '[ \t]+(?:' + [regex]::Escape($flag) + '|"' + [regex]::Escape($flag) + '")' } else { '' }
+    if ($mode -ceq 'accessibility') { $arg += '[ \t]+' + [regex]::Escape($accessibilityFlag) }
     return [regex]::IsMatch($line, ('\A(?i:' + $exe + ')' + $arg + '[ \t]*\z'), [Text.RegularExpressions.RegexOptions]::CultureInvariant)
 }
 

@@ -67,6 +67,22 @@ try {
     $rActive = Invoke-FfEnsureWithFlag -RestartIfIdle
     if ($rActive.ok -or $rActive.status -ne 'active_recording') { throw ('Expected active_recording refusal, got: ' + $rActive.status) }
 
+    $env:FF_DESKTOP_AX_TRIAL = '1'
+    function Start-FfProcessWithFlag($Picked, $Mode) {
+        if ($Mode -ne 'accessibility' -or $script:mockRows.Count) { throw 'unexpected_launch' }
+        $script:trialStarted = $true
+    }
+    if ((Invoke-FfEnsureWithFlag -EnsureOnly).status -ne 'accessibility_pending') { throw 'Running instance must be preserved' }
+    $trialLine = '"' + $exe11 + '" ' + $flag + ' ' + $accessibilityFlag
+    $script:mockRows[0].CommandLine = $trialLine
+    if ((Invoke-FfEnsureWithFlag -EnsureOnly).status -ne 'accessibility_confirmed') { throw 'Expected verified accessibility launch' }
+    if (Test-FfMainArguments $trialLine $exe11 'candidate') { throw 'Trial mixed with FF-011 candidate' }
+    if (Test-FfMainArguments ($trialLine + ' --extra') $exe11 'accessibility') { throw 'Unexpected argument accepted' }
+    $script:mockRows = @()
+    $script:trialStarted = $false
+    $cold = Invoke-FfEnsureWithFlag -EnsureOnly
+    if (-not $script:trialStarted -or $cold.status -ne 'accessibility_confirmed') { throw 'Missing accessibility cold launch' }
+
     Write-Output 'PASS: 1-click Fireflies FF-011 launcher resolver, publisher guard, and active-meeting safety verified'
 } finally {
     if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
