@@ -93,6 +93,21 @@ test('too long output is rejected without echo',async()=>{
  const s=new ManualHintService({session:makeSession(),enabled:true,generate:async()=> 'x'.repeat(501)});
  assert.equal((await s.request()).code,'ai_unavailable');
 });
+test('AI diagnostics record only fixed categories without response text or exception messages', async () => {
+ for (const [generate, expected] of [
+  [async()=>'', 'empty_answer'],
+  [async()=> 'x'.repeat(501), 'short_answer_too_long'],
+  [async()=>{throw Error('incomplete_response')}, 'incomplete_response'],
+  [async()=>{const e=Error('private transcript');e.code='ECONNRESET';throw e}, 'ECONNRESET'],
+  [async()=>{throw Error('private transcript sk-secret')}, 'other_error']
+ ]) {
+  const latency={started:performance.now()};
+  const s=new ManualHintService({session:makeSession(),enabled:true,generate});
+  assert.equal((await s.request({latency})).code,'ai_unavailable');
+  assert.equal(latency.ai_diag,expected);
+  assert.doesNotMatch(JSON.stringify(latency),/private transcript|sk-secret/);
+ }
+});
 test('demo streams one synthetic hint; no keys and no transcript disclosure',async()=>{
  const child=spawn(process.execPath,[resolve(import.meta.dirname,'../live-manual.mjs'),'--demo'],{stdio:['pipe','pipe','pipe'],env:{PATH:process.env.PATH}});
  const lines=[];

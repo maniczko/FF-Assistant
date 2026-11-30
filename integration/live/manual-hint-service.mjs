@@ -19,6 +19,11 @@ const error = (code, jobId = null, extra = null) => Object.freeze({
   ...(extra && typeof extra === 'object' ? extra : {})
 });
 
+const AI_DIAGNOSTICS = new Set([
+  'incomplete_response', 'oversized_response', 'invalid_answer', 'openai_request_failed',
+  'ECONNRESET', 'ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ETIMEDOUT', 'ERR_STREAM_PREMATURE_CLOSE'
+]);
+
 export class ManualHintService {
   #session;
   #generate;
@@ -212,8 +217,14 @@ export class ManualHintService {
       const shortComplete = typeof response === 'object' && response?.shortComplete === false ? false : true;
       const needsFull = typeof response === 'object' && response?.needsFull === true;
       const maxFullChars = Math.max(maxAnswerChars, 6000);
-      if (!value || value.length > maxAnswerChars || value.includes('\0')) return error('ai_unavailable', jobId);
-      if (fullValue && (fullValue.length > maxFullChars || fullValue.includes('\0'))) return error('ai_unavailable', jobId);
+      if (!value || value.length > maxAnswerChars || value.includes('\0')) {
+        if (latency) latency.ai_diag = !value ? 'empty_answer' : value.includes('\0') ? 'invalid_answer' : 'short_answer_too_long';
+        return error('ai_unavailable', jobId);
+      }
+      if (fullValue && (fullValue.length > maxFullChars || fullValue.includes('\0'))) {
+        if (latency) latency.ai_diag = fullValue.includes('\0') ? 'invalid_answer' : 'full_answer_too_long';
+        return error('ai_unavailable', jobId);
+      }
       return Object.freeze({ ok: true, hint: Object.freeze({
         schemaVersion: 1, type: 'hint.ready', jobId,
         // No raw meeting ID in the cross-process UI protocol or disk diagnostics.
@@ -245,6 +256,10 @@ export class ManualHintService {
         : cause?.message === 'openai_unauthorized' ? 'ai_unauthorized'
         : cause?.message === 'openai_rate_limited' ? 'ai_rate_limited'
         : cause?.message === 'openai_timeout' ? 'ai_timeout' : 'ai_unavailable';
+      if (code === 'ai_unavailable' && latency) {
+        const detail = AI_DIAGNOSTICS.has(cause?.message) ? cause.message : cause?.code;
+        latency.ai_diag = AI_DIAGNOSTICS.has(detail) ? detail : 'other_error';
+      }
       return error(code, jobId);
     } finally {
       signal?.removeEventListener('abort', onExternalAbort);

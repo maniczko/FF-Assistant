@@ -719,6 +719,7 @@ public static class FfStdoutWakeup {
                 click_to_first_token_ms = $null; click_to_widget_ms = $null
                 click_to_terminal_ms = [Math]::Round($watch.Elapsed.TotalMilliseconds, 3)
                 capture_diag = $null
+                ai_diag = $null
             }
             foreach ($key in @('capture_ms','restore_ms','worker_spawn_ms','observe_ms','expand_ms','tab_switch_ms','read_ms','settle_ms','obs_count','context_ms','worker_to_snapshot_ms','snapshot_ms','budget_reserve_ms','generation_ms','ttft_ms','budget_settle_ms','worker_ms','api_attempts','input_tokens','output_tokens','reasoning_tokens')) {
                 if ($null -eq $timing) { break }
@@ -731,6 +732,12 @@ public static class FfStdoutWakeup {
             }
             if ($null -ne $timing -and $timing.PSObject.Properties['diag'] -and $timing.diag -is [string] -and $timing.diag -match '^[A-Za-z0-9_:=;,.-]{1,300}$') {
                 $row['capture_diag'] = [string]$timing.diag
+            }
+            if ($null -ne $timing -and $timing.PSObject.Properties['ai_diag'] -and
+                [string]$timing.ai_diag -cin @('empty_answer','invalid_answer','short_answer_too_long','full_answer_too_long',
+                  'incomplete_response','oversized_response','openai_request_failed','ECONNRESET','ECONNREFUSED',
+                  'ENOTFOUND','EAI_AGAIN','ETIMEDOUT','ERR_STREAM_PREMATURE_CLOSE','other_error')) {
+                $row['ai_diag'] = [string]$timing.ai_diag
             }
             if ($null -ne $row.capture_ms) { $row.click_to_capture_ms = 0 }
             if ($null -ne $meta) {
