@@ -95,6 +95,9 @@ function global:Register-FfLiveManualUi {
         AutoQuestionsEnabled = $false
         AutoQuestionsOperation = ''
         AutoQuestionsTimer = $null
+        AutoQuestionsMinutes = 2
+        AutoQuestionsDueUtc = [DateTime]::MinValue
+        AutoScheduleUpdate = $null
         OnSwitchBridge = $null
         CachedKeyStatus = $null
         WpfSyncQueued = $false
@@ -792,6 +795,7 @@ public static class FfStdoutWakeup {
         $state.AutoQuestionsEnabled = $false
         $state.AutoQuestionsOperation = ''
         if ($state.AutoQuestionsTimer) { $state.AutoQuestionsTimer.Stop() }
+        if ($state.AutoScheduleUpdate) { & $state.AutoScheduleUpdate }
         if ($state.WpfMainSurface) { $state.WpfMainSurface.Controls.BtnAutoQuestions.Content = 'Auto pytania: wyl.' }
         if ($isDesktop) {
             $state.DesktopRequest = ''
@@ -1068,12 +1072,34 @@ public static class FfStdoutWakeup {
 
     $autoQuestionsTimer = New-Object Windows.Forms.Timer
     $state.AutoQuestionsTimer = $autoQuestionsTimer
-    $autoQuestionsTimer.Interval = 120000
-    $autoQuestionsTimer.Add_Tick({
-        if ($state.AutoQuestionsEnabled -and $state.Connected -and -not $state.DesktopRequest -and -not $state.ActiveHint) {
+    $autoQuestionsTimer.Interval = 1000
+    $updateAutoSchedule = {
+        if (-not $state.WpfMainSurface) { return }
+        $display = $state.WpfMainSurface.Controls.AutoSchedule
+        if (-not $state.AutoQuestionsEnabled) { $display.Text = 'Automatyczne pytania wyłączone'; return }
+        $seconds = [int][Math]::Ceiling(($state.AutoQuestionsDueUtc - [DateTime]::UtcNow).TotalSeconds)
+        if ($seconds -le 0 -and ($state.DesktopRequest -or $state.ActiveHint)) {
+            $display.Text = 'Następna próba: oczekuje na zakończenie zadania'
+        } else {
+            $seconds = [Math]::Max(0, $seconds)
+            $display.Text = 'Następna próba za: ' + ('{0:00}:{1:00}' -f [int][Math]::Floor($seconds / 60), ($seconds % 60))
+        }
+    }.GetNewClosure()
+    $state.AutoScheduleUpdate = $updateAutoSchedule
+    $autoQuestionsTick = {
+        if (-not $state.AutoQuestionsEnabled -or -not $state.Connected) { & $updateAutoSchedule; return }
+        if ([DateTime]::UtcNow -ge $state.AutoQuestionsDueUtc -and -not $state.DesktopRequest -and -not $state.ActiveHint -and
+            ([DateTime]::UtcNow - $state.LastAskUtc).TotalMilliseconds -ge $state.DebounceMs) {
+            $state.AutoQuestionsDueUtc = [DateTime]::UtcNow.AddMinutes($state.AutoQuestionsMinutes)
             & $ask -AutomaticQuestions
         }
-    }.GetNewClosure())
+        & $updateAutoSchedule
+    }.GetNewClosure()
+    $autoQuestionsTimer.Add_Tick($autoQuestionsTick)
+    if ($isDesktop -and $DesktopMode -eq 'Demo') {
+        $Form.Tag.TestAutoScheduleState = $state
+        $Form.Tag.TestAutoScheduleTick = $autoQuestionsTick
+    }
 
     $stdoutWakeupHandler = [EventHandler]{
         param($sender, $args)
@@ -1740,6 +1766,7 @@ public static class FfStdoutWakeup {
                             $state.AutoQuestionsEnabled = $false
                             $state.AutoQuestionsOperation = ''
                             $autoQuestionsTimer.Stop()
+                            if ($state.AutoScheduleUpdate) { & $state.AutoScheduleUpdate }
                             if ($state.WpfMainSurface) { $state.WpfMainSurface.Controls.BtnAutoQuestions.Content = 'Auto pytania: wyl.' }
                         }
                         $state.DesktopRequest = ''
@@ -2126,6 +2153,7 @@ public static class FfStdoutWakeup {
         $state.AutoQuestionsEnabled = $false
         $state.AutoQuestionsOperation = ''
         if ($state.AutoQuestionsTimer) { $state.AutoQuestionsTimer.Stop() }
+        if ($state.AutoScheduleUpdate) { & $state.AutoScheduleUpdate }
         if ($state.WpfMainSurface) { $state.WpfMainSurface.Controls.BtnAutoQuestions.Content = 'Auto pytania: wyl.' }
         & $resetStream
         $state.ApprovalId = ''
@@ -2195,6 +2223,8 @@ public static class FfStdoutWakeup {
         $fGetKey = $getKeyStatus
         $fIsDesktop = $isDesktop
         $fDesktopMode = $DesktopMode
+        $fAsk = $ask
+        $fSendCommand = $sendCommand
         $fIsLive = $isLive
         $fIsOpenAI = $isOpenAITest
 
@@ -2248,26 +2278,35 @@ public static class FfStdoutWakeup {
                 try {
                     if ($dialog.ShowDialog($fForm) -eq [Windows.Forms.DialogResult]::OK) {
                         $instruction = $inputBox.Text.Trim()
-                        if ($instruction -and $instruction -notmatch '[\x00-\x1F\x7F]') { & $ask -AdHocInstruction $instruction }
+                        if ($instruction -and $instruction -notmatch '[\x00-\x1F\x7F]') { & $fAsk -AdHocInstruction $instruction }
                     }
                 } finally { $inputBox.Clear(); $dialog.Dispose() }
             }.GetNewClosure()) -OnAutoQuestions ({
-                if ($state.AutoQuestionsEnabled) {
-                    $state.AutoQuestionsEnabled = $false
-                    $autoQuestionsTimer.Stop()
-                    if ($state.AutoQuestionsOperation -and $state.DesktopRequest -ceq $state.AutoQuestionsOperation) {
-                        $state.CancelRequested = $true
-                        [void](& $sendCommand 'cancel')
-                    } else { $state.AutoQuestionsOperation = '' }
-                    $Status.Text = 'Automatyczne pytania wyłączone.'
+                if ($fState.AutoQuestionsEnabled) {
+                    $fState.AutoQuestionsEnabled = $false
+                    $fState.AutoQuestionsTimer.Stop()
+                    & $fState.AutoScheduleUpdate
+                    if ($fState.AutoQuestionsOperation -and $fState.DesktopRequest -ceq $fState.AutoQuestionsOperation) {
+                        $fState.CancelRequested = $true
+                        [void](& $fSendCommand 'cancel')
+                    } else { $fState.AutoQuestionsOperation = '' }
+                    $fStatus.Text = 'Automatyczne pytania wyłączone.'
                     return $false
                 }
-                $message = 'Co 2 minuty asystent pobierze fragment Fireflies i wyśle nową treść do OpenAI, aby zaproponować pytania. Mogą zostać naliczone koszty. Włączyć?'
+                $message = 'Co ' + $fState.AutoQuestionsMinutes + ' min asystent pobierze fragment Fireflies i wyśle nową treść do OpenAI, aby zaproponować pytania. Mogą zostać naliczone koszty. Włączyć?'
                 if ([Windows.Forms.MessageBox]::Show($fForm, $message, 'Automatyczne pytania', 'YesNo', 'Information') -ne [Windows.Forms.DialogResult]::Yes) { return $false }
-                $state.AutoQuestionsEnabled = $true
-                $autoQuestionsTimer.Start()
-                $Status.Text = 'Automatyczne pytania włączone. Pierwsza próba za 2 minuty.'
+                $fState.AutoQuestionsEnabled = $true
+                $fState.AutoQuestionsDueUtc = [DateTime]::UtcNow.AddMinutes($fState.AutoQuestionsMinutes)
+                $fState.AutoQuestionsTimer.Start()
+                & $fState.AutoScheduleUpdate
+                $fStatus.Text = 'Automatyczne pytania włączone.'
                 return $true
+            }.GetNewClosure()) -OnAutoIntervalChanged ({
+                param([int]$minutes)
+                if ($minutes -notin @(1,2,5)) { return }
+                $fState.AutoQuestionsMinutes = $minutes
+                if ($fState.AutoQuestionsEnabled) { $fState.AutoQuestionsDueUtc = [DateTime]::UtcNow.AddMinutes($minutes) }
+                & $fState.AutoScheduleUpdate
             }.GetNewClosure()) -OnCancel ({
                 $fCancel.PerformClick()
             }.GetNewClosure()) -OnSelectCommand ({
@@ -2363,6 +2402,7 @@ public static class FfStdoutWakeup {
 
             & $syncWpfCommands
             & $syncWpfMain
+            & $fState.AutoScheduleUpdate
         } catch {
             $fForm.Tag.WpfMountError = [string]$_.Exception.Message
         }

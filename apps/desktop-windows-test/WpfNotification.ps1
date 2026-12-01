@@ -1746,6 +1746,7 @@ function global:New-FfWpfMainSurface {
         [scriptblock]$OnHint,
         [scriptblock]$OnAdHoc,
         [scriptblock]$OnAutoQuestions,
+        [scriptblock]$OnAutoIntervalChanged,
         [scriptblock]$OnCancel,
         [scriptblock]$OnSelectCommand,
         [scriptblock]$OnCommands,
@@ -2001,6 +2002,7 @@ function global:New-FfWpfMainSurface {
           <RowDefinition Height="Auto"/>
           <RowDefinition Height="Auto"/>
           <RowDefinition Height="Auto"/>
+          <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
         <Grid Grid.Row="0" Margin="0,0,0,10">
           <Grid.ColumnDefinitions>
@@ -2026,6 +2028,13 @@ function global:New-FfWpfMainSurface {
           </StackPanel>
           <TextBlock Grid.Column="1" x:Name="ActiveCmdHint" Text="" Foreground="#9FA4C6" FontSize="12" HorizontalAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="14,0,0,0"/>
         </Grid>
+        <WrapPanel Grid.Row="3" Orientation="Horizontal" Margin="0,10,0,0" VerticalAlignment="Center">
+          <TextBlock Text="Auto pytania co:" Foreground="#C8CCE6" VerticalAlignment="Center" Margin="0,0,8,0"/>
+          <ComboBox x:Name="AutoInterval" Width="82" SelectedIndex="1" Margin="0,0,12,0">
+            <ComboBoxItem Content="1 min"/><ComboBoxItem Content="2 min"/><ComboBoxItem Content="5 min"/>
+          </ComboBox>
+          <TextBlock x:Name="AutoSchedule" Text="Automatyczne pytania wylaczone" Foreground="#A2A7C8" VerticalAlignment="Center"/>
+        </WrapPanel>
       </Grid>
     </Border>
 
@@ -2130,6 +2139,8 @@ function global:New-FfWpfMainSurface {
     $btnHint = $root.FindName('BtnHint')
     $btnAdHoc = $root.FindName('BtnAdHoc')
     $btnAutoQuestions = $root.FindName('BtnAutoQuestions')
+    $autoInterval = $root.FindName('AutoInterval')
+    $autoSchedule = $root.FindName('AutoSchedule')
     $btnCancel = $root.FindName('BtnCancel')
     $activeCmdHint = $root.FindName('ActiveCmdHint')
     $readyCard = $root.FindName('ReadyCard')
@@ -2442,6 +2453,12 @@ function global:New-FfWpfMainSurface {
             $btnAutoQuestions.Content = if ($enabled) { 'Auto pytania: WL.' } else { 'Auto pytania: wyl.' }
         }
     }.GetNewClosure())
+    $autoInterval.Add_SelectionChanged({
+        if ($OnAutoIntervalChanged -and $autoInterval.SelectedIndex -ge 0) {
+            $minutes = @(1,2,5)[$autoInterval.SelectedIndex]
+            & $OnAutoIntervalChanged $minutes
+        }
+    }.GetNewClosure())
     $btnCancel.Add_Click({ if ($OnCancel) { & $OnCancel } }.GetNewClosure())
     $btnCommands.Add_Click({ if ($OnCommands) { & $OnCommands } }.GetNewClosure())
     $btnApiKey.Add_Click({ if ($OnApiKey) { & $OnApiKey } }.GetNewClosure())
@@ -2464,6 +2481,8 @@ function global:New-FfWpfMainSurface {
             BtnHint = $btnHint
             BtnAdHoc = $btnAdHoc
             BtnAutoQuestions = $btnAutoQuestions
+            AutoInterval = $autoInterval
+            AutoSchedule = $autoSchedule
             BtnCancel = $btnCancel
             BtnCommands = $btnCommands
             BtnApiKey = $btnApiKey
