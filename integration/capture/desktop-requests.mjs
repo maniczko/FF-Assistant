@@ -2,6 +2,7 @@ import {createPrivacyGate} from './privacy-gate.mjs';
 import {getCommand, createAdHocCommand} from '../live/commands.mjs';
 import {createDeltaEmitter} from '../live/manual-hint-service.mjs';
 import {selectTranscriptContext} from '../live/transcript-context.mjs';
+import {isNearlyIdenticalAutoContext} from '../live/auto-context-similarity.mjs';
 import {createMeetingIdentityResolver} from './meeting-identity.mjs';
 
 const NOTICES = new Set(['clipboard_not_restored', 'focus_not_restored', 'previous_state_recovered']);
@@ -157,7 +158,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         changed: idInfo.changed
       });
 
-      if (automatic && lastAutoContext && lastAutoContext.meetingId === idInfo.meetingId && lastAutoContext.text === context) {
+      if (automatic && lastAutoContext && lastAutoContext.meetingId === idInfo.meetingId && isNearlyIdenticalAutoContext(lastAutoContext.text, context)) {
         if (previousCapture && previousCapture.meetingMeta?.meetingId === idInfo.meetingId &&
             previousCapture.sourceId === (captured.sourceId ?? early?.sourceId ?? null) &&
             now() - previousCapture.capturedAt <= maxContextAgeMs * 2) lastCaptured = previousCapture;
