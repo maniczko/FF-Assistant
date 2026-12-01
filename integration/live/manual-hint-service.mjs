@@ -91,8 +91,8 @@ export class ManualHintService {
     this.#closed = true;
     this.cancel();
   }
-  async request({ commandId = 'answer-short', onAccepted, onDelta, latency, signal, isRerun = false, precomputedNotionContext = null } = {}) {
-    const command = getCommand(commandId, this.#commandRegistry);
+  async request({ commandId = 'answer-short', commandOverride = null, onAccepted, onDelta, latency, signal, isRerun = false, precomputedNotionContext = null } = {}) {
+    const command = commandOverride ?? getCommand(commandId, this.#commandRegistry);
     if (onAccepted !== undefined && typeof onAccepted !== 'function') throw TypeError('invalid_acceptance_callback');
     if (onDelta !== undefined && typeof onDelta !== 'function') throw TypeError('invalid_delta_callback');
     if (signal?.aborted) return error('cancelled');

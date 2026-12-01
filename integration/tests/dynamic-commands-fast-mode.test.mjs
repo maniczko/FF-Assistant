@@ -111,6 +111,88 @@ test('desktop fast mode skips preview gate and rerun switches command without se
   assert.match(secondReady.shortAnswer, /déploiement/);
 });
 
+test('widget reruns stay within the exact preview or slice across command limits and Notion lookup', async () => {
+  for (const sliced of [true, false]) {
+    const source = 'outside-preview '.repeat(240) + 'before-selection\r\nAPPROVED\r\nafter-selection';
+    const frame = { ok: true, text: source, sourceId: 'recording-A', capturedAt: 1000 };
+    const lookups = [];
+    const notionService = {
+      async resolveContextForPrompt(input) {
+        lookups.push(input);
+        return {ok:true, status:'unmatched', indexVersion:0, snippets:[], conflicts:[]};
+      },
+      getIndexVersion: () => 0
+    };
+    const session = new DesktopSession();
+    const registry = createCommandRegistry([{Id:'short-notion', Name:'Short', Enabled:true, Profile:'short', Prompt:'Use context', UseNotion:true},
+      {Id:'wide-notion', Name:'Wide', Enabled:true, Profile:'extended', Prompt:'Use context', UseNotion:true}]);
+    const sent = [];
+    const service = new ManualHintService({session, notionService, commandRegistry:registry, enabled:true, cooldownMs:0, rerunCooldownMs:0,
+      generate: async ({context}) => { sent.push(context); return 'OK'; }});
+    let expected;
+    let captures = 0;
+    let clock = 1000;
+    const events = [];
+    const desktop = createDesktopRequests({session, service, notionService, commandRegistry:registry, now:() => clock,
+      reader:{capture:async ({onCaptured}) => { captures++; onCaptured(frame); return frame; }, verify: async () => ({ok:true})},
+      emit(event) {
+        events.push(event);
+        if (event.type !== 'desktop.preview') return;
+        assert.equal(event.notion.status,'unmatched');
+        assert.ok(event.context.length < source.length);
+        const start = event.context.indexOf('APPROVED');
+        assert.ok(start >= 0);
+        expected = sliced ? 'APPROVED' : event.context.trim();
+        desktop.decide(event.approvalId,'approve', sliced ? {start,end:start + expected.length} : null);
+      }
+    });
+    await desktop.run('short-notion','1'.repeat(32));
+    clock += 5000;
+    await desktop.rerun('wide-notion','2'.repeat(32));
+    assert.deepEqual(sent, [expected,expected]);
+    assert.equal(captures,1);
+    assert.equal(lookups[0].allowExternalEmbedding,false);
+    assert.equal(lookups.at(-1).transcriptText,expected);
+    if (sliced) assert.equal(lookups[1].sessionId,lookups[0].sessionId);
+    assert.deepEqual(events.filter(e => e.type === 'hint.ready').map(e => [Boolean(e.reusedContext),e.capturedAt]),[[false,1000],[true,1000]]);
+  }
+});
+
+test('denied or cancelled replacement and a changed meeting invalidate widget reuse', async () => {
+  for (const outcome of ['deny','cancel','changed']) {
+    const events = [];
+    const session = new DesktopSession();
+    let sameRecording = true;
+    let calls = 0;
+    const reader = {
+      capture:async () => ({ok:true,sourceId:'recording-A',capturedAt:1000,text:'Synthetic approved context'}),
+      verify:async () => sameRecording ? {ok:true} : {ok:false,code:'source_changed'}
+    };
+    const service = new ManualHintService({session, enabled:true, cooldownMs:0, rerunCooldownMs:0,
+      generate:async () => { calls++; return 'OK'; }});
+    const desktop = createDesktopRequests({reader, service, session, now:() => 1000, emit(e) {
+      events.push(e);
+      if (e.type === 'desktop.preview') {
+        if (outcome === 'deny') desktop.decide(e.approvalId,'deny');
+        else desktop.cancel();
+      }
+    }});
+    await desktop.run('answer-short','1'.repeat(32),{fast:true});
+    if (outcome === 'changed') {
+      sameRecording = false;
+      await desktop.rerun('summarize','2'.repeat(32));
+      assert.equal(events.at(-1).code,'stale_context');
+      sameRecording = true;
+    } else {
+      await desktop.run('answer-short','2'.repeat(32));
+      assert.equal(events.at(-1).code,outcome === 'deny' ? 'privacy_denied' : 'cancelled');
+    }
+    await desktop.rerun('summarize','3'.repeat(32));
+    assert.equal(events.at(-1).code,'empty_context');
+    assert.equal(calls,1);
+  }
+});
+
 test('rerun uses only the approved slice and a denied replacement clears it', async () => {
   const session = new DesktopSession();
   const sent = [];

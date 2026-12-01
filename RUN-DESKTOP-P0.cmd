@@ -1,6 +1,7 @@
 @echo off
 setlocal
-set "FF_LATENCY=1"
+rem Fast-mode consent applies to this launcher; the UI switch remains available.
+set "FF_FAST_MODE_CONSENT=1"
 set "FF_DESKTOP_AX_TRIAL=1"
-powershell.exe -NoLogo -NoProfile -STA -File "%~dp0scripts\Start-Windows-LiveManual.ps1" -DesktopMode Live
-if errorlevel 1 pause
+rem Reuse the existing bounded acceptance configuration for desktop live.
+call "%~dp0RUN-DESKTOP-ACCEPTANCE.cmd"

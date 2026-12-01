@@ -19,6 +19,17 @@ test('read only utterances from ordered rows, including an older row', () => {
   ]) assert.deepEqual(validateDesktopCapture({...response,rows}),{ok:false,code:'source_unconfirmed'});
 });
 
+test('clipboard reader verifies a cached recording without requesting a copy', async () => {
+  const reader = createWindowsTextReader({spawnReader:() => spawn(process.execPath, ['-e',
+    'process.stdin.on("data",cmd=>console.log(JSON.stringify({ok:true,verifiedSourceId:String(cmd).trim()==="verify"?"5.123.19":null})))'
+  ], {stdio:['pipe','pipe','ignore']})});
+  try {
+    assert.deepEqual(await reader.verifyForReuse({sourceId:'5.123.19'}), {ok:true});
+    assert.deepEqual(await reader.verifyForReuse({sourceId:'5.123.20'}), {ok:false,code:'source_changed'});
+    assert.deepEqual(await reader.verifyForReuse({}), {ok:false,code:'source_unconfirmed'});
+  } finally { reader.stop(); }
+});
+
 test('a blocked reader is terminated and a later operation can start again', {timeout:10000}, async () => {
   let starts=0;
   let blocked;

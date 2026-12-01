@@ -1,5 +1,5 @@
 import {createPrivacyGate} from './privacy-gate.mjs';
-import {getCommand} from '../live/commands.mjs';
+import {getCommand, createAdHocCommand} from '../live/commands.mjs';
 import {createDeltaEmitter} from '../live/manual-hint-service.mjs';
 import {selectTranscriptContext} from '../live/transcript-context.mjs';
 import {createMeetingIdentityResolver} from './meeting-identity.mjs';
@@ -18,6 +18,7 @@ function mergeTiming(latency, timing) {
 export function createDesktopRequests({reader, session, service, emit, demo=false, approvalMs=60000, maxContextAgeMs=90000, now=() => Date.now(), commandRegistry=null, prewarmAi=null, notionService=null, meetingIdentity=createMeetingIdentityResolver()}) {
   let active = null;
   let lastCaptured = null;
+  let lastAutoContext = null;
   const usedIds = new Set();
 
   function cancel() {
@@ -28,7 +29,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     return true;
   }
 
-  async function run(commandId, operationId, { fast = false } = {}) {
+  async function run(commandId, operationId, { fast = false, adHocInstruction = null, automatic = false } = {}) {
     if (active || usedIds.has(operationId) || !/^[a-f0-9]{32}$/.test(operationId ?? '')) return;
     // IDs are retained for the lifetime of the desktop session to reject replays.
     if (usedIds.size >= 4096) {
@@ -36,7 +37,8 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
       return;
     }
     usedIds.add(operationId);
-    lastCaptured = null;
+    const previousCapture = automatic ? lastCaptured : null;
+    lastCaptured = null; // A fresh capture supersedes the previous widget result, including on denial.
     const job = {controller:new AbortController(),decision:null};
     const {signal} = job.controller;
     active = job;
@@ -77,11 +79,11 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         },
         requestDecision: () => pendingDecision
       });
-      return gate({context: previewText, commandId, signal});
+      return gate({context: previewText.replaceAll('\r\n', '\n'), commandId, signal});
     };
 
     try {
-      const cmd = getCommand(commandId, commandRegistry);
+      const cmd = commandId === 'adhoc' ? createAdHocCommand(adHocInstruction) : getCommand(commandId, commandRegistry);
       const maxContext = cmd.maxContextChars ?? 3000;
       const fullContextCap = Math.max(12000, maxContext);
       const rawChars = Math.min(400000, Math.max(36000, fullContextCap * 3));
@@ -155,12 +157,21 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         changed: idInfo.changed
       });
 
+      if (automatic && lastAutoContext && lastAutoContext.meetingId === idInfo.meetingId && lastAutoContext.text === context) {
+        if (previousCapture && previousCapture.meetingMeta?.meetingId === idInfo.meetingId &&
+            previousCapture.sourceId === (captured.sourceId ?? early?.sourceId ?? null) &&
+            now() - previousCapture.capturedAt <= maxContextAgeMs * 2) lastCaptured = previousCapture;
+        emit({type:'desktop.skipped', operationId, code:'no_new_context', reusableContext:Boolean(lastCaptured)});
+        return;
+      }
+
       let contextToSend = context;
       let precomputedNotionContext = null;
       let notionPreviewMeta = null;
       if (!fast && cmd.useNotion && notionService) {
         precomputedNotionContext = await notionService.resolveContextForPrompt({
           transcriptText: context,
+          allowExternalEmbedding: false,
           sessionId: idInfo.meetingId || captured.sourceId || early?.sourceId || '',
           command: cmd
         });
@@ -189,7 +200,8 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         if (approval.sliced && cmd.useNotion && notionService) {
           precomputedNotionContext = await notionService.resolveContextForPrompt({
             transcriptText: contextToSend,
-            sessionId: captured.sourceId ?? early?.sourceId ?? '',
+            allowExternalEmbedding: false,
+            sessionId: idInfo.meetingId || captured.sourceId || early?.sourceId || '',
             command: cmd
           });
           if (!precomputedNotionContext?.ok) {
@@ -224,6 +236,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
       try {
         result = await service.request({
           commandId,
+          ...(commandId === 'adhoc' ? {commandOverride: cmd} : {}),
           precomputedNotionContext,
           latency,
           signal,
@@ -243,9 +256,10 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         }
         return error(result.code,result.jobId);
       }
+      if (automatic) lastAutoContext = {meetingId:idInfo.meetingId, text:context};
       lastCaptured = { text: fast ? fullContext : contextToSend, sourceId: captured.sourceId ?? early?.sourceId ?? null, meetingMeta: idInfo, capturedAt: capTimestamp };
       const notice = (captured.notices ?? []).find(code => NOTICES.has(code));
-      emit({...result.hint,operationId,meeting:meetingSummary,...(notice ? {notice} : {}),latency:{...latency,operationId,worker_ms:performance.now()-started,...(safeDiag(captured.diag) ? {diag:safeDiag(captured.diag)} : {})}});
+      emit({...result.hint,operationId,capturedAt:capTimestamp,meeting:meetingSummary,...(notice ? {notice} : {}),latency:{...latency,operationId,worker_ms:performance.now()-started,...(safeDiag(captured.diag) ? {diag:safeDiag(captured.diag)} : {})}});
     } catch {
       error(signal.aborted ? 'cancelled' : 'command_failed');
     } finally {
@@ -268,7 +282,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     const latency = {started,api_attempts:0,capture_ms:0};
     const error = (code, jobId, diag) => {
       const cleanDiag = safeDiag(diag);
-      emit({type:'desktop.error',operationId,code,jobId,...(cleanDiag ? {diag:cleanDiag} : {}),latency:{...latency,operationId,worker_ms:performance.now()-started}});
+      emit({type:'desktop.error',operationId,code,jobId,reusableContext:Boolean(lastCaptured),...(cleanDiag ? {diag:cleanDiag} : {}),latency:{...latency,operationId,worker_ms:performance.now()-started}});
     };
     try {
       const cmd = getCommand(commandId, commandRegistry);
@@ -278,12 +292,17 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         return error('stale_context');
       }
       if (!demo && typeof prewarmAi === 'function') prewarmAi();
-      if (!demo && typeof reader.verify === 'function' && lastCaptured.sourceId) {
-        const current = await reader.verify({signal,sourceId:lastCaptured.sourceId});
-        if (signal.aborted) return error('cancelled');
-        if (!current.ok) {
+      if (!demo) {
+        const verify = reader.verify ?? reader.verifyForReuse;
+        if (typeof verify !== 'function' || !lastCaptured.sourceId) {
           lastCaptured = null;
-          return error(current.code === 'source_changed' ? 'stale_context' : current.code, undefined, current.diag);
+          return error('source_unconfirmed');
+        }
+        const current = await verify.call(reader,{signal,sourceId:lastCaptured.sourceId});
+        if (signal.aborted) return error('cancelled');
+        if (!current.ok || now() - lastCaptured.capturedAt > maxContextAgeMs * 2) {
+          lastCaptured = null;
+          return error(current.ok || current.code === 'source_changed' ? 'stale_context' : current.code, undefined, current.diag);
         }
       }
       const context = selectTranscriptContext(lastCaptured.text, cmd.maxContextChars ?? 3000);
@@ -313,7 +332,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         }
         return error(result.code,result.jobId);
       }
-      emit({...result.hint,operationId,reusedContext:true,latency:{...latency,operationId,worker_ms:performance.now()-started}});
+      emit({...result.hint,operationId,capturedAt:lastCaptured.capturedAt,reusedContext:true,latency:{...latency,operationId,worker_ms:performance.now()-started}});
     } catch {
       error(signal.aborted ? 'cancelled' : 'command_failed');
     } finally {
@@ -340,6 +359,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     cancel,
     stop() {
       lastCaptured = null;
+      lastAutoContext = null;
       meetingIdentity?.reset?.();
       cancel();
       return reader.stop();

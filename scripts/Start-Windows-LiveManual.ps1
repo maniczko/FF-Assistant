@@ -65,5 +65,12 @@ if ($DesktopMode) {
  }
  $args += @('-DesktopMode',$DesktopMode)
 }
-& powershell.exe @args
+# The desktop shortcut already starts Windows PowerShell with -STA. Use the
+# current process in that case. Other callers can still rely on the STA child.
+if ($DesktopMode -eq 'Live' -and [Threading.Thread]::CurrentThread.ApartmentState -eq 'STA') {
+ $global:LASTEXITCODE = 0
+ & $entry -DesktopMode $DesktopMode
+} else {
+ & powershell.exe @args
+}
 if ($LASTEXITCODE -ne 0) { throw ('Host Windows zakończył działanie: '+$LASTEXITCODE) }

@@ -15,6 +15,19 @@ import { normalizeNotionPageToNote, parseDateToIso } from '../notion/fireflies-n
 import { createNotionClient } from '../notion/notion-client.mjs';
 import { createNotionKnowledgeIndex } from '../notion/knowledge-index.mjs';
 import { createNotionService } from '../notion/notion-service.mjs';
+
+test('Notion preview resolves locally with a configured external embedding provider', async () => {
+  const embedded = [];
+  const service = createNotionService({
+    demo:true,
+    budgetGuard:{reserve:() => ({ok:true,reservationId:'fixture'}),settle:() => true},
+    embedFn:async text => { embedded.push(text); }
+  });
+  await service.resolveContextForPrompt({transcriptText:'Synthetic preview',allowExternalEmbedding:false});
+  assert.deepEqual(embedded,[]);
+  await service.resolveContextForPrompt({transcriptText:'Approved'});
+  assert.deepEqual(embedded,['Approved']);
+});
 import { isolateUntrustedBlock, isSafeNotionUrl, redactNotionSecretsAndContent, createNotionPrivacyGate } from '../notion/notion-privacy.mjs';
 import { buildDemoNotionNotes } from '../notion/demo-fixtures.mjs';
 import { createCommandRegistry, getCommand } from '../live/commands.mjs';

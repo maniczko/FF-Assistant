@@ -364,10 +364,20 @@ rl.on('line',async line=>{
       }
       return;
     }
+    if (line.startsWith('adhoc ')) {
+      const match = /^adhoc ([a-f0-9]{32}) (preview|fast) ([A-Za-z0-9+/=]{4,11000})$/.exec(line);
+      if (!match) return;
+      let instruction = '';
+      try { instruction = new TextDecoder('utf-8', {fatal:true}).decode(Buffer.from(match[3], 'base64')); } catch { return; }
+      await desktop.run('adhoc', match[1], {fast:match[2] === 'fast', adHocInstruction:instruction});
+      return;
+    }
     if (line.length > 140) return;
     const [action, first, second, third, ...rest] = line.trim().split(/\s+/);
     if (rest.length) return;
-    if (action === 'hint' && (!third || third === 'fast')) await desktop.run(first, second, { fast: third === 'fast' });
+    if (action === 'hint' && (!third || third === 'fast' || (third === 'auto' && first === 'suggest-questions'))) {
+      await desktop.run(first, second, {fast:third === 'fast' || third === 'auto', automatic:third === 'auto'});
+    }
     else if (action === 'rerun' && !third) await desktop.rerun(first, second);
     else if (action === 'emotion' && !third) await runEmotionAnalysis({ optIn: first === 'optin', operationId: second || null });
     else if (action === 'decide' && (!third || /^\d{1,5}:\d{1,5}$/.test(third))) {

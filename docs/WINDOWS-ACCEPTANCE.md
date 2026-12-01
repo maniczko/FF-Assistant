@@ -4,6 +4,13 @@ Rzeczywiste przebiegi z 24–25.11.2026, w tym wynik B0 na Fireflies Desktop 2.0
 Pełne serie odbiorowe (A1 20/20, B 30/30, C, D) są nadal **do wykonania**.
 Zapisuj wyniki w tabeli na końcu. Nie wklejaj treści transkrypcji ani kluczy.
 
+## Próba widżetu po ponownym uruchomieniu Fireflies
+
+1. Uruchom FF Assistant dotychczasowym skrótem. W osobnym nagraniu testowym powiedz „Test bursztyn”, poczekaj na tę wypowiedź w Transcript i zwiń pastylkę.
+2. Wyłącz tryb szybki i kliknij **Podpowiedz**. Sprawdź najnowszą wypowiedź w podglądzie oraz powrót pastylki do początkowego stanu. Zaznacz samo słowo „bursztyn”, zatwierdź wycinek i sprawdź godzinę przy **Nowy odczyt**.
+3. Powiedz „Test kobalt”. Na karcie wyniku wybierz tłumaczenie. Oczekiwany wynik pochodzi z poprzedniego wycinka, a **Poprzedni odczyt** ma tę samą godzinę. Następnie kliknij **Pobierz aktualny fragment**. Sprawdź w podglądzie, czy najnowsza wypowiedź zawiera „kobalt”. Możesz tu anulować wysyłkę.
+4. Po zakończeniu nagrania zamknij Fireflies. Uruchom Fireflies ponownie, rozpocznij drugie fikcyjne nagranie i powtórz próbę z innym słowem. Odnotuj sposób uruchomienia Fireflies (przez skrót asystenta lub ręcznie), stan początkowy pastylki, wynik odczytu i stan pastylki po odczycie. Przy błędzie wystarczy kod etapu z karty, np. `tab:unconfirmed,last=...`. Zapisuj wyłącznie metadane próby.
+
 ## FF-011 p0.12 — jeden start, jedna próba (zacznij tutaj)
 
 **Nie kończ nagrania na potrzeby testu.** Dopiero między nagraniami zamknij pozostałe klienty FF Assistant i inne przewodniki. Nie uruchamiaj ich równolegle z próbą: korzystałyby z tego samego panelu Fireflies. Uruchom w zwykłej konsoli Windows **`.\PROFIL-FIREFLIES.cmd`**, bez parametrów. Potrzebne: zainstalowane Fireflies Desktop, Node.js ≥20, Windows PowerShell 5.1 i lokalna polityka dopuszczająca skrypty. Nie uruchamiaj jako administrator. Nie uruchamiaj skryptów zbiorczych z dalszej części dokumentu.

@@ -476,7 +476,8 @@ function global:New-FfWpfNotification {
         [scriptblock]$OnFullResult,
         [scriptblock]$OnSwitchCommand,
         [scriptblock]$OnClose,
-        [scriptblock]$OnOpenNotionUrl
+        [scriptblock]$OnOpenNotionUrl,
+        [scriptblock]$OnFreshCapture
     )
     Initialize-FfWpfRuntime
     $xaml = @'
@@ -637,17 +638,20 @@ function global:New-FfWpfNotification {
       <!-- Quick command pills (re-run on same context) -->
       <WrapPanel x:Name="CommandPills" Grid.Row="4" Margin="0,2,0,4" Visibility="Collapsed"/>
       <!-- Footer -->
-      <Grid Grid.Row="5" Margin="0,4,0,0">
-        <Grid.ColumnDefinitions>
-          <ColumnDefinition Width="Auto"/>
-          <ColumnDefinition Width="*"/>
-        </Grid.ColumnDefinitions>
-        <StackPanel Grid.Column="0" Orientation="Horizontal">
-          <Button x:Name="CopyBtn" Style="{StaticResource FfActionBtn}" Background="#6D4AD8" BorderBrush="#9B7BFF" Content="Kopiuj"/>
-          <Button x:Name="FullBtn" Style="{StaticResource FfActionBtn}" Content="Pelny widok"/>
-        </StackPanel>
-        <TextBlock x:Name="SourceText" Grid.Column="1" Text="" Foreground="#9E97B5" FontSize="10.5" HorizontalAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-      </Grid>
+      <StackPanel Grid.Row="5">
+        <Button x:Name="FreshBtn" Style="{StaticResource FfActionBtn}" Content="Pobierz aktualny fragment" HorizontalAlignment="Left" Visibility="Collapsed"/>
+        <Grid Margin="0,4,0,0">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="*"/>
+          </Grid.ColumnDefinitions>
+          <StackPanel Grid.Column="0" Orientation="Horizontal">
+            <Button x:Name="CopyBtn" Style="{StaticResource FfActionBtn}" Background="#6D4AD8" BorderBrush="#9B7BFF" Content="Kopiuj"/>
+            <Button x:Name="FullBtn" Style="{StaticResource FfActionBtn}" Content="Pelny widok"/>
+          </StackPanel>
+          <TextBlock x:Name="SourceText" Grid.Column="1" Text="" Foreground="#9E97B5" FontSize="10.5" HorizontalAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+        </Grid>
+      </StackPanel>
     </Grid>
   </Border>
 </Window>
@@ -670,6 +674,11 @@ function global:New-FfWpfNotification {
     $copyBtn = $win.FindName('CopyBtn')
     $fullBtn = $win.FindName('FullBtn')
     $sourceText = $win.FindName('SourceText')
+    $freshBtn = $win.FindName('FreshBtn')
+    if ($Desktop -and $OnFreshCapture) {
+        $freshBtn.Visibility = [System.Windows.Visibility]::Visible
+        $freshBtn.Add_Click({ & $OnFreshCapture }.GetNewClosure())
+    }
 
     # Polish labels via ASCII code points (keeps source strictly ASCII for PS 5.1).
     $txtFull = 'Pe' + [char]0x0142 + 'ny wynik'
@@ -716,6 +725,7 @@ function global:New-FfWpfNotification {
             PinBtn = $pinBtn
             CloseBtn = $closeBtn
             SourceText = $sourceText
+            FreshBtn = $freshBtn
             CommandPills = $commandPills
             NotionSourcesPanel = $notionSourcesPanel
         }
@@ -963,6 +973,8 @@ function global:New-FfWpfNotification {
             $ctx.PlainText = $Body
             $titleText.Text = $Title
             $sourceText.Text = $Source
+            $sourceText.ToolTip = $Source
+            $freshBtn.IsEnabled = -not $Busy
             $copyBtn.IsEnabled = $CanCopy
             $fullBtn.IsEnabled = ($CanCopy -or $CanFull)
             $copiedBadge.Visibility = if ($Copied) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
@@ -1022,6 +1034,7 @@ function global:New-FfWpfNotification {
             )
             $ctx.IsBusy = $true
             $ctx.PlainText = $Body
+            $freshBtn.IsEnabled = $false
             if ($titleText.Text -cne $Title) { $titleText.Text = $Title }
             if ($sourceText.Text -cne $Source) { $sourceText.Text = $Source }
             if ($copyBtn.IsEnabled) { $copyBtn.IsEnabled = $false }
@@ -1731,6 +1744,8 @@ function global:New-FfWpfMainSurface {
         [scriptblock]$OnStart,
         [scriptblock]$OnStop,
         [scriptblock]$OnHint,
+        [scriptblock]$OnAdHoc,
+        [scriptblock]$OnAutoQuestions,
         [scriptblock]$OnCancel,
         [scriptblock]$OnSelectCommand,
         [scriptblock]$OnCommands,
@@ -2005,6 +2020,8 @@ function global:New-FfWpfMainSurface {
           </Grid.ColumnDefinitions>
           <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
             <Button x:Name="BtnHint" Style="{StaticResource FfPrimaryBtn}" Content="Podpowiedz" Margin="0,0,8,0" IsEnabled="False"/>
+            <Button x:Name="BtnAdHoc" Style="{StaticResource FfSecondaryBtn}" Content="Wlasne polecenie" Margin="0,0,8,0" IsEnabled="False"/>
+            <Button x:Name="BtnAutoQuestions" Style="{StaticResource FfSecondaryBtn}" Content="Auto pytania: wyl." Margin="0,0,8,0" IsEnabled="False"/>
             <Button x:Name="BtnCancel" Style="{StaticResource FfSecondaryBtn}" Content="Anuluj" IsEnabled="False"/>
           </StackPanel>
           <TextBlock Grid.Column="1" x:Name="ActiveCmdHint" Text="" Foreground="#9FA4C6" FontSize="12" HorizontalAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="14,0,0,0"/>
@@ -2111,6 +2128,8 @@ function global:New-FfWpfMainSurface {
     $toggleFast = $root.FindName('ToggleFastMode')
     $pillsPanel = $root.FindName('CommandPillsPanel')
     $btnHint = $root.FindName('BtnHint')
+    $btnAdHoc = $root.FindName('BtnAdHoc')
+    $btnAutoQuestions = $root.FindName('BtnAutoQuestions')
     $btnCancel = $root.FindName('BtnCancel')
     $activeCmdHint = $root.FindName('ActiveCmdHint')
     $readyCard = $root.FindName('ReadyCard')
@@ -2170,7 +2189,7 @@ function global:New-FfWpfMainSurface {
 
     $refreshReadyCopy = {
         if ($ctx.Connected) {
-            $readyHeadline.Text = 'Sesja aktywna ' + [char]0x2014 + ' gotowy do przechwytywania'
+            $readyHeadline.Text = if ($IsDesktop) { 'Asystent gotowy. Nagranie jest sprawdzane przy odczycie.' } else { 'Sesja aktywna' }
             if ($IsDesktop -and $ctx.FastMode) {
                 $readyDesc.Text = 'Tryb szybki aktywny: naci' + [char]0x015B + 'nij dowolny skr' + [char]0x00F3 + 't (lub przycisk Logitech Options+), aby natychmiast pobra' + [char]0x0107 + ' transkrypcj' + [char]0x0119 + ', wys' + [char]0x0142 + 'a' + [char]0x0107 + ' j' + [char]0x0105 + ' do OpenAI i skopiowa' + [char]0x0107 + ' wynik.'
             } elseif ($IsDesktop) {
@@ -2326,7 +2345,7 @@ function global:New-FfWpfMainSurface {
                     $connBadge.Background = New-FfWpfBrush '#142E25'
                     $connBadge.BorderBrush = New-FfWpfBrush '#286B51'
                     $connDot.Fill = New-FfWpfBrush '#4ADE80'
-                    $connText.Text = 'Po' + [char]0x0142 + [char]0x0105 + 'czono'
+                    $connText.Text = if ($IsDesktop) { 'Asystent aktywny' } else { 'Po' + [char]0x0142 + [char]0x0105 + 'czono' }
                     $connText.Foreground = New-FfWpfBrush '#86EFAC'
                 }
             } else {
@@ -2348,6 +2367,8 @@ function global:New-FfWpfMainSurface {
         }
 
         $btnHint.IsEnabled = $HintEnabled
+        $btnAdHoc.IsEnabled = $HintEnabled -and $IsDesktop
+        $btnAutoQuestions.IsEnabled = $Connected -and $IsDesktop
         $btnCancel.IsEnabled = $CancelEnabled
         $btnApprove.IsEnabled = $ApproveEnabled
         $btnSlice.IsEnabled = $SliceEnabled
@@ -2414,6 +2435,13 @@ function global:New-FfWpfMainSurface {
         else { if ($OnStart) { & $OnStart } }
     }.GetNewClosure())
     $btnHint.Add_Click({ if ($OnHint) { & $OnHint } }.GetNewClosure())
+    $btnAdHoc.Add_Click({ if ($OnAdHoc) { & $OnAdHoc } }.GetNewClosure())
+    $btnAutoQuestions.Add_Click({
+        if ($OnAutoQuestions) {
+            $enabled = & $OnAutoQuestions
+            $btnAutoQuestions.Content = if ($enabled) { 'Auto pytania: WL.' } else { 'Auto pytania: wyl.' }
+        }
+    }.GetNewClosure())
     $btnCancel.Add_Click({ if ($OnCancel) { & $OnCancel } }.GetNewClosure())
     $btnCommands.Add_Click({ if ($OnCommands) { & $OnCommands } }.GetNewClosure())
     $btnApiKey.Add_Click({ if ($OnApiKey) { & $OnApiKey } }.GetNewClosure())
@@ -2434,6 +2462,8 @@ function global:New-FfWpfMainSurface {
         Controls = @{
             BtnSession = $btnSession
             BtnHint = $btnHint
+            BtnAdHoc = $btnAdHoc
+            BtnAutoQuestions = $btnAutoQuestions
             BtnCancel = $btnCancel
             BtnCommands = $btnCommands
             BtnApiKey = $btnApiKey

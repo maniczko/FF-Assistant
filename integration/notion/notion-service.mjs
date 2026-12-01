@@ -196,6 +196,7 @@ export function createNotionService({
     sessionId = '',
     meetingTitle = '',
     attendees = [],
+    allowExternalEmbedding = true,
     command = {}
   } = {}) {
     if (demo) ensureDemoLoaded();
@@ -214,7 +215,7 @@ export function createNotionService({
     }
 
     // Metered external embeddings if explicitly provided (FF-181 shares budgetGuard ledger).
-    if (typeof embedFn === 'function' && budgetGuard && transcriptText.trim()) {
+    if (allowExternalEmbedding && typeof embedFn === 'function' && budgetGuard && transcriptText.trim()) {
       const embReserve = budgetGuard.reserve({
         meetingId: `notion-embed-${pinnedClient || 'auto'}`,
         context: transcriptText.slice(0, 1200)

@@ -15,6 +15,7 @@ public static class FFClipboardCopy {
 }
 "@
 function Capture {
+ param([switch]$VerifyOnly)
  try {
   $procs=@(Get-Process -Name Fireflies -ErrorAction SilentlyContinue)
   if (!$procs.Count) { return @{ok=$false;code='fireflies_not_running'} }
@@ -58,6 +59,7 @@ function Capture {
    $target=$target; $view='full'; $win=$target.Window; $document=$target.Document; $stops=@($target.Stops); $copies=@($target.Copies); $tabs=@($target.Tabs); $named=$fullNamed
   }
   $source=($stops[0].GetRuntimeId() -join '.')
+  if ($VerifyOnly) {return @{ok=$true;verifiedSourceId=$source}}
   $pattern=$null
   if (!$copies[0].TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$pattern)) {return @{ok=$false;code='copy_unavailable'}}
   $before=[FFClipboardCopy]::GetClipboardSequenceNumber()
@@ -93,8 +95,8 @@ function Capture {
  } catch {return @{ok=$false;code='capture_unavailable'}}
 }
 while ($null -ne ($request=[Console]::ReadLine())) {
- if ($request -ne 'capture') {break}
- $result=Capture
+ if ($request -notin @('capture','verify')) {break}
+ $result=Capture -VerifyOnly:($request -eq 'verify')
  [Console]::WriteLine((ConvertTo-Json -InputObject $result -Compress -Depth 6))
  $result=$null
 }

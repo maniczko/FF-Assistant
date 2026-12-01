@@ -69,7 +69,7 @@ function global:Register-FfLiveManualUi {
         DesktopRequest = ''
         ApprovalId = ''
         HasCapturedContext = $false
-        FastModeConsented = $false
+        FastModeConsented = ($DesktopMode -eq 'Live' -and $env:FF_FAST_MODE_CONSENT -eq '1')
         LayoutApplied = $false
         LastAskUtc = [DateTime]::MinValue
         DebounceMs = 350
@@ -91,6 +91,10 @@ function global:Register-FfLiveManualUi {
         CommandDefs = @()
         OnCopyBridge = $null
         OnFullBridge = $null
+        OnRefreshBridge = $null
+        AutoQuestionsEnabled = $false
+        AutoQuestionsOperation = ''
+        AutoQuestionsTimer = $null
         OnSwitchBridge = $null
         CachedKeyStatus = $null
         WpfSyncQueued = $false
@@ -482,6 +486,8 @@ public static class FfStdoutWakeup {
         if ($state.OnCopyBridge) { & $state.OnCopyBridge }
     }.GetNewClosure()) -OnFullResult ({
         if ($state.OnFullBridge) { & $state.OnFullBridge }
+    }.GetNewClosure()) -OnFreshCapture ({
+        if ($state.OnRefreshBridge) { & $state.OnRefreshBridge }
     }.GetNewClosure()) -OnSwitchCommand ({
         param([string]$cid)
         if ($state.OnSwitchBridge) { & $state.OnSwitchBridge $cid }
@@ -783,6 +789,10 @@ public static class FfStdoutWakeup {
 
     $terminate = {
         param([string]$why = 'stopped')
+        $state.AutoQuestionsEnabled = $false
+        $state.AutoQuestionsOperation = ''
+        if ($state.AutoQuestionsTimer) { $state.AutoQuestionsTimer.Stop() }
+        if ($state.WpfMainSurface) { $state.WpfMainSurface.Controls.BtnAutoQuestions.Content = 'Auto pytania: wyl.' }
         if ($isDesktop) {
             $state.DesktopRequest = ''
             $state.ApprovalId = ''
@@ -834,7 +844,7 @@ public static class FfStdoutWakeup {
     $sendCommand = {
         param([string]$command)
         if ($state.Stopping -or -not $state.Connected -or $null -eq $state.Process) { return $false }
-        $maxCmdLen = if ($command.StartsWith('notion-', [StringComparison]::Ordinal)) { 1024 } else { 140 }
+        $maxCmdLen = if ($command.StartsWith('adhoc ', [StringComparison]::Ordinal)) { 11080 } elseif ($command.StartsWith('notion-', [StringComparison]::Ordinal)) { 1024 } else { 140 }
         if (-not $command -or $command.Length -gt $maxCmdLen) { return $false }
         try {
             if ($state.Process.HasExited) { return $false }
@@ -968,7 +978,7 @@ public static class FfStdoutWakeup {
     }.GetNewClosure()
 
     $ask = {
-        param([string]$ExplicitCommandId = '', [switch]$Rerun)
+        param([string]$ExplicitCommandId = '', [switch]$Rerun, [string]$AdHocInstruction = '', [switch]$AutomaticQuestions)
         if (-not $state.Connected -or $state.Stopping) { return }
         if ($state.DesktopRequest -or $state.ActiveHint) {
             $state.SuppressedTriggers++
@@ -982,7 +992,9 @@ public static class FfStdoutWakeup {
             return
         }
         $chosenDef = $null
-        if ($ExplicitCommandId) {
+        if ($AdHocInstruction) { $chosenDef = [pscustomobject]@{ Id = 'adhoc'; Name = 'Własne polecenie' } }
+        if ($AutomaticQuestions) { $chosenDef = [pscustomobject]@{ Id = 'suggest-questions'; Name = 'Pytania do spotkania' } }
+        if ($ExplicitCommandId -and -not $AdHocInstruction) {
             $chosenDef = & $findCommandDef $ExplicitCommandId
             for ($k = 0; $k -lt $state.CommandDefs.Count; $k++) {
                 if ([string]$state.CommandDefs[$k].Id -ceq $ExplicitCommandId) { $selector.SelectedIndex = $k; break }
@@ -995,9 +1007,11 @@ public static class FfStdoutWakeup {
         }
         $cmdId = [string]$chosenDef.Id
         $cmdTitle = [string]$chosenDef.Name
-        $state.LastCommandId = $cmdId
-        $state.LastCommandTitle = $cmdTitle
-        $useFast = $isDesktop -and $chkFastMode.Checked -and (-not $Rerun)
+        if (-not $AutomaticQuestions) {
+            $state.LastCommandId = $cmdId
+            $state.LastCommandTitle = $cmdTitle
+        }
+        $useFast = $isDesktop -and ($chkFastMode.Checked -or $AutomaticQuestions) -and (-not $Rerun)
         $verb = if ($isDesktop -and $Rerun) { 'rerun' } else { 'hint' }
         $command = $verb + ' ' + $cmdId
         $id = ''
@@ -1007,14 +1021,22 @@ public static class FfStdoutWakeup {
             $command += ' ' + $id
             if ($useFast) { $command += ' fast' }
         }
+        if ($AdHocInstruction) {
+            $encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($AdHocInstruction))
+            $command = 'adhoc ' + $id + $(if ($useFast) { ' fast ' } else { ' preview ' }) + $encoded
+        }
+        if ($AutomaticQuestions) { $command = 'hint suggest-questions ' + $id + ' auto' }
         if (& $sendCommand $command) {
             & $resetStream
+            if ($isDesktop -and -not $Rerun) { $state.HasCapturedContext = $false }
             $state.LastAskUtc = $nowUtc
             $state.AcceptedTriggers++
-            $state.LastAnswer = ''
-            $state.LastMarkdown = ''
-            $state.LastHintJobId = ''
-            if ($state.FullForm -and !$state.FullForm.IsDisposed) { & $state.FullForm.Close; $state.FullForm = $null }
+            if (-not $AutomaticQuestions) {
+                $state.LastAnswer = ''
+                $state.LastMarkdown = ''
+                $state.LastHintJobId = ''
+                if ($state.FullForm -and !$state.FullForm.IsDisposed) { & $state.FullForm.Close; $state.FullForm = $null }
+            }
             if ($ActivePollMs -lt 100) {
                 $poll.Interval = $ActivePollMs
                 $state.FastPollUntil = [DateTime]::UtcNow.AddSeconds(30)
@@ -1022,12 +1044,15 @@ public static class FfStdoutWakeup {
             $busySource = if ($isDesktop) { 'Fireflies Desktop' } else { 'OpenAI' }
             $busyMsg = if ($isDesktop -and -not $Rerun) { 'Pobieranie transkrypcji…' } elseif ($isDesktop) { 'Przeliczam na pobranym fragmencie…' } else { 'Przygotowuję odpowiedź…' }
             $state.LastBusyNoticeKey = ($cmdId + '|' + $busyMsg + '|' + $busySource)
-            & $presentNotice $cmdTitle $busyMsg $busySource $false $false $true $cmdId $false
+            if (-not $AutomaticQuestions -or -not $state.LastAnswer) {
+                & $presentNotice $cmdTitle $busyMsg $busySource $false $false $true $cmdId $false
+            }
             if ($measure -and $id -and $traces.ContainsKey($id)) {
                 $traceMeta[$id] = @{ busy_ms = $traces[$id].Elapsed.TotalMilliseconds; clipboard_ms = $null; first_token_ms = $null }
             }
             if ($isDesktop) {
                 $state.DesktopRequest = $id
+                if ($AutomaticQuestions) { $state.AutoQuestionsOperation = $id }
                 $btnHint.Enabled = $false
             }
             $btnCancel.Enabled = $true
@@ -1037,6 +1062,18 @@ public static class FfStdoutWakeup {
             $Status.Text = 'LIVE: nie udało się wysłać polecenia.'
         }
     }.GetNewClosure()
+
+    # Demo-only hook exercises the actual automatic request path without waiting two minutes.
+    if ($isDesktop -and $DesktopMode -eq 'Demo') { $Form.Tag.TestAutoQuestions = { & $ask -AutomaticQuestions }.GetNewClosure() }
+
+    $autoQuestionsTimer = New-Object Windows.Forms.Timer
+    $state.AutoQuestionsTimer = $autoQuestionsTimer
+    $autoQuestionsTimer.Interval = 120000
+    $autoQuestionsTimer.Add_Tick({
+        if ($state.AutoQuestionsEnabled -and $state.Connected -and -not $state.DesktopRequest -and -not $state.ActiveHint) {
+            & $ask -AutomaticQuestions
+        }
+    }.GetNewClosure())
 
     $stdoutWakeupHandler = [EventHandler]{
         param($sender, $args)
@@ -1313,11 +1350,12 @@ public static class FfStdoutWakeup {
 
     $state.OnCopyBridge = { [void](& $copyAnswerToClipboard $false) }.GetNewClosure()
     $state.OnFullBridge = { & $openFullView }.GetNewClosure()
+    $state.OnRefreshBridge = { & $ask -ExplicitCommandId $state.LastCommandId }.GetNewClosure()
     $state.OnSwitchBridge = {
         param([string]$cid)
         if ($isDesktop -and $state.HasCapturedContext) {
             & $ask -ExplicitCommandId $cid -Rerun
-        } else {
+        } elseif (-not $isDesktop) {
             & $ask -ExplicitCommandId $cid
         }
     }.GetNewClosure()
@@ -1658,6 +1696,17 @@ public static class FfStdoutWakeup {
                         $state.LastHeartbeatCount = $msg.count
                         $state.LastHeartbeatUtc = [DateTime]::UtcNow
                     }
+                } elseif ($isDesktop -and $msg.type -eq 'desktop.skipped') {
+                    if ($state.DesktopRequest -and $msg.operationId -ceq $state.DesktopRequest -and $msg.code -eq 'no_new_context') {
+                        if ($measure -and $traces.ContainsKey([string]$msg.operationId)) { & $finishTrace ([string]$msg.operationId) 'no_new_context' $null $null $null }
+                        $state.DesktopRequest = ''
+                        $state.AutoQuestionsOperation = ''
+                        $state.HasCapturedContext = ($msg.reusableContext -eq $true)
+                        $btnHint.Enabled = $state.Connected -and !$state.Stopping
+                        $btnCancel.Enabled = $false
+                        $Status.Text = 'Brak nowego fragmentu do sugestii pytań.'
+                        if (-not $state.LastAnswer) { & $wpfNotice.Dismiss }
+                    }
                 } elseif ($isDesktop -and $msg.type -eq 'desktop.preview') {
                     if ($state.DesktopRequest -and $msg.operationId -ceq $state.DesktopRequest -and
                         !$state.CancelRequested -and !$state.Stopping -and
@@ -1686,6 +1735,13 @@ public static class FfStdoutWakeup {
                     }
                 } elseif ($isDesktop -and $msg.type -eq 'desktop.error') {
                     if ($state.DesktopRequest -and $msg.operationId -ceq $state.DesktopRequest) {
+                        $autoError = $state.AutoQuestionsOperation -and $state.AutoQuestionsOperation -ceq [string]$msg.operationId
+                        if ($autoError) {
+                            $state.AutoQuestionsEnabled = $false
+                            $state.AutoQuestionsOperation = ''
+                            $autoQuestionsTimer.Stop()
+                            if ($state.WpfMainSurface) { $state.WpfMainSurface.Controls.BtnAutoQuestions.Content = 'Auto pytania: wyl.' }
+                        }
                         $state.DesktopRequest = ''
                         $state.ApprovalId = ''
                         $state.FullCapturedPreview = ''
@@ -1702,7 +1758,7 @@ public static class FfStdoutWakeup {
                         $btnHint.Enabled = $state.Connected -and !$state.Stopping
                         $friendly = @{
                             fireflies_not_running='Uruchom Fireflies Desktop.'
-                            no_active_recording='Rozpocznij nagrywanie w Fireflies.'
+                            no_active_recording='Nie udało się potwierdzić aktywnego nagrania w Fireflies.'
                             transcript_closed='Otwórz Transcript w rozwiniętej pastylce lub aktywnym oknie Fireflies.'
                             transcript_tab_required='Otwórz zakładkę Transcript i zamknij wyszukiwanie.'
                             multiple_windows='Wykryto kilka okien Live Assist.'
@@ -1714,8 +1770,8 @@ public static class FfStdoutWakeup {
                             clipboard_owner_mismatch='Właścicielem schowka nie jest Fireflies.'
                             clipboard_empty='Fireflies nie udostępnił tekstu w schowku.'
                             source_changed='Źródło zmieniło się w trakcie odczytu.'
-                            restore_unconfirmed='Nie potwierdzono przywrócenia pastylki Fireflies. Nic nie wysłano. Sprawdź Fireflies i w razie potrzeby zwiń panel przyciskiem Notes.'
-                            user_changed='Stan Fireflies zmienił się w trakcie odczytu. Zmiana została zachowana, nic nie wysłano. Spróbuj ponownie.'
+                            restore_unconfirmed='Nie potwierdzono przywrócenia pastylki Fireflies. Sprawdź Fireflies i w razie potrzeby zwiń panel przyciskiem Notes.'
+                            user_changed='W trakcie odczytu zmienił się stan Fireflies. Sprawdź pastylkę i ponów odczyt.'
                             panel_state_unknown='Nie rozpoznano stanu pastylki Fireflies. Niczego nie zmieniono.'
                             expand_failed='Nie udało się otworzyć panelu Fireflies.'
                             tab_switch_failed='Nie udało się przełączyć Fireflies na Transcript.'
@@ -1724,15 +1780,10 @@ public static class FfStdoutWakeup {
                             source_unconfirmed='Nie udało się potwierdzić obszaru transkrypcji.'
                             capture_timeout='Fireflies nie odpowiedział w limicie czasu.'
                             capture_unavailable='Nie udało się odczytać transkrypcji.'
-                            privacy_denied='Zatwierdzenie wygasło.'
+                            privacy_denied='Fragment nie został zatwierdzony do wysłania.'
                         }
                         $code = [string]$msg.code
-                        $hasJobId = ($null -ne $msg.PSObject.Properties['jobId'] -and -not [string]::IsNullOrWhiteSpace([string]$msg.jobId))
-                        if ($code -in @('stale_context','empty_context','source_changed','no_active_recording','fireflies_not_running')) {
-                            $state.HasCapturedContext = $false
-                        } elseif ($hasJobId) {
-                            $state.HasCapturedContext = $true
-                        }
+                        $state.HasCapturedContext = ($msg.reusableContext -eq $true)
                         $message = if ($friendly.ContainsKey($code)) {$friendly[$code]} elseif ($errorMessages.ContainsKey($code)) {$errorMessages[$code]} else {$errorMessages.unknown_error}
                         if ($code -in @('panel_state_unknown','source_unconfirmed','expand_failed','tab_switch_failed','capture_unavailable','multiple_controls')) {
                             $message += ' Możesz tymczasowo użyć przycisku Copy bezpośrednio w Fireflies.'
@@ -1741,11 +1792,16 @@ public static class FfStdoutWakeup {
                         if ($null -ne $msg.PSObject.Properties['diag'] -and [string]$msg.diag -match '^[A-Za-z0-9_:=;,.-]{1,120}$') {
                             $diagTag = [string]$msg.diag
                         }
+                        if ($code -in @('user_changed','tab_switch_failed') -and $diagTag -match '^tab:unconfirmed(?:[,;]|$)') {
+                            $message = 'Nie udało się potwierdzić zakładki Transcript. Otwórz ją w Fireflies i ponów odczyt.'
+                        }
                         $Status.Text = if ($diagTag) { $message + ' [' + $diagTag + ']' } else { $message }
                         $state.LastBusyNoticeKey = ''
-                        if ($code -eq 'cancelled') { & $dismissNotice } else {
+                        if ($autoError -and $state.LastAnswer) {
+                            # Keep the last complete answer visible; report the error in status.
+                        } elseif ($code -eq 'cancelled') { & $dismissNotice } else {
                             $noticeSource = if ($diagTag) { 'Fireflies Desktop [' + $diagTag + ']' } else { 'Fireflies Desktop' }
-                            & $presentNotice 'FF Assistant' $message $noticeSource $false $false $false ($state.LastCommandId) ($state.Connected -and (-not $state.Stopping))
+                            & $presentNotice 'FF Assistant' $message $noticeSource $false $false $false ($state.LastCommandId) $state.HasCapturedContext
                         }
                         & $finishTrace $traceId $code $msg.latency $arrived $null
                     }
@@ -1764,13 +1820,16 @@ public static class FfStdoutWakeup {
                         $state.PendingJobId = [string]$msg.jobId
                         $state.CancelRequested = $false
                         & $resetStream
-                        $state.LastAnswer = ''; $state.LastMarkdown = ''; $state.NotionSources = @(); $state.NotionConflicts = @(); $state.NotionClient = ''; if($state.FullForm -and -not $state.FullForm.IsDisposed){& $state.FullForm.Close;$state.FullForm=$null}
-                        $state.LastHintJobId = ''
+                        $preserveAutoAnswer = $isDesktop -and $state.AutoQuestionsOperation -and $state.AutoQuestionsOperation -ceq [string]$msg.operationId -and $state.LastAnswer
+                        if (-not $preserveAutoAnswer) {
+                            $state.LastAnswer = ''; $state.LastMarkdown = ''; $state.NotionSources = @(); $state.NotionConflicts = @(); $state.NotionClient = ''; if($state.FullForm -and -not $state.FullForm.IsDisposed){& $state.FullForm.Close;$state.FullForm=$null}
+                            $state.LastHintJobId = ''
+                        }
                         $cmdObj = & $findCommandDef ([string]$msg.commandId)
                         $startedTitle = if ($null -ne $cmdObj) { [string]$cmdObj.Name } elseif ($state.LastCommandTitle) { $state.LastCommandTitle } else { 'FF Assistant' }
                         $startedSource = if ($isDesktop) { 'Fireflies Desktop' } else { 'OpenAI' }
                         $startedBusyKey = ([string]$msg.commandId + '|Przygotowuję odpowiedź…|' + $startedSource)
-                        if ($state.LastBusyNoticeKey -cne $startedBusyKey -or -not (& $wpfNotice.IsShown)) {
+                        if (-not $preserveAutoAnswer -and ($state.LastBusyNoticeKey -cne $startedBusyKey -or -not (& $wpfNotice.IsShown))) {
                             $state.LastBusyNoticeKey = $startedBusyKey
                             & $presentNotice $startedTitle 'Przygotowuję odpowiedź…' $startedSource $false $false $true ([string]$msg.commandId) $false
                         }
@@ -1815,12 +1874,15 @@ public static class FfStdoutWakeup {
                         if (-not $state.StreamTitle) {
                             $deltaCmd = & $findCommandDef ([string]$msg.commandId)
                             $state.StreamTitle = if ($null -ne $deltaCmd) { [string]$deltaCmd.Name } elseif ($state.LastCommandTitle) { $state.LastCommandTitle } else { 'Podpowiedź' }
-                            $state.StreamSource = if ($isDesktop) { 'Fireflies Desktop • na żywo' } else { 'OpenAI • na żywo' }
+                            $state.StreamSource = if ($isDesktop) { 'Generowanie odpowiedzi' } else { 'OpenAI • na żywo' }
                         }
                         $state.LastBusyNoticeKey = ''
-                        & $presentStreamNotice $state.StreamTitle $shownBody $state.StreamSource ([string]$msg.commandId)
+                        $preserveAutoAnswer = $isDesktop -and $state.AutoQuestionsOperation -and $state.AutoQuestionsOperation -ceq [string]$msg.operationId -and $state.LastAnswer
+                        if (-not $preserveAutoAnswer) { & $presentStreamNotice $state.StreamTitle $shownBody $state.StreamSource ([string]$msg.commandId) }
                     }
                 } elseif ($msg.type -eq 'hint.ready') {
+                    $isAutoQuestionsResult = $isDesktop -and $state.AutoQuestionsOperation -and $state.AutoQuestionsOperation -ceq [string]$msg.operationId
+                    if ($isAutoQuestionsResult) { $state.AutoQuestionsOperation = '' }
                     $readyCmd = & $findCommandDef ([string]$msg.commandId)
                     $readyProf = if ($null -ne $readyCmd -and $null -ne $readyCmd.PSObject.Properties['Profile']) { ([string]$readyCmd.Profile).ToLowerInvariant() } elseif ([string]$msg.commandId -in @('answer-short','ask-risk','next-step')) { 'short' } else { 'extended' }
                     $maxAllowedChars = if ($readyProf -eq 'extended') { 4000 } else { 500 }
@@ -1844,7 +1906,7 @@ public static class FfStdoutWakeup {
                     if (-not $state.ActiveHint -or [string]$msg.jobId -ne $state.PendingJobId -or !$desktopMatch) {
                         if ($isDesktop -and $desktopMatch) {
                             $state.DesktopRequest = ''
-                            $state.HasCapturedContext = $true
+                            $state.HasCapturedContext = $false
                             $btnHint.Enabled = $state.Connected -and !$state.Stopping
                         }
                         $state.LastBusyNoticeKey = ''
@@ -1853,7 +1915,7 @@ public static class FfStdoutWakeup {
                     } elseif ($state.CancelRequested) {
                         if ($isDesktop -and $desktopMatch) {
                             $state.DesktopRequest = ''
-                            $state.HasCapturedContext = $true
+                            $state.HasCapturedContext = $false
                             $btnHint.Enabled = $state.Connected -and !$state.Stopping
                         }
                         $state.LastBusyNoticeKey = ''
@@ -1868,6 +1930,11 @@ public static class FfStdoutWakeup {
                         $state.LastBusyNoticeKey = ''
                         $state.ActiveHint = $false
                         $state.PendingJobId = ''
+                        if ($isAutoQuestionsResult) {
+                            $state.LastCommandId = 'suggest-questions'
+                            $state.LastCommandTitle = 'Pytania do spotkania'
+                            if ($state.FullForm -and -not $state.FullForm.IsDisposed) { & $state.FullForm.Close; $state.FullForm = $null }
+                        }
                         $state.LastAnswer = [string]$msg.shortAnswer
                         $hasFullMd = ($null -ne $msg.PSObject.Properties['fullResultMarkdown'] -and -not [string]::IsNullOrWhiteSpace([string]$msg.fullResultMarkdown))
                         $state.LastMarkdown = if ($hasFullMd) { [string]$msg.fullResultMarkdown } else { [string]$msg.shortAnswer }
@@ -1878,7 +1945,12 @@ public static class FfStdoutWakeup {
                         $state.PendingPreviewNotion = $null
                         $readyTitle = if ($null -ne $readyCmd) { [string]$readyCmd.Name } elseif ($state.LastCommandTitle) { $state.LastCommandTitle } else { 'Podpowiedź' }
                         $srcText = 'Fragment: +' + ([int][Math]::Round([double]$msg.sourceEndSeconds)).ToString() + ' s  |  rewizja ' + [string]$msg.sourceRevision
-                        if ($isDesktop) { $srcText = if ($msg.reusedContext -eq $true) { 'Fireflies Desktop (ten sam kontekst)' } else { 'Fireflies Desktop' } }
+                        if ($isDesktop) {
+                            $srcText = if ($msg.reusedContext -eq $true) { 'Poprzedni odczyt' } else { 'Nowy odczyt' }
+                            if ($msg.capturedAt -is [long] -or $msg.capturedAt -is [int]) {
+                                $srcText += ' ' + [DateTimeOffset]::FromUnixTimeMilliseconds($msg.capturedAt).ToLocalTime().ToString('HH:mm:ss')
+                            }
+                        }
                         if ($state.NotionSources.Count -gt 0) {
                             $srcText += ' + Notion (' + $state.NotionSources.Count + $(if($state.NotionClient){', ' + $state.NotionClient}else{''}) + ')'
                         } elseif ($null -ne $msg.PSObject.Properties['notionUsed'] -and $msg.notionUsed -eq $true) {
@@ -1889,7 +1961,7 @@ public static class FfStdoutWakeup {
                         $cmdAutoCopy = ($null -ne $autoCopyProp -and $autoCopyProp.Value -eq $true)
                         $isShortComplete = if ($null -ne $msg.PSObject.Properties['shortAnswerIsComplete']) { [bool]$msg.shortAnswerIsComplete } else { $true }
                         $autoCopied = $false
-                        if ($isShortComplete -and ($isLive -or $isOpenAITest -or $DesktopMode -eq 'Live' -or $cmdAutoCopy)) {
+                        if (-not $isAutoQuestionsResult -and $isShortComplete -and ($isLive -or $isOpenAITest -or $DesktopMode -eq 'Live' -or $cmdAutoCopy)) {
                             $clipWatch = if ($measure -and $traceId) { [Diagnostics.Stopwatch]::StartNew() } else { $null }
                             $autoCopied = & $copyAnswerToClipboard $true
                             if ($null -ne $clipWatch) {
@@ -2051,6 +2123,10 @@ public static class FfStdoutWakeup {
         & $drainStdout
     }.GetNewClosure())
     $handleSessionLock = {
+        $state.AutoQuestionsEnabled = $false
+        $state.AutoQuestionsOperation = ''
+        if ($state.AutoQuestionsTimer) { $state.AutoQuestionsTimer.Stop() }
+        if ($state.WpfMainSurface) { $state.WpfMainSurface.Controls.BtnAutoQuestions.Content = 'Auto pytania: wyl.' }
         & $resetStream
         $state.ApprovalId = ''
         $state.FullCapturedPreview = ''
@@ -2152,6 +2228,46 @@ public static class FfStdoutWakeup {
                 $fStop.PerformClick()
             }.GetNewClosure()) -OnHint ({
                 $fHint.PerformClick()
+            }.GetNewClosure()) -OnAdHoc ({
+                $dialog = New-Object Windows.Forms.Form
+                $dialog.Text = 'Własne polecenie'
+                $dialog.StartPosition = 'CenterParent'
+                $dialog.ClientSize = New-Object Drawing.Size(540,125)
+                $label = New-Object Windows.Forms.Label
+                $label.Text = 'Co zrobić z aktualnym fragmentem rozmowy?'
+                $label.SetBounds(14,12,510,24)
+                $inputBox = New-Object Windows.Forms.TextBox
+                $inputBox.SetBounds(14,40,510,26)
+                $inputBox.MaxLength = 2000
+                $submit = New-Object Windows.Forms.Button
+                $submit.Text = 'Użyj polecenia'
+                $submit.SetBounds(370,78,154,32)
+                $submit.DialogResult = [Windows.Forms.DialogResult]::OK
+                $dialog.AcceptButton = $submit
+                $dialog.Controls.AddRange(@($label,$inputBox,$submit))
+                try {
+                    if ($dialog.ShowDialog($fForm) -eq [Windows.Forms.DialogResult]::OK) {
+                        $instruction = $inputBox.Text.Trim()
+                        if ($instruction -and $instruction -notmatch '[\x00-\x1F\x7F]') { & $ask -AdHocInstruction $instruction }
+                    }
+                } finally { $inputBox.Clear(); $dialog.Dispose() }
+            }.GetNewClosure()) -OnAutoQuestions ({
+                if ($state.AutoQuestionsEnabled) {
+                    $state.AutoQuestionsEnabled = $false
+                    $autoQuestionsTimer.Stop()
+                    if ($state.AutoQuestionsOperation -and $state.DesktopRequest -ceq $state.AutoQuestionsOperation) {
+                        $state.CancelRequested = $true
+                        [void](& $sendCommand 'cancel')
+                    } else { $state.AutoQuestionsOperation = '' }
+                    $Status.Text = 'Automatyczne pytania wyłączone.'
+                    return $false
+                }
+                $message = 'Co 2 minuty asystent pobierze fragment Fireflies i wyśle nową treść do OpenAI, aby zaproponować pytania. Mogą zostać naliczone koszty. Włączyć?'
+                if ([Windows.Forms.MessageBox]::Show($fForm, $message, 'Automatyczne pytania', 'YesNo', 'Information') -ne [Windows.Forms.DialogResult]::Yes) { return $false }
+                $state.AutoQuestionsEnabled = $true
+                $autoQuestionsTimer.Start()
+                $Status.Text = 'Automatyczne pytania włączone. Pierwsza próba za 2 minuty.'
+                return $true
             }.GetNewClosure()) -OnCancel ({
                 $fCancel.PerformClick()
             }.GetNewClosure()) -OnSelectCommand ({
@@ -2270,6 +2386,9 @@ public static class FfStdoutWakeup {
 
     $Form.Add_FormClosed({
         $state.Closing = $true
+        $autoQuestionsTimer.Stop()
+        $autoQuestionsTimer.Dispose()
+        $state.AutoQuestionsTimer = $null
         try { [Microsoft.Win32.SystemEvents]::remove_SessionSwitch($sessionSwitchHandler) } catch {}
         $poll.Stop()
         $hotkey.Unregister()
@@ -2284,5 +2403,10 @@ public static class FfStdoutWakeup {
         $popup.Close()
         $popup.Dispose()
     }.GetNewClosure())
+    # Start the desktop session after the window is visible. Reuse the normal
+    # start handler so key checks and fast-mode consent remain in force.
+    if ($isDesktop -and $DesktopMode -eq 'Live') {
+        $Form.Add_Shown({ & $start }.GetNewClosure())
+    }
     $poll.Start()
 }

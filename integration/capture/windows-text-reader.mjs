@@ -178,23 +178,33 @@ export function createWindowsTextReader({timeoutMs=20000, spawnReader} = {}) {
       if (child !== process || !pending) return;
       try {
         if (line.length > 650000) throw Error('invalid_frame');
-        finish(validateDesktopCapture(JSON.parse(line)));
+        const data = JSON.parse(line);
+        if (pending.command === 'verify' && data.ok === true) {
+          finish(data.verifiedSourceId === pending.sourceId ? {ok:true} : {ok:false,code:'source_changed'});
+        } else {
+          finish(validateDesktopCapture(data));
+        }
+      } catch { stop('capture_unavailable'); }
+    });
+  }
+  function request(command, {signal, sourceId}={}) {
+    if (signal?.aborted) return Promise.resolve({ok:false,code:'cancelled'});
+    if (pending) return Promise.resolve({ok:false,code:'busy'});
+    return new Promise(resolve => {
+      const abort = () => stop('cancelled');
+      pending = {resolve, signal, abort, command, sourceId, timer:setTimeout(() => stop('capture_timeout'),timeoutMs)};
+      signal?.addEventListener('abort',abort,{once:true});
+      try {
+        if (!child) start();
+        child.stdin.write(command + '\n');
       } catch { stop('capture_unavailable'); }
     });
   }
   return {
-    capture({signal}={}) {
-      if (signal?.aborted) return Promise.resolve({ok:false,code:'cancelled'});
-      if (pending) return Promise.resolve({ok:false,code:'busy'});
-      return new Promise(resolve => {
-        const abort = () => stop('cancelled');
-        pending = {resolve, signal, abort, timer:setTimeout(() => stop('capture_timeout'),timeoutMs)};
-        signal?.addEventListener('abort',abort,{once:true});
-        try {
-          if (!child) start();
-          child.stdin.write('capture\n');
-        } catch { stop('capture_unavailable'); }
-      });
+    capture: options => request('capture', options),
+    verifyForReuse(options) {
+      if (!/^-?\d+(?:\.-?\d+)*$/.test(options?.sourceId ?? '')) return Promise.resolve({ok:false,code:'source_unconfirmed'});
+      return request('verify',options);
     },
     stop
   };

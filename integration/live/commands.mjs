@@ -50,6 +50,11 @@ function freezeCommand(id, {
 }
 
 export const COMMANDS = Object.freeze({
+  'suggest-questions': freezeCommand('suggest-questions', {
+    title: 'Pytania do spotkania',
+    instruction: 'Na podstawie wyłącznie bieżącego fragmentu zaproponuj maksymalnie trzy krótkie, konkretne pytania, które pomogą doprecyzować ryzyka, odpowiedzialność, terminy lub dalsze kroki. Nie wymyślaj faktów. Jeśli nie ma podstaw do pytań, napisz, że brak wystarczającego kontekstu.',
+    profile: 'extended', outputMode: 'both', style: 'structured'
+  }),
   'answer-short': freezeCommand('answer-short', {
     title: 'Odpowiedz krótko',
     instruction: 'Zaproponuj jedno lub dwa krótkie, naturalne zdania do powiedzenia w odpowiedzi na ostatnie pytanie. Jeśli rozmowa nie zawiera pytania, zaproponuj jedno użyteczne dopytanie.',
@@ -147,6 +152,15 @@ export function createCommandRegistry(entries = []) {
     });
   }
   return Object.freeze(map);
+}
+
+export function createAdHocCommand(instruction) {
+  if (typeof instruction !== 'string' || !instruction.trim() || instruction.length > 2000 || /[\x00-\x1f\x7f]/.test(instruction)) {
+    throw Error('invalid_ad_hoc_command');
+  }
+  return freezeCommand('adhoc', {
+    title: 'Polecenie jednorazowe', instruction: instruction.trim(), profile: 'extended', outputMode: 'both'
+  });
 }
 
 export function loadCommandsFromFile(filePath) {

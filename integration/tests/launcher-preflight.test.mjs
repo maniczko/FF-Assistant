@@ -26,5 +26,23 @@ test('launcher runs host only for a successful, valid preflight', {skip:process.
    assert.equal(child.status===0,c.ok,child.stderr);
    assert.equal(existsSync(marker),c.ok,'host launch did not match preflight decision');
   }
+  writeFileSync(preflight,`
+    $env:FF_LAUNCH_TEST_PREFLIGHT_PID = [string]$PID
+    '{"check":"ff_windows_offline_preflight","ready":true}'
+  `);
+  writeFileSync(entry,`
+    param($DesktopMode)
+    if ($DesktopMode -ne 'Live') { throw 'DesktopMode was not passed' }
+    if ([Threading.Thread]::CurrentThread.ApartmentState -ne 'STA') { throw 'Host must run in STA' }
+    if ([string]$PID -eq $env:FF_LAUNCH_TEST_PREFLIGHT_PID) { 'same-process' }
+    else { 'child-process' }
+  `);
+  for (const [apartment, expected] of [['-STA', 'same-process'], ['-MTA', 'child-process']]) {
+   const child = spawnSync('powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', apartment, '-File', launcher, '-DesktopMode', 'Live'],
+    {encoding:'utf8', timeout:15000});
+   assert.equal(child.status, 0, child.stderr);
+   assert.equal(child.stdout.trim(), expected);
+  }
  }finally{rmSync(dir,{recursive:true,force:true});}
 });

@@ -66,10 +66,14 @@ try {
     $frPill.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent))
     Wait-ForUi { $wpf.Context.Controls.CopyBtn.IsEnabled -and ($wpf.Context.PlainText -match ([string][char]0x00E9 + 'tapes|d' + [string][char]0x00E9 + 'ploiement')) } 'rerun-pill'
 
+    if ($wpf.Context.Controls.SourceText.Text -notmatch '^Poprzedni odczyt [0-9]{2}:[0-9]{2}:[0-9]{2}') { throw 'Missing reused capture time.' }
+
     # 4. Transcript slice selection & restore original (FF-027) + WPF Full Markdown viewer (FF-080 / FF-085)
     Start-Sleep -Milliseconds 1300
     $fast.Checked = $false
-    $hint.PerformClick()
+    $fresh = $wpf.Context.Controls.FreshBtn
+    if (-not $fresh.IsEnabled -or $fresh.Visibility -ne 'Visible') { throw 'Missing fresh capture action.' }
+    $fresh.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent))
     Wait-ForUi {$approve.Enabled} 'preview-slice'
     $fullOrig = $preview.Text
     $sliceBtn = $form.Controls.Find('FfDesktopSliceBtn',$true)[0]
@@ -85,6 +89,7 @@ try {
     $sliceBtn.PerformClick()
     $approve.PerformClick()
     Wait-ForUi { (& $wpf.IsShown) -and $wpf.Context.Controls.CopyBtn.IsEnabled } 'approve-slice'
+    if ($wpf.Context.Controls.SourceText.Text -notmatch '^Nowy odczyt [0-9]{2}:[0-9]{2}:[0-9]{2}') { throw 'Missing fresh capture time.' }
 
     # Open WPF Full Result viewer and test Markdown table + Plain Text conversion + copy buttons
     $sampleMd = "# Naglowek`n`n- **Wazne**: termin bez zmian (<script>alert(1)</script>)`n`n| Obszar | Wynik |`n| --- | --- |`n| Focus | PASS |`n`n> Uwaga testowa"
