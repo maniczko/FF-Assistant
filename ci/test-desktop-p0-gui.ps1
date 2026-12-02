@@ -531,6 +531,39 @@ try {
         throw 'Ambiguous candidate retry did not clear candidate bar or set NotionClient.'
     }
 
+    if ($null -eq $sessState.TrayMenu -or -not ($sessState.TrayMenu.Renderer -is [FfDarkTrayRenderer])) {
+        throw 'TrayMenu is missing dark FfDarkTrayRenderer.'
+    }
+    $actScPath = Get-FirefliesActionShortcutsPath -CommandsPath $form.Tag.ConfigPath
+    $customActCfg = [pscustomobject]@{
+        adhocFocus = 'Ctrl+Alt+F9'
+        copyAnswer = 'Ctrl+Alt+F10'
+        refreshCapture = 'Ctrl+Alt+R'
+        togglePin = 'Ctrl+Alt+P'
+        openFull = ''
+        mouseHookEnabled = $false
+        mouseXButton1 = 'toggle_pin'
+        mouseXButton2 = 'none'
+    }
+    Save-FirefliesActionShortcuts -Path $actScPath -ActionShortcuts $customActCfg -Commands $sessState.CommandDefs
+    $null = & $form.Tag.ReloadActionShortcuts
+    if ($wpf.Context.Controls.AdHocPlaceholder.Text -notmatch 'Ctrl\+Alt\+F9') {
+        throw ('Card AdHocPlaceholder did not update to custom shortcut: ' + $wpf.Context.Controls.AdHocPlaceholder.Text)
+    }
+    if ([bool](& $form.Tag.TriggerMouseAction 1)) {
+        throw 'TriggerMouseAction must fail-closed when mouseHookEnabled is false.'
+    }
+    $customActCfg.mouseHookEnabled = $true
+    Save-FirefliesActionShortcuts -Path $actScPath -ActionShortcuts $customActCfg -Commands $sessState.CommandDefs
+    $null = & $form.Tag.ReloadActionShortcuts
+    $pinBeforeMouse = [bool]$wpf.Context.Pinned
+    if (-not [bool](& $form.Tag.TriggerMouseAction 1) -or ([bool]$wpf.Context.Pinned -eq $pinBeforeMouse)) {
+        throw 'TriggerMouseAction XButton1 did not dispatch toggle_pin action.'
+    }
+    [void](& $form.Tag.TriggerMouseAction 1)
+    Save-FirefliesActionShortcuts -Path $actScPath -ActionShortcuts (Get-DefaultFirefliesActionShortcuts) -Commands $sessState.CommandDefs
+    $null = & $form.Tag.ReloadActionShortcuts
+
     & $form.Tag.SimulateSessionLock
     Wait-ForUi { $sessState.AnswerHistory.Count -eq 0 -and $sessState.HistoryIndex -eq -1 -and $wpf.Context.Controls.HistoryNavPanel.Visibility -eq [System.Windows.Visibility]::Collapsed -and $wpf.Context.UseNotionForAdHoc -eq $false -and $sessState.LastAdHocUseNotion -eq $false } 'lock-wipes-ram-history'
 

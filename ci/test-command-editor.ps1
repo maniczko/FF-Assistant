@@ -94,21 +94,27 @@ try {
     $rolled = @(Restore-FirefliesCommandsBackup -Path $cmdPath)
     if ($rolled.Count -ne 2 -or $rolled[0].Id -cne 'summarize') { throw 'Backup .bak rollback failed' }
 
+    $pumpWpf = {
+        [System.Windows.Threading.Dispatcher]::CurrentDispatcher.Invoke([Action]{}, [System.Windows.Threading.DispatcherPriority]::Background)
+    }
     $ed = & (Join-Path $root 'apps\desktop-windows-test\Edytor-polecen.ps1') -ConfigPath $manyPath -PassThru
     try {
-        $ed.Form.Show()
-        [Windows.Forms.Application]::DoEvents()
+        if (-not ($ed.Window -is [System.Windows.Window])) {
+            throw 'Edytor-polecen must host natively inside System.Windows.Window (zero WinForms).'
+        }
+        $ed.Window.Show()
+        & $pumpWpf
         if ($ed.ListBox.Items.Count -ne 150) { throw 'Editor did not load 150 items' }
         $ed.SearchBox.Text = 'Polecenie 150'
-        [Windows.Forms.Application]::DoEvents()
+        & $pumpWpf
         if ($ed.ListBox.Items.Count -ne 1) { throw 'Editor search filter failed on 150 commands' }
         $ed.SearchBox.Text = ''
-        [Windows.Forms.Application]::DoEvents()
+        & $pumpWpf
         $ed.ModelBox.Text = 'gpt-5.4'
         $ed.ReasoningBox.SelectedIndex = 3
         $clickEv = [System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)
         $ed.DuplicateBtn.RaiseEvent($clickEv)
-        [Windows.Forms.Application]::DoEvents()
+        & $pumpWpf
         if ($ed.Commands.Count -ne 151 -or $ed.Commands[150].Enabled -ne $false -or $ed.Commands[150].Shortcut -cne '') {
             throw ('Duplicate must create disabled shortcut-free clone, got count=' + $ed.Commands.Count)
         }
@@ -116,7 +122,7 @@ try {
             throw ('Duplicate lost model strength: model=' + $ed.Commands[150].Model + ', effort=' + $ed.Commands[150].ReasoningEffort)
         }
         $ed.SaveBtn.RaiseEvent($clickEv)
-        [Windows.Forms.Application]::DoEvents()
+        & $pumpWpf
         $savedMany = @(Read-FirefliesCommands $manyPath)
         if ($savedMany[150].Model -cne 'gpt-5.4' -or $savedMany[150].ReasoningEffort -cne 'medium') {
             throw 'Editor did not persist selected Model / ReasoningEffort'
@@ -136,7 +142,7 @@ try {
         if ($migratedV4[0].UseNotion -ne $false) { throw 'Legacy v4 migration must keep UseNotion=false' }
         $ed.TemplateBox.SelectedIndex = 0
         $ed.AddTemplateBtn.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent))
-        [Windows.Forms.Application]::DoEvents()
+        & $pumpWpf
         if ($ed.Commands.Count -ne 152 -or $ed.Commands[151].Enabled -ne $false -or $ed.Commands[151].Shortcut -cne '') {
             throw ('AddTemplateBtn must append disabled shortcut-free template clone, got count=' + $ed.Commands.Count)
         }
@@ -170,11 +176,44 @@ try {
         if ($null -eq $ed.RoleBox -or $ed.RoleBox.Items.Count -lt 5) { throw 'Missing RoleBox presets in Edytor-polecen' }
         if ($null -eq $ed.ModelBox -or $ed.ModelBox.Items.Count -lt 5) { throw 'Missing ModelBox presets in Edytor-polecen' }
         if ($null -eq $ed.ReasoningBox -or $ed.ReasoningBox.Items.Count -lt 6) { throw 'Missing ReasoningBox presets in Edytor-polecen' }
+
+        # Tab 2: Action hotkeys (Q/K/R/P/F) + XButton1/XButton2 configuration + cross-conflict checks
+        $ed.TabActionsBtn.RaiseEvent($clickEv)
+        & $pumpWpf
+        if ($ed.TabActionsPanel.Visibility -ne [System.Windows.Visibility]::Visible -or $ed.TabCommandsPanel.Visibility -ne [System.Windows.Visibility]::Collapsed) {
+            throw 'TabActionsBtn did not switch to TabActionsPanel cleanly.'
+        }
+        $ed.ActionAdHocBox.Text = 'Ctrl+Alt+F9'
+        $ed.ActionCopyBox.Text = 'Ctrl+Alt+F10'
+        $ed.MouseHookCheck.IsChecked = $true
+        $ed.MouseX1Box.SelectedIndex = 2
+        $ed.MouseX2Box.SelectedIndex = 4
+        $ed.SaveBtn.RaiseEvent($clickEv)
+        & $pumpWpf
+        $savedAct = Read-FirefliesActionShortcuts -Path $ed.ActionShortcutsPath
+        if ($savedAct.adhocFocus -cne 'Ctrl+Alt+F9' -or $savedAct.copyAnswer -cne 'Ctrl+Alt+F10' -or $savedAct.mouseHookEnabled -ne $true -or $savedAct.mouseXButton1 -cne 'adhoc_focus' -or $savedAct.mouseXButton2 -cne 'copy_answer') {
+            throw 'Edytor-polecen did not persist custom action hotkeys and mouse button bindings.'
+        }
+        $ed.ActionCopyBox.Text = 'Ctrl+Alt+F9'
+        & $pumpWpf
+        if ($ed.ActionWarningLabel.Text -notmatch 'przypisany do') {
+            throw ('Action shortcut conflict warning missing, got: ' + $ed.ActionWarningLabel.Text)
+        }
+        $conflictRejected = $false
+        try {
+            $badAct = ConvertTo-NormalizedFirefliesActionShortcuts ([pscustomobject]@{ adhocFocus = 'Ctrl+Alt+1'; copyAnswer = 'Ctrl+Alt+K' })
+            [void](Assert-FirefliesActionShortcuts -ActionShortcuts $badAct -Commands $lenCmds)
+        } catch { $conflictRejected = $true }
+        if (-not $conflictRejected) { throw 'Assert-FirefliesActionShortcuts did not reject conflict with enabled command shortcut.' }
+        $ed.ActionResetBtn.RaiseEvent($clickEv)
+        & $pumpWpf
+        if ($ed.ActionAdHocBox.Text -cne 'Ctrl+Alt+Q' -or $ed.ActionCopyBox.Text -cne 'Ctrl+Alt+K' -or $ed.MouseHookCheck.IsChecked -ne $false) {
+            throw 'ActionResetBtn did not restore default Q/K/R/P/F and disabled mouse hook.'
+        }
     } finally {
-        $ed.Form.Close()
-        $ed.Form.Dispose()
+        $ed.Window.Close()
     }
-    Write-Output 'PASS: Commands registry (150+), templates, Length round-trip, v4 migration, AltGr/conflict warnings, .bak rollback, and Command Studio GUI verified'
+    Write-Output 'PASS: Commands registry (150+), pure WPF Command Studio, action hotkeys & mouse bindings, templates, Length round-trip, v4 migration, AltGr/conflict warnings, .bak rollback verified'
 } finally {
     if (Test-Path -LiteralPath $tmpDir) { Remove-Item -LiteralPath $tmpDir -Recurse -Force }
 }

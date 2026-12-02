@@ -116,6 +116,21 @@ test('FF-167/FF-168 WPF streaming locks Copy/Full, validates hint.delta ownershi
   assert.match(manual, /\$handleSessionLock[\s\S]*?& \$resetStream/);
 });
 
+test('pure WPF Command Studio, dark tray menu, leftover dialog cleanup, configurable action hotkeys & mouse hook are wired', () => {
+  const editor = read('apps/desktop-windows-test/Edytor-polecen.ps1');
+  const cmds = read('apps/desktop-windows-test/Commands.ps1');
+  assert.doesNotMatch(editor, /New-Object\s+Windows\.Forms\.Form|ElementHost/);
+  assert.match(editor, /<Window\s+xmlns=/);
+  assert.match(editor, /Microsoft\.Win32\.(?:Open|Save)FileDialog/);
+  assert.match(editor, /Assert-FirefliesActionShortcuts/);
+  assert.doesNotMatch(manual, /New-Object\s+Windows\.Forms\.Form/);
+  assert.match(manual, /FfDarkTrayRenderer/);
+  assert.match(manual, /FfMouseButtonHook/);
+  assert.match(manual, /Read-FirefliesActionShortcuts/);
+  assert.match(cmds, /Get-DefaultFirefliesActionShortcuts/);
+  assert.match(cmds, /Save-FirefliesActionShortcuts/);
+});
+
 test('1-click Fireflies FF-011 flag launcher uses CRLF ASCII batch, safe startup check, and authentic image validation', () => {
   const flagCmd = read('START-FIREFLIES-FF011.cmd');
   const flagPs = read('scripts/Start-FirefliesWithFlag.ps1');
