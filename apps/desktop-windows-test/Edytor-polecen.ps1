@@ -1,126 +1,517 @@
 ﻿#requires -version 5.1
-# Command Studio v1.0 for commands.json: search (150+), shortcut recorder + AltGr/conflict checks,
-# outputMode/style/language/autoCopy, duplicate, import/export & .bak rollback.
+# Command Studio v2.0 (Fireflies Dark WPF hosted in WinForms):
+# search (150+), shortcut recorder + AltGr/conflict checks, Model + ReasoningEffort,
+# outputMode/style/language/role/autoCopy, Notion context, duplicate, import/export & .bak rollback.
 param([string]$ConfigPath = '', [switch]$PassThru)
-$ErrorActionPreference='Stop'
+$ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 . (Join-Path $PSScriptRoot 'Commands.ps1')
+. (Join-Path $PSScriptRoot 'WpfNotification.ps1')
+Initialize-FfWpfRuntime
 [Windows.Forms.Application]::EnableVisualStyles()
+
 if ([string]::IsNullOrWhiteSpace($ConfigPath)) {
-    $ConfigPath=Join-Path (Join-Path $env:LOCALAPPDATA 'FfAssistant-P0') 'commands.json'
+    $ConfigPath = Join-Path (Join-Path $env:LOCALAPPDATA 'FfAssistant-P0') 'commands.json'
 }
-try { $commands=New-Object Collections.ArrayList; foreach($c in @(Read-FirefliesCommands $ConfigPath)){[void]$commands.Add($c)} }
-catch {
+try {
+    $commands = New-Object Collections.ArrayList
+    foreach ($c in @(Read-FirefliesCommands $ConfigPath)) { [void]$commands.Add($c) }
+} catch {
     if ($PassThru) { throw }
-    [Windows.Forms.MessageBox]::Show('Nie można odczytać konfiguracji. Nie wprowadzono żadnych zmian.','FF Assistant')|Out-Null; exit 1
+    if (Get-Command Show-FfWpfConfirmDialog -CommandType Function -ErrorAction SilentlyContinue) {
+        [void](Show-FfWpfConfirmDialog -Title 'FF Assistant' -Message 'Nie można odczytać konfiguracji. Nie wprowadzono żadnych zmian.' -Buttons 'Ok' -Tone 'Warning' -OkLabel 'Zamknij')
+    } else {
+        [Windows.Forms.MessageBox]::Show('Nie można odczytać konfiguracji. Nie wprowadzono żadnych zmian.', 'FF Assistant') | Out-Null
+    }
+    exit 1
 }
 
-$bgPage=[Drawing.Color]::FromArgb(17,19,39)
-$bgPanel=[Drawing.Color]::FromArgb(28,29,57)
-$bgInput=[Drawing.Color]::FromArgb(37,39,72)
-$fgMain=[Drawing.Color]::FromArgb(244,245,250)
-$fgMuted=[Drawing.Color]::FromArgb(182,184,206)
-$fgAccent=[Drawing.Color]::FromArgb(169,148,255)
-$fgErr=[Drawing.Color]::FromArgb(255,158,171)
-$ctaColor=[Drawing.Color]::FromArgb(117,82,232)
+$form = New-Object Windows.Forms.Form
+$form.Text = 'FF Assistant — Command Studio (polecenia i skróty)'
+$form.StartPosition = 'CenterScreen'
+$form.ClientSize = New-Object Drawing.Size(960, 740)
+$form.MinimumSize = New-Object Drawing.Size(860, 640)
+$form.BackColor = [Drawing.Color]::FromArgb(15, 16, 30)
+$form.ForeColor = [Drawing.Color]::FromArgb(244, 245, 250)
+$form.Font = New-Object Drawing.Font('Segoe UI', 9.5)
+$form.KeyPreview = $true
+Set-FfWindowDarkChrome -Form $form
 
-$form=New-Object Windows.Forms.Form
-$form.Text='FF Assistant — Command Studio (polecenia i skróty)'
-$form.StartPosition='CenterScreen'
-$form.ClientSize=New-Object Drawing.Size(920,640)
-$form.MinimumSize=New-Object Drawing.Size(840,580)
-$form.BackColor=$bgPage
-$form.ForeColor=$fgMain
-$form.Font=New-Object Drawing.Font('Segoe UI',9.5)
-$form.KeyPreview=$true
+$xaml = @'
+<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      TextElement.FontFamily="Segoe UI"
+      SnapsToDevicePixels="True"
+      UseLayoutRounding="True"
+      TextOptions.TextFormattingMode="Display">
+  <Grid.Background>
+    <LinearGradientBrush StartPoint="0,0" EndPoint="0.3,1">
+      <GradientStop Color="#0F101E" Offset="0"/>
+      <GradientStop Color="#141528" Offset="0.6"/>
+      <GradientStop Color="#111223" Offset="1"/>
+    </LinearGradientBrush>
+  </Grid.Background>
+  <Grid.Resources>
+    __FF_ED_DARK_STYLES__
+    <Style x:Key="FfEdPrimaryBtn" TargetType="Button">
+      <Setter Property="Foreground" Value="#FFFFFF"/>
+      <Setter Property="BorderBrush" Value="#A58BFF"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="Padding" Value="15,7"/>
+      <Setter Property="FontSize" Value="12.5"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Background">
+        <Setter.Value>
+          <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+            <GradientStop Color="#8E6BFF" Offset="0"/>
+            <GradientStop Color="#6A45E6" Offset="1"/>
+          </LinearGradientBrush>
+        </Setter.Value>
+      </Setter>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="9" Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="bd" Property="Opacity" Value="0.93"/><Setter TargetName="bd" Property="BorderBrush" Value="#C4B2FF"/></Trigger>
+              <Trigger Property="IsPressed" Value="True"><Setter TargetName="bd" Property="Opacity" Value="0.85"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="FfEdSecBtn" TargetType="Button">
+      <Setter Property="Foreground" Value="#E6E8F7"/>
+      <Setter Property="Background" Value="#1E2038"/>
+      <Setter Property="BorderBrush" Value="#34375C"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="Padding" Value="11,6"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8" Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="bd" Property="Background" Value="#2A2D4F"/><Setter TargetName="bd" Property="BorderBrush" Value="#8E6BFF"/></Trigger>
+              <Trigger Property="IsPressed" Value="True"><Setter TargetName="bd" Property="Background" Value="#232645"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="FfEdTextBox" TargetType="TextBox">
+      <Setter Property="Background" Value="#121426"/>
+      <Setter Property="Foreground" Value="#F4F5FA"/>
+      <Setter Property="CaretBrush" Value="#A88BFF"/>
+      <Setter Property="SelectionBrush" Value="#6D4AD8"/>
+      <Setter Property="BorderBrush" Value="#343860"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="Padding" Value="9,6"/>
+      <Setter Property="FontSize" Value="12.5"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="TextBox">
+            <Border x:Name="tbBd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8" Padding="{TemplateBinding Padding}">
+              <ScrollViewer x:Name="PART_ContentHost" Focusable="False" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Auto"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="tbBd" Property="BorderBrush" Value="#5C529E"/></Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="tbBd" Property="BorderBrush" Value="#8E6BFF"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="FfEdSwitch" TargetType="CheckBox">
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Foreground" Value="#E6E8F7"/>
+      <Setter Property="FontSize" Value="12.5"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="CheckBox">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+              <Border x:Name="track" Width="36" Height="20" CornerRadius="10" Background="#252846" BorderBrush="#3E426D" BorderThickness="1" Margin="0,0,8,0">
+                <Ellipse x:Name="knob" Width="14" Height="14" Fill="#B4B8D4" HorizontalAlignment="Left" Margin="2,0,2,0"/>
+              </Border>
+              <ContentPresenter VerticalAlignment="Center"/>
+            </StackPanel>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="track" Property="Background" Value="#7C5CFF"/>
+                <Setter TargetName="track" Property="BorderBrush" Value="#A78BFA"/>
+                <Setter TargetName="knob" Property="Fill" Value="#FFFFFF"/>
+                <Setter TargetName="knob" Property="HorizontalAlignment" Value="Right"/>
+              </Trigger>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="track" Property="BorderBrush" Value="#B8A3FF"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style TargetType="ListBoxItem">
+      <Setter Property="Foreground" Value="#D6D9EE"/>
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderBrush" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="Padding" Value="10,7"/>
+      <Setter Property="Margin" Value="2,2,2,2"/>
+      <Setter Property="FontSize" Value="12.5"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ListBoxItem">
+            <Border x:Name="liBd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8" Padding="{TemplateBinding Padding}">
+              <ContentPresenter VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="liBd" Property="Background" Value="#1E213C"/></Trigger>
+              <Trigger Property="IsSelected" Value="True">
+                <Setter TargetName="liBd" Property="Background" Value="#2B2252"/>
+                <Setter TargetName="liBd" Property="BorderBrush" Value="#8E6BFF"/>
+                <Setter Property="Foreground" Value="#FFFFFF"/>
+                <Setter Property="FontWeight" Value="SemiBold"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+  </Grid.Resources>
 
-$title=New-Object Windows.Forms.Label;$title.Name='FfEdTitle';$title.Text='Polecenia i skróty';$title.SetBounds(20,14,290,30);$title.Font=New-Object Drawing.Font('Segoe UI',14,[Drawing.FontStyle]::Bold);$title.ForeColor=$fgAccent
-$templateBox=New-Object Windows.Forms.ComboBox;$templateBox.Name='FfEdTemplateBox';$templateBox.SetBounds(318,16,204,26);$templateBox.DropDownStyle='DropDownList'
-$builtinTemplates=@(Get-FirefliesCommandTemplates)
-foreach($tpl in $builtinTemplates){ [void]$templateBox.Items.Add([string]$tpl.Name) }
-if($templateBox.Items.Count -gt 0){ $templateBox.SelectedIndex=0 }
-$addTemplateBtn=New-Object Windows.Forms.Button;$addTemplateBtn.Name='FfEdAddTpl';$addTemplateBtn.Text='Z szablonu';$addTemplateBtn.SetBounds(528,15,108,28)
-$countBadge=New-Object Windows.Forms.Label;$countBadge.Name='FfEdCount';$countBadge.SetBounds(644,19,254,22);$countBadge.TextAlign='MiddleRight';$countBadge.ForeColor=$fgMuted;$countBadge.Anchor='Top, Left, Right'
+  <Grid Margin="18,14,18,14">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="*"/>
+      <RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
 
-$searchLabel=New-Object Windows.Forms.Label;$searchLabel.Text='Szukaj (nazwa / skrót / treść)';$searchLabel.SetBounds(20,50,250,20);$searchLabel.ForeColor=$fgMuted;$searchLabel.Font=New-Object Drawing.Font('Segoe UI',8.5)
-$searchBox=New-Object Windows.Forms.TextBox;$searchBox.Name='FfEdSearch';$searchBox.SetBounds(20,72,265,26);$searchBox.BackColor=$bgInput;$searchBox.ForeColor=$fgMain;$searchBox.BorderStyle='FixedSingle'
-$list=New-Object Windows.Forms.ListBox;$list.Name='FfEdList';$list.SetBounds(20,104,265,418);$list.BackColor=$bgPanel;$list.ForeColor=$fgMain;$list.Anchor='Top, Bottom, Left';$list.IntegralHeight=$false
+    <!-- Header -->
+    <Grid Grid.Row="0" Margin="0,0,0,12">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="Auto"/>
+        <ColumnDefinition Width="*"/>
+        <ColumnDefinition Width="Auto"/>
+      </Grid.ColumnDefinitions>
+      <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,16,0">
+        <Border x:Name="EdBrandBadge" Width="30" Height="30" CornerRadius="8" Margin="0,0,10,0">
+          <Border.Background>
+            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+              <GradientStop Color="#9B7BFF" Offset="0"/>
+              <GradientStop Color="#6843E6" Offset="1"/>
+            </LinearGradientBrush>
+          </Border.Background>
+        </Border>
+        <TextBlock Text="Polecenia i skróty" Foreground="#F4F5FA" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center"/>
+      </StackPanel>
+      <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+        <ComboBox x:Name="FfEdTemplateBox" Width="220" Margin="0,0,8,0"/>
+        <Button x:Name="FfEdAddTpl" Style="{StaticResource FfEdSecBtn}" Content="Z szablonu"/>
+      </StackPanel>
+      <TextBlock Grid.Column="2" x:Name="FfEdCount" Text="Poleceń w profilu: 0" Foreground="#9FA4C6" FontSize="12" VerticalAlignment="Center"/>
+    </Grid>
 
-$add=New-Object Windows.Forms.Button;$add.Name='FfEdAdd';$add.Text='Dodaj';$add.SetBounds(20,530,84,32);$add.Anchor='Left, Bottom'
-$duplicate=New-Object Windows.Forms.Button;$duplicate.Name='FfEdDup';$duplicate.Text='Duplikuj';$duplicate.SetBounds(110,530,88,32);$duplicate.Anchor='Left, Bottom'
-$remove=New-Object Windows.Forms.Button;$remove.Name='FfEdRemove';$remove.Text='Usuń';$remove.SetBounds(204,530,81,32);$remove.Anchor='Left, Bottom'
-$importBtn=New-Object Windows.Forms.Button;$importBtn.Name='FfEdImport';$importBtn.Text='Importuj';$importBtn.SetBounds(20,572,84,30);$importBtn.Anchor='Left, Bottom'
-$exportBtn=New-Object Windows.Forms.Button;$exportBtn.Name='FfEdExport';$exportBtn.Text='Eksportuj';$exportBtn.SetBounds(110,572,88,30);$exportBtn.Anchor='Left, Bottom'
-$rollbackBtn=New-Object Windows.Forms.Button;$rollbackBtn.Name='FfEdRollback';$rollbackBtn.Text='Cofnij .bak';$rollbackBtn.SetBounds(204,572,81,30);$rollbackBtn.Anchor='Left, Bottom'
+    <!-- Main 2-column Body -->
+    <Grid Grid.Row="1">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="285"/>
+        <ColumnDefinition Width="14"/>
+        <ColumnDefinition Width="*"/>
+      </Grid.ColumnDefinitions>
 
-$nameLabel=New-Object Windows.Forms.Label;$nameLabel.Text='Nazwa';$nameLabel.SetBounds(306,50,260,20);$nameLabel.ForeColor=$fgMuted
-$nameCounter=New-Object Windows.Forms.Label;$nameCounter.SetBounds(790,50,108,20);$nameCounter.TextAlign='MiddleRight';$nameCounter.ForeColor=$fgMuted;$nameCounter.Anchor='Top, Right';$nameCounter.Font=New-Object Drawing.Font('Segoe UI',8.5)
-$name=New-Object Windows.Forms.TextBox;$name.Name='FfEdName';$name.SetBounds(306,72,592,28);$name.Anchor='Top, Left, Right';$name.MaxLength=80
+      <!-- Left Sidebar -->
+      <Border Grid.Column="0" Background="#16182B" BorderBrush="#2A2D4D" BorderThickness="1" CornerRadius="12" Padding="10">
+        <Grid>
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+          </Grid.RowDefinitions>
+          <Border Grid.Row="0" Background="#111324" BorderBrush="#32365E" BorderThickness="1" CornerRadius="8" Margin="0,0,0,8">
+            <Grid>
+              <TextBlock x:Name="EdSearchPlaceholder" Text="Szukaj (nazwa / skrót / treść)..." Foreground="#777CA3" FontSize="12" Margin="10,0,10,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+              <TextBox x:Name="FfEdSearch" Background="Transparent" Foreground="#F4F5FA" CaretBrush="#A88BFF" SelectionBrush="#6D4AD8" BorderThickness="0" Padding="9,6" FontSize="12.5"/>
+            </Grid>
+          </Border>
+          <Border Grid.Row="1" Background="#111324" BorderBrush="#26294A" BorderThickness="1" CornerRadius="8" Padding="3" Margin="0,0,0,8">
+            <ListBox x:Name="FfEdList" Background="Transparent" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
+          </Border>
+          <Grid Grid.Row="2" Margin="0,0,0,6">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/><ColumnDefinition Width="6"/><ColumnDefinition Width="*"/><ColumnDefinition Width="6"/><ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <Button Grid.Column="0" x:Name="FfEdAdd" Style="{StaticResource FfEdSecBtn}" Content="Dodaj"/>
+            <Button Grid.Column="2" x:Name="FfEdDup" Style="{StaticResource FfEdSecBtn}" Content="Duplikuj"/>
+            <Button Grid.Column="4" x:Name="FfEdRemove" Style="{StaticResource FfEdSecBtn}" Content="Usuń"/>
+          </Grid>
+          <Grid Grid.Row="3">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/><ColumnDefinition Width="6"/><ColumnDefinition Width="*"/><ColumnDefinition Width="6"/><ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <Button Grid.Column="0" x:Name="FfEdImport" Style="{StaticResource FfEdSecBtn}" Content="Importuj"/>
+            <Button Grid.Column="2" x:Name="FfEdExport" Style="{StaticResource FfEdSecBtn}" Content="Eksportuj"/>
+            <Button Grid.Column="4" x:Name="FfEdRollback" Style="{StaticResource FfEdSecBtn}" Content="Cofnij .bak"/>
+          </Grid>
+        </Grid>
+      </Border>
 
-$promptLabel=New-Object Windows.Forms.Label;$promptLabel.Text='Instrukcja dla OpenAI';$promptLabel.SetBounds(306,108,320,20);$promptLabel.ForeColor=$fgMuted
-$promptCounter=New-Object Windows.Forms.Label;$promptCounter.SetBounds(750,108,148,20);$promptCounter.TextAlign='MiddleRight';$promptCounter.ForeColor=$fgMuted;$promptCounter.Anchor='Top, Right';$promptCounter.Font=New-Object Drawing.Font('Segoe UI',8.5)
-$prompt=New-Object Windows.Forms.TextBox;$prompt.Name='FfEdPrompt';$prompt.SetBounds(306,130,592,130);$prompt.Multiline=$true;$prompt.ScrollBars='Vertical';$prompt.AcceptsReturn=$true;$prompt.Anchor='Top, Left, Right';$prompt.MaxLength=12000
+      <!-- Right Editor Card -->
+      <Border Grid.Column="2" Background="#16182B" BorderBrush="#2A2D4D" BorderThickness="1" CornerRadius="12" Padding="14">
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel Margin="0,0,4,0">
+            <!-- Name -->
+            <Grid Margin="0,0,0,4">
+              <TextBlock Text="Nazwa" Foreground="#9FA4C6" FontSize="12"/>
+              <TextBlock x:Name="EdNameCounter" Text="0/80" Foreground="#7D82A8" FontSize="11.5" HorizontalAlignment="Right"/>
+            </Grid>
+            <TextBox x:Name="FfEdName" Style="{StaticResource FfEdTextBox}" MaxLength="80" Margin="0,0,0,10"/>
 
-$shortcutLabel=New-Object Windows.Forms.Label;$shortcutLabel.Text='Skrót globalny (np. Ctrl+Alt+1, Ctrl+Alt+F12)';$shortcutLabel.SetBounds(306,268,380,20);$shortcutLabel.ForeColor=$fgMuted
-$shortcut=New-Object Windows.Forms.TextBox;$shortcut.Name='FfEdShortcut';$shortcut.SetBounds(306,290,230,28)
-$recordBtn=New-Object Windows.Forms.Button;$recordBtn.Name='FfEdRecord';$recordBtn.Text='Nagraj skrót';$recordBtn.SetBounds(544,289,124,30)
-$clearShortcutBtn=New-Object Windows.Forms.Button;$clearShortcutBtn.Name='FfEdClearSc';$clearShortcutBtn.Text='Wyczyść';$clearShortcutBtn.SetBounds(676,289,90,30)
-$enabled=New-Object Windows.Forms.CheckBox;$enabled.Name='FfEdEnabled';$enabled.Text='Polecenie włączone';$enabled.SetBounds(774,291,134,26)
+            <!-- Prompt -->
+            <Grid Margin="0,0,0,4">
+              <TextBlock Text="Instrukcja dla OpenAI" Foreground="#9FA4C6" FontSize="12"/>
+              <TextBlock x:Name="EdPromptCounter" Text="0/12000" Foreground="#7D82A8" FontSize="11.5" HorizontalAlignment="Right"/>
+            </Grid>
+            <TextBox x:Name="FfEdPrompt" Style="{StaticResource FfEdTextBox}" Height="96" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" MaxLength="12000" Margin="0,0,0,10"/>
 
-$shortcutWarn=New-Object Windows.Forms.Label;$shortcutWarn.Name='FfEdScWarn';$shortcutWarn.SetBounds(306,322,592,20);$shortcutWarn.ForeColor=$fgMuted;$shortcutWarn.Anchor='Top, Left, Right';$shortcutWarn.Font=New-Object Drawing.Font('Segoe UI',8.5)
+            <!-- Shortcut + Enabled Switch -->
+            <TextBlock Text="Skrót globalny (np. Ctrl+Alt+1, Ctrl+Alt+F12)" Foreground="#9FA4C6" FontSize="12" Margin="0,0,0,4"/>
+            <Grid Margin="0,0,0,4">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="200"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+              </Grid.ColumnDefinitions>
+              <TextBox Grid.Column="0" x:Name="FfEdShortcut" Style="{StaticResource FfEdTextBox}" Margin="0,0,8,0"/>
+              <Button Grid.Column="1" x:Name="FfEdRecord" Style="{StaticResource FfEdSecBtn}" Content="Nagraj skrót" Margin="0,0,8,0"/>
+              <Button Grid.Column="2" x:Name="FfEdClearSc" Style="{StaticResource FfEdSecBtn}" Content="Wyczyść" Margin="0,0,12,0"/>
+              <CheckBox Grid.Column="3" x:Name="FfEdEnabled" Style="{StaticResource FfEdSwitch}" Content="Polecenie włączone" VerticalAlignment="Center" HorizontalAlignment="Right"/>
+            </Grid>
+            <TextBlock x:Name="FfEdScWarn" Text="" Foreground="#9FA4C6" FontSize="11.5" TextWrapping="Wrap" Margin="0,2,0,10"/>
 
-$profileLabel=New-Object Windows.Forms.Label;$profileLabel.Text='Długość odpowiedzi';$profileLabel.SetBounds(306,348,284,20);$profileLabel.ForeColor=$fgMuted
-$profileBox=New-Object Windows.Forms.ComboBox;$profileBox.Name='FfEdProfile';$profileBox.SetBounds(306,370,284,28);$profileBox.DropDownStyle='DropDownList'
-[void]$profileBox.Items.Add('Rozszerzona (podsumowanie / tłumaczenie)')
-[void]$profileBox.Items.Add('Krótka (1–2 zdania na żywo)')
+            <!-- Options Grid Row 1 & 2 -->
+            <Grid Margin="0,0,0,10">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="12"/>
+                <ColumnDefinition Width="*"/>
+              </Grid.ColumnDefinitions>
+              <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+              </Grid.RowDefinitions>
+              <StackPanel Grid.Row="0" Grid.Column="0" Margin="0,0,0,10">
+                <TextBlock Text="Długość odpowiedzi" Foreground="#9FA4C6" FontSize="12" Margin="0,0,0,4"/>
+                <ComboBox x:Name="FfEdProfile">
+                  <ComboBoxItem Content="Rozszerzona (podsumowanie / tłumaczenie)"/>
+                  <ComboBoxItem Content="Krótka (1–2 zdania na żywo)"/>
+                </ComboBox>
+              </StackPanel>
+              <StackPanel Grid.Row="0" Grid.Column="2" Margin="0,0,0,10">
+                <TextBlock Text="Gdzie pokazać wynik" Foreground="#9FA4C6" FontSize="12" Margin="0,0,0,4"/>
+                <ComboBox x:Name="FfEdOutput">
+                  <ComboBoxItem Content="Karta + Pełny wynik (both)"/>
+                  <ComboBoxItem Content="Tylko mini-karta (widget)"/>
+                  <ComboBoxItem Content="Otwórz pełny wynik (full)"/>
+                </ComboBox>
+              </StackPanel>
+              <StackPanel Grid.Row="1" Grid.Column="0">
+                <TextBlock Text="Styl odpowiedzi" Foreground="#9FA4C6" FontSize="12" Margin="0,0,0,4"/>
+                <ComboBox x:Name="FfEdStyle">
+                  <ComboBoxItem Content="Zwykły tekst (plain)"/>
+                  <ComboBoxItem Content="Nagłówki i listy (structured)"/>
+                  <ComboBoxItem Content="Tabela + punkty (table)"/>
+                </ComboBox>
+              </StackPanel>
+              <Grid Grid.Row="1" Grid.Column="2">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*"/>
+                  <ColumnDefinition Width="12"/>
+                  <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0">
+                  <TextBlock Text="Język wyniku" Foreground="#9FA4C6" FontSize="12" Margin="0,0,0,4"/>
+                  <ComboBox x:Name="FfEdLang">
+                    <ComboBoxItem Content="auto"/><ComboBoxItem Content="pl"/><ComboBoxItem Content="en"/><ComboBoxItem Content="fr"/>
+                  </ComboBox>
+                </StackPanel>
+                <CheckBox Grid.Column="2" x:Name="FfEdAutoCopy" Style="{StaticResource FfEdSwitch}" Content="Auto-kopiuj" VerticalAlignment="Bottom" Margin="0,0,0,5"/>
+              </Grid>
+            </Grid>
 
-$outLabel=New-Object Windows.Forms.Label;$outLabel.Text='Gdzie pokazać wynik';$outLabel.SetBounds(610,348,288,20);$outLabel.ForeColor=$fgMuted
-$outBox=New-Object Windows.Forms.ComboBox;$outBox.Name='FfEdOutput';$outBox.SetBounds(610,370,288,28);$outBox.DropDownStyle='DropDownList'
-[void]$outBox.Items.Add('Karta + Pełny wynik (both)')
-[void]$outBox.Items.Add('Tylko mini-karta (widget)')
-[void]$outBox.Items.Add('Otwórz pełny wynik (full)')
+            <!-- Model & Reasoning Effort Row -->
+            <Grid Margin="0,0,0,10">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="12"/>
+                <ColumnDefinition Width="*"/>
+              </Grid.ColumnDefinitions>
+              <StackPanel Grid.Column="0">
+                <TextBlock Text="Model OpenAI (puste = domyślny)" Foreground="#9FA4C6" FontSize="12" Margin="0,0,0,4"/>
+                <Grid>
+                  <ComboBox x:Name="FfEdModel" IsEditable="True">
+                    <ComboBoxItem Content="(domyślny sesji)"/>
+                    <ComboBoxItem Content="gpt-5.4-nano"/>
+                    <ComboBoxItem Content="gpt-5.4-mini"/>
+                    <ComboBoxItem Content="gpt-5.4"/>
+                    <ComboBoxItem Content="gpt-4.1-mini"/>
+                    <ComboBoxItem Content="gpt-4.1"/>
+                  </ComboBox>
+                  <TextBlock x:Name="FfEdModelPh" Text="Domyślny (z profilu / env)" Foreground="#7D82A8" FontSize="12.5" Margin="11,0,30,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                </Grid>
+              </StackPanel>
+              <StackPanel Grid.Column="2">
+                <TextBlock Text="Moc modelu (rozumowanie)" Foreground="#9FA4C6" FontSize="12" Margin="0,0,0,4"/>
+                <ComboBox x:Name="FfEdReasoning">
+                  <ComboBoxItem Content="Domyślna (auto)"/>
+                  <ComboBoxItem Content="Najszybsza — bez rozumowania (none)"/>
+                  <ComboBoxItem Content="Lekka (low)"/>
+                  <ComboBoxItem Content="Średnia (medium)"/>
+                  <ComboBoxItem Content="Wysoka (high)"/>
+                  <ComboBoxItem Content="Maksymalna (xhigh)"/>
+                </ComboBox>
+              </StackPanel>
+            </Grid>
 
-$styleLabel=New-Object Windows.Forms.Label;$styleLabel.Text='Styl odpowiedzi';$styleLabel.SetBounds(306,406,284,20);$styleLabel.ForeColor=$fgMuted
-$styleBox=New-Object Windows.Forms.ComboBox;$styleBox.Name='FfEdStyle';$styleBox.SetBounds(306,428,284,28);$styleBox.DropDownStyle='DropDownList'
-[void]$styleBox.Items.Add('Zwykły tekst (plain)')
-[void]$styleBox.Items.Add('Nagłówki i listy (structured)')
-[void]$styleBox.Items.Add('Tabela + punkty (table)')
+            <!-- Role -->
+            <Grid Margin="0,0,0,10">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="136"/>
+                <ColumnDefinition Width="*"/>
+              </Grid.ColumnDefinitions>
+              <TextBlock Grid.Column="0" Text="Rola / perspektywa:" Foreground="#9FA4C6" FontSize="12.5" VerticalAlignment="Center"/>
+              <ComboBox Grid.Column="1" x:Name="FfEdRoleBox" IsEditable="True">
+                <ComboBoxItem Content="Automatyczna (auto)"/>
+                <ComboBoxItem Content="Neutralna (neutral)"/>
+                <ComboBoxItem Content="Project Manager (pm)"/>
+                <ComboBoxItem Content="Service Manager (service-manager)"/>
+                <ComboBoxItem Content="PM / Service Manager (pm-sm)"/>
+                <ComboBoxItem Content="Tech Lead (tech-lead)"/>
+              </ComboBox>
+            </Grid>
 
-$langLabel=New-Object Windows.Forms.Label;$langLabel.Text='Język wyniku';$langLabel.SetBounds(610,406,140,20);$langLabel.ForeColor=$fgMuted
-$langBox=New-Object Windows.Forms.ComboBox;$langBox.Name='FfEdLang';$langBox.SetBounds(610,428,140,28);$langBox.DropDownStyle='DropDownList'
-[void]$langBox.Items.Add('auto')
-[void]$langBox.Items.Add('pl')
-[void]$langBox.Items.Add('en')
-[void]$langBox.Items.Add('fr')
+            <!-- Notion V1.1 -->
+            <Border Background="#121427" BorderBrush="#272B4C" BorderThickness="1" CornerRadius="10" Padding="10,8">
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*"/>
+                  <ColumnDefinition Width="Auto"/>
+                  <ColumnDefinition Width="130"/>
+                  <ColumnDefinition Width="Auto"/>
+                  <ColumnDefinition Width="72"/>
+                </Grid.ColumnDefinitions>
+                <CheckBox Grid.Column="0" x:Name="FfEdUseNotion" Style="{StaticResource FfEdSwitch}" Content="Kontekst Notion (V1.1)" VerticalAlignment="Center"/>
+                <TextBlock Grid.Column="1" Text="Tryb:" Foreground="#9FA4C6" FontSize="12" VerticalAlignment="Center" Margin="10,0,6,0"/>
+                <ComboBox Grid.Column="2" x:Name="FfEdNotionMode" Margin="0,0,10,0">
+                  <ComboBoxItem Content="auto"/><ComboBoxItem Content="decisions"/><ComboBoxItem Content="tasks"/><ComboBoxItem Content="risks"/><ComboBoxItem Content="reply"/>
+                </ComboBox>
+                <TextBlock Grid.Column="3" Text="Źródła:" Foreground="#9FA4C6" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                <ComboBox Grid.Column="4" x:Name="FfEdNotionLimit">
+                  <ComboBoxItem Content="1"/><ComboBoxItem Content="2"/><ComboBoxItem Content="3"/><ComboBoxItem Content="4"/><ComboBoxItem Content="5"/><ComboBoxItem Content="6"/><ComboBoxItem Content="7"/><ComboBoxItem Content="8"/>
+                </ComboBox>
+              </Grid>
+            </Border>
+          </StackPanel>
+        </ScrollViewer>
+      </Border>
+    </Grid>
 
-$autoCopyChk=New-Object Windows.Forms.CheckBox;$autoCopyChk.Name='FfEdAutoCopy';$autoCopyChk.Text='Auto-kopiuj';$autoCopyChk.SetBounds(762,430,136,26)
+    <!-- Footer -->
+    <Grid Grid.Row="2" Margin="0,12,0,0">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*"/>
+        <ColumnDefinition Width="Auto"/>
+      </Grid.ColumnDefinitions>
+      <TextBlock Grid.Column="0" x:Name="FfEdStatus" Text="Gotowe. Zmiany zapisywane są bezpiecznie z kopią .bak." Foreground="#9FA4C6" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,12,0"/>
+      <StackPanel Grid.Column="1" Orientation="Horizontal">
+        <Button x:Name="FfEdDiscard" Style="{StaticResource FfEdSecBtn}" Content="Odrzuć zmiany" Margin="0,0,8,0"/>
+        <Button x:Name="FfEdSave" Style="{StaticResource FfEdPrimaryBtn}" Content="Zapisz"/>
+      </StackPanel>
+    </Grid>
+  </Grid>
+</Grid>
+'@
 
-$useNotionChk=New-Object Windows.Forms.CheckBox;$useNotionChk.Name='FfEdUseNotion';$useNotionChk.Text='Kontekst Notion (V1.1)';$useNotionChk.SetBounds(306,466,184,26)
-$notionModeLabel=New-Object Windows.Forms.Label;$notionModeLabel.Text='Tryb Notion:';$notionModeLabel.SetBounds(496,469,88,20);$notionModeLabel.ForeColor=$fgMuted
-$notionModeBox=New-Object Windows.Forms.ComboBox;$notionModeBox.Name='FfEdNotionMode';$notionModeBox.SetBounds(586,465,146,28);$notionModeBox.DropDownStyle='DropDownList'
-[void]$notionModeBox.Items.Add('auto')
-[void]$notionModeBox.Items.Add('decisions')
-[void]$notionModeBox.Items.Add('tasks')
-[void]$notionModeBox.Items.Add('risks')
-[void]$notionModeBox.Items.Add('reply')
-$notionLimitLabel=New-Object Windows.Forms.Label;$notionLimitLabel.Text='Źródła:';$notionLimitLabel.SetBounds(744,469,56,20);$notionLimitLabel.ForeColor=$fgMuted
-$notionLimitBox=New-Object Windows.Forms.ComboBox;$notionLimitBox.Name='FfEdNotionLimit';$notionLimitBox.SetBounds(804,465,94,28);$notionLimitBox.DropDownStyle='DropDownList'
-foreach ($nl in 1..8) { [void]$notionLimitBox.Items.Add([string]$nl) }
+$xaml = $xaml.Replace('__FF_ED_DARK_STYLES__', (Get-FfWpfDarkControlStylesXaml))
+$reader = New-Object System.Xml.XmlNodeReader ([xml]$xaml)
+$wpfRoot = [Windows.Markup.XamlReader]::Load($reader)
 
-$status=New-Object Windows.Forms.Label;$status.Name='FfEdStatus';$status.Text='Gotowe. Zmiany zapisywane są bezpiecznie z kopią .bak.';$status.SetBounds(306,508,592,48);$status.ForeColor=$fgMuted;$status.Anchor='Left, Right, Bottom'
-$discardBtn=New-Object Windows.Forms.Button;$discardBtn.Name='FfEdDiscard';$discardBtn.Text='Odrzuć zmiany';$discardBtn.SetBounds(630,572,130,34);$discardBtn.Anchor='Right, Bottom'
-$save=New-Object Windows.Forms.Button;$save.Name='FfEdSave';$save.Text='Zapisz';$save.SetBounds(772,572,126,34);$save.Anchor='Right, Bottom';$save.BackColor=$ctaColor;$save.ForeColor=[Drawing.Color]::White;$save.FlatStyle='Flat'
+$eh = New-Object System.Windows.Forms.Integration.ElementHost
+$eh.Dock = [Windows.Forms.DockStyle]::Fill
+$eh.BackColor = [Drawing.Color]::FromArgb(15, 16, 30)
+$eh.Child = $wpfRoot
+$form.Controls.Add($eh)
 
-foreach($tb in @($name,$prompt,$shortcut,$searchBox)){
-    $tb.BackColor=$bgInput;$tb.ForeColor=$fgMain;$tb.BorderStyle='FixedSingle'
+$edBrandBadge = $wpfRoot.FindName('EdBrandBadge')
+$templateBox = $wpfRoot.FindName('FfEdTemplateBox')
+$addTemplateBtn = $wpfRoot.FindName('FfEdAddTpl')
+$countBadge = $wpfRoot.FindName('FfEdCount')
+$searchBox = $wpfRoot.FindName('FfEdSearch')
+$searchPh = $wpfRoot.FindName('EdSearchPlaceholder')
+$list = $wpfRoot.FindName('FfEdList')
+$add = $wpfRoot.FindName('FfEdAdd')
+$duplicate = $wpfRoot.FindName('FfEdDup')
+$remove = $wpfRoot.FindName('FfEdRemove')
+$importBtn = $wpfRoot.FindName('FfEdImport')
+$exportBtn = $wpfRoot.FindName('FfEdExport')
+$rollbackBtn = $wpfRoot.FindName('FfEdRollback')
+$name = $wpfRoot.FindName('FfEdName')
+$nameCounter = $wpfRoot.FindName('EdNameCounter')
+$prompt = $wpfRoot.FindName('FfEdPrompt')
+$promptCounter = $wpfRoot.FindName('EdPromptCounter')
+$shortcut = $wpfRoot.FindName('FfEdShortcut')
+$recordBtn = $wpfRoot.FindName('FfEdRecord')
+$clearShortcutBtn = $wpfRoot.FindName('FfEdClearSc')
+$enabled = $wpfRoot.FindName('FfEdEnabled')
+$shortcutWarn = $wpfRoot.FindName('FfEdScWarn')
+$profileBox = $wpfRoot.FindName('FfEdProfile')
+$outBox = $wpfRoot.FindName('FfEdOutput')
+$styleBox = $wpfRoot.FindName('FfEdStyle')
+$langBox = $wpfRoot.FindName('FfEdLang')
+$modelBox = $wpfRoot.FindName('FfEdModel')
+$modelPh = $wpfRoot.FindName('FfEdModelPh')
+$reasoningBox = $wpfRoot.FindName('FfEdReasoning')
+$roleBox = $wpfRoot.FindName('FfEdRoleBox')
+$autoCopyChk = $wpfRoot.FindName('FfEdAutoCopy')
+$useNotionChk = $wpfRoot.FindName('FfEdUseNotion')
+$notionModeBox = $wpfRoot.FindName('FfEdNotionMode')
+$notionLimitBox = $wpfRoot.FindName('FfEdNotionLimit')
+$status = $wpfRoot.FindName('FfEdStatus')
+$discardBtn = $wpfRoot.FindName('FfEdDiscard')
+$save = $wpfRoot.FindName('FfEdSave')
+
+if ($null -ne $edBrandBadge) { $edBrandBadge.Child = New-FfWpfIconPath -Name 'sparkles' -Size 15 -BrushHex '#FFFFFF' }
+Set-FfWpfBtnIconText -Button $addTemplateBtn -IconName 'plus' -Text 'Z szablonu' -IconHex '#C4B5FD' -IconSize 11.5
+Set-FfWpfBtnIconText -Button $add -IconName 'plus' -Text 'Dodaj' -IconHex '#C4B5FD' -IconSize 11.5
+Set-FfWpfBtnIconText -Button $duplicate -IconName 'copy' -Text 'Duplikuj' -IconHex '#C4B5FD' -IconSize 11.5
+Set-FfWpfBtnIconText -Button $remove -IconName 'trash' -Text 'Usuń' -IconHex '#FCA5A5' -IconSize 11.5
+Set-FfWpfBtnIconText -Button $importBtn -IconName 'folder' -Text 'Import' -IconHex '#C4B5FD' -IconSize 11.5
+Set-FfWpfBtnIconText -Button $exportBtn -IconName 'folder' -Text 'Eksport' -IconHex '#C4B5FD' -IconSize 11.5
+Set-FfWpfBtnIconText -Button $rollbackBtn -IconName 'undo' -Text '.bak' -IconHex '#C4B5FD' -IconSize 11.5
+Set-FfWpfBtnIconText -Button $recordBtn -IconName 'wave' -Text 'Nagraj skrót' -IconHex '#C4B5FD' -IconSize 11.5
+Set-FfWpfBtnIconText -Button $clearShortcutBtn -IconName 'close' -Text 'Wyczyść' -IconHex '#C8CCE6' -IconSize 11
+Set-FfWpfBtnIconText -Button $discardBtn -IconName 'undo' -Text 'Odrzuć zmiany' -IconHex '#C8CCE6' -IconSize 11.5
+Set-FfWpfBtnIconText -Button $save -IconName 'check' -Text 'Zapisz' -IconHex '#FFFFFF' -IconSize 12.5
+
+$builtinTemplates = @(Get-FirefliesCommandTemplates)
+foreach ($tpl in $builtinTemplates) {
+    $cbi = New-Object System.Windows.Controls.ComboBoxItem
+    $cbi.Content = [string]$tpl.Name
+    [void]$templateBox.Items.Add($cbi)
 }
-foreach($cb in @($profileBox,$outBox,$styleBox,$langBox,$templateBox,$notionModeBox,$notionLimitBox)){
-    $cb.BackColor=$bgInput;$cb.ForeColor=$fgMain;$cb.FlatStyle='Flat'
-}
-foreach($btn in @($add,$duplicate,$remove,$importBtn,$exportBtn,$rollbackBtn,$recordBtn,$clearShortcutBtn,$discardBtn,$addTemplateBtn)){
-    $btn.FlatStyle='Flat';$btn.BackColor=[Drawing.Color]::FromArgb(42,44,82);$btn.ForeColor=$fgMain;$btn.FlatAppearance.BorderColor=[Drawing.Color]::FromArgb(72,74,122)
-}
+if ($templateBox.Items.Count -gt 0) { $templateBox.SelectedIndex = 0 }
+
+$fgMutedBrush = New-FfWpfBrush '#9FA4C6'
+$fgAccentBrush = New-FfWpfBrush '#C4B5FD'
+$fgErrBrush = New-FfWpfBrush '#FCA5A5'
 
 $edState = [pscustomobject]@{
     Updating = $false
@@ -128,44 +519,77 @@ $edState = [pscustomobject]@{
     Dirty = $false
     Recording = $false
     VisibleIndices = (New-Object Collections.ArrayList)
-    DpiScaled = $false
 }
 
+$setStatusMsg = {
+    param([string]$Msg, $Brush = $null)
+    if ($null -eq $Brush) { $Brush = $fgMutedBrush }
+    $status.Foreground = $Brush
+    $status.Text = $Msg
+}.GetNewClosure()
+
+$findComboIdx = {
+    param($combo, [string]$val)
+    for ($ci = 0; $ci -lt $combo.Items.Count; $ci++) {
+        $item = $combo.Items[$ci]
+        $txt = if ($item -is [System.Windows.Controls.ComboBoxItem]) { [string]$item.Content } else { [string]$item }
+        if ($txt -ceq $val) { return $ci }
+    }
+    return -1
+}.GetNewClosure()
+
+$getComboVal = {
+    param($combo, [string]$fallback = '')
+    if ($combo.IsEditable) { return [string]$combo.Text }
+    if ($combo.SelectedIndex -ge 0) {
+        $item = $combo.SelectedItem
+        if ($item -is [System.Windows.Controls.ComboBoxItem]) { return [string]$item.Content }
+        return [string]$item
+    }
+    return $fallback
+}.GetNewClosure()
+
 $updateValidation = {
-    $nameCounter.Text=([string]$name.Text.Length) + '/80'
-    $promptCounter.Text=([string]$prompt.Text.Length) + '/12000'
-    $activeCmdId = if($edState.Current -ge 0 -and $edState.Current -lt $commands.Count){ [string]$commands[$edState.Current].Id } else { '' }
+    $nameCounter.Text = ([string]$name.Text.Length) + '/80'
+    $promptCounter.Text = ([string]$prompt.Text.Length) + '/12000'
+    $activeCmdId = if ($edState.Current -ge 0 -and $edState.Current -lt $commands.Count) { [string]$commands[$edState.Current].Id } else { '' }
     $warn = Get-FirefliesShortcutWarning -Shortcut $shortcut.Text -Commands @($commands.ToArray()) -ExcludeId $activeCmdId
-    $shortcutWarn.ForeColor = $fgMuted
-    if(-not $warn.valid){
-        $shortcutWarn.ForeColor = $fgErr
+    $shortcutWarn.Foreground = $fgMutedBrush
+    if (-not $warn.valid) {
+        $shortcutWarn.Foreground = $fgErrBrush
         $shortcutWarn.Text = 'Nieprawidłowy format. Użyj Ctrl+Alt+(Shift)+F1..F24 lub A..Z / 0..9.'
-    } elseif($warn.conflictName){
-        $shortcutWarn.ForeColor = $fgErr
+    } elseif ($warn.conflictName) {
+        $shortcutWarn.Foreground = $fgErrBrush
         $shortcutWarn.Text = 'Konflikt: skrót ' + $warn.normalized + ' używa aktywne polecenie „' + $warn.conflictName + '”.'
-    } elseif($warn.altGr){
+    } elseif ($warn.altGr) {
         $shortcutWarn.Text = 'Uwaga: Ctrl+Alt+litera w polskim układzie koliduje z AltGr (rozważ Ctrl+Alt+cyfra lub F1..F12).'
     } else {
-        $shortcutWarn.Text = if($warn.normalized){ 'Skrót poprawny: ' + $warn.normalized } else { 'Brak skrótu (dostępne z listy / pigułek).' }
+        $shortcutWarn.Text = if ($warn.normalized) { 'Skrót poprawny: ' + $warn.normalized } else { 'Brak skrótu (dostępne z listy / pigułek).' }
     }
-    $countBadge.Text = 'Poleceń w profilu: ' + $commands.Count + $(if($edState.Dirty){'  |  Niezapisane zmiany'}else{''})
+    $countBadge.Text = 'Poleceń w profilu: ' + $commands.Count + $(if ($edState.Dirty) { '  |  Niezapisane zmiany' } else { '' })
 }.GetNewClosure()
 
 $saveFields = {
-    if($edState.Current -ge 0 -and $edState.Current -lt $commands.Count){
-        $c=$commands[$edState.Current]
+    if ($edState.Current -ge 0 -and $edState.Current -lt $commands.Count) {
+        $c = $commands[$edState.Current]
         $normShortcut = ConvertTo-NormalizedFirefliesShortcut $shortcut.Text
         $shortcut.Text = $normShortcut
-        $c.Name=$name.Text;$c.Prompt=$prompt.Text;$c.Shortcut=$normShortcut;$c.Enabled=$enabled.Checked
-        $pVal = if ($profileBox.SelectedIndex -eq 1) {'short'} else {'extended'}
-        $oVal = switch ($outBox.SelectedIndex) { 1 {'widget'} 2 {'full'} default {'both'} }
-        $sVal = switch ($styleBox.SelectedIndex) { 1 {'structured'} 2 {'table'} default {'plain'} }
-        $lVal = if ($langBox.SelectedIndex -ge 0) { [string]$langBox.SelectedItem } else { 'auto' }
-        $acVal = [bool]$autoCopyChk.Checked
-        $unVal = [bool]$useNotionChk.Checked
-        $nmVal = if ($notionModeBox.SelectedIndex -ge 0) { [string]$notionModeBox.SelectedItem } else { 'auto' }
-        $nlVal = if ($notionLimitBox.SelectedIndex -ge 0) { [int][string]$notionLimitBox.SelectedItem } else { 5 }
-        foreach($kv in @{Profile=$pVal;OutputMode=$oVal;Style=$sVal;Language=$lVal;AutoCopy=$acVal;UseNotion=$unVal;NotionMode=$nmVal;NotionLimit=$nlVal}.GetEnumerator()){
+        $c.Name = $name.Text
+        $c.Prompt = $prompt.Text
+        $c.Shortcut = $normShortcut
+        $c.Enabled = [bool]$enabled.IsChecked
+        $pVal = if ($profileBox.SelectedIndex -eq 1) { 'short' } else { 'extended' }
+        $oVal = switch ($outBox.SelectedIndex) { 1 { 'widget' } 2 { 'full' } default { 'both' } }
+        $sVal = switch ($styleBox.SelectedIndex) { 1 { 'structured' } 2 { 'table' } default { 'plain' } }
+        $lVal = & $getComboVal $langBox 'auto'
+        $acVal = [bool]$autoCopyChk.IsChecked
+        $rVal = ConvertTo-NormalizedFirefliesRole ([string]$roleBox.Text)
+        $mVal = ConvertTo-NormalizedFirefliesModel ([string]$modelBox.Text)
+        $eVal = switch ($reasoningBox.SelectedIndex) { 1 { 'none' } 2 { 'low' } 3 { 'medium' } 4 { 'high' } 5 { 'xhigh' } default { 'auto' } }
+        $unVal = [bool]$useNotionChk.IsChecked
+        $nmVal = & $getComboVal $notionModeBox 'auto'
+        $nlVal = [int](& $getComboVal $notionLimitBox '5')
+        foreach ($kv in @{ Profile = $pVal; OutputMode = $oVal; Style = $sVal; Language = $lVal; Role = $rVal; Model = $mVal; ReasoningEffort = $eVal; AutoCopy = $acVal; UseNotion = $unVal; NotionMode = $nmVal; NotionLimit = $nlVal }.GetEnumerator()) {
             if ($null -eq $c.PSObject.Properties[$kv.Key]) { $c | Add-Member -NotePropertyName $kv.Key -NotePropertyValue $kv.Value }
             else { $c.($kv.Key) = $kv.Value }
         }
@@ -173,53 +597,68 @@ $saveFields = {
 }.GetNewClosure()
 
 $loadSelected = {
-    $edState.Updating=$true
+    $edState.Updating = $true
     try {
-        if($edState.Current -ge 0 -and $edState.Current -lt $commands.Count){
-            $c=ConvertTo-NormalizedFirefliesCommand $commands[$edState.Current]
-            $commands[$edState.Current]=$c
-            $name.Text=$c.Name;$prompt.Text=$c.Prompt;$shortcut.Text=$c.Shortcut;$enabled.Checked=$c.Enabled
+        if ($edState.Current -ge 0 -and $edState.Current -lt $commands.Count) {
+            $c = ConvertTo-NormalizedFirefliesCommand $commands[$edState.Current]
+            $commands[$edState.Current] = $c
+            $name.Text = $c.Name
+            $prompt.Text = $c.Prompt
+            $shortcut.Text = $c.Shortcut
+            $enabled.IsChecked = [bool]$c.Enabled
             $profileBox.SelectedIndex = if ($c.Profile -eq 'short') { 1 } else { 0 }
-            $outBox.SelectedIndex = switch ($c.OutputMode) { 'widget' {1} 'full' {2} default {0} }
-            $styleBox.SelectedIndex = switch ($c.Style) { 'structured' {1} 'table' {2} default {0} }
-            $li = $langBox.Items.IndexOf([string]$c.Language)
+            $outBox.SelectedIndex = switch ($c.OutputMode) { 'widget' { 1 } 'full' { 2 } default { 0 } }
+            $styleBox.SelectedIndex = switch ($c.Style) { 'structured' { 1 } 'table' { 2 } default { 0 } }
+            $li = & $findComboIdx $langBox ([string]$c.Language)
             $langBox.SelectedIndex = if ($li -ge 0) { $li } else { 0 }
-            $autoCopyChk.Checked = [bool]$c.AutoCopy
-            $useNotionChk.Checked = [bool]$c.UseNotion
-            $nmi = $notionModeBox.Items.IndexOf([string]$c.NotionMode)
+            $modelBox.Text = [string]$c.Model
+            if ($null -ne $modelPh) {
+                $modelPh.Visibility = if ([string]::IsNullOrWhiteSpace([string]$modelBox.Text)) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
+            }
+            $reasoningBox.SelectedIndex = switch ([string]$c.ReasoningEffort) {
+                'none' { 1 } 'low' { 2 } 'medium' { 3 } 'high' { 4 } 'xhigh' { 5 } default { 0 }
+            }
+            $roleIdx = switch ([string]$c.Role) {
+                'auto' { 0 } 'neutral' { 1 } 'pm' { 2 } 'service-manager' { 3 } 'pm-sm' { 4 } 'tech-lead' { 5 } default { -1 }
+            }
+            if ($roleIdx -ge 0) { $roleBox.SelectedIndex = $roleIdx }
+            else { $roleBox.SelectedIndex = -1; $roleBox.Text = [string]$c.Role }
+            $autoCopyChk.IsChecked = [bool]$c.AutoCopy
+            $useNotionChk.IsChecked = [bool]$c.UseNotion
+            $nmi = & $findComboIdx $notionModeBox ([string]$c.NotionMode)
             $notionModeBox.SelectedIndex = if ($nmi -ge 0) { $nmi } else { 0 }
-            $nli = $notionLimitBox.Items.IndexOf([string]$c.NotionLimit)
+            $nli = & $findComboIdx $notionLimitBox ([string]$c.NotionLimit)
             $notionLimitBox.SelectedIndex = if ($nli -ge 0) { $nli } else { 4 }
         }
-    } finally { $edState.Updating=$false }
+    } finally { $edState.Updating = $false }
     & $updateValidation
 }.GetNewClosure()
 
 $refreshList = {
     param([int]$targetModelIndex)
-    $edState.Updating=$true
+    $edState.Updating = $true
     $list.Items.Clear()
     $edState.VisibleIndices.Clear()
     $q = ([string]$searchBox.Text).Trim()
     $selListIdx = -1
-    for($i=0; $i -lt $commands.Count; $i++){
-        $c=$commands[$i]
-        if($q){
-            $hay = ([string]$c.Name + ' ' + [string]$c.Shortcut + ' ' + [string]$c.Id + ' ' + [string]$c.Prompt)
-            if($hay.IndexOf($q, [StringComparison]::OrdinalIgnoreCase) -lt 0){ continue }
+    for ($i = 0; $i -lt $commands.Count; $i++) {
+        $c = $commands[$i]
+        if ($q) {
+            $hay = ([string]$c.Name + ' ' + [string]$c.Shortcut + ' ' + [string]$c.Id + ' ' + [string]$c.Role + ' ' + [string]$c.Model + ' ' + [string]$c.Prompt)
+            if ($hay.IndexOf($q, [StringComparison]::OrdinalIgnoreCase) -lt 0) { continue }
         }
         [void]$edState.VisibleIndices.Add($i)
-        $prefix = if($c.Enabled){''}else{'[wył.] '}
+        $prefix = if ($c.Enabled) { '' } else { '[wył.] ' }
         $lbl = $prefix + [string]$c.Name
         if ($c.Shortcut) { $lbl += ' [' + [string]$c.Shortcut + ']' }
         [void]$list.Items.Add($lbl)
-        if($i -eq $targetModelIndex){ $selListIdx = $list.Items.Count - 1 }
+        if ($i -eq $targetModelIndex) { $selListIdx = $list.Items.Count - 1 }
     }
-    $edState.Updating=$false
-    if($selListIdx -ge 0){ $list.SelectedIndex=$selListIdx }
-    elseif($list.Items.Count -gt 0){ $list.SelectedIndex=0 }
+    $edState.Updating = $false
+    if ($selListIdx -ge 0) { $list.SelectedIndex = $selListIdx }
+    elseif ($list.Items.Count -gt 0) { $list.SelectedIndex = 0 }
     else { $edState.Current = -1 }
-    if($list.SelectedIndex -ge 0){
+    if ($list.SelectedIndex -ge 0) {
         $edState.Current = [int]$edState.VisibleIndices[$list.SelectedIndex]
         & $loadSelected
     }
@@ -227,189 +666,220 @@ $refreshList = {
 }.GetNewClosure()
 
 $markDirty = {
-    if(-not $edState.Updating){
-        $edState.Dirty=$true
+    if (-not $edState.Updating) {
+        $edState.Dirty = $true
         & $updateValidation
     }
 }.GetNewClosure()
+
 $name.Add_TextChanged($markDirty)
 $prompt.Add_TextChanged($markDirty)
 $shortcut.Add_TextChanged($markDirty)
-$enabled.Add_CheckedChanged($markDirty)
-$profileBox.Add_SelectedIndexChanged($markDirty)
-$outBox.Add_SelectedIndexChanged($markDirty)
-$styleBox.Add_SelectedIndexChanged($markDirty)
-$langBox.Add_SelectedIndexChanged($markDirty)
-$autoCopyChk.Add_CheckedChanged($markDirty)
-$useNotionChk.Add_CheckedChanged($markDirty)
-$notionModeBox.Add_SelectedIndexChanged($markDirty)
-$notionLimitBox.Add_SelectedIndexChanged($markDirty)
+$enabled.Add_Checked($markDirty); $enabled.Add_Unchecked($markDirty)
+$autoCopyChk.Add_Checked($markDirty); $autoCopyChk.Add_Unchecked($markDirty)
+$useNotionChk.Add_Checked($markDirty); $useNotionChk.Add_Unchecked($markDirty)
+foreach ($cb in @($profileBox, $outBox, $styleBox, $langBox, $modelBox, $reasoningBox, $roleBox, $notionModeBox, $notionLimitBox)) {
+    $cb.Add_SelectionChanged($markDirty)
+}
+$syncModelPh = {
+    if ($null -ne $modelPh) {
+        $modelPh.Visibility = if ([string]::IsNullOrWhiteSpace([string]$modelBox.Text)) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
+    }
+}.GetNewClosure()
+$modelBox.Add_SelectionChanged($syncModelPh)
+$modelBox.AddHandler([System.Windows.Controls.Primitives.TextBoxBase]::TextChangedEvent, [System.Windows.Controls.TextChangedEventHandler]{
+    & $syncModelPh
+    & $markDirty $args[0] $args[1]
+}.GetNewClosure())
+$roleBox.AddHandler([System.Windows.Controls.Primitives.TextBoxBase]::TextChangedEvent, [System.Windows.Controls.TextChangedEventHandler]$markDirty)
+
+$showEdDialog = {
+    param(
+        [string]$Title,
+        [string]$Message,
+        [string]$Buttons = 'Ok',
+        [string]$Tone = 'Info',
+        [string]$OkLabel = 'OK',
+        [string]$YesLabel = 'Tak',
+        [string]$NoLabel = 'Nie',
+        [string]$CancelLabel = 'Anuluj'
+    )
+    if (Get-Command Show-FfWpfConfirmDialog -CommandType Function -ErrorAction SilentlyContinue) {
+        return (Show-FfWpfConfirmDialog -OwnerForm $form -Title $Title -Message $Message -Buttons $Buttons -Tone $Tone -OkLabel $OkLabel -YesLabel $YesLabel -NoLabel $NoLabel -CancelLabel $CancelLabel)
+    }
+    $wfBtns = switch ($Buttons) { 'YesNo' { [Windows.Forms.MessageBoxButtons]::YesNo } 'YesNoCancel' { [Windows.Forms.MessageBoxButtons]::YesNoCancel } default { [Windows.Forms.MessageBoxButtons]::OK } }
+    $wfIcon = switch ($Tone) { 'Warning' { [Windows.Forms.MessageBoxIcon]::Warning } 'Question' { [Windows.Forms.MessageBoxIcon]::Question } 'Danger' { [Windows.Forms.MessageBoxIcon]::Warning } default { [Windows.Forms.MessageBoxIcon]::Information } }
+    return [string][Windows.Forms.MessageBox]::Show($Message, $Title, $wfBtns, $wfIcon)
+}.GetNewClosure()
+
 $searchBox.Add_TextChanged({
-    if($edState.Current -ge 0){ & $saveFields }
+    $searchPh.Visibility = if ([string]::IsNullOrEmpty($searchBox.Text)) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
+    if ($edState.Current -ge 0) { & $saveFields }
     & $refreshList $edState.Current
 }.GetNewClosure())
 
-$list.Add_SelectedIndexChanged({
-    if($edState.Updating -or $list.SelectedIndex -lt 0){ return }
+$list.Add_SelectionChanged({
+    if ($edState.Updating -or $list.SelectedIndex -lt 0) { return }
     & $saveFields
-    $edState.Current=[int]$edState.VisibleIndices[$list.SelectedIndex]
+    $edState.Current = [int]$edState.VisibleIndices[$list.SelectedIndex]
     & $loadSelected
 }.GetNewClosure())
 
 $add.Add_Click({
     & $saveFields
-    $newCmd=[pscustomobject]@{Id=('custom_'+[guid]::NewGuid().ToString('N').Substring(0,12));Name='Nowe polecenie';Prompt='';Shortcut='';Enabled=$false;Profile='extended';OutputMode='both';Language='auto';Style='plain';Length='standard';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14}
+    $newCmd = [pscustomobject]@{ Id = ('custom_' + [guid]::NewGuid().ToString('N').Substring(0, 12)); Name = 'Nowe polecenie'; Prompt = ''; Shortcut = ''; Enabled = $false; Profile = 'extended'; OutputMode = 'both'; Language = 'auto'; Style = 'plain'; Length = 'standard'; Role = 'auto'; Model = ''; ReasoningEffort = 'auto'; TriggerMode = 'manual'; AutoCopy = $false; AutoHideSeconds = 14 }
     [void]$commands.Add($newCmd)
-    $edState.Dirty=$true
+    $edState.Dirty = $true
     & $refreshList ($commands.Count - 1)
 }.GetNewClosure())
 
 $addTemplateBtn.Add_Click({
-    if($templateBox.SelectedIndex -lt 0 -or $templateBox.SelectedIndex -ge $builtinTemplates.Count){ return }
+    if ($templateBox.SelectedIndex -lt 0 -or $templateBox.SelectedIndex -ge $builtinTemplates.Count) { return }
     & $saveFields
-    $tpl=$builtinTemplates[$templateBox.SelectedIndex]
-    $candId=[string]$tpl.Id
-    $existingIds=@($commands | ForEach-Object { ([string]$_.Id).ToLowerInvariant() })
-    if($candId.ToLowerInvariant() -in $existingIds){
-        $candId=$candId + '_' + [guid]::NewGuid().ToString('N').Substring(0,6)
+    $tpl = $builtinTemplates[$templateBox.SelectedIndex]
+    $candId = [string]$tpl.Id
+    $existingIds = @($commands | ForEach-Object { ([string]$_.Id).ToLowerInvariant() })
+    if ($candId.ToLowerInvariant() -in $existingIds) {
+        $candId = $candId + '_' + [guid]::NewGuid().ToString('N').Substring(0, 6)
     }
-    $clone=[pscustomobject]@{
-        Id=$candId;Name=[string]$tpl.Name;Prompt=[string]$tpl.Prompt;Shortcut='';Enabled=$false
-        Profile=[string]$tpl.Profile;OutputMode=[string]$tpl.OutputMode;Language=[string]$tpl.Language
-        Style=[string]$tpl.Style;Length=[string]$tpl.Length;TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14
-        UseNotion=$(if ($null -ne $tpl.PSObject.Properties['UseNotion']) { [bool]$tpl.UseNotion } else { $false })
-        NotionMode=$(if ($null -ne $tpl.PSObject.Properties['NotionMode']) { [string]$tpl.NotionMode } else { 'auto' })
-        NotionLimit=$(if ($null -ne $tpl.PSObject.Properties['NotionLimit']) { [int]$tpl.NotionLimit } else { 5 })
+    $clone = [pscustomobject]@{
+        Id = $candId; Name = [string]$tpl.Name; Prompt = [string]$tpl.Prompt; Shortcut = ''; Enabled = $false
+        Profile = [string]$tpl.Profile; OutputMode = [string]$tpl.OutputMode; Language = [string]$tpl.Language
+        Style = [string]$tpl.Style; Length = [string]$tpl.Length
+        Role = $(if ($null -ne $tpl.PSObject.Properties['Role'] -and [string]$tpl.Role) { [string]$tpl.Role } else { 'auto' })
+        Model = $(if ($null -ne $tpl.PSObject.Properties['Model']) { [string]$tpl.Model } else { '' })
+        ReasoningEffort = $(if ($null -ne $tpl.PSObject.Properties['ReasoningEffort'] -and [string]$tpl.ReasoningEffort) { [string]$tpl.ReasoningEffort } else { 'auto' })
+        TriggerMode = 'manual'; AutoCopy = $false; AutoHideSeconds = 14
+        UseNotion = $(if ($null -ne $tpl.PSObject.Properties['UseNotion']) { [bool]$tpl.UseNotion } else { $false })
+        NotionMode = $(if ($null -ne $tpl.PSObject.Properties['NotionMode']) { [string]$tpl.NotionMode } else { 'auto' })
+        NotionLimit = $(if ($null -ne $tpl.PSObject.Properties['NotionLimit']) { [int]$tpl.NotionLimit } else { 5 })
     }
     [void]$commands.Add($clone)
-    $edState.Dirty=$true
-    $status.ForeColor=$fgAccent
-    $status.Text='Dodano szablon „' + $clone.Name + '” (domyślnie wyłączony bez skrótu — możesz go dostosować i włączyć).'
+    $edState.Dirty = $true
+    & $setStatusMsg ('Dodano szablon „' + $clone.Name + '” (domyślnie wyłączony bez skrótu — możesz go dostosować i włączyć).') $fgAccentBrush
     & $refreshList ($commands.Count - 1)
 }.GetNewClosure())
 
 $duplicate.Add_Click({
-    if($edState.Current -lt 0){ return }
+    if ($edState.Current -lt 0) { return }
     & $saveFields
-    $src=$commands[$edState.Current]
-    $clone=[pscustomobject]@{
-        Id=('custom_'+[guid]::NewGuid().ToString('N').Substring(0,12))
-        Name=(([string]$src.Name).Trim() + ' (kopia)').Substring(0, [Math]::Min(80, ([string]$src.Name).Trim().Length + 8))
-        Prompt=[string]$src.Prompt
-        Shortcut=''
-        Enabled=$false
-        Profile=[string]$src.Profile
-        OutputMode=[string]$src.OutputMode
-        Language=[string]$src.Language
-        Style=[string]$src.Style
-        Length=$(if ($null -ne $src.PSObject.Properties['Length'] -and [string]$src.Length) { [string]$src.Length } else { 'concise' })
-        TriggerMode=[string]$src.TriggerMode
-        AutoCopy=$false
-        AutoHideSeconds=$src.AutoHideSeconds
-        UseNotion=$(if ($null -ne $src.PSObject.Properties['UseNotion']) { [bool]$src.UseNotion } else { $false })
-        NotionMode=$(if ($null -ne $src.PSObject.Properties['NotionMode'] -and [string]$src.NotionMode) { [string]$src.NotionMode } else { 'auto' })
-        NotionLimit=$(if ($null -ne $src.PSObject.Properties['NotionLimit'] -and [int]$src.NotionLimit -gt 0) { [int]$src.NotionLimit } else { 5 })
+    $src = $commands[$edState.Current]
+    $clone = [pscustomobject]@{
+        Id = ('custom_' + [guid]::NewGuid().ToString('N').Substring(0, 12))
+        Name = (([string]$src.Name).Trim() + ' (kopia)').Substring(0, [Math]::Min(80, ([string]$src.Name).Trim().Length + 8))
+        Prompt = [string]$src.Prompt
+        Shortcut = ''
+        Enabled = $false
+        Profile = [string]$src.Profile
+        OutputMode = [string]$src.OutputMode
+        Language = [string]$src.Language
+        Style = [string]$src.Style
+        Length = $(if ($null -ne $src.PSObject.Properties['Length'] -and [string]$src.Length) { [string]$src.Length } else { 'standard' })
+        Role = $(if ($null -ne $src.PSObject.Properties['Role'] -and [string]$src.Role) { [string]$src.Role } else { 'auto' })
+        Model = $(if ($null -ne $src.PSObject.Properties['Model']) { [string]$src.Model } else { '' })
+        ReasoningEffort = $(if ($null -ne $src.PSObject.Properties['ReasoningEffort'] -and [string]$src.ReasoningEffort) { [string]$src.ReasoningEffort } else { 'auto' })
+        TriggerMode = [string]$src.TriggerMode
+        AutoCopy = $false
+        AutoHideSeconds = $src.AutoHideSeconds
+        UseNotion = $(if ($null -ne $src.PSObject.Properties['UseNotion']) { [bool]$src.UseNotion } else { $false })
+        NotionMode = $(if ($null -ne $src.PSObject.Properties['NotionMode'] -and [string]$src.NotionMode) { [string]$src.NotionMode } else { 'auto' })
+        NotionLimit = $(if ($null -ne $src.PSObject.Properties['NotionLimit'] -and [int]$src.NotionLimit -gt 0) { [int]$src.NotionLimit } else { 5 })
     }
     [void]$commands.Add($clone)
-    $edState.Dirty=$true
-    $status.ForeColor=$fgMuted
-    $status.Text='Zduplikowano polecenie (bezpiecznie wyłączone i bez skrótu).'
+    $edState.Dirty = $true
+    & $setStatusMsg 'Zduplikowano polecenie (bezpiecznie wyłączone i bez skrótu).' $fgMutedBrush
     & $refreshList ($commands.Count - 1)
 }.GetNewClosure())
 
 $remove.Add_Click({
-    if($edState.Current -lt 0){ return }
-    if($commands.Count -le 1){
-        [Windows.Forms.MessageBox]::Show('Pozostaw co najmniej jedno polecenie.','FF Assistant')|Out-Null; return
+    if ($edState.Current -lt 0) { return }
+    if ($commands.Count -le 1) {
+        [void](& $showEdDialog 'FF Assistant' 'Pozostaw co najmniej jedno polecenie.' 'Ok' 'Warning' 'Rozumiem')
+        return
     }
-    $target=$commands[$edState.Current]
+    $target = $commands[$edState.Current]
     if (-not $PassThru) {
-        $confirm=[Windows.Forms.MessageBox]::Show(('Usunąć polecenie „' + [string]$target.Name + '”?'),'Potwierdź usunięcie',[Windows.Forms.MessageBoxButtons]::YesNo,[Windows.Forms.MessageBoxIcon]::Question)
-        if($confirm -ne [Windows.Forms.DialogResult]::Yes){ return }
+        $confirm = & $showEdDialog 'Potwierdź usunięcie' ('Usunąć polecenie „' + [string]$target.Name + '”?') 'YesNo' 'Danger' 'OK' 'Usuń' 'Anuluj'
+        if ($confirm -ne 'Yes') { return }
     }
-    $index=$edState.Current
+    $index = $edState.Current
     $commands.RemoveAt($index)
-    $edState.Dirty=$true
-    $edState.Current=-1
+    $edState.Dirty = $true
+    $edState.Current = -1
     & $refreshList ([Math]::Min($index, $commands.Count - 1))
 }.GetNewClosure())
 
 $clearShortcutBtn.Add_Click({
-    $edState.Recording=$false
-    $recordBtn.Text='Nagraj skrót'
-    $shortcut.Text=''
-    $edState.Dirty=$true
+    $edState.Recording = $false
+    Set-FfWpfBtnIconText -Button $recordBtn -IconName 'wave' -Text 'Nagraj skrót' -IconHex '#C4B5FD' -IconSize 11.5
+    $shortcut.Text = ''
+    $edState.Dirty = $true
     & $updateValidation
 }.GetNewClosure())
 
 $recordBtn.Add_Click({
     $edState.Recording = -not $edState.Recording
-    if($edState.Recording){
-        $recordBtn.Text='Nasłuch (Esc=anuluj)'
-        $status.ForeColor=$fgAccent
-        $status.Text='Naciśnij kombinację Ctrl+Alt+(Shift)+klawisz (F1..F24, A..Z, 0..9). Esc anuluje.'
+    if ($edState.Recording) {
+        Set-FfWpfBtnIconText -Button $recordBtn -IconName 'wave' -Text 'Nasłuch (Esc=anuluj)' -IconHex '#FFFFFF' -IconSize 11.5
+        & $setStatusMsg 'Naciśnij kombinację Ctrl+Alt+(Shift)+klawisz (F1..F24, A..Z, 0..9). Esc anuluje.' $fgAccentBrush
     } else {
-        $recordBtn.Text='Nagraj skrót'
-        $status.ForeColor=$fgMuted
-        $status.Text='Zatrzymano nagrywanie skrótu.'
+        Set-FfWpfBtnIconText -Button $recordBtn -IconName 'wave' -Text 'Nagraj skrót' -IconHex '#C4B5FD' -IconSize 11.5
+        & $setStatusMsg 'Zatrzymano nagrywanie skrótu.' $fgMutedBrush
     }
 }.GetNewClosure())
 
-$form.Add_KeyDown({
-    if($edState.Recording){
-        $_.SuppressKeyPress=$true
-        $_.Handled=$true
-        if($_.KeyCode -eq [Windows.Forms.Keys]::Escape){
-            $edState.Recording=$false
-            $recordBtn.Text='Nagraj skrót'
-            $status.ForeColor=$fgMuted
-            $status.Text='Anulowano nagrywanie skrótu.'
+$wpfRoot.Add_PreviewKeyDown({
+    if ($edState.Recording) {
+        $_.Handled = $true
+        $wk = if ($_.Key -eq [System.Windows.Input.Key]::System) { $_.SystemKey } else { $_.Key }
+        if ($wk -eq [System.Windows.Input.Key]::Escape) {
+            $edState.Recording = $false
+            Set-FfWpfBtnIconText -Button $recordBtn -IconName 'wave' -Text 'Nagraj skrót' -IconHex '#C4B5FD' -IconSize 11.5
+            & $setStatusMsg 'Anulowano nagrywanie skrótu.' $fgMutedBrush
             return
         }
-        $mods = @([Windows.Forms.Keys]::ControlKey,[Windows.Forms.Keys]::Menu,[Windows.Forms.Keys]::ShiftKey,[Windows.Forms.Keys]::LControlKey,[Windows.Forms.Keys]::RControlKey,[Windows.Forms.Keys]::LMenu,[Windows.Forms.Keys]::RMenu,[Windows.Forms.Keys]::LShiftKey,[Windows.Forms.Keys]::RShiftKey,[Windows.Forms.Keys]::LWin,[Windows.Forms.Keys]::RWin)
-        if($_.KeyCode -in $mods){ return }
-        if(-not ($_.Control -and $_.Alt)){
-            $status.ForeColor=$fgErr
-            $status.Text='Wymagany skrót z Ctrl+Alt (+ opcjonalnie Shift), np. Ctrl+Alt+F8.'
+        $modsList = @([System.Windows.Input.Key]::LeftCtrl, [System.Windows.Input.Key]::RightCtrl, [System.Windows.Input.Key]::LeftAlt, [System.Windows.Input.Key]::RightAlt, [System.Windows.Input.Key]::LeftShift, [System.Windows.Input.Key]::RightShift, [System.Windows.Input.Key]::LWin, [System.Windows.Input.Key]::RWin)
+        if ($wk -in $modsList) { return }
+        $mods = [System.Windows.Input.Keyboard]::Modifiers
+        $hasCtrl = ($mods -band [System.Windows.Input.ModifierKeys]::Control) -eq [System.Windows.Input.ModifierKeys]::Control
+        $hasAlt = ($mods -band [System.Windows.Input.ModifierKeys]::Alt) -eq [System.Windows.Input.ModifierKeys]::Alt
+        $hasShift = ($mods -band [System.Windows.Input.ModifierKeys]::Shift) -eq [System.Windows.Input.ModifierKeys]::Shift
+        if (-not ($hasCtrl -and $hasAlt)) {
+            & $setStatusMsg 'Wymagany skrót z Ctrl+Alt (+ opcjonalnie Shift), np. Ctrl+Alt+F8.' $fgErrBrush
             return
         }
-        $kc = $_.KeyCode
         $token = ''
-        if($kc -ge [Windows.Forms.Keys]::A -and $kc -le [Windows.Forms.Keys]::Z){ $token = $kc.ToString().ToUpperInvariant() }
-        elseif($kc -ge [Windows.Forms.Keys]::D0 -and $kc -le [Windows.Forms.Keys]::D9){ $token = ([string][int]($kc - [Windows.Forms.Keys]::D0)) }
-        elseif($kc -ge [Windows.Forms.Keys]::NumPad0 -and $kc -le [Windows.Forms.Keys]::NumPad9){ $token = ([string][int]($kc - [Windows.Forms.Keys]::NumPad0)) }
-        elseif($kc -ge [Windows.Forms.Keys]::F1 -and $kc -le [Windows.Forms.Keys]::F24){ $token = $kc.ToString().ToUpperInvariant() }
-        if(-not $token){
-            $status.ForeColor=$fgErr
-            $status.Text='Nieobsługiwany klawisz. Użyj A..Z, 0..9 lub F1..F24.'
+        if ($wk -ge [System.Windows.Input.Key]::A -and $wk -le [System.Windows.Input.Key]::Z) { $token = $wk.ToString().ToUpperInvariant() }
+        elseif ($wk -ge [System.Windows.Input.Key]::D0 -and $wk -le [System.Windows.Input.Key]::D9) { $token = ([string][int]($wk - [System.Windows.Input.Key]::D0)) }
+        elseif ($wk -ge [System.Windows.Input.Key]::NumPad0 -and $wk -le [System.Windows.Input.Key]::NumPad9) { $token = ([string][int]($wk - [System.Windows.Input.Key]::NumPad0)) }
+        elseif ($wk -ge [System.Windows.Input.Key]::F1 -and $wk -le [System.Windows.Input.Key]::F24) { $token = $wk.ToString().ToUpperInvariant() }
+        if (-not $token) {
+            & $setStatusMsg 'Nieobsługiwany klawisz. Użyj A..Z, 0..9 lub F1..F24.' $fgErrBrush
             return
         }
-        $captured = 'Ctrl+Alt+' + $(if($_.Shift){'Shift+'}else{''}) + $token
+        $captured = 'Ctrl+Alt+' + $(if ($hasShift) { 'Shift+' } else { '' }) + $token
         $shortcut.Text = ConvertTo-NormalizedFirefliesShortcut $captured
-        $edState.Recording=$false
-        $recordBtn.Text='Nagraj skrót'
-        $edState.Dirty=$true
+        $edState.Recording = $false
+        Set-FfWpfBtnIconText -Button $recordBtn -IconName 'wave' -Text 'Nagraj skrót' -IconHex '#C4B5FD' -IconSize 11.5
+        $edState.Dirty = $true
         & $updateValidation
-        $status.ForeColor=$fgMuted
-        $status.Text='Nagrano skrót: ' + $shortcut.Text + '. Kliknij Zapisz, aby utrwalić.'
+        & $setStatusMsg ('Nagrano skrót: ' + $shortcut.Text + '. Kliknij Zapisz, aby utrwalić.') $fgMutedBrush
         return
     }
-    if($_.KeyCode -eq [Windows.Forms.Keys]::Escape){ $form.Close() }
+    if ($_.Key -eq [System.Windows.Input.Key]::Escape) { $form.Close() }
 }.GetNewClosure())
 
 $save.Add_Click({
     try {
         & $saveFields
         Save-FirefliesCommands -Path $ConfigPath -Commands @($commands.ToArray())
-        $edState.Dirty=$false
+        $edState.Dirty = $false
         & $refreshList $edState.Current
-        $status.ForeColor=$fgAccent
-        $status.Text='Zapisano konfigurację poleceń i utworzono kopię zapasową .bak.'
+        & $setStatusMsg 'Zapisano konfigurację poleceń i utworzono kopię zapasową .bak.' $fgAccentBrush
     } catch {
-        $status.ForeColor=$fgErr
-        $status.Text=[string]$_.Exception.Message
-        if(-not $PassThru){
-            [Windows.Forms.MessageBox]::Show($_.Exception.Message,'Nie zapisano konfiguracji',[Windows.Forms.MessageBoxButtons]::OK,[Windows.Forms.MessageBoxIcon]::Warning)|Out-Null
+        & $setStatusMsg ([string]$_.Exception.Message) $fgErrBrush
+        if (-not $PassThru) {
+            [void](& $showEdDialog 'Nie zapisano konfiguracji' ([string]$_.Exception.Message) 'Ok' 'Warning' 'OK')
         }
     }
 }.GetNewClosure())
@@ -417,52 +887,46 @@ $save.Add_Click({
 $discardBtn.Add_Click({
     try {
         $commands.Clear()
-        foreach($c in @(Read-FirefliesCommands $ConfigPath)){ [void]$commands.Add($c) }
-        $edState.Dirty=$false
-        $edState.Current=-1
+        foreach ($c in @(Read-FirefliesCommands $ConfigPath)) { [void]$commands.Add($c) }
+        $edState.Dirty = $false
+        $edState.Current = -1
         & $refreshList 0
-        $status.ForeColor=$fgMuted
-        $status.Text='Odrzucono niezapisane zmiany i wczytano plik z dysku.'
+        & $setStatusMsg 'Odrzucono niezapisane zmiany i wczytano plik z dysku.' $fgMutedBrush
     } catch {
-        $status.ForeColor=$fgErr
-        $status.Text=[string]$_.Exception.Message
+        & $setStatusMsg ([string]$_.Exception.Message) $fgErrBrush
     }
 }.GetNewClosure())
 
 $exportBtn.Add_Click({
-    $dlg=New-Object Windows.Forms.SaveFileDialog
+    $dlg = New-Object Windows.Forms.SaveFileDialog
     try {
-        $dlg.Filter='Plik JSON (*.json)|*.json'
-        $dlg.FileName='ff-commands-export.json'
-        if($dlg.ShowDialog($form) -eq 'OK'){
+        $dlg.Filter = 'Plik JSON (*.json)|*.json'
+        $dlg.FileName = 'ff-commands-export.json'
+        if ($dlg.ShowDialog($form) -eq 'OK') {
             & $saveFields
             Export-FirefliesCommands -Path $dlg.FileName -Commands @($commands.ToArray())
-            $status.ForeColor=$fgAccent
-            $status.Text='Wyeksportowano konfigurację poleceń (bez kluczy API).'
+            & $setStatusMsg 'Wyeksportowano konfigurację poleceń (bez kluczy API).' $fgAccentBrush
         }
     } catch {
-        $status.ForeColor=$fgErr
-        $status.Text=[string]$_.Exception.Message
+        & $setStatusMsg ([string]$_.Exception.Message) $fgErrBrush
     } finally { $dlg.Dispose() }
 }.GetNewClosure())
 
 $importBtn.Add_Click({
-    $dlg=New-Object Windows.Forms.OpenFileDialog
+    $dlg = New-Object Windows.Forms.OpenFileDialog
     try {
-        $dlg.Filter='Plik JSON (*.json)|*.json'
-        if($dlg.ShowDialog($form) -eq 'OK'){
+        $dlg.Filter = 'Plik JSON (*.json)|*.json'
+        if ($dlg.ShowDialog($form) -eq 'OK') {
             $imported = @(Import-FirefliesCommands -SourcePath $dlg.FileName -TargetPath $ConfigPath)
             $commands.Clear()
-            foreach($c in $imported){ [void]$commands.Add($c) }
-            $edState.Dirty=$false
-            $edState.Current=-1
+            foreach ($c in $imported) { [void]$commands.Add($c) }
+            $edState.Dirty = $false
+            $edState.Current = -1
             & $refreshList 0
-            $status.ForeColor=$fgAccent
-            $status.Text='Zaimportowano i zweryfikowano ' + $commands.Count + ' poleceń (poprzednia wersja w .bak).'
+            & $setStatusMsg ('Zaimportowano i zweryfikowano ' + $commands.Count + ' poleceń (poprzednia wersja w .bak).') $fgAccentBrush
         }
     } catch {
-        $status.ForeColor=$fgErr
-        $status.Text='Import odrzucony (nie zmieniono pliku): ' + [string]$_.Exception.Message
+        & $setStatusMsg ('Import odrzucony (nie zmieniono pliku): ' + [string]$_.Exception.Message) $fgErrBrush
     } finally { $dlg.Dispose() }
 }.GetNewClosure())
 
@@ -470,59 +934,23 @@ $rollbackBtn.Add_Click({
     try {
         $restored = @(Restore-FirefliesCommandsBackup -Path $ConfigPath)
         $commands.Clear()
-        foreach($c in $restored){ [void]$commands.Add($c) }
-        $edState.Dirty=$false
-        $edState.Current=-1
+        foreach ($c in $restored) { [void]$commands.Add($c) }
+        $edState.Dirty = $false
+        $edState.Current = -1
         & $refreshList 0
-        $status.ForeColor=$fgAccent
-        $status.Text='Przywrócono poprzednią konfigurację z kopii .bak.'
+        & $setStatusMsg 'Przywrócono poprzednią konfigurację z kopii .bak.' $fgAccentBrush
     } catch {
-        $status.ForeColor=$fgErr
-        $status.Text=[string]$_.Exception.Message
+        & $setStatusMsg ([string]$_.Exception.Message) $fgErrBrush
     }
 }.GetNewClosure())
 
 $form.Add_FormClosing({
     if ($PassThru -or -not $edState.Dirty) { return }
-    $ans = [Windows.Forms.MessageBox]::Show('Masz niezapisane zmiany w poleceniach. Zapisać przed zamknięciem?','FF Assistant',[Windows.Forms.MessageBoxButtons]::YesNoCancel,[Windows.Forms.MessageBoxIcon]::Question)
-    if ($ans -eq [Windows.Forms.DialogResult]::Cancel) { $_.Cancel = $true; return }
-    if ($ans -eq [Windows.Forms.DialogResult]::Yes) {
-        try { & $saveFields; Save-FirefliesCommands -Path $ConfigPath -Commands @($commands.ToArray()); $edState.Dirty=$false }
-        catch { [Windows.Forms.MessageBox]::Show($_.Exception.Message,'Błąd zapisu',[Windows.Forms.MessageBoxButtons]::OK,[Windows.Forms.MessageBoxIcon]::Warning)|Out-Null; $_.Cancel=$true }
-    }
-}.GetNewClosure())
-
-foreach($control in @($title,$templateBox,$addTemplateBtn,$countBadge,$searchLabel,$searchBox,$list,$add,$duplicate,$remove,$importBtn,$exportBtn,$rollbackBtn,$nameLabel,$nameCounter,$name,$promptLabel,$promptCounter,$prompt,$shortcutLabel,$shortcut,$recordBtn,$clearShortcutBtn,$enabled,$shortcutWarn,$profileLabel,$profileBox,$outLabel,$outBox,$styleLabel,$styleBox,$langLabel,$langBox,$autoCopyChk,$useNotionChk,$notionModeLabel,$notionModeBox,$notionLimitLabel,$notionLimitBox,$status,$discardBtn,$save)){
-    $form.Controls.Add($control)
-}
-
-$form.Add_Shown({
-    if ($edState.DpiScaled) { return }
-    $edState.DpiScaled=$true
-    $dpiScale = 1.0
-    try { $g = $form.CreateGraphics(); try { $dpiScale = [Math]::Max(1.0, [double]$g.DpiX / 96.0) } finally { $g.Dispose() } } catch {}
-    if ($dpiScale -gt 1.01) {
-        $wa = [Windows.Forms.Screen]::FromControl($form).WorkingArea
-        $form.SuspendLayout()
-        $form.AutoScaleMode = [Windows.Forms.AutoScaleMode]::None
-        $form.MinimumSize = [Drawing.Size]::Empty
-        $savedAnchors = @{}
-        foreach ($ctrl in @($form.Controls)) { $savedAnchors[$ctrl] = $ctrl.Anchor; $ctrl.Anchor = 'Top, Left' }
-        $form.ClientSize = New-Object Drawing.Size([int][Math]::Round(920 * $dpiScale), [int][Math]::Round(640 * $dpiScale))
-        foreach ($ctrl in @($form.Controls)) {
-            $ctrl.SetBounds(
-                [int][Math]::Round($ctrl.Left * $dpiScale),
-                [int][Math]::Round($ctrl.Top * $dpiScale),
-                [int][Math]::Round($ctrl.Width * $dpiScale),
-                [int][Math]::Round($ctrl.Height * $dpiScale)
-            )
-            $ctrl.Anchor = $savedAnchors[$ctrl]
-        }
-        $tw = [int][Math]::Min(($wa.Width - 40), $form.ClientSize.Width)
-        $th = [int][Math]::Min(($wa.Height - 48), $form.ClientSize.Height)
-        $form.MinimumSize = New-Object Drawing.Size([Math]::Min($tw, [int][Math]::Round(800 * $dpiScale)), [Math]::Min($th, [int][Math]::Round(540 * $dpiScale)))
-        if ($form.ClientSize.Width -ne $tw -or $form.ClientSize.Height -ne $th) { $form.ClientSize = New-Object Drawing.Size($tw, $th) }
-        $form.ResumeLayout($true)
+    $ans = & $showEdDialog 'Niezapisane zmiany' 'Masz niezapisane zmiany w poleceniach. Zapisać przed zamknięciem?' 'YesNoCancel' 'Question' 'OK' 'Zapisz' 'Odrzuć zmiany' 'Anuluj'
+    if ($ans -eq 'Cancel') { $_.Cancel = $true; return }
+    if ($ans -eq 'Yes') {
+        try { & $saveFields; Save-FirefliesCommands -Path $ConfigPath -Commands @($commands.ToArray()); $edState.Dirty = $false }
+        catch { [void](& $showEdDialog 'Błąd zapisu' ([string]$_.Exception.Message) 'Ok' 'Warning' 'OK'); $_.Cancel = $true }
     }
 }.GetNewClosure())
 
@@ -530,6 +958,7 @@ $form.Add_Shown({
 if ($PassThru) {
     return [pscustomobject]@{
         Form = $form
+        WpfRoot = $wpfRoot
         Commands = $commands
         SearchBox = $searchBox
         ListBox = $list
@@ -546,6 +975,9 @@ if ($PassThru) {
         OutputBox = $outBox
         StyleBox = $styleBox
         LangBox = $langBox
+        ModelBox = $modelBox
+        ReasoningBox = $reasoningBox
+        RoleBox = $roleBox
         AutoCopyBox = $autoCopyChk
         UseNotionBox = $useNotionChk
         NotionModeBox = $notionModeBox

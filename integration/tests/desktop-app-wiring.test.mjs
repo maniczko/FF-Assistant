@@ -27,6 +27,7 @@ test('safe startup defaults to local synthetic demo, real mode requires explicit
   assert.match(launcher,/if \(\$Live\) \{/);
   assert.match(launcher,/\$args \+= '-AllowLive'/);
   assert.match(manual,/--live --consent --send-to-openai/);
+  assert.match(manual,/Show-FfWpfConfirmDialog/);
   assert.match(manual,/\[Windows\.Forms\.MessageBox\]::Show/);
   assert.match(manual,/\[Windows\.Forms\.DialogResult\]::Yes/);
 });

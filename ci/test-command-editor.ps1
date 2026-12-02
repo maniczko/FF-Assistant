@@ -33,7 +33,7 @@ try {
     [void][IO.Directory]::CreateDirectory($tmpDir)
     $cmdPath = Join-Path $tmpDir 'commands.json'
     $list = @(
-        [pscustomobject]@{ Id = 'summarize'; Name = 'Podsumuj'; Prompt = 'Podsumuj.'; Shortcut = $n1; Enabled = $true; Profile = 'extended' },
+        [pscustomobject]@{ Id = 'summarize'; Name = 'Podsumuj'; Prompt = 'Podsumuj.'; Shortcut = $n1; Enabled = $true; Profile = 'extended'; Model = 'gpt-5.4'; ReasoningEffort = 'medium' },
         [pscustomobject]@{ Id = 'custom-a'; Name = 'Krotko'; Prompt = 'Odpowiedz.'; Shortcut = $n2; Enabled = $true; Profile = 'short' }
     )
     Save-FirefliesCommands -Path $cmdPath -Commands $list
@@ -44,6 +44,9 @@ try {
     $readBack = @(Read-FirefliesCommands $cmdPath)
     if ($readBack.Count -ne 2 -or $readBack[0].Shortcut -cne 'Ctrl+Alt+F12' -or $readBack[1].Profile -cne 'short') {
         throw 'Read-FirefliesCommands round-trip mismatch'
+    }
+    if ($readBack[0].Model -cne 'gpt-5.4' -or $readBack[0].ReasoningEffort -cne 'medium' -or $readBack[1].Model -cne '' -or $readBack[1].ReasoningEffort -cne 'auto') {
+        throw 'Model / ReasoningEffort round-trip mismatch'
     }
     $dup = @(
         [pscustomobject]@{ Id = 'a'; Name = 'A'; Prompt = 'P1'; Shortcut = 'Ctrl+Alt+1'; Enabled = $true; Profile = 'extended' },
@@ -101,10 +104,22 @@ try {
         if ($ed.ListBox.Items.Count -ne 1) { throw 'Editor search filter failed on 150 commands' }
         $ed.SearchBox.Text = ''
         [Windows.Forms.Application]::DoEvents()
-        $ed.DuplicateBtn.PerformClick()
+        $ed.ModelBox.Text = 'gpt-5.4'
+        $ed.ReasoningBox.SelectedIndex = 3
+        $clickEv = [System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)
+        $ed.DuplicateBtn.RaiseEvent($clickEv)
         [Windows.Forms.Application]::DoEvents()
         if ($ed.Commands.Count -ne 151 -or $ed.Commands[150].Enabled -ne $false -or $ed.Commands[150].Shortcut -cne '') {
             throw ('Duplicate must create disabled shortcut-free clone, got count=' + $ed.Commands.Count)
+        }
+        if ($ed.Commands[150].Model -cne 'gpt-5.4' -or $ed.Commands[150].ReasoningEffort -cne 'medium') {
+            throw ('Duplicate lost model strength: model=' + $ed.Commands[150].Model + ', effort=' + $ed.Commands[150].ReasoningEffort)
+        }
+        $ed.SaveBtn.RaiseEvent($clickEv)
+        [Windows.Forms.Application]::DoEvents()
+        $savedMany = @(Read-FirefliesCommands $manyPath)
+        if ($savedMany[150].Model -cne 'gpt-5.4' -or $savedMany[150].ReasoningEffort -cne 'medium') {
+            throw 'Editor did not persist selected Model / ReasoningEffort'
         }
         $templates = @(Get-FirefliesCommandTemplates)
         if ($templates.Count -ne 9) {
@@ -120,16 +135,16 @@ try {
         }
         if ($migratedV4[0].UseNotion -ne $false) { throw 'Legacy v4 migration must keep UseNotion=false' }
         $ed.TemplateBox.SelectedIndex = 0
-        $ed.AddTemplateBtn.PerformClick()
+        $ed.AddTemplateBtn.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent))
         [Windows.Forms.Application]::DoEvents()
         if ($ed.Commands.Count -ne 152 -or $ed.Commands[151].Enabled -ne $false -or $ed.Commands[151].Shortcut -cne '') {
             throw ('AddTemplateBtn must append disabled shortcut-free template clone, got count=' + $ed.Commands.Count)
         }
         $lenPath = Join-Path $tmpDir 'length-roundtrip.json'
         $lenCmds = @(
-            [pscustomobject]@{ Id='len-brief'; Name='Krotko'; Prompt='Odpowiedz krotko'; Shortcut='Ctrl+Alt+1'; Enabled=$true; OutputMode='both'; Language='pl'; Style='plain'; TriggerMode='manual'; AutoCopy=$false; AutoHideSeconds=10; Length='brief'; UseNotion=$false },
-            [pscustomobject]@{ Id='len-std'; Name='Standard'; Prompt='Standardowo'; Shortcut='Ctrl+Alt+2'; Enabled=$true; OutputMode='widget'; Language='en'; Style='structured'; TriggerMode='oneClick'; AutoCopy=$false; AutoHideSeconds=12; Length='standard'; UseNotion=$true; NotionMode='decisions'; NotionLimit=3 },
-            [pscustomobject]@{ Id='len-det'; Name='Szczegolowo'; Prompt='Szczegolowo'; Shortcut=''; Enabled=$false; OutputMode='full'; Language='fr'; Style='table'; TriggerMode='manual'; AutoCopy=$true; AutoHideSeconds=15; Length='detailed'; UseNotion=$false }
+            [pscustomobject]@{ Id='len-brief'; Name='Krotko'; Prompt='Odpowiedz krotko'; Shortcut='Ctrl+Alt+1'; Enabled=$true; OutputMode='both'; Language='pl'; Style='plain'; Role='pm'; TriggerMode='manual'; AutoCopy=$false; AutoHideSeconds=10; Length='brief'; UseNotion=$false },
+            [pscustomobject]@{ Id='len-std'; Name='Standard'; Prompt='Standardowo'; Shortcut='Ctrl+Alt+2'; Enabled=$true; OutputMode='widget'; Language='en'; Style='structured'; Role='service-manager'; TriggerMode='oneClick'; AutoCopy=$false; AutoHideSeconds=12; Length='standard'; UseNotion=$true; NotionMode='decisions'; NotionLimit=3 },
+            [pscustomobject]@{ Id='len-det'; Name='Szczegolowo'; Prompt='Szczegolowo'; Shortcut=''; Enabled=$false; OutputMode='full'; Language='fr'; Style='table'; Role='Audit Lead'; TriggerMode='manual'; AutoCopy=$true; AutoHideSeconds=15; Length='detailed'; UseNotion=$false }
         )
         $null = Save-FirefliesCommands -Path $lenPath -Commands $lenCmds
         $reloaded = Read-FirefliesCommands -Path $lenPath
@@ -137,6 +152,24 @@ try {
         if ($reloadedList.Count -ne 3 -or $reloadedList[0].Length -cne 'brief' -or $reloadedList[1].Length -cne 'standard' -or $reloadedList[2].Length -cne 'detailed' -or $reloadedList[1].UseNotion -ne $true -or $reloadedList[1].NotionMode -cne 'decisions' -or $reloadedList[1].NotionLimit -ne 3) {
             throw 'Length/Notion round-trip failed across Save-FirefliesCommands / Read-FirefliesCommands'
         }
+        if ($reloadedList[0].Role -cne 'pm' -or $reloadedList[1].Role -cne 'service-manager' -or $reloadedList[2].Role -cne 'Audit Lead' -or $migratedV4[0].Role -cne 'auto') {
+            throw 'Role round-trip or migration default failed'
+        }
+        $badRole = @([pscustomobject]@{ Id='bad-role'; Name='Bad'; Prompt='P'; Shortcut=''; Enabled=$true; Role=('x' * 121) })
+        $roleRejected = $false
+        try { [void](Assert-FirefliesCommands $badRole) } catch { $roleRejected = $true }
+        if (-not $roleRejected) { throw 'Overlong Role was not rejected by Assert-FirefliesCommands' }
+        $badModel = @([pscustomobject]@{ Id='bad-model'; Name='Bad'; Prompt='P'; Shortcut=''; Enabled=$true; Model='bad model name!' })
+        $modelRejected = $false
+        try { [void](Assert-FirefliesCommands $badModel) } catch { $modelRejected = $true }
+        if (-not $modelRejected) { throw 'Invalid Model was not rejected by Assert-FirefliesCommands' }
+        $badEffort = @([pscustomobject]@{ Id='bad-effort'; Name='Bad'; Prompt='P'; Shortcut=''; Enabled=$true; ReasoningEffort='turbo' })
+        $effortRejected = $false
+        try { [void](Assert-FirefliesCommands $badEffort) } catch { $effortRejected = $true }
+        if (-not $effortRejected) { throw 'Invalid ReasoningEffort was not rejected by Assert-FirefliesCommands' }
+        if ($null -eq $ed.RoleBox -or $ed.RoleBox.Items.Count -lt 5) { throw 'Missing RoleBox presets in Edytor-polecen' }
+        if ($null -eq $ed.ModelBox -or $ed.ModelBox.Items.Count -lt 5) { throw 'Missing ModelBox presets in Edytor-polecen' }
+        if ($null -eq $ed.ReasoningBox -or $ed.ReasoningBox.Items.Count -lt 6) { throw 'Missing ReasoningBox presets in Edytor-polecen' }
     } finally {
         $ed.Form.Close()
         $ed.Form.Dispose()

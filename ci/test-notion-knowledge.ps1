@@ -48,22 +48,46 @@ try {
     if ($wsCfg.accessScope -cne 'workspace' -or $wsCfg.sources.Count -ne 0) { throw 'Workspace scope save/read round-trip failed' }
     Save-FfNotionSourcesFile -Path $srcCfgPath -Sources @(
         [pscustomobject]@{ id = 'https://www.notion.so/416e1de1f67a8003bce0ff431967e1d3'; kind = 'page'; label = 'Fireflies'; clientHint = 'Klient Alfa'; projectHint = ''; enabled = $true }
-    )
+    ) -Mapping @{ client = 'Konto|Klient'; project = 'Obszar'; date = 'Termin' }
     $loadedCfg = Read-FfNotionSourcesFile -Path $srcCfgPath
-    if ($loadedCfg.accessScope -cne 'allowlist' -or $loadedCfg.sources.Count -ne 1 -or $loadedCfg.sources[0].id -cne '416e1de1-f67a-8003-bce0-ff431967e1d3') {
-        throw 'Notion allowlist config round-trip failed'
+    if ($loadedCfg.accessScope -cne 'allowlist' -or $loadedCfg.sources.Count -ne 1 -or $loadedCfg.sources[0].id -cne '416e1de1-f67a-8003-bce0-ff431967e1d3' -or $loadedCfg.mapping.client -cne 'Konto|Klient') {
+        throw 'Notion allowlist config or mapping round-trip failed'
     }
 
-    # 3. WPF Wiedza window rendering (status, workspace/allowlist radio toggle, conflict banner, safe source URL cards)
-    $knWin = New-FfWpfKnowledgeWindow -SourcesConfigPath $srcCfgPath -IsDemo $true -OnOpenUrl { param($u) $null = $u }
+    # 3. WPF Wiedza window rendering (status, workspace/allowlist radio toggle, discover picker, schema fields, conflict banner, AskAi)
+    $script:askedAiQuery = ''
+    $knWin = New-FfWpfKnowledgeWindow -SourcesConfigPath $srcCfgPath -IsDemo $true -OnOpenUrl { param($u) $null = $u } -OnAskAiNotion { param($q) $script:askedAiQuery = $q }
     try {
         if ($knWin.Controls.ScopeAllowlistRadio.IsChecked -ne $true) { throw 'Allowlist radio expected checked for non-empty allowlist config' }
         $knWin.Controls.ScopeWorkspaceRadio.IsChecked = $true
         if ($knWin.Controls.SourcesList.IsEnabled -ne $false) { throw 'Sources list must disable when workspace scope active' }
+        & $knWin.UpdateDiscoveredSources ([pscustomobject]@{
+            ok = $true
+            items = @(
+                [pscustomobject]@{ id = '55555555-5555-4555-8555-555555555501'; kind = 'database'; title = 'CRM Klienci' }
+            )
+        })
+        if ($knWin.Controls.DiscoveredPanel.Visibility -ne [System.Windows.Visibility]::Visible -or $knWin.Controls.DiscoveredWrap.Children.Count -ne 1) {
+            throw 'Discovered sources picker failed to render'
+        }
+        $knWin.Controls.DiscoveredWrap.Children[0].RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+        if ($knWin.AccessScope -cne 'allowlist' -or $knWin.Sources.Count -ne 2) {
+            throw 'Clicking discovered source should switch back to allowlist and append source'
+        }
+        & $knWin.UpdateConnectionTest ([pscustomobject]@{
+            ok = $true;
+            previews = @([pscustomobject]@{ label = 'CRM'; accessible = $true; schemaFields = @('Name','Konto','SLA') })
+        })
+        if ($knWin.Controls.SchemaHintText.Text -notmatch 'Konto, SLA') { throw 'Detected schemaFields were not surfaced in SchemaHintText' }
+        $knWin.Controls.SearchBox.Text = 'Jakie SLA?'
+        $knWin.Controls.AskAiBtn.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+        if ($script:askedAiQuery -cne 'Jakie SLA?') { throw 'AskAiBtn callback did not forward query' }
         & $knWin.UpdateConnectionTest ([pscustomobject]@{ ok = $true; accessScope = 'workspace'; accessibleCount = 0; pagesDetected = 0; databasesDetected = 0 })
         if ($knWin.Controls.FooterMsg.Text -notmatch 'Connections') { throw 'Workspace 0-pages warning must explain Notion Connections' }
         & $knWin.UpdateConnectionTest ([pscustomobject]@{ ok = $true; accessScope = 'workspace'; accessibleCount = 15; pagesDetected = 12; databasesDetected = 3 })
         if ($knWin.Controls.FooterMsg.Text -notmatch '12 stron') { throw 'Workspace OK testConnection summary missing page count' }
+        & $knWin.UpdateStatus ([pscustomobject]@{ state='synced'; accessScope='workspace'; noteCount=3; chunkCount=7; clients=@(); indexComplete=$false; lastSyncIncomplete=$true; truncatedPages=1; truncatedBlocks=2; errorCode='notion_rate_limited' })
+        if ($knWin.Controls.IndexStatus.Text -notmatch ('indeks niepe' + [char]0x0142 + 'ny') -or $knWin.Controls.IndexStatus.Text -notmatch ('ostatnia synchronizacja niepe' + [char]0x0142 + 'na') -or $knWin.Controls.IndexStatus.Text -notmatch 'ograniczy') { throw 'Incomplete or rate-limit status not visible' }
         & $knWin.UpdateStatus ([pscustomobject]@{ state = 'synced'; accessScope = 'workspace'; noteCount = 3; chunkCount = 7; lastSyncedAt = '2026-11-28T07:00:00Z'; clients = @('Klient Alfa','Klient Beta'); pinnedClient = 'Klient Alfa'; errorCode = $null })
         if ($knWin.Controls.IndexStatus.Text -notmatch 'Notatki w RAM: 3') { throw 'Knowledge status render failed' }
         & $knWin.UpdateResults ([pscustomobject]@{

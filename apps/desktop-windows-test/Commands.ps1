@@ -1,4 +1,75 @@
 ﻿#requires -version 5.1
+function global:ConvertTo-NormalizedFirefliesRole {
+    param([string]$Role)
+    if ([string]::IsNullOrWhiteSpace($Role)) { return 'auto' }
+    $clean = ([regex]::Replace($Role, '[\x00-\x1F\x7F<>]', ' ') -replace '\s+', ' ').Trim()
+    if ($clean.Length -gt 120) { $clean = $clean.Substring(0, 120).Trim() }
+    if ([string]::IsNullOrWhiteSpace($clean)) { return 'auto' }
+    switch ($clean.ToLowerInvariant()) {
+        'auto' { return 'auto' }
+        'default' { return 'auto' }
+        'domyslna' { return 'auto' }
+        'domyślna' { return 'auto' }
+        'automatyczna' { return 'auto' }
+        'automatyczna (auto)' { return 'auto' }
+        'neutral' { return 'neutral' }
+        'neutralna' { return 'neutral' }
+        'neutralna (brak roli)' { return 'neutral' }
+        'neutralna (neutral)' { return 'neutral' }
+        'none' { return 'neutral' }
+        'brak' { return 'neutral' }
+        'pm' { return 'pm' }
+        'project-manager' { return 'pm' }
+        'project manager' { return 'pm' }
+        'project manager (pm)' { return 'pm' }
+        'service-manager' { return 'service-manager' }
+        'service manager' { return 'service-manager' }
+        'service manager (service-manager)' { return 'service-manager' }
+        'sm' { return 'service-manager' }
+        'pm-sm' { return 'pm-sm' }
+        'pm/sm' { return 'pm-sm' }
+        'pm / service manager' { return 'pm-sm' }
+        'pm / service manager (pm-sm)' { return 'pm-sm' }
+        'pm / service mgr' { return 'pm-sm' }
+        'project & service manager' { return 'pm-sm' }
+        'tech-lead' { return 'tech-lead' }
+        'tech lead' { return 'tech-lead' }
+        'tech lead (tech-lead)' { return 'tech-lead' }
+        'architect' { return 'tech-lead' }
+        'architekt' { return 'tech-lead' }
+        default { return $clean }
+    }
+}
+function global:ConvertTo-NormalizedFirefliesModel {
+    param([string]$Model)
+    if ([string]::IsNullOrWhiteSpace($Model)) { return '' }
+    $clean = ([regex]::Replace($Model, '[\x00-\x1F\x7F<>]', ' ') -replace '\s+', ' ').Trim()
+    if ([string]::IsNullOrWhiteSpace($clean) -or $clean -ieq '(domyślny sesji)' -or $clean -ieq '(domyslny sesji)' -or $clean -ieq 'default' -or $clean -ieq 'auto') {
+        return ''
+    }
+    return $clean
+}
+function global:ConvertTo-NormalizedFirefliesReasoningEffort {
+    param([string]$Effort)
+    if ([string]::IsNullOrWhiteSpace($Effort)) { return 'auto' }
+    $clean = ([regex]::Replace($Effort, '[\x00-\x1F\x7F<>]', ' ') -replace '\s+', ' ').Trim().ToLowerInvariant()
+    switch ($clean) {
+        'auto' { return 'auto' }
+        'default' { return 'auto' }
+        'domyslna' { return 'auto' }
+        'domyślna' { return 'auto' }
+        'domyślna (auto)' { return 'auto' }
+        'domyslna (auto)' { return 'auto' }
+        'off' { return 'off' }
+        'none' { return 'none' }
+        'minimal' { return 'minimal' }
+        'low' { return 'low' }
+        'medium' { return 'medium' }
+        'high' { return 'high' }
+        'xhigh' { return 'xhigh' }
+        default { return $clean }
+    }
+}
 function global:ConvertTo-NormalizedFirefliesCommand {
     param([Parameter(Mandatory=$true)]$Command)
     $id = [string]$Command.Id
@@ -54,6 +125,15 @@ function global:ConvertTo-NormalizedFirefliesCommand {
     $notionLimitProp = $Command.PSObject.Properties['NotionLimit']
     $notionLimit = if ($null -ne $notionLimitProp -and ($notionLimitProp.Value -is [int] -or $notionLimitProp.Value -is [long])) { [int]$notionLimitProp.Value } else { 5 }
     if ($notionLimit -lt 1 -or $notionLimit -gt 8) { $notionLimit = 5 }
+    $roleProp = $Command.PSObject.Properties['Role']
+    if ($null -eq $roleProp) { $roleProp = $Command.PSObject.Properties['role'] }
+    $role = ConvertTo-NormalizedFirefliesRole ([string]$(if ($null -ne $roleProp) { $roleProp.Value } else { '' }))
+    $modelProp = $Command.PSObject.Properties['Model']
+    if ($null -eq $modelProp) { $modelProp = $Command.PSObject.Properties['model'] }
+    $model = ConvertTo-NormalizedFirefliesModel ([string]$(if ($null -ne $modelProp) { $modelProp.Value } else { '' }))
+    $effortProp = $Command.PSObject.Properties['ReasoningEffort']
+    if ($null -eq $effortProp) { $effortProp = $Command.PSObject.Properties['reasoningEffort'] }
+    $reasoningEffort = ConvertTo-NormalizedFirefliesReasoningEffort ([string]$(if ($null -ne $effortProp) { $effortProp.Value } else { '' }))
     $normShortcut = ConvertTo-NormalizedFirefliesShortcut ([string]$Command.Shortcut)
     return [pscustomobject]@{
         Id = $id.Trim()
@@ -66,6 +146,9 @@ function global:ConvertTo-NormalizedFirefliesCommand {
         Language = $language
         Style = $style
         Length = $length
+        Role = $role
+        Model = $model
+        ReasoningEffort = $reasoningEffort
         TriggerMode = $triggerMode
         AutoCopy = $autoCopy
         AutoHideSeconds = $autoHideSeconds
@@ -76,23 +159,23 @@ function global:ConvertTo-NormalizedFirefliesCommand {
 }
 function global:Get-FirefliesCommandTemplates {
     @(
-        [pscustomobject]@{Id='popraw-pl';Name='Popraw PL';Prompt='Zredaguj treść po polsku, zachowując fakty, znaczenie, stopień stanowczości, negacje, liczby, nazwy, skróty i zobowiązania. Usuń błędy ortograficzne, gramatyczne i interpunkcyjne; nie rozbudowuj bez powodu i nie zmieniaj sensu zdań przeczących.';Shortcut='';Enabled=$false;Profile='extended';OutputMode='both';Language='pl';Style='plain';Length='standard';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14;UseNotion=$false;NotionMode='auto';NotionLimit=5},
-        [pscustomobject]@{Id='tlumacz-fr';Name='Tłumacz na francuski';Prompt='Przetłumacz źródło na naturalny francuski, dobierając poziom formalności do źródła. Zachowaj wszystkie nazwy produktów i firm, kwoty, daty, parametry techniczne, przeczenia i warunki; nie tłumacz kodów systemowych.';Shortcut='';Enabled=$false;Profile='extended';OutputMode='both';Language='fr';Style='plain';Length='standard';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14;UseNotion=$false;NotionMode='auto';NotionLimit=5},
-        [pscustomobject]@{Id='business-en';Name='Business English';Prompt='Przekształć tekst na naturalny business English (neutralny, profesjonalny ton). Zachowaj sens, liczby, terminy i stopień zobowiązań ("we might" to nie "we will", "not approved" pozostaje "not approved").';Shortcut='';Enabled=$false;Profile='extended';OutputMode='both';Language='en';Style='plain';Length='standard';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14;UseNotion=$false;NotionMode='auto';NotionLimit=5},
-        [pscustomobject]@{Id='spotkanie';Name='Podsumuj spotkanie';Prompt='Stwórz wierne podsumowanie wyłącznie z udostępnionych wypowiedzi (Podsumowanie, Kluczowe ustalenia, Decyzje, Działania, Następne kroki). Odróżnij propozycję od decyzji; przy braku danych wpisz „Nie podano”.';Shortcut='';Enabled=$false;Profile='extended';OutputMode='both';Language='pl';Style='structured';Length='standard';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14;UseNotion=$false;NotionMode='auto';NotionLimit=5},
-        [pscustomobject]@{Id='zadania';Name='Wyodrębnij zadania';Prompt='Wyodrębnij wyłącznie zadania jawnie uzgodnione lub zlecone w tabeli Markdown: | Zadanie | Właściciel | Termin | Status dowodu |. Nie wymyślaj właścicieli ani terminów; brakujące pola zapisuj „Nie podano”.';Shortcut='';Enabled=$false;Profile='extended';OutputMode='both';Language='pl';Style='table';Length='standard';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14;UseNotion=$false;NotionMode='auto';NotionLimit=5},
-        [pscustomobject]@{Id='co-poprawic';Name='Co poprawić?';Prompt='Wskaż najważniejszą, wykonalną poprawkę w komunikacji lub procesie wynikającą wyłącznie z przekazanego materiału oraz krótkie uzasadnienie, bez oceniania rozmówców.';Shortcut='';Enabled=$false;Profile='extended';OutputMode='both';Language='pl';Style='structured';Length='standard';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14;UseNotion=$false;NotionMode='auto';NotionLimit=5},
-        [pscustomobject]@{Id='wnioski';Name='Wnioski i ryzyka';Prompt='Wyciągnij wyłącznie wnioski wspierane materiałem. Odróżnij fakty od hipotez, wskaż ryzyka/niejasności, brakujące dane do potwierdzenia i rekomendowany następny krok.';Shortcut='';Enabled=$false;Profile='extended';OutputMode='both';Language='pl';Style='structured';Length='standard';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14;UseNotion=$false;NotionMode='auto';NotionLimit=5},
-        [pscustomobject]@{Id='ton';Name='Analiza tonu (Emotion)';Prompt='Analizuj wyłącznie obserwowalne cechy języka i możliwy odbiór wypowiedzi („może brzmieć...”), przytaczając dokładne cytaty ze źródła i podając neutralniejszą alternatywę. Nie stawiaj diagnoz psychologicznych ani ocen osoby.';Shortcut='';Enabled=$false;Profile='extended';OutputMode='both';Language='pl';Style='structured';Length='standard';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14;UseNotion=$false;NotionMode='auto';NotionLimit=5},
-        [pscustomobject]@{Id='notion-context';Name='Podpowiedź z Notion (ze źródłami)';Prompt='Odpowiedz krótko na ostatnie pytanie z bieżącej rozmowy, wykorzystując wyłącznie potwierdzone fakty z notatek Notion ([N1], [N2]...). Wyraźnie oznacz status (decyzja/propozycja/zadanie/niepotwierdzone) i wskaż konflikty źródeł; przy braku trafień napisz: Brak danych w Notion.';Shortcut='';Enabled=$false;Profile='extended';OutputMode='both';Language='auto';Style='structured';Length='standard';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14;UseNotion=$true;NotionMode='reply';NotionLimit=5}
+        [pscustomobject]@{Id='popraw-pl';Name='Popraw PL';Prompt='Zredaguj treść po polsku, zachowując fakty, znaczenie, stopień stanowczości, negacje, liczby, nazwy, skróty i zobowiązania. Usuń błędy ortograficzne, gramatyczne i interpunkcyjne; nie rozbudowuj bez powodu i nie zmieniaj sensu zdań przeczących.';Shortcut='';Enabled=$false;Profile='extended';OutputMode='both';Language='pl';Style='plain';Length='standard';Role='neutral';Model='';ReasoningEffort='auto';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14;UseNotion=$false;NotionMode='auto';NotionLimit=5},
+        [pscustomobject]@{Id='tlumacz-fr';Name='Tłumacz na francuski';Prompt='Przetłumacz źródło na naturalny francuski, dobierając poziom formalności do źródła. Zachowaj wszystkie nazwy produktów i firm, kwoty, daty, parametry techniczne, przeczenia i warunki; nie tłumacz kodów systemowych.';Shortcut='';Enabled=$false;Profile='extended';OutputMode='both';Language='fr';Style='plain';Length='standard';Role='neutral';Model='';ReasoningEffort='auto';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14;UseNotion=$false;NotionMode='auto';NotionLimit=5},
+        [pscustomobject]@{Id='business-en';Name='Business English';Prompt='Przekształć tekst na naturalny business English (neutralny, profesjonalny ton). Zachowaj sens, liczby, terminy i stopień zobowiązań ("we might" to nie "we will", "not approved" pozostaje "not approved").';Shortcut='';Enabled=$false;Profile='extended';OutputMode='both';Language='en';Style='plain';Length='standard';Role='neutral';Model='';ReasoningEffort='auto';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14;UseNotion=$false;NotionMode='auto';NotionLimit=5},
+        [pscustomobject]@{Id='spotkanie';Name='Podsumuj spotkanie';Prompt='Stwórz wierne podsumowanie wyłącznie z udostępnionych wypowiedzi (Podsumowanie, Kluczowe ustalenia, Decyzje, Działania, Następne kroki). Odróżnij propozycję od decyzji; przy braku danych wpisz „Nie podano”.';Shortcut='';Enabled=$false;Profile='extended';OutputMode='both';Language='pl';Style='structured';Length='standard';Role='pm';Model='';ReasoningEffort='auto';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14;UseNotion=$false;NotionMode='auto';NotionLimit=5},
+        [pscustomobject]@{Id='zadania';Name='Wyodrębnij zadania';Prompt='Wyodrębnij wyłącznie zadania jawnie uzgodnione lub zlecone w tabeli Markdown: | Zadanie | Właściciel | Termin | Status dowodu |. Nie wymyślaj właścicieli ani terminów; brakujące pola zapisuj „Nie podano”.';Shortcut='';Enabled=$false;Profile='extended';OutputMode='both';Language='pl';Style='table';Length='standard';Role='pm';Model='';ReasoningEffort='auto';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14;UseNotion=$false;NotionMode='auto';NotionLimit=5},
+        [pscustomobject]@{Id='co-poprawic';Name='Co poprawić?';Prompt='Wskaż najważniejszą, wykonalną poprawkę w komunikacji lub procesie wynikającą wyłącznie z przekazanego materiału oraz krótkie uzasadnienie, bez oceniania rozmówców.';Shortcut='';Enabled=$false;Profile='extended';OutputMode='both';Language='pl';Style='structured';Length='standard';Role='service-manager';Model='';ReasoningEffort='auto';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14;UseNotion=$false;NotionMode='auto';NotionLimit=5},
+        [pscustomobject]@{Id='wnioski';Name='Wnioski i ryzyka';Prompt='Wyciągnij wyłącznie wnioski wspierane materiałem. Odróżnij fakty od hipotez, wskaż ryzyka/niejasności, brakujące dane do potwierdzenia i rekomendowany następny krok.';Shortcut='';Enabled=$false;Profile='extended';OutputMode='both';Language='pl';Style='structured';Length='standard';Role='pm-sm';Model='';ReasoningEffort='auto';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14;UseNotion=$false;NotionMode='auto';NotionLimit=5},
+        [pscustomobject]@{Id='ton';Name='Analiza tonu (Emotion)';Prompt='Analizuj wyłącznie obserwowalne cechy języka i możliwy odbiór wypowiedzi („może brzmieć...”), przytaczając dokładne cytaty ze źródła i podając neutralniejszą alternatywę. Nie stawiaj diagnoz psychologicznych ani ocen osoby.';Shortcut='';Enabled=$false;Profile='extended';OutputMode='both';Language='pl';Style='structured';Length='standard';Role='neutral';Model='';ReasoningEffort='auto';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14;UseNotion=$false;NotionMode='auto';NotionLimit=5},
+        [pscustomobject]@{Id='notion-context';Name='Podpowiedź z Notion (ze źródłami)';Prompt='Odpowiedz krótko na ostatnie pytanie z bieżącej rozmowy, wykorzystując wyłącznie potwierdzone fakty z notatek Notion ([N1], [N2]...). Wyraźnie oznacz status (decyzja/propozycja/zadanie/niepotwierdzone) i wskaż konflikty źródeł; przy braku trafień napisz: Brak danych w Notion.';Shortcut='';Enabled=$false;Profile='extended';OutputMode='both';Language='auto';Style='structured';Length='standard';Role='pm-sm';Model='';ReasoningEffort='auto';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14;UseNotion=$true;NotionMode='reply';NotionLimit=5}
     )
 }
 function global:Get-DefaultFirefliesCommands {
     @(
-        [pscustomobject]@{Id='summarize';Name='Podsumuj';Prompt='Podsumuj zwięźle ten fragment rozmowy w 3–5 krótkich punktach (kluczowe ustalenia, otwarte tematy i kolejne kroki). Nie wymyślaj faktów, dat ani decyzji spoza tekstu.';Shortcut='Ctrl+Alt+1';Enabled=$true;Profile='extended';OutputMode='both';Language='auto';Style='structured';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14},
-        [pscustomobject]@{Id='translate-fr';Name='Przetłumacz na francuski';Prompt='Przetłumacz podany fragment rozmowy na naturalny, profesjonalny język francuski. Zachowaj znaczenie, nazwy własne, daty i liczby. Zwróć wyłącznie gotowe tłumaczenie po francusku.';Shortcut='Ctrl+Alt+2';Enabled=$true;Profile='extended';OutputMode='both';Language='fr';Style='plain';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14},
-        [pscustomobject]@{Id='assess-risk';Name='Oszacuj ryzyko';Prompt='Wskaż w krótkiej liście wypunktowanej główne ryzyka, niejasności, zależności i brakujące ustalenia wynikające wyłącznie z tego fragmentu rozmowy oraz 1 konkretne pytanie zabezpieczające. Nie wymyślaj faktów.';Shortcut='Ctrl+Alt+3';Enabled=$true;Profile='extended';OutputMode='both';Language='auto';Style='structured';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14},
-        [pscustomobject]@{Id='answer-short';Name='Odpowiedz krótko';Prompt='Zaproponuj jedno lub dwa krótkie, naturalne zdania do powiedzenia w odpowiedzi na ostatnie pytanie. Jeśli rozmowa nie zawiera pytania, zaproponuj jedno użyteczne dopytanie.';Shortcut='Ctrl+Alt+7';Enabled=$true;Profile='short';OutputMode='widget';Language='auto';Style='plain';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14}
+        [pscustomobject]@{Id='summarize';Name='Podsumuj';Prompt='Podsumuj zwięźle ten fragment rozmowy w 3–5 krótkich punktach (kluczowe ustalenia, otwarte tematy i kolejne kroki). Nie wymyślaj faktów, dat ani decyzji spoza tekstu.';Shortcut='Ctrl+Alt+1';Enabled=$true;Profile='extended';OutputMode='both';Language='auto';Style='structured';Role='auto';Model='';ReasoningEffort='auto';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14},
+        [pscustomobject]@{Id='translate-fr';Name='Przetłumacz na francuski';Prompt='Przetłumacz podany fragment rozmowy na naturalny, profesjonalny język francuski. Zachowaj znaczenie, nazwy własne, daty i liczby. Zwróć wyłącznie gotowe tłumaczenie po francusku.';Shortcut='Ctrl+Alt+2';Enabled=$true;Profile='extended';OutputMode='both';Language='fr';Style='plain';Role='neutral';Model='';ReasoningEffort='auto';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14},
+        [pscustomobject]@{Id='assess-risk';Name='Oszacuj ryzyko';Prompt='Wskaż w krótkiej liście wypunktowanej główne ryzyka, niejasności, zależności i brakujące ustalenia wynikające wyłącznie z tego fragmentu rozmowy oraz 1 konkretne pytanie zabezpieczające. Nie wymyślaj faktów.';Shortcut='Ctrl+Alt+3';Enabled=$true;Profile='extended';OutputMode='both';Language='auto';Style='structured';Role='auto';Model='';ReasoningEffort='auto';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14},
+        [pscustomobject]@{Id='answer-short';Name='Odpowiedz krótko';Prompt='Zaproponuj jedno lub dwa krótkie, naturalne zdania do powiedzenia w odpowiedzi na ostatnie pytanie. Jeśli rozmowa nie zawiera pytania, zaproponuj jedno użyteczne dopytanie.';Shortcut='Ctrl+Alt+7';Enabled=$true;Profile='short';OutputMode='widget';Language='auto';Style='plain';Role='auto';Model='';ReasoningEffort='auto';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14}
     )
 }
 function global:ConvertTo-NormalizedFirefliesShortcut {
@@ -203,6 +286,29 @@ function global:Assert-FirefliesCommands {
         if ($null -ne $notionLimitProp -and $null -ne $notionLimitProp.Value) {
             if (($notionLimitProp.Value -isnot [int] -and $notionLimitProp.Value -isnot [long]) -or [int]$notionLimitProp.Value -lt 1 -or [int]$notionLimitProp.Value -gt 8) {
                 throw 'Nieprawidłowy limit źródeł Notion (1–8).'
+            }
+        }
+        $roleProp = $c.PSObject.Properties['Role']
+        if ($null -ne $roleProp -and $null -ne $roleProp.Value) {
+            $rStr = [string]$roleProp.Value
+            if ($rStr.Length -gt 120 -or $rStr -match '[\x00-\x1F\x7F]') {
+                throw 'Nieprawidłowa rola polecenia (maks. 120 znaków, bez znaków sterujących).'
+            }
+        }
+        $modelProp = $c.PSObject.Properties['Model']
+        if ($null -eq $modelProp) { $modelProp = $c.PSObject.Properties['model'] }
+        if ($null -ne $modelProp -and -not [string]::IsNullOrWhiteSpace([string]$modelProp.Value)) {
+            $mNorm = ConvertTo-NormalizedFirefliesModel ([string]$modelProp.Value)
+            if ($mNorm -and $mNorm -cnotmatch '^[A-Za-z0-9._-]{3,60}$') {
+                throw 'Nieprawidłowy identyfikator modelu OpenAI (3–60 znaków: litery, cyfry, . _ -).'
+            }
+        }
+        $effortProp = $c.PSObject.Properties['ReasoningEffort']
+        if ($null -eq $effortProp) { $effortProp = $c.PSObject.Properties['reasoningEffort'] }
+        if ($null -ne $effortProp -and -not [string]::IsNullOrWhiteSpace([string]$effortProp.Value)) {
+            $eNorm = ConvertTo-NormalizedFirefliesReasoningEffort ([string]$effortProp.Value)
+            if ($eNorm -notin @('auto','off','none','minimal','low','medium','high','xhigh')) {
+                throw 'Nieprawidłowa moc rozumowania modelu (auto/none/low/medium/high/xhigh).'
             }
         }
         $shortcut = ConvertTo-NormalizedFirefliesShortcut ([string]$c.Shortcut)

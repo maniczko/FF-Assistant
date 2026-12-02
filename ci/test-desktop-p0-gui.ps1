@@ -226,6 +226,44 @@ try {
         throw 'Expected $wpf.SetState to be available in test-desktop-p0-gui.ps1'
     }
 
+    if (-not ($form.Tag -and $form.Tag.GetSessionState -and $form.Tag.NormalizeAdHocInstruction)) {
+        throw 'Missing GetSessionState / NormalizeAdHocInstruction hooks on $form.Tag'
+    }
+    $sessState = & $form.Tag.GetSessionState
+    $normMixed = & $form.Tag.NormalizeAdHocInstruction ("  Wypisz`r`n`tkluczowe$([char]7) ustalenia`n`ti`trzyzyka  ")
+    if ($normMixed -cne 'Wypisz kluczowe ustalenia i rzyzyka') {
+        throw ('Ad-hoc normalization failed: got [' + $normMixed + ']')
+    }
+    $normBlank = & $form.Tag.NormalizeAdHocInstruction (" `r`n`t$([char]0x1F) ")
+    if ($normBlank -cne '') {
+        throw ('Ad-hoc whitespace normalization should produce empty string, got [' + $normBlank + ']')
+    }
+    $sessState.LastAskUtc = [DateTime]::UtcNow.AddSeconds(-5)
+    $triggersBeforeAdHoc = $sessState.AcceptedTriggers
+    & $form.Tag.TriggerAsk '' "  Wypisz`r`n`tkluczowe ustalenia  " 'pm-sm'
+    Wait-ForUi { $sessState.AcceptedTriggers -gt $triggersBeforeAdHoc -and ($approve.Enabled -or ($sessState.LastCommandId -ceq 'adhoc' -and $wpf.Context.Controls.CopyBtn.IsEnabled -and -not $sessState.ActiveHint -and -not $sessState.DesktopRequest)) } 'adhoc-trigger'
+    if ($approve.Enabled) {
+        $approve.PerformClick()
+        Wait-ForUi { (& $wpf.IsShown) -and $wpf.Context.Controls.CopyBtn.IsEnabled -and ($wpf.Context.ActiveCommandId -ceq 'adhoc') } 'adhoc-approve'
+    }
+    if ($sessState.LastCommandId -cne 'adhoc' -or $sessState.LastAdHocInstruction -cne 'Wypisz kluczowe ustalenia' -or $sessState.LastAdHocRole -cne 'pm-sm') {
+        throw ('Ad-hoc session memory mismatch: cmd=' + $sessState.LastCommandId + ', instr=' + $sessState.LastAdHocInstruction + ', role=' + $sessState.LastAdHocRole)
+    }
+    $selector.SelectedIndex = 0
+    Start-Sleep -Milliseconds 1350
+    $sessState.LastAskUtc = [DateTime]::UtcNow.AddSeconds(-5)
+    $triggersBeforeFresh = $sessState.AcceptedTriggers
+    $fresh = $wpf.Context.Controls.FreshBtn
+    $fresh.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+    Wait-ForUi { $sessState.AcceptedTriggers -gt $triggersBeforeFresh -and ($approve.Enabled -or ($sessState.LastCommandId -ceq 'adhoc' -and $wpf.Context.Controls.CopyBtn.IsEnabled -and -not $sessState.ActiveHint -and -not $sessState.DesktopRequest)) } 'adhoc-fresh-capture'
+    if ($approve.Enabled) {
+        $approve.PerformClick()
+        Wait-ForUi { (& $wpf.IsShown) -and $wpf.Context.Controls.CopyBtn.IsEnabled -and ($wpf.Context.ActiveCommandId -ceq 'adhoc') } 'adhoc-fresh-approve'
+    }
+    if ($sessState.LastCommandId -cne 'adhoc' -or $wpf.Context.ActiveCommandId -cne 'adhoc' -or $sessState.LastAdHocInstruction -cne 'Wypisz kluczowe ustalenia' -or $sessState.LastAdHocRole -cne 'pm-sm') {
+        throw ('FreshBtn reverted away from adhoc target: cmd=' + $sessState.LastCommandId + ', active=' + $wpf.Context.ActiveCommandId + ', instr=' + $sessState.LastAdHocInstruction)
+    }
+
     if (-not ($form.Tag -and $form.Tag.SimulateSessionLock)) {
         throw 'FF-087 missing SimulateSessionLock hook on $form.Tag'
     }
@@ -237,8 +275,8 @@ try {
     $copyAfterLock = $wpf.Context.Controls.CopyBtn
     $fullAfterLock = $wpf.Context.Controls.FullBtn
     $wpfShown = [bool](& $wpf.IsShown)
-    if ($preview.Text -ne '' -or $approve.Enabled -ne $false -or $copyAfterLock.IsEnabled -ne $false -or $fullAfterLock.IsEnabled -ne $false -or $wpfShown) {
-        throw ('FF-087 SimulateSessionLock did not clear UI state cleanly: previewLen=' + $preview.Text.Length + ', approve=' + $approve.Enabled + ', copy=' + $copyAfterLock.IsEnabled + ', full=' + $fullAfterLock.IsEnabled + ', wpfShown=' + $wpfShown)
+    if ($preview.Text -ne '' -or $approve.Enabled -ne $false -or $copyAfterLock.IsEnabled -ne $false -or $fullAfterLock.IsEnabled -ne $false -or $wpfShown -or $sessState.LastAdHocInstruction -ne '' -or $sessState.LastAdHocRole -cne 'auto') {
+        throw ('FF-087 SimulateSessionLock did not clear UI state cleanly: previewLen=' + $preview.Text.Length + ', approve=' + $approve.Enabled + ', copy=' + $copyAfterLock.IsEnabled + ', full=' + $fullAfterLock.IsEnabled + ', wpfShown=' + $wpfShown + ', adHocLen=' + $sessState.LastAdHocInstruction.Length + ', adHocRole=' + $sessState.LastAdHocRole)
     }
 
     . (Join-Path $root 'apps\desktop-windows-test\ConversationState.ps1')
@@ -258,6 +296,241 @@ try {
     if ($wpfMain.Controls.PreviewCard.Visibility -ne [System.Windows.Visibility]::Collapsed -or $wpfMain.Controls.ReadyCard.Visibility -ne [System.Windows.Visibility]::Visible) {
         throw 'WPF main host did not return to ReadyCard cleanly after session lock.'
     }
+    if (-not ($form.Tag -and $form.Tag.GetTrayState -and $form.Tag.RestoreFromTray)) {
+        throw 'Missing tray state hooks on $form.Tag'
+    }
+    if ($null -eq $wpfMain.Controls.BtnMinimizeTray) {
+        throw 'Missing BtnMinimizeTray button on WPF main host.'
+    }
+    $trayInit = & $form.Tag.GetTrayState
+    if (-not $trayInit.HasTrayIcon -or -not $trayInit.TrayVisible -or $trayInit.MinimizedToTray) {
+        throw ('Initial tray state unexpected: has=' + $trayInit.HasTrayIcon + ', vis=' + $trayInit.TrayVisible + ', min=' + $trayInit.MinimizedToTray)
+    }
+    $wpfMain.Controls.BtnMinimizeTray.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+    [Windows.Forms.Application]::DoEvents()
+    $trayMin = & $form.Tag.GetTrayState
+    if (-not $trayMin.MinimizedToTray -or $trayMin.FormVisible -or -not $trayMin.TrayVisible) {
+        throw ('BtnMinimizeTray did not hide window to tray cleanly: min=' + $trayMin.MinimizedToTray + ', formVis=' + $trayMin.FormVisible + ', trayVis=' + $trayMin.TrayVisible)
+    }
+    & $form.Tag.RestoreFromTray
+    [Windows.Forms.Application]::DoEvents()
+    $trayRestored = & $form.Tag.GetTrayState
+    if ($trayRestored.MinimizedToTray -or -not $trayRestored.FormVisible -or $trayRestored.WindowState -cne 'Normal') {
+        throw ('RestoreFromTray did not restore main window cleanly: min=' + $trayRestored.MinimizedToTray + ', formVis=' + $trayRestored.FormVisible + ', state=' + $trayRestored.WindowState)
+    }
+    $form.WindowState = [System.Windows.Forms.FormWindowState]::Minimized
+    [Windows.Forms.Application]::DoEvents()
+    $trayWinMin = & $form.Tag.GetTrayState
+    if (-not $trayWinMin.MinimizedToTray -or $trayWinMin.FormVisible) {
+        throw ('WindowState.Minimized did not hide window to tray: min=' + $trayWinMin.MinimizedToTray + ', formVis=' + $trayWinMin.FormVisible)
+    }
+    & $form.Tag.RestoreFromTray
+    [Windows.Forms.Application]::DoEvents()
+    $trayFinal = & $form.Tag.GetTrayState
+    if ($trayFinal.MinimizedToTray -or -not $trayFinal.FormVisible -or $trayFinal.WindowState -cne 'Normal') {
+        throw 'RestoreFromTray after WindowState.Minimized failed.'
+    }
 
-    'PASS: Desktop WPF Fireflies main window, preview/slice, fast mode, rerun pill, DPI layout, WPF card, G09 copy guard, FF-087 lock wipe, FF-061 ConversationState, FF-021 debounce, FF-029 DPAPI, FF-038 edit, and FF-056 Emotion verified.'
+    if ($null -eq $wpfMain.Controls.BtnDiagFireflies -or $null -eq $wpfMain.Controls.BtnDiagOpenAi -or $null -eq $wpfMain.Controls.BtnDiagBudgetNotion -or $null -eq $wpfMain.Controls.BtnFooterFix -or $null -eq $wpf.Context.Controls.ErrorActionBtn) {
+        throw 'Missing component readiness diodes or fix action buttons.'
+    }
+    if (-not $wpfMain.Controls.DiagFirefliesText.Text.StartsWith('Fireflies UIA:') -or
+        -not $wpfMain.Controls.DiagOpenAiText.Text.StartsWith('OpenAI:') -or
+        [string]::IsNullOrWhiteSpace($wpfMain.Controls.DiagBudgetText.Text)) {
+        throw 'Readiness diodes did not populate labels.'
+    }
+    $dispatchedFixes = New-Object 'System.Collections.Generic.List[string]'
+    $form.Tag.TestFixHandler = { param([string]$aid) [void]$dispatchedFixes.Add($aid) }.GetNewClosure()
+    $form.Tag.TestComponentHealthOverride = @{
+        Fireflies = [pscustomobject]@{ Level = 'warn'; Label = 'Fireflies UIA: brak flagi'; Detail = 'Test FF warning'; ActionId = 'fireflies_launch' }
+        OpenAi = [pscustomobject]@{ Level = 'err'; Label = 'OpenAI: zly klucz'; Detail = 'Test OA error'; ActionId = 'open_api_key' }
+        BudgetNotion = [pscustomobject]@{ Level = 'err'; Label = 'Budzet: wygasl'; Detail = 'Test Budget error'; ActionId = 'open_budget_config' }
+    }
+    $sessState.ActiveFixActionId = 'fireflies_launch'
+    $sessState.ActiveFixActionLabel = 'Uruchom Fireflies z obsluga odczytu'
+    & $sessState.SyncWpfMainFn
+    [Windows.Forms.Application]::DoEvents()
+    if ($wpfMain.Controls.DiagFirefliesText.Text -cne 'Fireflies UIA: brak flagi' -or
+        $wpfMain.Controls.DiagOpenAiText.Text -cne 'OpenAI: zly klucz' -or
+        $wpfMain.Controls.DiagBudgetText.Text -cne 'Budzet: wygasl' -or
+        $wpfMain.Controls.BtnFooterFix.Visibility -ne [System.Windows.Visibility]::Visible -or
+        [string]$wpfMain.Controls.BtnFooterFix.Content -cne 'Uruchom Fireflies z obsluga odczytu') {
+        throw ('Readiness diodes or BtnFooterFix mismatch: ff=' + $wpfMain.Controls.DiagFirefliesText.Text + ', oa=' + $wpfMain.Controls.DiagOpenAiText.Text + ', bn=' + $wpfMain.Controls.DiagBudgetText.Text + ', fixVis=' + $wpfMain.Controls.BtnFooterFix.Visibility)
+    }
+    $clickEv = [System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)
+    $wpfMain.Controls.BtnDiagFireflies.RaiseEvent($clickEv)
+    $wpfMain.Controls.BtnDiagOpenAi.RaiseEvent($clickEv)
+    $wpfMain.Controls.BtnDiagBudgetNotion.RaiseEvent($clickEv)
+    $wpfMain.Controls.BtnFooterFix.RaiseEvent($clickEv)
+    & $wpf.SetState 'FF Assistant' 'OpenAI odrzucilo klucz.' 'Fireflies Desktop' $false $false $false '' $false $false @() @() 'open_api_key' 'Zmien klucz API'
+    if ($wpf.Context.Controls.ErrorActionBtn.Visibility -ne [System.Windows.Visibility]::Visible) {
+        throw 'Floating notification ErrorActionBtn did not become visible.'
+    }
+    $wpf.Context.Controls.ErrorActionBtn.RaiseEvent($clickEv)
+    & $wpf.SetStream 'Podpowiedz' 'Token...' 'OpenAI' 'answer-short'
+    if ($wpf.Context.Controls.ErrorActionBtn.Visibility -ne [System.Windows.Visibility]::Collapsed) {
+        throw 'Floating notification ErrorActionBtn did not collapse during stream.'
+    }
+    $expectedFixSeq = 'fireflies_launch,open_api_key,open_budget_config,fireflies_launch,open_api_key'
+    $actualFixSeq = ($dispatchedFixes.ToArray() -join ',')
+    if ($actualFixSeq -cne $expectedFixSeq) {
+        throw ('Unexpected fix dispatch sequence: ' + $actualFixSeq)
+    }
+    $form.Tag.Remove('TestComponentHealthOverride')
+    $form.Tag.Remove('TestFixHandler')
+    $sessState.ActiveFixActionId = ''
+    $sessState.ActiveFixActionLabel = ''
+    & $sessState.SyncWpfMainFn
+    if ($wpfMain.Controls.BtnFooterFix.Visibility -ne [System.Windows.Visibility]::Collapsed) {
+        throw 'BtnFooterFix did not collapse when cleared.'
+    }
+
+    if ($null -eq $wpf.Context.Controls.AdHocPanel -or $wpf.Context.Controls.AdHocPanel.Visibility -ne [System.Windows.Visibility]::Visible) {
+        throw 'AdHocPanel missing or not visible on desktop notification card.'
+    }
+    if ($wpf.Context.Controls.AdHocInput.Focusable -ne $false) {
+        throw 'AdHocInput must start non-focusable to preserve zero-focus-steal.'
+    }
+    $sessState.LastAskUtc = [DateTime]::UtcNow.AddSeconds(-5)
+    $trigBeforeCap = $sessState.AcceptedTriggers
+    & $form.Tag.TriggerAsk 'summarize'
+    Wait-ForUi { $sessState.AcceptedTriggers -gt $trigBeforeCap -and ($approve.Enabled -or ($sessState.HasCapturedContext -and $wpf.Context.Controls.CopyBtn.IsEnabled -and -not $sessState.ActiveHint -and -not $sessState.DesktopRequest)) } 'card-adhoc-seed'
+    if ($approve.Enabled) {
+        $approve.PerformClick()
+        Wait-ForUi { (& $wpf.IsShown) -and $sessState.HasCapturedContext -and $wpf.Context.Controls.CopyBtn.IsEnabled } 'card-adhoc-seed-approve'
+    }
+    Start-Sleep -Milliseconds 1350
+    $sessState.LastAskUtc = [DateTime]::UtcNow.AddSeconds(-5)
+    $trigBeforeCardAdHoc = $sessState.AcceptedTriggers
+    $wpf.Context.Controls.AdHocInput.Text = "  ocen`r`nspeakera 2  "
+    if ($wpf.Context.Controls.AdHocPlaceholder.Visibility -ne [System.Windows.Visibility]::Collapsed) {
+        throw 'AdHocPlaceholder did not hide when text entered.'
+    }
+    $wpf.Context.Controls.AdHocSendBtn.RaiseEvent($clickEv)
+    Wait-ForUi { $sessState.AcceptedTriggers -gt $trigBeforeCardAdHoc -and (& $wpf.IsShown) -and ($sessState.LastCommandId -ceq 'adhoc') -and $wpf.Context.Controls.CopyBtn.IsEnabled -and (-not $sessState.ActiveHint) -and (-not $sessState.DesktopRequest) } 'card-adhoc-rerun'
+    if ($sessState.LastAdHocInstruction -cne 'ocen speakera 2' -or
+        $sessState.LastCommandTitle -notlike '*ocen speakera 2*' -or
+        $wpf.Context.Controls.AdHocInput.Text -ne '' -or
+        $wpf.Context.Controls.AdHocInput.Focusable -ne $false -or
+        $wpf.Context.LastSubmittedAdHoc -cne 'ocen speakera 2') {
+        throw ('Floating card ad-hoc submit state mismatch: instr=' + $sessState.LastAdHocInstruction + ', title=' + $sessState.LastCommandTitle + ', box=' + $wpf.Context.Controls.AdHocInput.Text + ', focusable=' + $wpf.Context.Controls.AdHocInput.Focusable)
+    }
+
+    $richMd = "## **Ocena** speakera`n`n- Glowny punkt`n- Punkt **nr 1**`n  - Podpunkt zagniezdzony`n1. Krok pierwszy`n---`n> Linia 1 cytatu`n> Linia 2 cytatu"
+    & $wpf.SetState 'Ocena' $richMd 'Test' $true $false $false 'adhoc' $true $true
+    [Windows.Forms.Application]::DoEvents()
+    $bp = $wpf.Context.Controls.BodyPanel
+    $hasRule = @($bp.Children | Where-Object { $_ -is [System.Windows.Controls.Border] -and $_.Height -eq 1 }).Count -eq 1
+    $hasQuoteGroup = @($bp.Children | Where-Object { $_ -is [System.Windows.Controls.Border] -and $_.Child -is [System.Windows.Controls.StackPanel] -and $_.Child.Children.Count -eq 2 }).Count -eq 1
+    $hasSubBullet = @($bp.Children | Where-Object { $_ -is [System.Windows.Controls.Grid] -and $_.Margin.Left -ge 14 }).Count -ge 1
+    if (-not ($hasRule -and $hasQuoteGroup -and $hasSubBullet)) {
+        throw ('Rich Markdown card layout check failed: rule=' + $hasRule + ', quoteGroup=' + $hasQuoteGroup + ', subBullet=' + $hasSubBullet)
+    }
+    $plainRendered = ConvertTo-FfPlainText -Markdown $richMd
+    if ($plainRendered -match '---|\*\*') {
+        throw ('ConvertTo-FfPlainText left raw Markdown tokens: ' + $plainRendered)
+    }
+
+    # Global action shortcut handlers: AdHoc focus (Ctrl+Alt+Q) + Enter, Copy (Ctrl+Alt+K), Refresh capture (Ctrl+Alt+R)
+    & $form.Tag.TriggerActionHotkey '__ff_action:copy_answer'
+    if ($wpf.Context.Controls.CopiedBadge.Visibility -ne [System.Windows.Visibility]::Visible) {
+        throw ('Ctrl+Alt+K action shortcut did not trigger copy badge on card: status=' + $status.Text + ', copyEn=' + $wpf.Context.Controls.CopyBtn.IsEnabled + ', ansLen=' + $sessState.LastAnswer.Length + ', mdLen=' + $sessState.LastMarkdown.Length + ', badge=' + $wpf.Context.Controls.CopiedBadge.Visibility)
+    }
+    $clipCheck = [Windows.Forms.Clipboard]::GetText()
+    if ([string]::IsNullOrWhiteSpace($clipCheck)) {
+        throw 'Ctrl+Alt+K action shortcut copied empty text.'
+    }
+    & $form.Tag.TriggerActionHotkey '__ff_action:adhoc_focus'
+    [Windows.Forms.Application]::DoEvents()
+    if (-not $wpf.Context.EditingAdHoc -or $wpf.Context.Controls.AdHocInput.Focusable -ne $true) {
+        throw ('Ctrl+Alt+Q action shortcut did not activate AdHoc input focus: editing=' + $wpf.Context.EditingAdHoc + ', focusable=' + $wpf.Context.Controls.AdHocInput.Focusable)
+    }
+    Start-Sleep -Milliseconds 1400
+    $sessState.LastAskUtc = [DateTime]::UtcNow.AddSeconds(-5)
+    $trigBeforeHotkeyAdHoc = $sessState.AcceptedTriggers
+    $wpf.Context.Controls.AdHocInput.Text = ('co ustali' + [char]0x0107 + ' po spotkaniu?')
+    $enterArgs = [System.Windows.Input.KeyEventArgs]::new([System.Windows.Input.Keyboard]::PrimaryDevice, [System.Windows.PresentationSource]::FromVisual($wpf.Context.Controls.AdHocInput), 0, [System.Windows.Input.Key]::Return)
+    $enterArgs.RoutedEvent = [System.Windows.UIElement]::PreviewKeyDownEvent
+    $wpf.Context.Controls.AdHocInput.RaiseEvent($enterArgs)
+    Wait-ForUi { $sessState.AcceptedTriggers -gt $trigBeforeHotkeyAdHoc -and (& $wpf.IsShown) -and ($sessState.LastCommandId -ceq 'adhoc') -and $wpf.Context.Controls.CopyBtn.IsEnabled -and (-not $sessState.ActiveHint) -and (-not $sessState.DesktopRequest) } 'card-hotkey-adhoc-enter'
+    if ($wpf.Context.Controls.AdHocInput.Focusable -ne $false -or $sessState.LastAdHocInstruction -cne ('co ustali' + [char]0x0107 + ' po spotkaniu?')) {
+        throw 'Enter submission after Ctrl+Alt+Q did not restore non-focusable state or preserve instruction.'
+    }
+    Start-Sleep -Milliseconds 1400
+    $sessState.LastAskUtc = [DateTime]::UtcNow.AddSeconds(-5)
+    $trigBeforeRefreshHk = $sessState.AcceptedTriggers
+    & $form.Tag.TriggerActionHotkey '__ff_action:refresh_capture'
+    Wait-ForUi { $sessState.AcceptedTriggers -gt $trigBeforeRefreshHk -and ($approve.Enabled -or ($wpf.Context.Controls.CopyBtn.IsEnabled -and -not $sessState.ActiveHint -and -not $sessState.DesktopRequest)) } 'card-hotkey-refresh'
+    if ($approve.Enabled) {
+        $approve.PerformClick()
+        Wait-ForUi { (& $wpf.IsShown) -and $wpf.Context.Controls.CopyBtn.IsEnabled -and -not $sessState.ActiveHint } 'card-hotkey-refresh-approve'
+    }
+
+    $wasPinnedHk = [bool]$wpf.Context.Pinned
+    & $form.Tag.TriggerActionHotkey '__ff_action:toggle_pin'
+    Wait-ForUi { [bool]$wpf.Context.Pinned -ne $wasPinnedHk } 'card-hotkey-pin-toggle'
+    & $form.Tag.TriggerActionHotkey '__ff_action:toggle_pin'
+    Wait-ForUi { [bool]$wpf.Context.Pinned -eq $wasPinnedHk } 'card-hotkey-pin-restore'
+
+    & $form.Tag.TriggerActionHotkey '__ff_action:open_full'
+    Wait-ForUi { $null -ne $sessState.FullForm -and -not $sessState.FullForm.IsDisposed -and $sessState.FullForm.Window.IsVisible } 'card-hotkey-full-open'
+    & $sessState.FullForm.Close
+    [System.Windows.Forms.Application]::DoEvents()
+
+    $fast.Checked = $false
+    [System.Windows.Forms.Application]::DoEvents()
+    $trayClickEv = New-Object System.Windows.RoutedEventArgs ([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)
+    $wpfMain.Controls.BtnMinimizeTray.RaiseEvent($trayClickEv)
+    Wait-ForUi { $sessState.MinimizedToTray -and -not $form.Visible } 'tray-minimize-before-preview'
+    Start-Sleep -Milliseconds 1400
+    $sessState.LastAskUtc = [DateTime]::UtcNow.AddSeconds(-5)
+    $trigBeforeTrayPreview = $sessState.AcceptedTriggers
+    & $form.Tag.TriggerAsk 'summarize'
+    Wait-ForUi { $sessState.AcceptedTriggers -gt $trigBeforeTrayPreview -and $approve.Enabled -and -not $sessState.MinimizedToTray -and $form.Visible } 'preview-auto-restore-from-tray'
+    $approve.PerformClick()
+    Wait-ForUi { (& $wpf.IsShown) -and $wpf.Context.Controls.CopyBtn.IsEnabled -and -not $sessState.ActiveHint -and -not $sessState.DesktopRequest } 'preview-after-tray-restore-complete'
+
+    $histTotal = $sessState.AnswerHistory.Count
+    if ($histTotal -lt 2) { throw "Expected at least 2 RAM history entries, got $histTotal." }
+    if ($wpf.Context.Controls.HistoryNavPanel.Visibility -ne [System.Windows.Visibility]::Visible) {
+        throw 'HistoryNavPanel should be Visible when >= 2 answers exist in RAM history.'
+    }
+    if ($wpf.Context.Controls.HistCounterText.Text -cne "$histTotal/$histTotal") {
+        throw "Unexpected initial history counter: $($wpf.Context.Controls.HistCounterText.Text)"
+    }
+    $latestHistTitle = $wpf.Context.Controls.Title.Text
+    $latestHistAns = $sessState.LastAnswer
+    $wpf.Context.Controls.HistPrevBtn.RaiseEvent($trayClickEv)
+    Wait-ForUi { $sessState.HistoryIndex -eq ($histTotal - 2) } 'card-history-prev'
+    if ($wpf.Context.Controls.HistCounterText.Text -cne "$($histTotal - 1)/$histTotal") {
+        throw "History counter did not step back: $($wpf.Context.Controls.HistCounterText.Text)"
+    }
+    if ($sessState.LastAnswer -ceq $latestHistAns -and $wpf.Context.Controls.Title.Text -ceq $latestHistTitle) {
+        throw 'History prev navigation did not switch displayed answer/title.'
+    }
+    $wpf.Context.Controls.HistNextBtn.RaiseEvent($trayClickEv)
+    Wait-ForUi { $sessState.HistoryIndex -eq ($histTotal - 1) } 'card-history-next'
+    if ($wpf.Context.Controls.HistCounterText.Text -cne "$histTotal/$histTotal" -or $sessState.LastAnswer -cne $latestHistAns -or $wpf.Context.Controls.Title.Text -cne $latestHistTitle) {
+        throw 'History next navigation did not restore latest answer/title.'
+    }
+
+    Start-Sleep -Milliseconds 400
+    $sessState.LastAskUtc = [DateTime]::UtcNow.AddSeconds(-5)
+    $wpf.Context.Controls.AdHocNotionToggle.RaiseEvent($trayClickEv)
+    if ($wpf.Context.UseNotionForAdHoc -ne $true) { throw 'AdHocNotionToggle click did not enable UseNotionForAdHoc.' }
+    $wpf.Context.Controls.AdHocInput.Text = 'Klient Alfa czy Klient Beta budzet'
+    $trigBeforeNotionAdHoc = $sessState.AcceptedTriggers
+    & $wpf.SubmitAdHoc
+    Wait-ForUi { $sessState.AcceptedTriggers -gt $trigBeforeNotionAdHoc -and $wpf.Context.Controls.NotionAmbiguousBar.Visibility -eq [System.Windows.Visibility]::Visible -and $wpf.Context.Controls.NotionCandidatesPanel.Children.Count -ge 2 } 'card-adhoc-notion-ambiguous'
+    $trigBeforePickCand = $sessState.AcceptedTriggers
+    $wpf.Context.Controls.NotionCandidatesPanel.Children[0].RaiseEvent($trayClickEv)
+    Wait-ForUi { $sessState.AcceptedTriggers -gt $trigBeforePickCand -and (& $wpf.IsShown) -and -not $sessState.ActiveHint -and -not $sessState.DesktopRequest -and $wpf.Context.Controls.NotionSourcesPanel.Visibility -eq [System.Windows.Visibility]::Visible } 'card-notion-ambiguous-pick-retry'
+    if ($wpf.Context.Controls.NotionAmbiguousBar.Visibility -ne [System.Windows.Visibility]::Collapsed -or -not $sessState.NotionClient) {
+        throw 'Ambiguous candidate retry did not clear candidate bar or set NotionClient.'
+    }
+
+    & $form.Tag.SimulateSessionLock
+    Wait-ForUi { $sessState.AnswerHistory.Count -eq 0 -and $sessState.HistoryIndex -eq -1 -and $wpf.Context.Controls.HistoryNavPanel.Visibility -eq [System.Windows.Visibility]::Collapsed -and $wpf.Context.UseNotionForAdHoc -eq $false -and $sessState.LastAdHocUseNotion -eq $false } 'lock-wipes-ram-history'
+
+    'PASS: Desktop WPF Fireflies main window, preview/slice, fast mode, rerun pill, DPI layout, WPF card, G09 copy guard, FF-087 lock wipe, FF-061 ConversationState, FF-021 debounce, FF-029 DPAPI, FF-038 edit, tray minimize/restore, preview auto-restore, readiness diodes/fix actions, card ad-hoc prompt, card +Notion ambiguous picker, action hotkeys Q/K/R/P/F, RAM history nav, rich Markdown formatting, and FF-056 Emotion verified.'
 } finally { $form.Close(); $form.Dispose() }

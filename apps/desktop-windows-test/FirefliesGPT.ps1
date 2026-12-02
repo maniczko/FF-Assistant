@@ -86,11 +86,12 @@ try {
  $settings.Add_Click({[Windows.Forms.MessageBox]::Show('Zamknij to okno i uruchom Edytor-polecen.ps1. Zmiany wczytują się po ponownym uruchomieniu. Skróty nie są jeszcze rejestrowane.','Polecenia')|Out-Null})
  $form.Add_KeyDown({if($_.KeyCode -eq [Windows.Forms.Keys]::Escape){$form.Close()}})
  $form.Add_Shown({$timer.Start()})
- [void]$form.ShowDialog()
+ [void][Windows.Forms.Application]::Run($form)
 } finally {
  if($timer){$timer.Stop();$timer.Dispose()}
  if($copyProcess){try{if(!$copyProcess.HasExited){$copyProcess.Kill()}}catch{};$copyProcess.Dispose()}
  if($apiWorker){try{$apiWorker.Stop()}catch{};$apiWorker.Dispose()}
  if($apiRunspace){$apiRunspace.Dispose()}
+ if($form -and -not $form.IsDisposed){$form.Dispose()}
  $mutex.ReleaseMutex();$mutex.Dispose()
 }
