@@ -160,6 +160,7 @@ function Invoke-FfEnsureWithFlag {
     $roots = @(Get-FfInstallRoots)
     $rows = @(Get-FfSessionProcesses)
     $accessibilityTrial = $EnsureOnly -and -not $RestartIfIdle -and $env:FF_DESKTOP_AX_TRIAL -eq '1'
+    $restartMode = if ($env:FF_DESKTOP_AX_TRIAL -eq '1') { 'accessibility' } else { 'candidate' }
     if ($rows.Count -gt 0) {
         $picked = Resolve-FfLatestTrustedImage -Rows $rows -Roots $roots
         $verNotice = Get-FfVersionStateNotice -CurrentVersion ([string]$picked.version)
@@ -169,7 +170,7 @@ function Invoke-FfEnsureWithFlag {
             $status = if ($confirmed) { 'accessibility_confirmed' } else { 'accessibility_pending' }
             return @{ ok = $true; status = $status; version = $picked.version }
         }
-        if ($null -ne $main -and (Test-FfMainArguments $main.CommandLine $picked.path 'candidate')) {
+        if ($null -ne $main -and (Test-FfMainArguments $main.CommandLine $picked.path $restartMode)) {
             return @{ ok = $true; status = 'already_flagged'; version = $picked.version; publisher = $picked.publisher; versionChanged = $verNotice.versionChanged; previousVersion = $verNotice.previousVersion }
         }
         if ($EnsureOnly -and -not $RestartIfIdle) {
@@ -201,7 +202,7 @@ function Invoke-FfEnsureWithFlag {
             }
             if (@(Get-FfSessionProcesses).Count -gt 0) { throw 'still_running' }
         }
-        Start-FfProcessWithFlag -Picked $picked
+        Start-FfProcessWithFlag -Picked $picked -Mode $restartMode
         return @{ ok = $true; status = 'restarted_with_flag'; version = $picked.version; publisher = $picked.publisher }
     }
 
@@ -210,7 +211,7 @@ function Invoke-FfEnsureWithFlag {
         Start-FfProcessWithFlag -Picked $picked -Mode accessibility
         return @{ ok = $true; status = 'accessibility_confirmed'; version = $picked.version }
     }
-    Start-FfProcessWithFlag -Picked $picked
+    Start-FfProcessWithFlag -Picked $picked -Mode $restartMode
     return @{ ok = $true; status = 'launched_with_flag'; version = $picked.version; publisher = $picked.publisher }
 }
 

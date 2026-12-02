@@ -82,6 +82,13 @@ try {
     $script:trialStarted = $false
     $cold = Invoke-FfEnsureWithFlag -EnsureOnly
     if (-not $script:trialStarted -or $cold.status -ne 'accessibility_confirmed') { throw 'Missing accessibility cold launch' }
+    $script:trialStarted = $false
+    $coldRestart = Invoke-FfEnsureWithFlag -RestartIfIdle
+    if (-not $script:trialStarted -or $coldRestart.status -ne 'launched_with_flag') { throw 'RestartIfIdle under FF_DESKTOP_AX_TRIAL did not preserve accessibility mode' }
+    $script:mockRows = @(
+        @{ ProcessId = 102; ParentProcessId = 1; ExecutablePath = $exe11; CreationDate = [datetime]'2026-11-28T05:00:00Z'; CommandLine = $trialLine }
+    )
+    if ((Invoke-FfEnsureWithFlag -RestartIfIdle).status -ne 'already_flagged') { throw 'Expected already_flagged when accessibility flag already present' }
 
     Write-Output 'PASS: 1-click Fireflies FF-011 launcher resolver, publisher guard, and active-meeting safety verified'
 } finally {

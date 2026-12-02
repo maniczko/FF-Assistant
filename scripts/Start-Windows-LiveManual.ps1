@@ -6,16 +6,20 @@
 param(
  [Parameter(ParameterSetName='Live')][switch]$Live,
  [Parameter(ParameterSetName='OpenAITest')][switch]$OpenAITest,
- [Parameter(ParameterSetName='Desktop')][ValidateSet('Demo','Live')][string]$DesktopMode
+ [Parameter(ParameterSetName='Desktop')][ValidateSet('Demo','Live')][string]$DesktopMode,
+ [switch]$FullPreflight
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+$isHiddenHost = [string]$env:FF_HIDDEN_HOST -eq '1'
+try {
 # Always check local dependencies and PowerShell syntax before creating the UI.
 # The preflight is read-only and makes no Fireflies/OpenAI requests.
 $preflight = Join-Path $root 'scripts\Preflight-Windows.ps1'
 try {
  $global:LASTEXITCODE = 0
- $preflightJson = & $preflight
+ $useFullPreflight = [bool]$FullPreflight -or ([string]$env:FF_FULL_PREFLIGHT -eq '1')
+ $preflightJson = if ($useFullPreflight) { & $preflight } else { & $preflight -Fast }
  if ($LASTEXITCODE -ne 0) { throw 'Preflight returned a failure.' }
  $preflightReport = $preflightJson | ConvertFrom-Json -ErrorAction Stop
  if ($preflightReport.check -ne 'ff_windows_offline_preflight' -or $preflightReport.ready -ne $true) { throw 'Preflight is not ready.' }
@@ -25,6 +29,7 @@ try {
 $entry = Join-Path $root 'apps\desktop-windows-test\FirefliesGPT.ps1'
 if (-not (Test-Path -LiteralPath $entry -PathType Leaf)) { throw 'Brak wersji testowej Ff Assistant' }
 $args = @('-NoLogo','-NoProfile','-STA','-File',$entry)
+if ($isHiddenHost) { $args = @('-WindowStyle','Hidden') + $args }
 if ($Live) {
  foreach ($name in @('FIREFLIES_API_KEY','FIREFLIES_TRANSCRIPT_ID','OPENAI_API_KEY')) {
   if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name,'Process'))) {
@@ -74,3 +79,12 @@ if ($DesktopMode -eq 'Live' -and [Threading.Thread]::CurrentThread.ApartmentStat
  & powershell.exe @args
 }
 if ($LASTEXITCODE -ne 0) { throw ('Host Windows zakończył działanie: '+$LASTEXITCODE) }
+} catch {
+ if ($isHiddenHost) {
+  try {
+   Add-Type -AssemblyName System.Windows.Forms
+   [void][Windows.Forms.MessageBox]::Show(([string]$_.Exception.Message), 'FF Assistant', [Windows.Forms.MessageBoxButtons]::OK, [Windows.Forms.MessageBoxIcon]::Error)
+  } catch {}
+ }
+ throw
+}
