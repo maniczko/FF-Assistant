@@ -1,7 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync, spawn, spawnSync} from 'node:child_process';
-import {existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {runCaptureTrials, captureTrialOptions} from '../../scripts/capture-trials.mjs';
@@ -10,6 +11,11 @@ import {createDesktopReader} from '../capture/desktop-reader.mjs';
 import {defaultJournalPath} from '../capture/capture-journal.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
+function mkFf011TempDir() {
+  let base;
+  try { base = realpathSync.native(tmpdir()); } catch { base = tmpdir(); }
+  return mkdtempSync(join(base, 'ff011-test-'));
+}
 const id = {status:'identified', running:false, publisher:'Test Fixture', version:'2.0.10.0'};
 const target = {pid:123, windowId:'1.234', recordingId:'3.456'};
 const preflight = {ok:true, panel:'expanded', tab:'transcript', active:true, detail:'v2:surface', target};
@@ -111,7 +117,7 @@ test('reject any nonempty inherited journal override before filesystem access, k
 });
 
 test('separate exclusive results: neither historical nor colliding files can become current evidence', async () => {
-  const dir = mkdtempSync(join(root,'.ff011-test-'));
+  const dir = mkFf011TempDir();
   try {
     writeFileSync(join(dir,'capture-trials.json'),sensitive);
     for (const mode of ['candidate','control']) {
@@ -183,7 +189,7 @@ test('a denied interactive start explains missing publisher, blank consent, or W
 });
 
 test('CLI runs through a directory alias; importing either module does not run it', () => {
-  const dir=mkdtempSync(join(root,'.ff011-test-'));
+  const dir=mkFf011TempDir();
   try {
     // /proc/self/cwd is a real directory symlink even on workspace mounts without symlink creation.
     const alias=process.platform==='linux'?'/proc/self/cwd/scripts':join(dir,'scripts');
@@ -200,7 +206,7 @@ function fixtureStore(local, validate = () => {}, id) {
 }
 
 test('unsafe storage, an existing production journal and a colliding run all fail closed', async () => {
-  const local=mkdtempSync(join(root,'.ff011-test-'));
+  const local=mkFf011TempDir();
   try {
     const denied=fixtureStore(local,()=>{throw Error('storage_unsafe');});
     assert.throws(denied.prepare,/storage_unsafe/); assert.throws(denied.begin,/storage_unsafe/);
@@ -223,7 +229,7 @@ test('unsafe storage, an existing production journal and a colliding run all fai
 for (const [panel,recovery,journal] of [['restored',null,'clear'],['unconfirmed','restored','clear'],
   ['target_gone',null,'retained'],['user_changed',null,'retained'],['unconfirmed','unconfirmed','retained']]) {
   test(`real reader, foreign journal appears after gate: ${panel}/${recovery} leaves own journal ${journal}`, async () => {
-    const local=mkdtempSync(join(root,'.ff011-test-'));
+    const local=mkFf011TempDir();
     try {
       const store=fixtureStore(local); mkdirSync(store.dir);
       const prod=defaultJournalPath({LOCALAPPDATA:local}), own=join(store.dir,store.run,'capture-journal.json');
@@ -262,7 +268,7 @@ for (const [panel,recovery,journal] of [['restored',null,'clear'],['unconfirmed'
 }
 
 test('only a successful exclusive report write permits a success line; no raw write error or success on failure', async () => {
-  const local=mkdtempSync(join(root,'.ff011-test-'));
+  const local=mkFf011TempDir();
   try {
     for (const failure of [false,true]) {
       const store=fixtureStore(local); mkdirSync(store.dir,{recursive:true}); store.begin();
@@ -278,7 +284,7 @@ test('only a successful exclusive report write permits a success line; no raw wr
 
 test('Windows PowerShell process/argument/storage contract (fixtures only)',  {skip:process.platform!=='win32'}, () => {
   const exe = join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
-  const fixture=mkdtempSync(join(root,'.ff011-test-'));
+  const fixture=mkFf011TempDir();
   try {
     const result = execFileSync(exe,['-NoProfile','-NonInteractive','-File',join(root,'ci','test-fireflies-launch-profile.ps1'),'-Fixture',fixture],{timeout:20000});
     assert.match(result.toString(), /Profile contract PASS/);
