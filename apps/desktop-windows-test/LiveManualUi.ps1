@@ -145,6 +145,8 @@ function global:Register-FfLiveManualUi {
         GetDiagnosticsFn = $null
         ResolveErrorActionFn = $null
         SubmitCardAdHocFn = $null
+        ActionShortcuts = $null
+        MouseHook = $null
     }
 
     $commandsConfigPath = if ($isDesktop) {
@@ -152,6 +154,7 @@ function global:Register-FfLiveManualUi {
     } else {
         Join-Path (Join-Path $env:LOCALAPPDATA 'FfAssistant-Preview') 'commands.json'
     }
+    $actionShortcutsPath = Get-FirefliesActionShortcutsPath -CommandsPath $commandsConfigPath
     $notionConfigPath = if ($env:FF_NOTION_CONFIG_FILE) {
         [string]$env:FF_NOTION_CONFIG_FILE
     } else {
@@ -160,9 +163,16 @@ function global:Register-FfLiveManualUi {
     $loadCommandDefs = {
         try {
             $loaded = @(Read-FirefliesCommands $commandsConfigPath | Where-Object { $_.Enabled })
-            if ($loaded.Count -gt 0) { $state.CommandDefs = $loaded; return }
-        } catch {}
-        $state.CommandDefs = @(Get-DefaultFirefliesCommands)
+            if ($loaded.Count -gt 0) { $state.CommandDefs = $loaded }
+            else { $state.CommandDefs = @(Get-DefaultFirefliesCommands) }
+        } catch {
+            $state.CommandDefs = @(Get-DefaultFirefliesCommands)
+        }
+        try {
+            $state.ActionShortcuts = Read-FirefliesActionShortcuts -Path $actionShortcutsPath
+        } catch {
+            $state.ActionShortcuts = Get-DefaultFirefliesActionShortcuts
+        }
     }.GetNewClosure()
     & $loadCommandDefs
 
@@ -173,6 +183,7 @@ function global:Register-FfLiveManualUi {
         Add-Type -TypeDefinition @'
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.Windows.Forms;
 using System.Runtime.InteropServices;
 public static class FfLatencyExport {
@@ -235,6 +246,93 @@ public sealed class FfLiveHotkeyFilter : IMessageFilter, IDisposable {
         return false;
     }
     public void Dispose() { Unregister(); }
+}
+public sealed class FfMouseButtonHook : IDisposable {
+    const int WH_MOUSE_LL = 14;
+    const int WM_XBUTTONDOWN = 0x020B;
+    const int WM_XBUTTONUP = 0x020C;
+    delegate IntPtr LowLevelMouseProc(int nCode, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll", CharSet=CharSet.Auto, SetLastError=true)]
+    static extern IntPtr SetWindowsHookEx(int idHook, LowLevelMouseProc lpfn, IntPtr hMod, uint dwThreadId);
+    [DllImport("user32.dll", CharSet=CharSet.Auto, SetLastError=true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool UnhookWindowsHookEx(IntPtr hhk);
+    [DllImport("user32.dll", CharSet=CharSet.Auto, SetLastError=true)]
+    static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+    [DllImport("kernel32.dll", CharSet=CharSet.Auto, SetLastError=true)]
+    static extern IntPtr GetModuleHandle(string lpModuleName);
+
+    private readonly Control target;
+    private readonly LowLevelMouseProc proc;
+    private IntPtr hookId = IntPtr.Zero;
+    private int lastTick = 0;
+    public bool InterceptXButton1 { get; set; }
+    public bool InterceptXButton2 { get; set; }
+    public event EventHandler<int> XButtonPressed;
+    public bool IsInstalled { get { return hookId != IntPtr.Zero; } }
+
+    public FfMouseButtonHook(Control uiTarget) {
+        target = uiTarget;
+        proc = HookCallback;
+    }
+    public bool Install() {
+        if (hookId != IntPtr.Zero) return true;
+        IntPtr mod = GetModuleHandle(null);
+        hookId = SetWindowsHookEx(WH_MOUSE_LL, proc, mod, 0);
+        return hookId != IntPtr.Zero;
+    }
+    public void Uninstall() {
+        if (hookId != IntPtr.Zero) {
+            try { UnhookWindowsHookEx(hookId); } catch {}
+            hookId = IntPtr.Zero;
+        }
+    }
+    private IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam) {
+        if (nCode >= 0) {
+            int msg = wParam.ToInt32();
+            if (msg == WM_XBUTTONDOWN || msg == WM_XBUTTONUP) {
+                int mouseData = Marshal.ReadInt32(lParam, 8);
+                int btn = (mouseData >> 16) & 0xFFFF;
+                bool matched = (btn == 1 && InterceptXButton1) || (btn == 2 && InterceptXButton2);
+                if (matched) {
+                    if (msg == WM_XBUTTONDOWN) {
+                        int now = Environment.TickCount;
+                        if (unchecked(now - lastTick) >= 220) {
+                            lastTick = now;
+                            EventHandler<int> h = XButtonPressed;
+                            if (h != null && target != null && !target.IsDisposed && target.IsHandleCreated) {
+                                int capturedBtn = btn;
+                                try { target.BeginInvoke(new Action(() => h(this, capturedBtn))); } catch {}
+                            }
+                        }
+                    }
+                    return (IntPtr)1;
+                }
+            }
+        }
+        return CallNextHookEx(hookId, nCode, wParam, lParam);
+    }
+    public void Dispose() { Uninstall(); }
+}
+public sealed class FfDarkTrayColorTable : ProfessionalColorTable {
+    public override Color ToolStripDropDownBackground { get { return Color.FromArgb(20, 21, 40); } }
+    public override Color MenuBorder { get { return Color.FromArgb(52, 56, 96); } }
+    public override Color MenuItemBorder { get { return Color.FromArgb(142, 107, 255); } }
+    public override Color MenuItemSelected { get { return Color.FromArgb(43, 47, 82); } }
+    public override Color MenuItemSelectedGradientBegin { get { return Color.FromArgb(43, 47, 82); } }
+    public override Color MenuItemSelectedGradientEnd { get { return Color.FromArgb(43, 47, 82); } }
+    public override Color SeparatorDark { get { return Color.FromArgb(46, 50, 84); } }
+    public override Color SeparatorLight { get { return Color.FromArgb(46, 50, 84); } }
+    public override Color ImageMarginGradientBegin { get { return Color.FromArgb(20, 21, 40); } }
+    public override Color ImageMarginGradientMiddle { get { return Color.FromArgb(20, 21, 40); } }
+    public override Color ImageMarginGradientEnd { get { return Color.FromArgb(20, 21, 40); } }
+}
+public sealed class FfDarkTrayRenderer : ToolStripProfessionalRenderer {
+    public FfDarkTrayRenderer() : base(new FfDarkTrayColorTable()) { RoundedEdges = false; }
+    protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e) {
+        e.TextColor = e.Item.Enabled ? Color.FromArgb(244, 245, 250) : Color.FromArgb(120, 125, 160);
+        base.OnRenderItemText(e);
+    }
 }
 public sealed class FfLiveHintPopup : Form {
     [DllImport("gdi32.dll")] static extern IntPtr CreateRoundRectRgn(int l,int t,int r,int b,int w,int h);
@@ -546,6 +644,7 @@ public static class FfStdoutWakeup {
         if ($null -ne $state.SelectAmbiguousClientFn) { & $state.SelectAmbiguousClientFn $cand }
     }.GetNewClosure())
     & $wpfNotice.SetCommands $state.CommandDefs ([string]$state.CommandDefs[0].Id) $false
+    & $wpfNotice.SetActionShortcuts $state.ActionShortcuts
     $Form.Tag = @{ WpfNotification = $wpfNotice; ConfigPath = $commandsConfigPath }
 
     $resetStream = {
@@ -749,6 +848,8 @@ public static class FfStdoutWakeup {
 
     $hotkey = New-Object -TypeName FfLiveHotkeyFilter -ArgumentList @($Form.Handle)
     [Windows.Forms.Application]::AddMessageFilter($hotkey)
+    $mouseHook = New-Object -TypeName FfMouseButtonHook -ArgumentList @($Form)
+    $state.MouseHook = $mouseHook
     $poll = New-Object Windows.Forms.Timer
     $poll.Interval = 100
 
@@ -945,6 +1046,7 @@ public static class FfStdoutWakeup {
             $approve.Enabled = $false
         }
         $hotkey.Unregister()
+        if ($null -ne $state.MouseHook) { $state.MouseHook.Uninstall() }
         if ($null -ne $state.Process) {
             $p = $state.Process
             $state.Process = $null
@@ -1060,92 +1162,7 @@ public static class FfStdoutWakeup {
             }.GetNewClosure())
             return
         }
-        $dlg = New-Object Windows.Forms.Form
-        $dlg.Text = 'FF Assistant — Klucz API OpenAI (DPAPI)'
-        $dlg.ClientSize = New-Object Drawing.Size(460, 220)
-        $dlg.StartPosition = 'CenterParent'
-        $dlg.FormBorderStyle = 'FixedDialog'
-        $dlg.MaximizeBox = $false
-        $dlg.MinimizeBox = $false
-        $dlg.BackColor = [Drawing.Color]::FromArgb(24, 24, 38)
-        $dlg.ForeColor = [Drawing.Color]::White
-
-        $cur = & $fnStatus -Force
-        $lblCur = New-Object Windows.Forms.Label
-        $lblCur.SetBounds(18, 16, 424, 38)
-        $lblCur.ForeColor = [Drawing.Color]::FromArgb(200, 194, 230)
-        $lblCur.Text = if ($cur.HasKey) {
-            'Aktywny klucz (' + [string]$cur.Source + '): ' + [string]$cur.Masked
-        } else {
-            'Brak skonfigurowanego klucza API OpenAI.'
-        }
-
-        $lblNew = New-Object Windows.Forms.Label
-        $lblNew.SetBounds(18, 62, 424, 20)
-        $lblNew.Text = 'Nowy klucz API (zapis szyfrowany DPAPI CurrentUser):'
-
-        $txtKey = New-Object Windows.Forms.TextBox
-        $txtKey.SetBounds(18, 86, 424, 26)
-        $txtKey.UseSystemPasswordChar = $true
-        $txtKey.BackColor = [Drawing.Color]::FromArgb(36, 34, 52)
-        $txtKey.ForeColor = [Drawing.Color]::White
-
-        $lblErr = New-Object Windows.Forms.Label
-        $lblErr.SetBounds(18, 120, 424, 34)
-        $lblErr.ForeColor = [Drawing.Color]::FromArgb(252, 165, 165)
-
-        $btnSaveKey = New-Object Windows.Forms.Button
-        $btnSaveKey.Text = 'Zapisz (DPAPI)'
-        $btnSaveKey.SetBounds(18, 168, 130, 32)
-        $btnSaveKey.FlatStyle = 'Flat'
-        $btnSaveKey.BackColor = [Drawing.Color]::FromArgb(109, 74, 216)
-
-        $btnClearKey = New-Object Windows.Forms.Button
-        $btnClearKey.Text = 'Usuń z DPAPI'
-        $btnClearKey.SetBounds(156, 168, 130, 32)
-        $btnClearKey.FlatStyle = 'Flat'
-        $btnClearKey.BackColor = [Drawing.Color]::FromArgb(54, 44, 74)
-
-        $btnCloseKey = New-Object Windows.Forms.Button
-        $btnCloseKey.Text = 'Zamknij'
-        $btnCloseKey.SetBounds(342, 168, 100, 32)
-        $btnCloseKey.FlatStyle = 'Flat'
-        $btnCloseKey.BackColor = [Drawing.Color]::FromArgb(42, 38, 58)
-
-        $btnSaveKey.Add_Click({
-            try {
-                if (-not (Get-Command Save-FfOpenAiApiKey -CommandType Function -ErrorAction SilentlyContinue)) {
-                    throw 'Moduł ApiSecretStore.ps1 nie został załadowany.'
-                }
-                $saved = Save-FfOpenAiApiKey -ApiKey $txtKey.Text
-                $null = & $fnStatus -Force
-                $txtKey.Text = ''
-                $lblCur.Text = 'Aktywny klucz (' + [string]$saved.Source + '): ' + [string]$saved.Masked
-                $lblErr.ForeColor = [Drawing.Color]::FromArgb(134, 239, 172)
-                $lblErr.Text = 'Zapisano klucz w bezpiecznym magazynie Windows (DPAPI).'
-                $lblStatus.Text = 'Klucz API zapisany bezpiecznie w magazynie DPAPI (' + [string]$saved.Masked + ').'
-            } catch {
-                $lblErr.ForeColor = [Drawing.Color]::FromArgb(252, 165, 165)
-                $lblErr.Text = [string]$_.Exception.Message
-            }
-        }.GetNewClosure())
-
-        $btnClearKey.Add_Click({
-            try {
-                $removed = if (Get-Command Remove-FfOpenAiApiKey -CommandType Function -ErrorAction SilentlyContinue) { Remove-FfOpenAiApiKey } else { $false }
-                $after = & $fnStatus -Force
-                $lblCur.Text = if ($after.HasKey) { 'Aktywny klucz (' + [string]$after.Source + '): ' + [string]$after.Masked } else { 'Brak skonfigurowanego klucza API OpenAI.' }
-                $lblErr.ForeColor = [Drawing.Color]::FromArgb(200, 194, 230)
-                $lblErr.Text = if ($removed) { 'Usunięto klucz z magazynu DPAPI.' } else { 'Brak zapisanego pliku DPAPI do usunięcia.' }
-            } catch {
-                $lblErr.ForeColor = [Drawing.Color]::FromArgb(252, 165, 165)
-                $lblErr.Text = 'Nie udało się usunąć klucza DPAPI.'
-            }
-        }.GetNewClosure())
-
-        $btnCloseKey.Add_Click({ $dlg.Close() }.GetNewClosure())
-        $dlg.Controls.AddRange(@($lblCur, $lblNew, $txtKey, $lblErr, $btnSaveKey, $btnClearKey, $btnCloseKey))
-        try { [void]$dlg.ShowDialog($Form) } finally { $dlg.Dispose() }
+        $Status.Text = 'Moduł dialogu WPF dla klucza API nie został załadowany.'
     }.GetNewClosure()
 
     $normalizeAdHocInstruction = {
@@ -1480,6 +1497,7 @@ public static class FfStdoutWakeup {
             $approve.Enabled = $false
         }
         $hotkey.Unregister()
+        if ($null -ne $state.MouseHook) { $state.MouseHook.Uninstall() }
         $state.Connected = $false
         $state.Stopping = $true
         $btnHint.Enabled = $false
@@ -1513,8 +1531,30 @@ public static class FfStdoutWakeup {
         } catch { & $terminate 'zatrzymano' }
     }.GetNewClosure()
 
+    $syncMouseHookState = {
+        if ($null -eq $state.MouseHook) { return @{ active = $false; failed = $false } }
+        $sc = $state.ActionShortcuts
+        if (-not $state.Connected -or $state.Stopping -or $null -eq $sc -or -not [bool]$sc.mouseHookEnabled) {
+            $state.MouseHook.InterceptXButton1 = $false
+            $state.MouseHook.InterceptXButton2 = $false
+            $state.MouseHook.Uninstall()
+            return @{ active = $false; failed = $false }
+        }
+        $x1 = ([string]$sc.mouseXButton1 -ne 'none')
+        $x2 = ([string]$sc.mouseXButton2 -ne 'none')
+        $state.MouseHook.InterceptXButton1 = $x1
+        $state.MouseHook.InterceptXButton2 = $x2
+        if (-not ($x1 -or $x2)) {
+            $state.MouseHook.Uninstall()
+            return @{ active = $false; failed = $false }
+        }
+        $installed = $state.MouseHook.Install()
+        return @{ active = [bool]$installed; failed = (-not [bool]$installed) }
+    }.GetNewClosure()
+
     $registerConfiguredHotkeys = {
         $hotkey.Unregister()
+        if ($null -ne $state.MouseHook) { $state.MouseHook.Uninstall() }
         $okLabels = New-Object 'System.Collections.Generic.List[string]'
         $busyLabels = New-Object 'System.Collections.Generic.List[string]'
         $actionOk = New-Object 'System.Collections.Generic.List[string]'
@@ -1538,25 +1578,35 @@ public static class FfStdoutWakeup {
             if ($hotkey.Register()) { [void]$okLabels.Add('Ctrl+Alt+7') }
             else { [void]$busyLabels.Add('Ctrl+Alt+7') }
         }
-        foreach ($actHk in @(
-            @{ id = '__ff_action:adhoc_focus';     vk = 0x51; label = 'Ctrl+Alt+Q' }
-            @{ id = '__ff_action:copy_answer';     vk = 0x4B; label = 'Ctrl+Alt+K' }
-            @{ id = '__ff_action:refresh_capture'; vk = 0x52; label = 'Ctrl+Alt+R' }
-            @{ id = '__ff_action:toggle_pin';      vk = 0x50; label = 'Ctrl+Alt+P' }
-            @{ id = '__ff_action:open_full';       vk = 0x46; label = 'Ctrl+Alt+F' }
+        $actCfg = if ($null -ne $state.ActionShortcuts) { $state.ActionShortcuts } else { Get-DefaultFirefliesActionShortcuts }
+        foreach ($actItem in @(
+            @{ id = '__ff_action:adhoc_focus';     prop = 'adhocFocus' }
+            @{ id = '__ff_action:copy_answer';     prop = 'copyAnswer' }
+            @{ id = '__ff_action:refresh_capture'; prop = 'refreshCapture' }
+            @{ id = '__ff_action:toggle_pin';      prop = 'togglePin' }
+            @{ id = '__ff_action:open_full';       prop = 'openFull' }
         )) {
-            $hkKey = ('3:' + [string][int]$actHk.vk)
-            if ($usedHotkeys.ContainsKey($hkKey)) {
-                [void]$actionBusy.Add($actHk.label)
+            $rawSc = [string]$actCfg.($actItem.prop)
+            if ([string]::IsNullOrWhiteSpace($rawSc)) { continue }
+            $spec = & $parseShortcut $rawSc
+            if ($null -eq $spec) {
+                [void]$actionBusy.Add($rawSc)
                 continue
             }
-            if ($hotkey.RegisterCommand($actHk.id, [uint32]3, [uint32]$actHk.vk)) {
-                [void]$actionOk.Add($actHk.label)
+            $hkKey = ([string][int]$spec.mods + ':' + [string][int]$spec.vk)
+            if ($usedHotkeys.ContainsKey($hkKey)) {
+                [void]$actionBusy.Add($spec.label)
+                continue
+            }
+            $usedHotkeys[$hkKey] = $true
+            if ($hotkey.RegisterCommand($actItem.id, [uint32]$spec.mods, [uint32]$spec.vk)) {
+                [void]$actionOk.Add($spec.label)
             } else {
-                [void]$actionBusy.Add($actHk.label)
+                [void]$actionBusy.Add($spec.label)
             }
         }
-        return @{ ok = $okLabels.ToArray(); busy = $busyLabels.ToArray(); actionOk = $actionOk.ToArray(); actionBusy = $actionBusy.ToArray() }
+        $mouseSt = & $syncMouseHookState
+        return @{ ok = $okLabels.ToArray(); busy = $busyLabels.ToArray(); actionOk = $actionOk.ToArray(); actionBusy = $actionBusy.ToArray(); mouseActive = [bool]$mouseSt.active; mouseFailed = [bool]$mouseSt.failed }
     }.GetNewClosure()
 
     $copyAnswerToClipboard = {
@@ -1745,6 +1795,33 @@ public static class FfStdoutWakeup {
         & $openFullView
     }.GetNewClosure()
 
+    $dispatchCardAction = {
+        param([string]$ActionId)
+        $cleanId = ([string]$ActionId).Trim()
+        if ($cleanId.StartsWith('__ff_action:', [StringComparison]::Ordinal)) {
+            $cleanId = $cleanId.Substring(12)
+        }
+        switch ($cleanId) {
+            'default_hint'    { & $ask; return $true }
+            'adhoc_focus'     { & $focusCardAdHoc; return $true }
+            'copy_answer'     { & $triggerCopyShortcut; return $true }
+            'refresh_capture' { & $triggerRefreshShortcut; return $true }
+            'toggle_pin'      { & $triggerPinShortcut; return $true }
+            'open_full'       { & $triggerFullShortcut; return $true }
+            default           { return $false }
+        }
+    }.GetNewClosure()
+
+    $dispatchMouseButton = {
+        param([int]$XButton)
+        if (-not $state.Connected -or $state.Stopping -or $Form.IsDisposed -or $state.Closing) { return $false }
+        $sc = $state.ActionShortcuts
+        if ($null -eq $sc -or -not [bool]$sc.mouseHookEnabled) { return $false }
+        $mappedAction = if ($XButton -eq 1) { [string]$sc.mouseXButton1 } elseif ($XButton -eq 2) { [string]$sc.mouseXButton2 } else { 'none' }
+        if (-not $mappedAction -or $mappedAction -ceq 'none') { return $false }
+        return (& $dispatchCardAction $mappedAction)
+    }.GetNewClosure()
+
     $btnCommands.Add_Click({
         $editorScript = Join-Path $PSScriptRoot 'Edytor-polecen.ps1'
         if (-not (Test-Path -LiteralPath $editorScript -PathType Leaf)) { return }
@@ -1759,12 +1836,14 @@ public static class FfStdoutWakeup {
             & $updateHotkeyHint
             $activeSelId = if ($selector.SelectedIndex -ge 0 -and $selector.SelectedIndex -lt $state.CommandDefs.Count) { [string]$state.CommandDefs[$selector.SelectedIndex].Id } else { [string]$state.CommandDefs[0].Id }
             & $wpfNotice.SetCommands $state.CommandDefs $activeSelId ($state.Connected -and (-not $state.Stopping))
+            & $wpfNotice.SetActionShortcuts $state.ActionShortcuts
             if ($null -ne $state.SyncWpfCommandsFn) { & $state.SyncWpfCommandsFn }
             if ($wasConnected) {
                 $hk = & $registerConfiguredHotkeys
                 $reloadedLive = $false
                 if ($isDesktop) { $reloadedLive = & $sendCommand 'reload-commands' }
-                $busyNote = if ($hk.busy.Count -gt 0) { ' Zajęte skróty: ' + ($hk.busy -join ', ') + '.' } else { '' }
+                $allBusy = @($hk.busy) + @($hk.actionBusy)
+                $busyNote = if ($allBusy.Count -gt 0) { ' Zajęte skróty: ' + ($allBusy -join ', ') + '.' } else { '' }
                 if ($reloadedLive) {
                     $Status.Text = 'Zastosowano nowe polecenia i skróty w aktywnej sesji.' + $busyNote
                 } else {
@@ -2012,15 +2091,17 @@ public static class FfStdoutWakeup {
     }.GetNewClosure())
     $hotkey.add_Pressed(({
         $targetCmd = [string]$hotkey.LastCommandId
-        switch ($targetCmd) {
-            '__ff_action:adhoc_focus'     { & $focusCardAdHoc; return }
-            '__ff_action:copy_answer'     { & $triggerCopyShortcut; return }
-            '__ff_action:refresh_capture' { & $triggerRefreshShortcut; return }
-            '__ff_action:toggle_pin'      { & $triggerPinShortcut; return }
-            '__ff_action:open_full'       { & $triggerFullShortcut; return }
-            default { & $ask -ExplicitCommandId $targetCmd }
+        if (-not (& $dispatchCardAction $targetCmd)) {
+            & $ask -ExplicitCommandId $targetCmd
         }
     }.GetNewClosure()))
+    if ($null -ne $mouseHook) {
+        $mouseHook.add_XButtonPressed(({
+            param($sender, $btnNum)
+            $null = $sender
+            [void](& $dispatchMouseButton ([int]$btnNum))
+        }.GetNewClosure()))
+    }
     $copy.Add_Click({ [void](& $copyAnswerToClipboard $false) }.GetNewClosure())
     $pin.Add_Click({ & $wpfNotice.TogglePin }.GetNewClosure())
     $full.Add_Click({ & $openFullView }.GetNewClosure())
@@ -2056,7 +2137,8 @@ public static class FfStdoutWakeup {
                         $state.LastHeartbeatUtc = [DateTime]::UtcNow
                         $btnHint.Enabled = $true
                         $hkRes = & $registerConfiguredHotkeys
-                        $actSuffix = if ($hkRes.actionOk.Count -gt 0) { ' | Karta: ' + ($hkRes.actionOk -join ', ') } else { '' }
+                        $mouseNote = if ($hkRes.mouseActive) { ' | Mysz: XBtn' } elseif ($hkRes.mouseFailed) { ' | Mysz: blokada haka' } else { '' }
+                        $actSuffix = if ($hkRes.actionOk.Count -gt 0) { ' | Karta: ' + ($hkRes.actionOk -join ', ') + $mouseNote } else { $mouseNote }
                         if ($hkRes.ok.Count -eq 0) {
                             $Status.Text = 'LIVE: sesja gotowa. Skróty są zajęte — kliknij Podpowiedź.' + $actSuffix
                         } elseif ($hkRes.busy.Count -gt 0) {
@@ -2096,6 +2178,7 @@ public static class FfStdoutWakeup {
                         if ($state.AwaitingConnection) { $state.StartDeadlineUtc = [DateTime]::UtcNow.AddSeconds(45) }
                         $btnHint.Enabled = $false
                         $hotkey.Unregister()
+        if ($null -ne $state.MouseHook) { $state.MouseHook.Uninstall() }
                         $friendlyStatus = if ($statusMessages.ContainsKey($value)) { $statusMessages[$value] } else { 'Połączenie niedostępne.' }
                         if ($value -eq 'degraded') {
                             # Never auto-acknowledge a gap: user must restart/accept explicitly.
@@ -2683,13 +2766,17 @@ public static class FfStdoutWakeup {
     $Form.Tag.TriggerAsk = { param([string]$cmdId = '', [string]$adHocInstruction = '', [string]$adHocRole = '') & $ask -ExplicitCommandId $cmdId -AdHocInstruction $adHocInstruction -AdHocRole $adHocRole }.GetNewClosure()
     $Form.Tag.TriggerActionHotkey = {
         param([string]$actionId)
-        switch ($actionId) {
-            '__ff_action:adhoc_focus'     { & $focusCardAdHoc }
-            '__ff_action:copy_answer'     { & $triggerCopyShortcut }
-            '__ff_action:refresh_capture' { & $triggerRefreshShortcut }
-            '__ff_action:toggle_pin'      { & $triggerPinShortcut }
-            '__ff_action:open_full'       { & $triggerFullShortcut }
+        [void](& $dispatchCardAction $actionId)
+    }.GetNewClosure()
+    $Form.Tag.TriggerMouseAction = $dispatchMouseButton
+    $Form.Tag.ReloadActionShortcuts = {
+        & $loadCommandDefs
+        & $wpfNotice.SetActionShortcuts $state.ActionShortcuts
+        if ($state.Connected -and -not $state.Stopping) {
+            return (& $registerConfiguredHotkeys)
         }
+        $null = & $syncMouseHookState
+        return $null
     }.GetNewClosure()
     $Form.Tag.GetSessionState = { $state }.GetNewClosure()
     $Form.Tag.NormalizeAdHocInstruction = $normalizeAdHocInstruction
@@ -2754,6 +2841,10 @@ public static class FfStdoutWakeup {
 
     try {
         $trayMenu = New-Object Windows.Forms.ContextMenuStrip
+        $trayMenu.Renderer = New-Object FfDarkTrayRenderer
+        $trayMenu.ShowImageMargin = $false
+        $trayMenu.BackColor = [Drawing.Color]::FromArgb(20, 21, 40)
+        $trayMenu.ForeColor = [Drawing.Color]::FromArgb(244, 245, 250)
         $miToggle = New-Object Windows.Forms.ToolStripMenuItem 'Schowaj do traya'
         $miHint = New-Object Windows.Forms.ToolStripMenuItem 'Wyślij podpowiedź (Ctrl+Alt+7)'
         $miAdHoc = New-Object Windows.Forms.ToolStripMenuItem 'Własne pytanie na karcie (Ctrl+Alt+Q)'
@@ -2791,13 +2882,20 @@ public static class FfStdoutWakeup {
             $isHiddenOrMin = (-not $Form.Visible) -or $state.MinimizedToTray -or ($Form.WindowState -eq [Windows.Forms.FormWindowState]::Minimized)
             $miToggle.Text = if ($isHiddenOrMin) { 'Pokaż okno FF Assistant' } else { 'Schowaj do traya' }
             $canCmd = $state.Connected -and (-not $state.Stopping)
+            $sc = if ($null -ne $state.ActionShortcuts) { $state.ActionShortcuts } else { Get-DefaultFirefliesActionShortcuts }
+            $fmtSc = { param([string]$lbl, [string]$scVal) if ($scVal) { "$lbl ($scVal)" } else { $lbl } }
+            $miAdHoc.Text = & $fmtSc 'Własne pytanie na karcie' ([string]$sc.adhocFocus)
+            $miRefresh.Text = & $fmtSc 'Pobierz aktualny fragment' ([string]$sc.refreshCapture)
+            $miCopy.Text = & $fmtSc 'Kopiuj odpowiedź' ([string]$sc.copyAnswer)
+            $miFull.Text = & $fmtSc 'Pełny wynik' ([string]$sc.openFull)
             $miHint.Enabled = $canCmd
             $miAdHoc.Enabled = $canCmd -and (-not $state.ActiveHint) -and (-not $state.DesktopRequest)
             $miRefresh.Enabled = $canCmd -and (-not $state.ActiveHint) -and (-not $state.DesktopRequest)
             $miCopy.Enabled = [bool]$wpfNotice.Context.Controls.CopyBtn.IsEnabled
             $miFull.Enabled = [bool]$wpfNotice.Context.Controls.FullBtn.IsEnabled
             $miPin.Enabled = $canCmd
-            $miPin.Text = if ($wpfNotice.Context.Pinned) { 'Odepnij kartę (Ctrl+Alt+P)' } else { 'Przypnij kartę (Ctrl+Alt+P)' }
+            $pinBase = if ($wpfNotice.Context.Pinned) { 'Odepnij kartę' } else { 'Przypnij kartę' }
+            $miPin.Text = & $fmtSc $pinBase ([string]$sc.togglePin)
             $miAuto.Enabled = $isDesktop -and $canCmd -and ($null -ne $state.WpfMainSurface)
             $miAuto.Text = if ($state.AutoQuestionsEnabled) { 'Wyłącz auto pytania' } else { 'Włącz auto pytania…' }
         }.GetNewClosure())
@@ -3094,73 +3192,7 @@ public static class FfStdoutWakeup {
             }.GetNewClosure())
             return
         }
-        $dlg = New-Object Windows.Forms.Form
-        $dlg.Text = 'FF Assistant — Budżet i cennik modelu'
-        $dlg.ClientSize = New-Object Drawing.Size(520, 226)
-        $dlg.StartPosition = 'CenterParent'
-        $dlg.FormBorderStyle = 'FixedDialog'
-        $dlg.MaximizeBox = $false
-        $dlg.MinimizeBox = $false
-        $dlg.BackColor = [Drawing.Color]::FromArgb(24, 24, 38)
-        $dlg.ForeColor = [Drawing.Color]::White
-
-        $statusStr = if (-not $b.Exists) {
-            'Brak pliku budżetu: ' + $b.BudgetPath
-        } elseif (-not $b.ValidJson) {
-            'Niepoprawny JSON konfiguracji budżetu: ' + $b.BudgetPath
-        } elseif ($b.Expired) {
-            'WYGASŁ (' + $b.ValidUntil + ') — zaktualizuj po weryfikacji dokumentacji OpenAI!'
-        } else {
-            'Aktywny — ważny do ' + $b.ValidUntil + ' (pozostało ' + $b.DaysLeft + ' dni)'
-        }
-
-        $lblInfo = New-Object Windows.Forms.Label
-        $lblInfo.SetBounds(18, 16, 484, 146)
-        $lblInfo.ForeColor = [Drawing.Color]::FromArgb(224, 224, 242)
-        $lblInfo.Text = @(
-            'Status: ' + $statusStr
-            'Model: ' + $(if ($b.ModelId) { $b.ModelId } else { 'nieznany' })
-            ('Koszt dzienny: $' + $b.SpentDayUsd + ' / $' + $b.MaxDayUsd + ' USD (' + $b.DayRequests + ' zapytań dzisiaj)')
-            'Plik budżetu: ' + $b.BudgetPath
-            'Licznik lokalny: ' + $(if ($b.LedgerPath) { $b.LedgerPath } else { 'brak' })
-        ) -join ([Environment]::NewLine + [Environment]::NewLine)
-
-        $btnOpenDir = New-Object Windows.Forms.Button
-        $btnOpenDir.Text = 'Otwórz folder config'
-        $btnOpenDir.SetBounds(18, 174, 170, 34)
-        $btnOpenDir.FlatStyle = 'Flat'
-        $btnOpenDir.BackColor = [Drawing.Color]::FromArgb(62, 54, 102)
-        $btnOpenDir.ForeColor = [Drawing.Color]::White
-        $btnOpenDir.Add_Click({
-            try {
-                $dir = if ($b.BudgetPath) { Split-Path -Parent $b.BudgetPath } else { Join-Path $Root 'config' }
-                if ($dir -and [IO.Directory]::Exists($dir)) {
-                    Start-Process -FilePath 'explorer.exe' -ArgumentList @($dir)
-                }
-            } catch {}
-        }.GetNewClosure())
-
-        $btnNotionOpen = New-Object Windows.Forms.Button
-        $btnNotionOpen.Text = 'Wiedza (Notion)'
-        $btnNotionOpen.SetBounds(198, 174, 145, 34)
-        $btnNotionOpen.FlatStyle = 'Flat'
-        $btnNotionOpen.BackColor = [Drawing.Color]::FromArgb(46, 44, 70)
-        $btnNotionOpen.ForeColor = [Drawing.Color]::White
-        $btnNotionOpen.Add_Click({
-            $dlg.Close()
-            & $openKnowledgeWindow
-        }.GetNewClosure())
-
-        $btnCloseB = New-Object Windows.Forms.Button
-        $btnCloseB.Text = 'Zamknij'
-        $btnCloseB.SetBounds(398, 174, 104, 34)
-        $btnCloseB.FlatStyle = 'Flat'
-        $btnCloseB.BackColor = [Drawing.Color]::FromArgb(46, 44, 70)
-        $btnCloseB.ForeColor = [Drawing.Color]::White
-        $btnCloseB.Add_Click({ $dlg.Close() }.GetNewClosure())
-
-        $dlg.Controls.AddRange(@($lblInfo, $btnOpenDir, $btnNotionOpen, $btnCloseB))
-        try { [void]$dlg.ShowDialog($Form) } finally { $dlg.Dispose() }
+        $Status.Text = 'Moduł dialogu WPF dla budżetu nie został załadowany.'
     }.GetNewClosure()
 
     $invokeFixAction = {
@@ -3357,63 +3389,7 @@ public static class FfStdoutWakeup {
                     }
                     return
                 }
-                $dialog = New-Object Windows.Forms.Form
-                $dialog.Text = 'Własne polecenie'
-                $dialog.StartPosition = 'CenterParent'
-                $dialog.ClientSize = New-Object Drawing.Size(540,194)
-                $label = New-Object Windows.Forms.Label
-                $label.Text = 'Co zrobić z aktualnym fragmentem rozmowy?'
-                $label.SetBounds(14,12,510,22)
-                $inputBox = New-Object Windows.Forms.TextBox
-                $inputBox.SetBounds(14,38,510,54)
-                $inputBox.MaxLength = 2000
-                $inputBox.Multiline = $true
-                $inputBox.AcceptsReturn = $false
-                $inputBox.AcceptsTab = $false
-                $inputBox.WordWrap = $true
-                $inputBox.ScrollBars = 'Vertical'
-                if ($fState.LastAdHocInstruction) {
-                    $inputBox.Text = [string]$fState.LastAdHocInstruction
-                    $inputBox.SelectAll()
-                }
-                $roleDlgLbl = New-Object Windows.Forms.Label
-                $roleDlgLbl.Text = 'Rola / perspektywa:'
-                $roleDlgLbl.SetBounds(14,104,145,22)
-                $roleDlgBox = New-Object Windows.Forms.ComboBox
-                $roleDlgBox.SetBounds(165,101,359,26)
-                $roleDlgBox.DropDownStyle = 'DropDown'
-                [void]$roleDlgBox.Items.Add('Automatyczna (auto)')
-                [void]$roleDlgBox.Items.Add('PM / Service Manager (pm-sm)')
-                [void]$roleDlgBox.Items.Add('Project Manager (pm)')
-                [void]$roleDlgBox.Items.Add('Service Manager (service-manager)')
-                [void]$roleDlgBox.Items.Add('Tech Lead (tech-lead)')
-                $hasRoleHelper = $null -ne (Get-Command ConvertTo-NormalizedFirefliesRole -CommandType Function -ErrorAction SilentlyContinue)
-                $savedRole = if ($fState.LastAdHocRole -and $hasRoleHelper) { ConvertTo-NormalizedFirefliesRole ([string]$fState.LastAdHocRole) } elseif ($fState.LastAdHocRole) { [string]$fState.LastAdHocRole } else { 'auto' }
-                $matchedRoleIdx = -1
-                for ($ri = 0; $ri -lt $roleDlgBox.Items.Count; $ri++) {
-                    $itemRole = if ($hasRoleHelper) { ConvertTo-NormalizedFirefliesRole ([string]$roleDlgBox.Items[$ri]) } else { 'auto' }
-                    if ($itemRole -ceq $savedRole) { $matchedRoleIdx = $ri; break }
-                }
-                if ($matchedRoleIdx -ge 0) { $roleDlgBox.SelectedIndex = $matchedRoleIdx }
-                elseif ($savedRole -and $savedRole -cne 'auto') { $roleDlgBox.Text = $savedRole }
-                else { $roleDlgBox.SelectedIndex = 0 }
-                $submit = New-Object Windows.Forms.Button
-                $submit.Text = 'Użyj polecenia'
-                $submit.SetBounds(370,144,154,32)
-                $submit.DialogResult = [Windows.Forms.DialogResult]::OK
-                $dialog.AcceptButton = $submit
-                $dialog.Controls.AddRange(@($label,$inputBox,$roleDlgLbl,$roleDlgBox,$submit))
-                try {
-                    if ($dialog.ShowDialog($fForm) -eq [Windows.Forms.DialogResult]::OK) {
-                        $instruction = & $fNormalizeAdHoc ([string]$inputBox.Text)
-                        $chosenRole = if ($hasRoleHelper) { ConvertTo-NormalizedFirefliesRole ([string]$roleDlgBox.Text) } else { 'auto' }
-                        if ($instruction) {
-                            & $fAsk -AdHocInstruction $instruction -AdHocRole $chosenRole
-                        } else {
-                            $fStatus.Text = 'Wpisz niepustą treść własnego polecenia.'
-                        }
-                    }
-                } finally { $inputBox.Clear(); $dialog.Dispose() }
+                $fStatus.Text = 'Moduł dialogu WPF dla własnego polecenia nie został załadowany.'
             }.GetNewClosure()) -OnAutoQuestions ({
                 if ($fState.AutoQuestionsEnabled) {
                     $fState.AutoQuestionsEnabled = $false
@@ -3430,7 +3406,7 @@ public static class FfStdoutWakeup {
                 $confirmedAuto = if ($null -ne $fState.ShowLiveConfirmFn) {
                     & $fState.ShowLiveConfirmFn 'Automatyczne pytania' $message 'Question' 'Włącz' 'Anuluj'
                 } else {
-                    ([Windows.Forms.MessageBox]::Show($fForm, $message, 'Automatyczne pytania', 'YesNo', 'Information') -eq [Windows.Forms.DialogResult]::Yes)
+                    $false
                 }
                 if (-not $confirmedAuto) { return $false }
                 $fState.AutoQuestionsEnabled = $true
@@ -3593,8 +3569,13 @@ public static class FfStdoutWakeup {
         try { [Microsoft.Win32.SystemEvents]::remove_SessionSwitch($sessionSwitchHandler) } catch {}
         $poll.Stop()
         $hotkey.Unregister()
+        if ($null -ne $state.MouseHook) { $state.MouseHook.Uninstall() }
         [Windows.Forms.Application]::RemoveMessageFilter($hotkey)
         $hotkey.Dispose()
+        if ($null -ne $state.MouseHook) {
+            try { $state.MouseHook.Dispose() } catch {}
+            $state.MouseHook = $null
+        }
         if ($state.EmotionForm -and -not $state.EmotionForm.IsDisposed) { & $state.EmotionForm.Close; $state.EmotionForm = $null }
         if ($state.KnowledgeForm -and -not $state.KnowledgeForm.IsDisposed) { & $state.KnowledgeForm.Close; $state.KnowledgeForm = $null }
         if ($state.WpfElementHost -and -not $state.WpfElementHost.IsDisposed) { try { $state.WpfElementHost.Dispose() } catch {}; $state.WpfElementHost = $null }

@@ -1,58 +1,44 @@
 ﻿#requires -version 5.1
-# Command Studio v2.0 (Fireflies Dark WPF hosted in WinForms):
+# Command Studio v2.1 (Pure Dark WPF Window):
 # search (150+), shortcut recorder + AltGr/conflict checks, Model + ReasoningEffort,
-# outputMode/style/language/role/autoCopy, Notion context, duplicate, import/export & .bak rollback.
+# outputMode/style/language/role/autoCopy, Notion context, duplicate, import/export, .bak rollback,
+# and configurable card action hotkeys + side mouse button bindings (XButton1/XButton2).
 param([string]$ConfigPath = '', [switch]$PassThru)
 $ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.Windows.Forms
-Add-Type -AssemblyName System.Drawing
 . (Join-Path $PSScriptRoot 'Commands.ps1')
 . (Join-Path $PSScriptRoot 'WpfNotification.ps1')
 Initialize-FfWpfRuntime
-[Windows.Forms.Application]::EnableVisualStyles()
 
 if ([string]::IsNullOrWhiteSpace($ConfigPath)) {
     $ConfigPath = Join-Path (Join-Path $env:LOCALAPPDATA 'FfAssistant-P0') 'commands.json'
 }
+$ActionShortcutsPath = Get-FirefliesActionShortcutsPath -CommandsPath $ConfigPath
 try {
     $commands = New-Object Collections.ArrayList
     foreach ($c in @(Read-FirefliesCommands $ConfigPath)) { [void]$commands.Add($c) }
+    $actionShortcuts = Read-FirefliesActionShortcuts -Path $ActionShortcutsPath
 } catch {
     if ($PassThru) { throw }
-    if (Get-Command Show-FfWpfConfirmDialog -CommandType Function -ErrorAction SilentlyContinue) {
-        [void](Show-FfWpfConfirmDialog -Title 'FF Assistant' -Message 'Nie można odczytać konfiguracji. Nie wprowadzono żadnych zmian.' -Buttons 'Ok' -Tone 'Warning' -OkLabel 'Zamknij')
-    } else {
-        [Windows.Forms.MessageBox]::Show('Nie można odczytać konfiguracji. Nie wprowadzono żadnych zmian.', 'FF Assistant') | Out-Null
-    }
+    [void](Show-FfWpfConfirmDialog -Title 'FF Assistant' -Message ('Nie mo' + [char]0x017C + 'na odczyta' + [char]0x0107 + ' konfiguracji. Nie wprowadzono ' + [char]0x017C + 'adnych zmian.') -Buttons 'Ok' -Tone 'Warning' -OkLabel 'Zamknij')
     exit 1
 }
 
-$form = New-Object Windows.Forms.Form
-$form.Text = 'FF Assistant — Command Studio (polecenia i skróty)'
-$form.StartPosition = 'CenterScreen'
-$form.ClientSize = New-Object Drawing.Size(960, 740)
-$form.MinimumSize = New-Object Drawing.Size(860, 640)
-$form.BackColor = [Drawing.Color]::FromArgb(15, 16, 30)
-$form.ForeColor = [Drawing.Color]::FromArgb(244, 245, 250)
-$form.Font = New-Object Drawing.Font('Segoe UI', 9.5)
-$form.KeyPreview = $true
-Set-FfWindowDarkChrome -Form $form
-
 $xaml = @'
-<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-      TextElement.FontFamily="Segoe UI"
-      SnapsToDevicePixels="True"
-      UseLayoutRounding="True"
-      TextOptions.TextFormattingMode="Display">
-  <Grid.Background>
-    <LinearGradientBrush StartPoint="0,0" EndPoint="0.3,1">
-      <GradientStop Color="#0F101E" Offset="0"/>
-      <GradientStop Color="#141528" Offset="0.6"/>
-      <GradientStop Color="#111223" Offset="1"/>
-    </LinearGradientBrush>
-  </Grid.Background>
-  <Grid.Resources>
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="FF Assistant &#x2014; Command Studio (polecenia i skr&#x00F3;ty)"
+        Width="990"
+        Height="760"
+        MinWidth="860"
+        MinHeight="640"
+        WindowStartupLocation="CenterScreen"
+        Background="#0F101E"
+        Foreground="#F4F5FA"
+        FontFamily="Segoe UI"
+        SnapsToDevicePixels="True"
+        UseLayoutRounding="True"
+        TextOptions.TextFormattingMode="Display">
+  <Window.Resources>
     __FF_ED_DARK_STYLES__
     <Style x:Key="FfEdPrimaryBtn" TargetType="Button">
       <Setter Property="Foreground" Value="#FFFFFF"/>
@@ -184,9 +170,16 @@ $xaml = @'
         </Setter.Value>
       </Setter>
     </Style>
-  </Grid.Resources>
+  </Window.Resources>
 
   <Grid Margin="18,14,18,14">
+    <Grid.Background>
+      <LinearGradientBrush StartPoint="0,0" EndPoint="0.3,1">
+        <GradientStop Color="#0F101E" Offset="0"/>
+        <GradientStop Color="#141528" Offset="0.6"/>
+        <GradientStop Color="#111223" Offset="1"/>
+      </LinearGradientBrush>
+    </Grid.Background>
     <Grid.RowDefinitions>
       <RowDefinition Height="Auto"/>
       <RowDefinition Height="*"/>
@@ -197,10 +190,11 @@ $xaml = @'
     <Grid Grid.Row="0" Margin="0,0,0,12">
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="Auto"/>
+        <ColumnDefinition Width="Auto"/>
         <ColumnDefinition Width="*"/>
         <ColumnDefinition Width="Auto"/>
       </Grid.ColumnDefinitions>
-      <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,16,0">
+      <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,14,0">
         <Border x:Name="EdBrandBadge" Width="30" Height="30" CornerRadius="8" Margin="0,0,10,0">
           <Border.Background>
             <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
@@ -209,17 +203,23 @@ $xaml = @'
             </LinearGradientBrush>
           </Border.Background>
         </Border>
-        <TextBlock Text="Polecenia i skróty" Foreground="#F4F5FA" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center"/>
+        <TextBlock Text="Polecenia i skr&#x00F3;ty" Foreground="#F4F5FA" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center"/>
       </StackPanel>
-      <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-        <ComboBox x:Name="FfEdTemplateBox" Width="220" Margin="0,0,8,0"/>
+      <Border Grid.Column="1" Background="#16182B" BorderBrush="#2A2D4D" BorderThickness="1" CornerRadius="9" Padding="3" Margin="0,0,12,0" VerticalAlignment="Center">
+        <StackPanel Orientation="Horizontal">
+          <Button x:Name="FfEdTabCmdsBtn" Style="{StaticResource FfEdPrimaryBtn}" Padding="11,5" Content="Polecenia" Margin="0,0,4,0"/>
+          <Button x:Name="FfEdTabActionsBtn" Style="{StaticResource FfEdSecBtn}" Padding="11,5" Content="Skr&#x00F3;ty akcji i mysz"/>
+        </StackPanel>
+      </Border>
+      <StackPanel Grid.Column="2" x:Name="FfEdTemplateBar" Orientation="Horizontal" VerticalAlignment="Center">
+        <ComboBox x:Name="FfEdTemplateBox" Width="210" Margin="0,0,8,0"/>
         <Button x:Name="FfEdAddTpl" Style="{StaticResource FfEdSecBtn}" Content="Z szablonu"/>
       </StackPanel>
-      <TextBlock Grid.Column="2" x:Name="FfEdCount" Text="Poleceń w profilu: 0" Foreground="#9FA4C6" FontSize="12" VerticalAlignment="Center"/>
+      <TextBlock Grid.Column="3" x:Name="FfEdCount" Text="Polece&#x0144; w profilu: 0" Foreground="#9FA4C6" FontSize="12" VerticalAlignment="Center"/>
     </Grid>
 
-    <!-- Main 2-column Body -->
-    <Grid Grid.Row="1">
+    <!-- Main 2-column Body (Tab 1: Commands) -->
+    <Grid Grid.Row="1" x:Name="FfEdTabCmdsPanel">
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="285"/>
         <ColumnDefinition Width="14"/>
@@ -424,31 +424,135 @@ $xaml = @'
       </Border>
     </Grid>
 
+    <!-- Tab 2: Action Hotkeys & Mouse Bindings -->
+    <ScrollViewer Grid.Row="1" x:Name="FfEdTabActionsPanel" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+      <StackPanel>
+        <Border Background="#16182B" BorderBrush="#2A2D4D" BorderThickness="1" CornerRadius="12" Padding="16" Margin="0,0,0,12">
+          <StackPanel>
+            <Grid Margin="0,0,0,10">
+              <StackPanel>
+                <TextBlock Text="Skr&#x00F3;ty globalne akcji karty odpowiedzi" Foreground="#F4F5FA" FontSize="14.5" FontWeight="SemiBold"/>
+                <TextBlock Text="Dzia&#x0142;aj&#x0105; globalnie w aktywnej sesji, tak&#x017C;e gdy okno asystenta jest w trayu (wyczy&#x015B;&#x0107; pole, aby wy&#x0142;&#x0105;czy&#x0107; dany skr&#x00F3;t)." Foreground="#9FA4C6" FontSize="12" Margin="0,2,0,0" TextWrapping="Wrap"/>
+              </StackPanel>
+              <Button x:Name="FfEdActReset" Style="{StaticResource FfEdSecBtn}" Content="Przywr&#x00F3;&#x0107; domy&#x015B;lne (Q/K/R/P/F)" HorizontalAlignment="Right" VerticalAlignment="Top"/>
+            </Grid>
+
+            <Grid Margin="0,4,0,6">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="260"/><ColumnDefinition Width="190"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <TextBlock Grid.Column="0" Text="Fokus w&#x0142;asnego pytania na karcie:" Foreground="#D6D9EE" FontSize="12.5" VerticalAlignment="Center"/>
+              <TextBox Grid.Column="1" x:Name="FfEdActAdHoc" Style="{StaticResource FfEdTextBox}" Margin="0,0,8,0"/>
+              <Button Grid.Column="2" x:Name="FfEdActAdHocRec" Style="{StaticResource FfEdSecBtn}" Content="Nagraj" Margin="0,0,6,0"/>
+              <Button Grid.Column="3" x:Name="FfEdActAdHocClr" Style="{StaticResource FfEdSecBtn}" Content="Wyczy&#x015B;&#x0107;"/>
+            </Grid>
+
+            <Grid Margin="0,4,0,6">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="260"/><ColumnDefinition Width="190"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <TextBlock Grid.Column="0" Text="Kopiuj ostatni&#x0105; odpowied&#x017A;:" Foreground="#D6D9EE" FontSize="12.5" VerticalAlignment="Center"/>
+              <TextBox Grid.Column="1" x:Name="FfEdActCopy" Style="{StaticResource FfEdTextBox}" Margin="0,0,8,0"/>
+              <Button Grid.Column="2" x:Name="FfEdActCopyRec" Style="{StaticResource FfEdSecBtn}" Content="Nagraj" Margin="0,0,6,0"/>
+              <Button Grid.Column="3" x:Name="FfEdActCopyClr" Style="{StaticResource FfEdSecBtn}" Content="Wyczy&#x015B;&#x0107;"/>
+            </Grid>
+
+            <Grid Margin="0,4,0,6">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="260"/><ColumnDefinition Width="190"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <TextBlock Grid.Column="0" Text="Pobierz aktualny fragment (Od&#x015B;wie&#x017C;):" Foreground="#D6D9EE" FontSize="12.5" VerticalAlignment="Center"/>
+              <TextBox Grid.Column="1" x:Name="FfEdActRefresh" Style="{StaticResource FfEdTextBox}" Margin="0,0,8,0"/>
+              <Button Grid.Column="2" x:Name="FfEdActRefreshRec" Style="{StaticResource FfEdSecBtn}" Content="Nagraj" Margin="0,0,6,0"/>
+              <Button Grid.Column="3" x:Name="FfEdActRefreshClr" Style="{StaticResource FfEdSecBtn}" Content="Wyczy&#x015B;&#x0107;"/>
+            </Grid>
+
+            <Grid Margin="0,4,0,6">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="260"/><ColumnDefinition Width="190"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <TextBlock Grid.Column="0" Text="Przypnij / odepnij kart&#x0119;:" Foreground="#D6D9EE" FontSize="12.5" VerticalAlignment="Center"/>
+              <TextBox Grid.Column="1" x:Name="FfEdActPin" Style="{StaticResource FfEdTextBox}" Margin="0,0,8,0"/>
+              <Button Grid.Column="2" x:Name="FfEdActPinRec" Style="{StaticResource FfEdSecBtn}" Content="Nagraj" Margin="0,0,6,0"/>
+              <Button Grid.Column="3" x:Name="FfEdActPinClr" Style="{StaticResource FfEdSecBtn}" Content="Wyczy&#x015B;&#x0107;"/>
+            </Grid>
+
+            <Grid Margin="0,4,0,6">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="260"/><ColumnDefinition Width="190"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <TextBlock Grid.Column="0" Text="Otw&#x00F3;rz pe&#x0142;ny wynik:" Foreground="#D6D9EE" FontSize="12.5" VerticalAlignment="Center"/>
+              <TextBox Grid.Column="1" x:Name="FfEdActFull" Style="{StaticResource FfEdTextBox}" Margin="0,0,8,0"/>
+              <Button Grid.Column="2" x:Name="FfEdActFullRec" Style="{StaticResource FfEdSecBtn}" Content="Nagraj" Margin="0,0,6,0"/>
+              <Button Grid.Column="3" x:Name="FfEdActFullClr" Style="{StaticResource FfEdSecBtn}" Content="Wyczy&#x015B;&#x0107;"/>
+            </Grid>
+
+            <TextBlock x:Name="FfEdActWarn" Text="" Foreground="#9FA4C6" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0"/>
+          </StackPanel>
+        </Border>
+
+        <Border Background="#16182B" BorderBrush="#2A2D4D" BorderThickness="1" CornerRadius="12" Padding="16">
+          <StackPanel>
+            <TextBlock Text="Boczne przyciski myszy i Logitech (FF-022 / FF-083)" Foreground="#F4F5FA" FontSize="14.5" FontWeight="SemiBold"/>
+            <CheckBox x:Name="FfEdMouseHookChk" Style="{StaticResource FfEdSwitch}" Content="Przechwytuj boczne przyciski myszy (XButton1 / XButton2) podczas aktywnej sesji" Margin="0,10,0,12"/>
+            <Grid Margin="0,0,0,10">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/><ColumnDefinition Width="14"/><ColumnDefinition Width="*"/>
+              </Grid.ColumnDefinitions>
+              <StackPanel Grid.Column="0">
+                <TextBlock Text="Przycisk boczny 1 (Wstecz / Mouse4)" Foreground="#9FA4C6" FontSize="12" Margin="0,0,0,4"/>
+                <ComboBox x:Name="FfEdMouseX1">
+                  <ComboBoxItem Content="Wy&#x0142;&#x0105;czony (normalna nawigacja)"/>
+                  <ComboBoxItem Content="Wy&#x015B;lij domy&#x015B;ln&#x0105; podpowied&#x017A;"/>
+                  <ComboBoxItem Content="Fokus w&#x0142;asnego pytania na karcie"/>
+                  <ComboBoxItem Content="Pobierz aktualny fragment"/>
+                  <ComboBoxItem Content="Kopiuj ostatni&#x0105; odpowied&#x017A;"/>
+                  <ComboBoxItem Content="Przypnij / odepnij kart&#x0119;"/>
+                  <ComboBoxItem Content="Otw&#x00F3;rz pe&#x0142;ny wynik"/>
+                </ComboBox>
+              </StackPanel>
+              <StackPanel Grid.Column="2">
+                <TextBlock Text="Przycisk boczny 2 (Dalej / Mouse5)" Foreground="#9FA4C6" FontSize="12" Margin="0,0,0,4"/>
+                <ComboBox x:Name="FfEdMouseX2">
+                  <ComboBoxItem Content="Wy&#x0142;&#x0105;czony (normalna nawigacja)"/>
+                  <ComboBoxItem Content="Wy&#x015B;lij domy&#x015B;ln&#x0105; podpowied&#x017A;"/>
+                  <ComboBoxItem Content="Fokus w&#x0142;asnego pytania na karcie"/>
+                  <ComboBoxItem Content="Pobierz aktualny fragment"/>
+                  <ComboBoxItem Content="Kopiuj ostatni&#x0105; odpowied&#x017A;"/>
+                  <ComboBoxItem Content="Przypnij / odepnij kart&#x0119;"/>
+                  <ComboBoxItem Content="Otw&#x00F3;rz pe&#x0142;ny wynik"/>
+                </ComboBox>
+              </StackPanel>
+            </Grid>
+            <Border Background="#121427" BorderBrush="#272B4C" BorderThickness="1" CornerRadius="9" Padding="11,8">
+              <TextBlock Foreground="#A8ADD0" FontSize="11.5" TextWrapping="Wrap" Text="Mysz Logitech (Logi Options+ / G Hub): mo&#x017C;esz w&#x0142;&#x0105;czy&#x0107; powy&#x017C;sze przechwytywanie standardowych przycisk&#x00F3;w XButton1/XButton2 (dzia&#x0142;a wy&#x0142;&#x0105;cznie gdy sesja FF Assistant jest po&#x0142;&#x0105;czona) albo przypisa&#x0107; dowolny z powy&#x017C;szych skr&#x00F3;t&#x00F3;w Ctrl+Alt+... bezpo&#x015B;rednio w profilu aplikacji Logi Options+."/>
+            </Border>
+          </StackPanel>
+        </Border>
+      </StackPanel>
+    </ScrollViewer>
+
     <!-- Footer -->
     <Grid Grid.Row="2" Margin="0,12,0,0">
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="*"/>
         <ColumnDefinition Width="Auto"/>
       </Grid.ColumnDefinitions>
-      <TextBlock Grid.Column="0" x:Name="FfEdStatus" Text="Gotowe. Zmiany zapisywane są bezpiecznie z kopią .bak." Foreground="#9FA4C6" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,12,0"/>
+      <TextBlock Grid.Column="0" x:Name="FfEdStatus" Text="Gotowe. Zmiany zapisywane s&#x0105; bezpiecznie z kopi&#x0105; .bak." Foreground="#9FA4C6" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,12,0"/>
       <StackPanel Grid.Column="1" Orientation="Horizontal">
-        <Button x:Name="FfEdDiscard" Style="{StaticResource FfEdSecBtn}" Content="Odrzuć zmiany" Margin="0,0,8,0"/>
+        <Button x:Name="FfEdDiscard" Style="{StaticResource FfEdSecBtn}" Content="Odrzu&#x0107; zmiany" Margin="0,0,8,0"/>
         <Button x:Name="FfEdSave" Style="{StaticResource FfEdPrimaryBtn}" Content="Zapisz"/>
       </StackPanel>
     </Grid>
   </Grid>
-</Grid>
+</Window>
 '@
 
 $xaml = $xaml.Replace('__FF_ED_DARK_STYLES__', (Get-FfWpfDarkControlStylesXaml))
 $reader = New-Object System.Xml.XmlNodeReader ([xml]$xaml)
-$wpfRoot = [Windows.Markup.XamlReader]::Load($reader)
-
-$eh = New-Object System.Windows.Forms.Integration.ElementHost
-$eh.Dock = [Windows.Forms.DockStyle]::Fill
-$eh.BackColor = [Drawing.Color]::FromArgb(15, 16, 30)
-$eh.Child = $wpfRoot
-$form.Controls.Add($eh)
+$win = [Windows.Markup.XamlReader]::Load($reader)
+Set-FfWpfWindowDarkChrome -Window $win
+$wpfRoot = $win
 
 $edBrandBadge = $wpfRoot.FindName('EdBrandBadge')
 $templateBox = $wpfRoot.FindName('FfEdTemplateBox')
@@ -487,6 +591,31 @@ $notionLimitBox = $wpfRoot.FindName('FfEdNotionLimit')
 $status = $wpfRoot.FindName('FfEdStatus')
 $discardBtn = $wpfRoot.FindName('FfEdDiscard')
 $save = $wpfRoot.FindName('FfEdSave')
+$tabCmdsBtn = $wpfRoot.FindName('FfEdTabCmdsBtn')
+$tabActionsBtn = $wpfRoot.FindName('FfEdTabActionsBtn')
+$tabCmdsPanel = $wpfRoot.FindName('FfEdTabCmdsPanel')
+$tabActionsPanel = $wpfRoot.FindName('FfEdTabActionsPanel')
+$templateBar = $wpfRoot.FindName('FfEdTemplateBar')
+$actResetBtn = $wpfRoot.FindName('FfEdActReset')
+$actWarn = $wpfRoot.FindName('FfEdActWarn')
+$actAdHocBox = $wpfRoot.FindName('FfEdActAdHoc')
+$actCopyBox = $wpfRoot.FindName('FfEdActCopy')
+$actRefreshBox = $wpfRoot.FindName('FfEdActRefresh')
+$actPinBox = $wpfRoot.FindName('FfEdActPin')
+$actFullBox = $wpfRoot.FindName('FfEdActFull')
+$actAdHocRec = $wpfRoot.FindName('FfEdActAdHocRec')
+$actCopyRec = $wpfRoot.FindName('FfEdActCopyRec')
+$actRefreshRec = $wpfRoot.FindName('FfEdActRefreshRec')
+$actPinRec = $wpfRoot.FindName('FfEdActPinRec')
+$actFullRec = $wpfRoot.FindName('FfEdActFullRec')
+$actAdHocClr = $wpfRoot.FindName('FfEdActAdHocClr')
+$actCopyClr = $wpfRoot.FindName('FfEdActCopyClr')
+$actRefreshClr = $wpfRoot.FindName('FfEdActRefreshClr')
+$actPinClr = $wpfRoot.FindName('FfEdActPinClr')
+$actFullClr = $wpfRoot.FindName('FfEdActFullClr')
+$mouseHookChk = $wpfRoot.FindName('FfEdMouseHookChk')
+$mouseX1Box = $wpfRoot.FindName('FfEdMouseX1')
+$mouseX2Box = $wpfRoot.FindName('FfEdMouseX2')
 
 if ($null -ne $edBrandBadge) { $edBrandBadge.Child = New-FfWpfIconPath -Name 'sparkles' -Size 15 -BrushHex '#FFFFFF' }
 Set-FfWpfBtnIconText -Button $addTemplateBtn -IconName 'plus' -Text 'Z szablonu' -IconHex '#C4B5FD' -IconSize 11.5
@@ -500,6 +629,9 @@ Set-FfWpfBtnIconText -Button $recordBtn -IconName 'wave' -Text 'Nagraj skrót' -
 Set-FfWpfBtnIconText -Button $clearShortcutBtn -IconName 'close' -Text 'Wyczyść' -IconHex '#C8CCE6' -IconSize 11
 Set-FfWpfBtnIconText -Button $discardBtn -IconName 'undo' -Text 'Odrzuć zmiany' -IconHex '#C8CCE6' -IconSize 11.5
 Set-FfWpfBtnIconText -Button $save -IconName 'check' -Text 'Zapisz' -IconHex '#FFFFFF' -IconSize 12.5
+foreach ($rb in @($actAdHocRec, $actCopyRec, $actRefreshRec, $actPinRec, $actFullRec)) {
+    Set-FfWpfBtnIconText -Button $rb -IconName 'wave' -Text 'Nagraj' -IconHex '#C4B5FD' -IconSize 11
+}
 
 $builtinTemplates = @(Get-FirefliesCommandTemplates)
 foreach ($tpl in $builtinTemplates) {
@@ -518,8 +650,21 @@ $edState = [pscustomobject]@{
     Current = -1
     Dirty = $false
     Recording = $false
+    RecordBox = $null
+    RecordBtn = $null
+    RecordDefaultText = 'Nagraj skr' + [char]0x00F3 + 't'
+    ActiveTab = 'commands'
     VisibleIndices = (New-Object Collections.ArrayList)
 }
+
+$mouseActionOrder = @(Get-FirefliesAllowedMouseActions)
+$actionFieldMap = @(
+    @{ prop = 'adhocFocus';     label = ('Fokus w' + [char]0x0142 + 'asnego pytania'); box = $actAdHocBox;    rec = $actAdHocRec;    clr = $actAdHocClr }
+    @{ prop = 'copyAnswer';     label = ('Kopiuj odpowied' + [char]0x017A);            box = $actCopyBox;     rec = $actCopyRec;     clr = $actCopyClr }
+    @{ prop = 'refreshCapture'; label = 'Pobierz aktualny fragment';                   box = $actRefreshBox;  rec = $actRefreshRec;  clr = $actRefreshClr }
+    @{ prop = 'togglePin';      label = ('Przypnij / odepnij kart' + [char]0x0119);   box = $actPinBox;      rec = $actPinRec;      clr = $actPinClr }
+    @{ prop = 'openFull';       label = ('Pe' + [char]0x0142 + 'ny wynik');            box = $actFullBox;     rec = $actFullRec;     clr = $actFullClr }
+)
 
 $setStatusMsg = {
     param([string]$Msg, $Brush = $null)
@@ -549,11 +694,57 @@ $getComboVal = {
     return $fallback
 }.GetNewClosure()
 
+$getActionShortcutsDraft = {
+    $x1Idx = [Math]::Max(0, [Math]::Min($mouseActionOrder.Count - 1, [int]$mouseX1Box.SelectedIndex))
+    $x2Idx = [Math]::Max(0, [Math]::Min($mouseActionOrder.Count - 1, [int]$mouseX2Box.SelectedIndex))
+    ConvertTo-NormalizedFirefliesActionShortcuts ([pscustomobject]@{
+        adhocFocus = [string]$actAdHocBox.Text
+        copyAnswer = [string]$actCopyBox.Text
+        refreshCapture = [string]$actRefreshBox.Text
+        togglePin = [string]$actPinBox.Text
+        openFull = [string]$actFullBox.Text
+        mouseHookEnabled = [bool]$mouseHookChk.IsChecked
+        mouseXButton1 = [string]$mouseActionOrder[$x1Idx]
+        mouseXButton2 = [string]$mouseActionOrder[$x2Idx]
+    })
+}.GetNewClosure()
+
+$loadActionFields = {
+    param($cfgObj)
+    $norm = ConvertTo-NormalizedFirefliesActionShortcuts $cfgObj
+    $edState.Updating = $true
+    try {
+        foreach ($row in $actionFieldMap) {
+            $row.box.Text = [string]$norm.($row.prop)
+        }
+        $mouseHookChk.IsChecked = [bool]$norm.mouseHookEnabled
+        $idx1 = [Array]::IndexOf($mouseActionOrder, [string]$norm.mouseXButton1)
+        $idx2 = [Array]::IndexOf($mouseActionOrder, [string]$norm.mouseXButton2)
+        $mouseX1Box.SelectedIndex = if ($idx1 -ge 0) { $idx1 } else { 0 }
+        $mouseX2Box.SelectedIndex = if ($idx2 -ge 0) { $idx2 } else { 0 }
+    } finally {
+        $edState.Updating = $false
+    }
+}.GetNewClosure()
+
+$saveActionFields = {
+    return (& $getActionShortcutsDraft)
+}.GetNewClosure()
+
 $updateValidation = {
     $nameCounter.Text = ([string]$name.Text.Length) + '/80'
     $promptCounter.Text = ([string]$prompt.Text.Length) + '/12000'
     $activeCmdId = if ($edState.Current -ge 0 -and $edState.Current -lt $commands.Count) { [string]$commands[$edState.Current].Id } else { '' }
     $warn = Get-FirefliesShortcutWarning -Shortcut $shortcut.Text -Commands @($commands.ToArray()) -ExcludeId $activeCmdId
+    $draftActions = & $getActionShortcutsDraft
+    $actConflictLabel = ''
+    if ($warn.valid -and $warn.normalized) {
+        $uNorm = $warn.normalized.ToUpperInvariant()
+        foreach ($row in $actionFieldMap) {
+            $aSc = (ConvertTo-NormalizedFirefliesShortcut ([string]$draftActions.($row.prop))).ToUpperInvariant()
+            if ($aSc -and $aSc -eq $uNorm) { $actConflictLabel = $row.label; break }
+        }
+    }
     $shortcutWarn.Foreground = $fgMutedBrush
     if (-not $warn.valid) {
         $shortcutWarn.Foreground = $fgErrBrush
@@ -561,10 +752,40 @@ $updateValidation = {
     } elseif ($warn.conflictName) {
         $shortcutWarn.Foreground = $fgErrBrush
         $shortcutWarn.Text = 'Konflikt: skrót ' + $warn.normalized + ' używa aktywne polecenie „' + $warn.conflictName + '”.'
+    } elseif ($actConflictLabel) {
+        $shortcutWarn.Foreground = $fgErrBrush
+        $shortcutWarn.Text = 'Konflikt: skr' + [char]0x00F3 + 't ' + $warn.normalized + ' jest przypisany do akcji karty (' + $actConflictLabel + ').'
     } elseif ($warn.altGr) {
         $shortcutWarn.Text = 'Uwaga: Ctrl+Alt+litera w polskim układzie koliduje z AltGr (rozważ Ctrl+Alt+cyfra lub F1..F12).'
     } else {
         $shortcutWarn.Text = if ($warn.normalized) { 'Skrót poprawny: ' + $warn.normalized } else { 'Brak skrótu (dostępne z listy / pigułek).' }
+    }
+    if ($null -ne $actWarn) {
+        $snapCmds = New-Object Collections.ArrayList
+        for ($ci = 0; $ci -lt $commands.Count; $ci++) {
+            if ($ci -eq $edState.Current) {
+                [void]$snapCmds.Add([pscustomobject]@{ Id = [string]$commands[$ci].Id; Name = $name.Text; Shortcut = $shortcut.Text; Enabled = [bool]$enabled.IsChecked })
+            } else {
+                [void]$snapCmds.Add($commands[$ci])
+            }
+        }
+        try {
+            [void](Assert-FirefliesActionShortcuts -ActionShortcuts $draftActions -Commands @($snapCmds.ToArray()))
+            $altGrList = @()
+            foreach ($row in $actionFieldMap) {
+                $v = [string]$draftActions.($row.prop)
+                if ($v -match '^Ctrl\+Alt\+[A-Z]$') { $altGrList += $v }
+            }
+            $actWarn.Foreground = $fgMutedBrush
+            if ($altGrList.Count -gt 0) {
+                $actWarn.Text = 'Wszystkie skr' + [char]0x00F3 + 'ty akcji s' + [char]0x0105 + ' unikalne. Uwaga AltGr (polskie znaki): ' + ($altGrList -join ', ') + '.'
+            } else {
+                $actWarn.Text = 'Wszystkie skr' + [char]0x00F3 + 'ty akcji s' + [char]0x0105 + ' unikalne i gotowe do zapisu.'
+            }
+        } catch {
+            $actWarn.Foreground = $fgErrBrush
+            $actWarn.Text = [string]$_.Exception.Message
+        }
     }
     $countBadge.Text = 'Poleceń w profilu: ' + $commands.Count + $(if ($edState.Dirty) { '  |  Niezapisane zmiany' } else { '' })
 }.GetNewClosure()
@@ -693,6 +914,86 @@ $modelBox.AddHandler([System.Windows.Controls.Primitives.TextBoxBase]::TextChang
 }.GetNewClosure())
 $roleBox.AddHandler([System.Windows.Controls.Primitives.TextBoxBase]::TextChangedEvent, [System.Windows.Controls.TextChangedEventHandler]$markDirty)
 
+$stopRecording = {
+    param([bool]$Silent = $true)
+    if (-not $edState.Recording) { return }
+    $prevBtn = $edState.RecordBtn
+    $prevDef = $edState.RecordDefaultText
+    $edState.Recording = $false
+    $edState.RecordBox = $null
+    $edState.RecordBtn = $null
+    if ($null -ne $prevBtn) {
+        $sz = if ($prevBtn -eq $recordBtn) { 11.5 } else { 11 }
+        Set-FfWpfBtnIconText -Button $prevBtn -IconName 'wave' -Text $prevDef -IconHex '#C4B5FD' -IconSize $sz
+    }
+    if (-not $Silent) {
+        & $setStatusMsg ('Zatrzymano nagrywanie skr' + [char]0x00F3 + 'tu.') $fgMutedBrush
+    }
+}.GetNewClosure()
+
+$toggleRecordTarget = {
+    param($targetBox, $targetBtn, [string]$defaultText)
+    if ($edState.Recording -and [object]::ReferenceEquals($edState.RecordBtn, $targetBtn)) {
+        & $stopRecording $false
+        return
+    }
+    & $stopRecording $true
+    $edState.Recording = $true
+    $edState.RecordBox = $targetBox
+    $edState.RecordBtn = $targetBtn
+    $edState.RecordDefaultText = $defaultText
+    $sz = if ($targetBtn -eq $recordBtn) { 11.5 } else { 11 }
+    Set-FfWpfBtnIconText -Button $targetBtn -IconName 'wave' -Text 'Nasluch (Esc)' -IconHex '#FFFFFF' -IconSize $sz
+    & $setStatusMsg ('Naci' + [char]0x015B + 'nij kombinacj' + [char]0x0119 + ' Ctrl+Alt+(Shift)+klawisz (F1..F24, A..Z, 0..9). Esc anuluje.') $fgAccentBrush
+}.GetNewClosure()
+
+$switchTab = {
+    param([string]$TabName = 'commands')
+    & $stopRecording $true
+    if ($TabName -ceq 'actions') {
+        $edState.ActiveTab = 'actions'
+        $tabCmdsPanel.Visibility = [System.Windows.Visibility]::Collapsed
+        $tabActionsPanel.Visibility = [System.Windows.Visibility]::Visible
+        $templateBar.Visibility = [System.Windows.Visibility]::Collapsed
+        $tabCmdsBtn.Style = $win.TryFindResource('FfEdSecBtn')
+        $tabActionsBtn.Style = $win.TryFindResource('FfEdPrimaryBtn')
+    } else {
+        $edState.ActiveTab = 'commands'
+        $tabActionsPanel.Visibility = [System.Windows.Visibility]::Collapsed
+        $tabCmdsPanel.Visibility = [System.Windows.Visibility]::Visible
+        $templateBar.Visibility = [System.Windows.Visibility]::Visible
+        $tabCmdsBtn.Style = $win.TryFindResource('FfEdPrimaryBtn')
+        $tabActionsBtn.Style = $win.TryFindResource('FfEdSecBtn')
+    }
+    & $updateValidation
+}.GetNewClosure()
+
+$tabCmdsBtn.Add_Click({ & $switchTab 'commands' }.GetNewClosure())
+$tabActionsBtn.Add_Click({ & $switchTab 'actions' }.GetNewClosure())
+
+foreach ($row in $actionFieldMap) {
+    $rBox = $row.box
+    $rRec = $row.rec
+    $rClr = $row.clr
+    $rBox.Add_TextChanged($markDirty)
+    $rClr.Add_Click(({
+        & $stopRecording $false
+        $rBox.Text = ''
+        $edState.Dirty = $true
+        & $updateValidation
+    }).GetNewClosure())
+}
+$mouseHookChk.Add_Checked($markDirty); $mouseHookChk.Add_Unchecked($markDirty)
+$mouseX1Box.Add_SelectionChanged($markDirty)
+$mouseX2Box.Add_SelectionChanged($markDirty)
+$actResetBtn.Add_Click({
+    & $stopRecording $false
+    & $loadActionFields (Get-DefaultFirefliesActionShortcuts)
+    $edState.Dirty = $true
+    & $updateValidation
+    & $setStatusMsg ('Przywr' + [char]0x00F3 + 'cono domy' + [char]0x015B + 'lne skr' + [char]0x00F3 + 'ty akcji (Q/K/R/P/F).') $fgAccentBrush
+}.GetNewClosure())
+
 $showEdDialog = {
     param(
         [string]$Title,
@@ -704,12 +1005,7 @@ $showEdDialog = {
         [string]$NoLabel = 'Nie',
         [string]$CancelLabel = 'Anuluj'
     )
-    if (Get-Command Show-FfWpfConfirmDialog -CommandType Function -ErrorAction SilentlyContinue) {
-        return (Show-FfWpfConfirmDialog -OwnerForm $form -Title $Title -Message $Message -Buttons $Buttons -Tone $Tone -OkLabel $OkLabel -YesLabel $YesLabel -NoLabel $NoLabel -CancelLabel $CancelLabel)
-    }
-    $wfBtns = switch ($Buttons) { 'YesNo' { [Windows.Forms.MessageBoxButtons]::YesNo } 'YesNoCancel' { [Windows.Forms.MessageBoxButtons]::YesNoCancel } default { [Windows.Forms.MessageBoxButtons]::OK } }
-    $wfIcon = switch ($Tone) { 'Warning' { [Windows.Forms.MessageBoxIcon]::Warning } 'Question' { [Windows.Forms.MessageBoxIcon]::Question } 'Danger' { [Windows.Forms.MessageBoxIcon]::Warning } default { [Windows.Forms.MessageBoxIcon]::Information } }
-    return [string][Windows.Forms.MessageBox]::Show($Message, $Title, $wfBtns, $wfIcon)
+    return (Show-FfWpfConfirmDialog -OwnerForm $win -Title $Title -Message $Message -Buttons $Buttons -Tone $Tone -OkLabel $OkLabel -YesLabel $YesLabel -NoLabel $NoLabel -CancelLabel $CancelLabel)
 }.GetNewClosure()
 
 $searchBox.Add_TextChanged({
@@ -810,32 +1106,29 @@ $remove.Add_Click({
 }.GetNewClosure())
 
 $clearShortcutBtn.Add_Click({
-    $edState.Recording = $false
-    Set-FfWpfBtnIconText -Button $recordBtn -IconName 'wave' -Text 'Nagraj skrót' -IconHex '#C4B5FD' -IconSize 11.5
+    & $stopRecording $true
     $shortcut.Text = ''
     $edState.Dirty = $true
     & $updateValidation
 }.GetNewClosure())
 
 $recordBtn.Add_Click({
-    $edState.Recording = -not $edState.Recording
-    if ($edState.Recording) {
-        Set-FfWpfBtnIconText -Button $recordBtn -IconName 'wave' -Text 'Nasłuch (Esc=anuluj)' -IconHex '#FFFFFF' -IconSize 11.5
-        & $setStatusMsg 'Naciśnij kombinację Ctrl+Alt+(Shift)+klawisz (F1..F24, A..Z, 0..9). Esc anuluje.' $fgAccentBrush
-    } else {
-        Set-FfWpfBtnIconText -Button $recordBtn -IconName 'wave' -Text 'Nagraj skrót' -IconHex '#C4B5FD' -IconSize 11.5
-        & $setStatusMsg 'Zatrzymano nagrywanie skrótu.' $fgMutedBrush
-    }
+    & $toggleRecordTarget $shortcut $recordBtn ('Nagraj skr' + [char]0x00F3 + 't')
 }.GetNewClosure())
+
+foreach ($row in $actionFieldMap) {
+    $rBox = $row.box
+    $rRec = $row.rec
+    $rRec.Add_Click(({ & $toggleRecordTarget $rBox $rRec 'Nagraj' }).GetNewClosure())
+}
 
 $wpfRoot.Add_PreviewKeyDown({
     if ($edState.Recording) {
         $_.Handled = $true
         $wk = if ($_.Key -eq [System.Windows.Input.Key]::System) { $_.SystemKey } else { $_.Key }
         if ($wk -eq [System.Windows.Input.Key]::Escape) {
-            $edState.Recording = $false
-            Set-FfWpfBtnIconText -Button $recordBtn -IconName 'wave' -Text 'Nagraj skrót' -IconHex '#C4B5FD' -IconSize 11.5
-            & $setStatusMsg 'Anulowano nagrywanie skrótu.' $fgMutedBrush
+            & $stopRecording $true
+            & $setStatusMsg ('Anulowano nagrywanie skr' + [char]0x00F3 + 'tu.') $fgMutedBrush
             return
         }
         $modsList = @([System.Windows.Input.Key]::LeftCtrl, [System.Windows.Input.Key]::RightCtrl, [System.Windows.Input.Key]::LeftAlt, [System.Windows.Input.Key]::RightAlt, [System.Windows.Input.Key]::LeftShift, [System.Windows.Input.Key]::RightShift, [System.Windows.Input.Key]::LWin, [System.Windows.Input.Key]::RWin)
@@ -845,7 +1138,7 @@ $wpfRoot.Add_PreviewKeyDown({
         $hasAlt = ($mods -band [System.Windows.Input.ModifierKeys]::Alt) -eq [System.Windows.Input.ModifierKeys]::Alt
         $hasShift = ($mods -band [System.Windows.Input.ModifierKeys]::Shift) -eq [System.Windows.Input.ModifierKeys]::Shift
         if (-not ($hasCtrl -and $hasAlt)) {
-            & $setStatusMsg 'Wymagany skrót z Ctrl+Alt (+ opcjonalnie Shift), np. Ctrl+Alt+F8.' $fgErrBrush
+            & $setStatusMsg ('Wymagany skr' + [char]0x00F3 + 't z Ctrl+Alt (+ opcjonalnie Shift), np. Ctrl+Alt+F8.') $fgErrBrush
             return
         }
         $token = ''
@@ -854,28 +1147,38 @@ $wpfRoot.Add_PreviewKeyDown({
         elseif ($wk -ge [System.Windows.Input.Key]::NumPad0 -and $wk -le [System.Windows.Input.Key]::NumPad9) { $token = ([string][int]($wk - [System.Windows.Input.Key]::NumPad0)) }
         elseif ($wk -ge [System.Windows.Input.Key]::F1 -and $wk -le [System.Windows.Input.Key]::F24) { $token = $wk.ToString().ToUpperInvariant() }
         if (-not $token) {
-            & $setStatusMsg 'Nieobsługiwany klawisz. Użyj A..Z, 0..9 lub F1..F24.' $fgErrBrush
+            & $setStatusMsg ('Nieobs' + [char]0x0142 + 'ugiwany klawisz. U' + [char]0x017C + 'yj A..Z, 0..9 lub F1..F24.') $fgErrBrush
             return
         }
         $captured = 'Ctrl+Alt+' + $(if ($hasShift) { 'Shift+' } else { '' }) + $token
-        $shortcut.Text = ConvertTo-NormalizedFirefliesShortcut $captured
-        $edState.Recording = $false
-        Set-FfWpfBtnIconText -Button $recordBtn -IconName 'wave' -Text 'Nagraj skrót' -IconHex '#C4B5FD' -IconSize 11.5
+        $normCap = ConvertTo-NormalizedFirefliesShortcut $captured
+        $targetInput = if ($null -ne $edState.RecordBox) { $edState.RecordBox } else { $shortcut }
+        $targetInput.Text = $normCap
+        & $stopRecording $true
         $edState.Dirty = $true
         & $updateValidation
-        & $setStatusMsg ('Nagrano skrót: ' + $shortcut.Text + '. Kliknij Zapisz, aby utrwalić.') $fgMutedBrush
+        & $setStatusMsg ('Nagrano skr' + [char]0x00F3 + 't: ' + $normCap + '. Kliknij Zapisz, aby utrwali' + [char]0x0107 + '.') $fgMutedBrush
         return
     }
-    if ($_.Key -eq [System.Windows.Input.Key]::Escape) { $form.Close() }
+    if ($_.Key -eq [System.Windows.Input.Key]::Escape) { $win.Close() }
 }.GetNewClosure())
+
+$persistAllConfig = {
+    & $saveFields
+    $cmdArray = @($commands.ToArray())
+    $draftActions = & $saveActionFields
+    [void](Assert-FirefliesCommands $cmdArray)
+    [void](Assert-FirefliesActionShortcuts -ActionShortcuts $draftActions -Commands $cmdArray)
+    Save-FirefliesCommands -Path $ConfigPath -Commands $cmdArray
+    Save-FirefliesActionShortcuts -Path $ActionShortcutsPath -ActionShortcuts $draftActions -Commands $cmdArray
+    $edState.Dirty = $false
+}.GetNewClosure()
 
 $save.Add_Click({
     try {
-        & $saveFields
-        Save-FirefliesCommands -Path $ConfigPath -Commands @($commands.ToArray())
-        $edState.Dirty = $false
+        & $persistAllConfig
         & $refreshList $edState.Current
-        & $setStatusMsg 'Zapisano konfigurację poleceń i utworzono kopię zapasową .bak.' $fgAccentBrush
+        & $setStatusMsg 'Zapisano konfigurację poleceń i skrótów akcji (z kopią .bak).' $fgAccentBrush
     } catch {
         & $setStatusMsg ([string]$_.Exception.Message) $fgErrBrush
         if (-not $PassThru) {
@@ -886,8 +1189,10 @@ $save.Add_Click({
 
 $discardBtn.Add_Click({
     try {
+        & $stopRecording $true
         $commands.Clear()
         foreach ($c in @(Read-FirefliesCommands $ConfigPath)) { [void]$commands.Add($c) }
+        & $loadActionFields (Read-FirefliesActionShortcuts -Path $ActionShortcutsPath)
         $edState.Dirty = $false
         $edState.Current = -1
         & $refreshList 0
@@ -898,25 +1203,25 @@ $discardBtn.Add_Click({
 }.GetNewClosure())
 
 $exportBtn.Add_Click({
-    $dlg = New-Object Windows.Forms.SaveFileDialog
+    $dlg = New-Object Microsoft.Win32.SaveFileDialog
+    $dlg.Filter = 'Plik JSON (*.json)|*.json'
+    $dlg.FileName = 'ff-commands-export.json'
     try {
-        $dlg.Filter = 'Plik JSON (*.json)|*.json'
-        $dlg.FileName = 'ff-commands-export.json'
-        if ($dlg.ShowDialog($form) -eq 'OK') {
+        if ($dlg.ShowDialog($win) -eq $true) {
             & $saveFields
             Export-FirefliesCommands -Path $dlg.FileName -Commands @($commands.ToArray())
             & $setStatusMsg 'Wyeksportowano konfigurację poleceń (bez kluczy API).' $fgAccentBrush
         }
     } catch {
         & $setStatusMsg ([string]$_.Exception.Message) $fgErrBrush
-    } finally { $dlg.Dispose() }
+    }
 }.GetNewClosure())
 
 $importBtn.Add_Click({
-    $dlg = New-Object Windows.Forms.OpenFileDialog
+    $dlg = New-Object Microsoft.Win32.OpenFileDialog
+    $dlg.Filter = 'Plik JSON (*.json)|*.json'
     try {
-        $dlg.Filter = 'Plik JSON (*.json)|*.json'
-        if ($dlg.ShowDialog($form) -eq 'OK') {
+        if ($dlg.ShowDialog($win) -eq $true) {
             $imported = @(Import-FirefliesCommands -SourcePath $dlg.FileName -TargetPath $ConfigPath)
             $commands.Clear()
             foreach ($c in $imported) { [void]$commands.Add($c) }
@@ -927,7 +1232,7 @@ $importBtn.Add_Click({
         }
     } catch {
         & $setStatusMsg ('Import odrzucony (nie zmieniono pliku): ' + [string]$_.Exception.Message) $fgErrBrush
-    } finally { $dlg.Dispose() }
+    }
 }.GetNewClosure())
 
 $rollbackBtn.Add_Click({
@@ -944,22 +1249,24 @@ $rollbackBtn.Add_Click({
     }
 }.GetNewClosure())
 
-$form.Add_FormClosing({
+$win.Add_Closing({
     if ($PassThru -or -not $edState.Dirty) { return }
     $ans = & $showEdDialog 'Niezapisane zmiany' 'Masz niezapisane zmiany w poleceniach. Zapisać przed zamknięciem?' 'YesNoCancel' 'Question' 'OK' 'Zapisz' 'Odrzuć zmiany' 'Anuluj'
     if ($ans -eq 'Cancel') { $_.Cancel = $true; return }
     if ($ans -eq 'Yes') {
-        try { & $saveFields; Save-FirefliesCommands -Path $ConfigPath -Commands @($commands.ToArray()); $edState.Dirty = $false }
+        try { & $persistAllConfig }
         catch { [void](& $showEdDialog 'Błąd zapisu' ([string]$_.Exception.Message) 'Ok' 'Warning' 'OK'); $_.Cancel = $true }
     }
 }.GetNewClosure())
 
+& $loadActionFields $actionShortcuts
 & $refreshList 0
 if ($PassThru) {
     return [pscustomobject]@{
-        Form = $form
+        Window = $win
         WpfRoot = $wpfRoot
         Commands = $commands
+        ActionShortcutsPath = $ActionShortcutsPath
         SearchBox = $searchBox
         ListBox = $list
         NameBox = $name
@@ -982,6 +1289,20 @@ if ($PassThru) {
         UseNotionBox = $useNotionChk
         NotionModeBox = $notionModeBox
         NotionLimitBox = $notionLimitBox
+        TabCommandsBtn = $tabCmdsBtn
+        TabActionsBtn = $tabActionsBtn
+        TabCommandsPanel = $tabCmdsPanel
+        TabActionsPanel = $tabActionsPanel
+        ActionAdHocBox = $actAdHocBox
+        ActionCopyBox = $actCopyBox
+        ActionRefreshBox = $actRefreshBox
+        ActionPinBox = $actPinBox
+        ActionFullBox = $actFullBox
+        ActionResetBtn = $actResetBtn
+        ActionWarningLabel = $actWarn
+        MouseHookCheck = $mouseHookChk
+        MouseX1Box = $mouseX1Box
+        MouseX2Box = $mouseX2Box
     }
 }
-[void]$form.ShowDialog()
+[void]$win.ShowDialog()

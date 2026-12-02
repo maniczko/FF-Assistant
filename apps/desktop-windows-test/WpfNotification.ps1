@@ -388,6 +388,25 @@ public static class FfDwmChromeWin32 {
     & $applyFn
 }
 
+function global:Set-FfWpfDialogOwner {
+    param(
+        [Parameter(Mandatory=$true)][System.Windows.Window]$Window,
+        [object]$Owner = $null
+    )
+    if ($Owner -is [System.Windows.Window]) {
+        try {
+            $Window.Owner = $Owner
+            return
+        } catch {}
+    } elseif ($null -ne $Owner -and $Owner.PSObject.Properties['IsHandleCreated'] -and $Owner.IsHandleCreated) {
+        try {
+            [System.Windows.Interop.WindowInteropHelper]::new($Window).Owner = $Owner.Handle
+            return
+        } catch {}
+    }
+    $Window.WindowStartupLocation = [System.Windows.WindowStartupLocation]::CenterScreen
+}
+
 function global:ConvertFrom-FfInlineMarkdown {
     param([string]$Text)
     $parts = [Collections.Generic.List[object]]::new()
@@ -1241,20 +1260,13 @@ function global:New-FfWpfNotification {
     $txtPin = 'Przypnij'
     $txtUnpin = 'Odepnij'
     $txtCopied = 'Skopiowano ' + [char]0x2713
-    $adHocPlaceholder.Text = ('W' + [char]0x0142 + 'asne pytanie (Ctrl+Alt+Q) ' + [char]0x2014 + ' Enter wysy' + [char]0x0142 + 'a' + [char]0x2026)
     Set-FfWpfBtnIconText -Button $fullBtn -IconName 'expand' -Text $txtFull -IconHex '#DFD6FF' -IconSize 12
-    $fullBtn.ToolTip = ('Pe' + [char]0x0142 + 'ny widok i lokalna edycja (Ctrl+Alt+F)')
-    Set-FfWpfBtnIconText -Button $copyBtn -IconName 'copy' -Text 'Kopiuj' -IconHex '#FFFFFF' -IconSize 12 -ShortcutTag 'Ctrl+Alt+K' -ShortcutBg '#3E2578' -ShortcutFg '#F5F3FF'
-    $copyBtn.ToolTip = ('Kopiuj odpowied' + [char]0x017A + ' do schowka (Ctrl+Alt+K)')
-    Set-FfWpfBtnIconText -Button $freshBtn -IconName 'refresh' -Text 'Pobierz aktualny fragment' -IconHex '#C4B5FD' -IconSize 12 -ShortcutTag 'Ctrl+Alt+R' -ShortcutBg '#2A2546' -ShortcutFg '#C4B5FD'
-    $freshBtn.ToolTip = ('Od' + [char]0x015B + 'wie' + [char]0x017C + ': pobierz aktualny fragment z Fireflies (Ctrl+Alt+R)')
     Set-FfWpfBtnIconText -Button $adHocSendBtn -IconName 'send' -Text 'Zapytaj' -IconHex '#FFFFFF' -IconSize 12
     $adHocSendBtn.ToolTip = ('Wy' + [char]0x015B + 'lij w' + [char]0x0142 + 'asne pytanie (Enter)')
     if ($null -ne $adHocNotionToggle) {
         $adHocNotionToggle.ToolTip = ('Do' + [char]0x0142 + [char]0x0105 + 'cz wiedz' + [char]0x0119 + ' z notatek Notion do w' + [char]0x0142 + 'asnego pytania')
     }
     Set-FfWpfBtnIconText -Button $pinBtn -IconName 'pin' -Text $txtPin -IconHex '#B5AECB' -IconSize 11.5
-    $pinBtn.ToolTip = ('Przypnij / odepnij kart' + [char]0x0119 + ' nad innymi oknami (Ctrl+Alt+P)')
     if ($null -ne $histPrevBtn) {
         $histPrevBtn.Content = New-FfWpfIconPath -Name 'prev' -Size 10 -BrushHex '#D6D0EC' -StrokeThickness 1.8
         $histPrevBtn.ToolTip = ('Poprzednia podpowied' + [char]0x017A + ' w sesji')
@@ -1266,6 +1278,34 @@ function global:New-FfWpfNotification {
     $copiedBadgeText.Text = $txtCopied
     $closeBtn.Content = New-FfWpfIconPath -Name 'close' -Size 11.5 -BrushHex '#B5AECB' -StrokeThickness 1.8
     $closeBtn.ToolTip = 'Zamknij'
+
+    $applyActionShortcuts = {
+        param($ActionShortcuts = $null)
+        $pick = {
+            param([string]$prop, [string]$fallback)
+            if ($null -eq $ActionShortcuts) { return $fallback }
+            $p = $ActionShortcuts.PSObject.Properties[$prop]
+            if ($null -eq $p -or $null -eq $p.Value) { return $fallback }
+            return ([string]$p.Value).Trim()
+        }
+        $scAdHoc = & $pick 'adhocFocus' 'Ctrl+Alt+Q'
+        $scCopy = & $pick 'copyAnswer' 'Ctrl+Alt+K'
+        $scRefresh = & $pick 'refreshCapture' 'Ctrl+Alt+R'
+        $scPin = & $pick 'togglePin' 'Ctrl+Alt+P'
+        $scFull = & $pick 'openFull' 'Ctrl+Alt+F'
+        $adHocPlaceholder.Text = if ($scAdHoc) {
+            'W' + [char]0x0142 + 'asne pytanie (' + $scAdHoc + ') ' + [char]0x2014 + ' Enter wysy' + [char]0x0142 + 'a' + [char]0x2026
+        } else {
+            'W' + [char]0x0142 + 'asne pytanie ' + [char]0x2014 + ' Enter wysy' + [char]0x0142 + 'a' + [char]0x2026
+        }
+        Set-FfWpfBtnIconText -Button $copyBtn -IconName 'copy' -Text 'Kopiuj' -IconHex '#FFFFFF' -IconSize 12 -ShortcutTag $scCopy -ShortcutBg '#3E2578' -ShortcutFg '#F5F3FF'
+        $copyBtn.ToolTip = 'Kopiuj odpowied' + [char]0x017A + ' do schowka' + $(if ($scCopy) { ' (' + $scCopy + ')' } else { '' })
+        Set-FfWpfBtnIconText -Button $freshBtn -IconName 'refresh' -Text 'Pobierz aktualny fragment' -IconHex '#C4B5FD' -IconSize 12 -ShortcutTag $scRefresh -ShortcutBg '#2A2546' -ShortcutFg '#C4B5FD'
+        $freshBtn.ToolTip = 'Od' + [char]0x015B + 'wie' + [char]0x017C + ': pobierz aktualny fragment z Fireflies' + $(if ($scRefresh) { ' (' + $scRefresh + ')' } else { '' })
+        $pinBtn.ToolTip = 'Przypnij / odepnij kart' + [char]0x0119 + ' nad innymi oknami' + $(if ($scPin) { ' (' + $scPin + ')' } else { '' })
+        $fullBtn.ToolTip = 'Pe' + [char]0x0142 + 'ny widok i lokalna edycja' + $(if ($scFull) { ' (' + $scFull + ')' } else { '' })
+    }.GetNewClosure()
+    & $applyActionShortcuts $null
 
     $pos = Get-FfWpfSavedPosition -Desktop:$Desktop -Width 508 -Height 220
     $win.Left = $pos.x
@@ -1936,6 +1976,7 @@ function global:New-FfWpfNotification {
             & $syncAdHocNotionUi
         }.GetNewClosure()
         SetNotionCandidates = $setNotionCandidatesImpl
+        SetActionShortcuts = $applyActionShortcuts
         TogglePin = $togglePin
         SubmitAdHoc = $submitAdHocPrompt
         FocusAdHoc = $presentCardAdHocFocus
@@ -3779,11 +3820,7 @@ function global:Show-FfWpfAdHocDialog {
     $win = [Windows.Markup.XamlReader]::Load($reader)
     try { [System.Windows.Forms.Integration.ElementHost]::EnableModelessKeyboardInterop($win) } catch {}
     Set-FfWpfWindowDarkChrome -Window $win
-    if ($null -ne $OwnerForm -and $OwnerForm.IsHandleCreated) {
-        try { [System.Windows.Interop.WindowInteropHelper]::new($win).Owner = $OwnerForm.Handle } catch {}
-    } else {
-        $win.WindowStartupLocation = [System.Windows.WindowStartupLocation]::CenterScreen
-    }
+    Set-FfWpfDialogOwner -Window $win -Owner $OwnerForm
 
     $badge = $win.FindName('AdIconBadge')
     $hdr = $win.FindName('AdHeaderTitle')
@@ -3963,11 +4000,7 @@ function global:Show-FfWpfApiKeyDialog {
     $win = [Windows.Markup.XamlReader]::Load($reader)
     try { [System.Windows.Forms.Integration.ElementHost]::EnableModelessKeyboardInterop($win) } catch {}
     Set-FfWpfWindowDarkChrome -Window $win
-    if ($null -ne $OwnerForm -and $OwnerForm.IsHandleCreated) {
-        try { [System.Windows.Interop.WindowInteropHelper]::new($win).Owner = $OwnerForm.Handle } catch {}
-    } else {
-        $win.WindowStartupLocation = [System.Windows.WindowStartupLocation]::CenterScreen
-    }
+    Set-FfWpfDialogOwner -Window $win -Owner $OwnerForm
 
     $badge = $win.FindName('KeyIconBadge')
     $curLbl = $win.FindName('KeyCurrentLbl')
@@ -4106,11 +4139,7 @@ function global:Show-FfWpfBudgetDialog {
     $win = [Windows.Markup.XamlReader]::Load($reader)
     try { [System.Windows.Forms.Integration.ElementHost]::EnableModelessKeyboardInterop($win) } catch {}
     Set-FfWpfWindowDarkChrome -Window $win
-    if ($null -ne $OwnerForm -and $OwnerForm.IsHandleCreated) {
-        try { [System.Windows.Interop.WindowInteropHelper]::new($win).Owner = $OwnerForm.Handle } catch {}
-    } else {
-        $win.WindowStartupLocation = [System.Windows.WindowStartupLocation]::CenterScreen
-    }
+    Set-FfWpfDialogOwner -Window $win -Owner $OwnerForm
 
     $badge = $win.FindName('BdIconBadge')
     $titleTb = $win.FindName('BdTitle')
@@ -4272,11 +4301,7 @@ function global:Show-FfWpfConfirmDialog {
     $win = [Windows.Markup.XamlReader]::Load($reader)
     try { [System.Windows.Forms.Integration.ElementHost]::EnableModelessKeyboardInterop($win) } catch {}
     Set-FfWpfWindowDarkChrome -Window $win
-    if ($null -ne $OwnerForm -and $OwnerForm.IsHandleCreated) {
-        try { [System.Windows.Interop.WindowInteropHelper]::new($win).Owner = $OwnerForm.Handle } catch {}
-    } else {
-        $win.WindowStartupLocation = [System.Windows.WindowStartupLocation]::CenterScreen
-    }
+    Set-FfWpfDialogOwner -Window $win -Owner $OwnerForm
 
     $badge = $win.FindName('CfgIconBadge')
     $titleTb = $win.FindName('CfgTitle')

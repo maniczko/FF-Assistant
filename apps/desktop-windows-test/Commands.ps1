@@ -323,22 +323,153 @@ function global:Assert-FirefliesCommands {
     }
     return $true
 }
+function global:Write-FfAtomicJsonFile {
+    param(
+        [Parameter(Mandatory=$true)][string]$Path,
+        [Parameter(Mandatory=$true)]$InputObject,
+        [string]$BackupPrefix = 'commands-',
+        [int]$Depth = 5
+    )
+    $directory = [IO.Path]::GetDirectoryName($Path)
+    if (![IO.Directory]::Exists($directory)) { [void][IO.Directory]::CreateDirectory($directory) }
+    $json = ConvertTo-Json -InputObject $InputObject -Depth $Depth
+    $tmp = Join-Path $directory ('.' + $BackupPrefix + [guid]::NewGuid().ToString('N') + '.tmp')
+    try {
+        [IO.File]::WriteAllText($tmp, $json, (New-Object Text.UTF8Encoding($true)))
+        if ([IO.File]::Exists($Path)) {
+            $backup = Join-Path $directory ($BackupPrefix + [DateTime]::UtcNow.ToString('yyyyMMddHHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0,8) + '.bak')
+            [IO.File]::Replace($tmp, $Path, $backup)
+        } else {
+            [IO.File]::Move($tmp, $Path)
+        }
+    } finally {
+        if ([IO.File]::Exists($tmp)) { [IO.File]::Delete($tmp) }
+    }
+}
 function global:Save-FirefliesCommands {
     param([Parameter(Mandatory=$true)][string]$Path,[Parameter(Mandatory=$true)][object[]]$Commands)
     [void](Assert-FirefliesCommands $Commands)
     $normalized = @($Commands | ForEach-Object { ConvertTo-NormalizedFirefliesCommand $_ })
-    $directory=[IO.Path]::GetDirectoryName($Path)
-    if (![IO.Directory]::Exists($directory)) { [void][IO.Directory]::CreateDirectory($directory) }
-    $json=ConvertTo-Json -InputObject @($normalized) -Depth 5
-    $tmp=Join-Path $directory ('.commands-'+[guid]::NewGuid().ToString('N')+'.tmp')
-    $backup=$null
-    try {
-        [IO.File]::WriteAllText($tmp,$json,(New-Object Text.UTF8Encoding($true)))
-        if ([IO.File]::Exists($Path)) {
-            $backup=Join-Path $directory ('commands-'+[DateTime]::UtcNow.ToString('yyyyMMddHHmmss')+'-'+[guid]::NewGuid().ToString('N').Substring(0,8)+'.bak')
-            [IO.File]::Replace($tmp,$Path,$backup)
-        } else { [IO.File]::Move($tmp,$Path) }
-    } finally { if ([IO.File]::Exists($tmp)) { [IO.File]::Delete($tmp) } }
+    Write-FfAtomicJsonFile -Path $Path -InputObject @($normalized) -BackupPrefix 'commands-' -Depth 5
+}
+function global:Get-DefaultFirefliesActionShortcuts {
+    [pscustomobject]@{
+        adhocFocus = 'Ctrl+Alt+Q'
+        copyAnswer = 'Ctrl+Alt+K'
+        refreshCapture = 'Ctrl+Alt+R'
+        togglePin = 'Ctrl+Alt+P'
+        openFull = 'Ctrl+Alt+F'
+        mouseHookEnabled = $false
+        mouseXButton1 = 'none'
+        mouseXButton2 = 'none'
+    }
+}
+function global:Get-FirefliesAllowedMouseActions {
+    @('none', 'default_hint', 'adhoc_focus', 'refresh_capture', 'copy_answer', 'toggle_pin', 'open_full')
+}
+function global:Get-FirefliesActionShortcutsPath {
+    param([string]$CommandsPath = '')
+    $dir = if (-not [string]::IsNullOrWhiteSpace($CommandsPath)) {
+        [IO.Path]::GetDirectoryName($CommandsPath)
+    } elseif (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+        Join-Path $env:LOCALAPPDATA 'FfAssistant-P0'
+    } else {
+        ''
+    }
+    if ([string]::IsNullOrWhiteSpace($dir)) { return 'action-shortcuts.json' }
+    return (Join-Path $dir 'action-shortcuts.json')
+}
+function global:ConvertTo-NormalizedFirefliesActionShortcuts {
+    param($Config)
+    $defaults = Get-DefaultFirefliesActionShortcuts
+    if ($null -eq $Config) { return $defaults }
+    $allowedMouse = Get-FirefliesAllowedMouseActions
+    $readKeyField = {
+        param([string]$propName, [string]$fallback)
+        $prop = $Config.PSObject.Properties[$propName]
+        if ($null -eq $prop -or $null -eq $prop.Value) { return $fallback }
+        return (ConvertTo-NormalizedFirefliesShortcut ([string]$prop.Value))
+    }
+    $readMouseField = {
+        param([string]$propName)
+        $prop = $Config.PSObject.Properties[$propName]
+        if ($null -eq $prop -or $null -eq $prop.Value) { return 'none' }
+        $v = ([string]$prop.Value).Trim().ToLowerInvariant()
+        if ($v -in $allowedMouse) { return $v }
+        return 'none'
+    }
+    $hookProp = $Config.PSObject.Properties['mouseHookEnabled']
+    $hookEnabled = if ($null -ne $hookProp -and $hookProp.Value -is [bool]) { [bool]$hookProp.Value } else { $false }
+    [pscustomobject]@{
+        adhocFocus = (& $readKeyField 'adhocFocus' $defaults.adhocFocus)
+        copyAnswer = (& $readKeyField 'copyAnswer' $defaults.copyAnswer)
+        refreshCapture = (& $readKeyField 'refreshCapture' $defaults.refreshCapture)
+        togglePin = (& $readKeyField 'togglePin' $defaults.togglePin)
+        openFull = (& $readKeyField 'openFull' $defaults.openFull)
+        mouseHookEnabled = $hookEnabled
+        mouseXButton1 = (& $readMouseField 'mouseXButton1')
+        mouseXButton2 = (& $readMouseField 'mouseXButton2')
+    }
+}
+function global:Assert-FirefliesActionShortcuts {
+    param(
+        [Parameter(Mandatory=$true)]$ActionShortcuts,
+        [object[]]$Commands = @()
+    )
+    $norm = ConvertTo-NormalizedFirefliesActionShortcuts $ActionShortcuts
+    $seen = @{}
+    if ($null -ne $Commands) {
+        foreach ($c in $Commands) {
+            if ($null -eq $c -or -not [bool]$c.Enabled) { continue }
+            $cs = (ConvertTo-NormalizedFirefliesShortcut ([string]$c.Shortcut)).ToUpperInvariant()
+            if ($cs) { $seen[$cs] = [string]$c.Name }
+        }
+    }
+    $labels = [ordered]@{
+        adhocFocus = ('Fokus w' + [char]0x0142 + 'asnego pytania')
+        copyAnswer = ('Kopiuj odpowied' + [char]0x017A)
+        refreshCapture = 'Pobierz aktualny fragment'
+        togglePin = 'Przypnij / odepnij kart' + [char]0x0119
+        openFull = 'Pe' + [char]0x0142 + 'ny wynik'
+    }
+    foreach ($k in $labels.Keys) {
+        $sc = [string]$norm.$k
+        if ($sc) {
+            if ($sc -notmatch '^Ctrl\+Alt\+(Shift\+)?(F([1-9]|1[0-9]|2[0-4])|[A-Z0-9])$') {
+                throw ('Nieprawid' + [char]0x0142 + 'owy format skr' + [char]0x00F3 + 'tu akcji (' + $labels[$k] + '): ' + $sc)
+            }
+            $u = $sc.ToUpperInvariant()
+            if ($seen.ContainsKey($u)) {
+                throw ('Skr' + [char]0x00F3 + 't ' + $sc + ' jest ju' + [char]0x017C + ' przypisany do: ' + $seen[$u])
+            }
+            $seen[$u] = $labels[$k]
+        }
+    }
+    return $true
+}
+function global:Read-FirefliesActionShortcuts {
+    param([Parameter(Mandatory=$true)][string]$Path)
+    if ([string]::IsNullOrWhiteSpace($Path) -or ![IO.File]::Exists($Path)) {
+        return (Get-DefaultFirefliesActionShortcuts)
+    }
+    $raw = [IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8)
+    if ([string]::IsNullOrWhiteSpace($raw)) {
+        return (Get-DefaultFirefliesActionShortcuts)
+    }
+    $parsed = ConvertFrom-Json -InputObject $raw
+    $norm = ConvertTo-NormalizedFirefliesActionShortcuts $parsed
+    [void](Assert-FirefliesActionShortcuts -ActionShortcuts $norm)
+    return $norm
+}
+function global:Save-FirefliesActionShortcuts {
+    param(
+        [Parameter(Mandatory=$true)][string]$Path,
+        [Parameter(Mandatory=$true)]$ActionShortcuts,
+        [object[]]$Commands = @()
+    )
+    $norm = ConvertTo-NormalizedFirefliesActionShortcuts $ActionShortcuts
+    [void](Assert-FirefliesActionShortcuts -ActionShortcuts $norm -Commands $Commands)
+    Write-FfAtomicJsonFile -Path $Path -InputObject $norm -BackupPrefix 'action-shortcuts-' -Depth 4
 }
 function global:Read-FirefliesCommands {
     param([Parameter(Mandatory=$true)][string]$Path)
