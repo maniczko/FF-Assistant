@@ -238,6 +238,7 @@ try {
     if ($normBlank -cne '') {
         throw ('Ad-hoc whitespace normalization should produce empty string, got [' + $normBlank + ']')
     }
+    Start-Sleep -Milliseconds 1350
     $sessState.LastAskUtc = [DateTime]::UtcNow.AddSeconds(-5)
     $triggersBeforeAdHoc = $sessState.AcceptedTriggers
     & $form.Tag.TriggerAsk '' "  Wypisz`r`n`tkluczowe ustalenia  " 'pm-sm'
@@ -391,6 +392,7 @@ try {
     if ($wpf.Context.Controls.AdHocInput.Focusable -ne $false) {
         throw 'AdHocInput must start non-focusable to preserve zero-focus-steal.'
     }
+    Start-Sleep -Milliseconds 1350
     $sessState.LastAskUtc = [DateTime]::UtcNow.AddSeconds(-5)
     $trigBeforeCap = $sessState.AcceptedTriggers
     & $form.Tag.TriggerAsk 'summarize'
@@ -514,7 +516,7 @@ try {
         throw 'History next navigation did not restore latest answer/title.'
     }
 
-    Start-Sleep -Milliseconds 400
+    Start-Sleep -Milliseconds 1350
     $sessState.LastAskUtc = [DateTime]::UtcNow.AddSeconds(-5)
     $wpf.Context.Controls.AdHocNotionToggle.RaiseEvent($trayClickEv)
     if ($wpf.Context.UseNotionForAdHoc -ne $true) { throw 'AdHocNotionToggle click did not enable UseNotionForAdHoc.' }
