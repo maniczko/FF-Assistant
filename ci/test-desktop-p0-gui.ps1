@@ -386,6 +386,62 @@ try {
         throw 'BtnFooterFix did not collapse when cleared.'
     }
 
+    if (-not ($wpfMain.Controls.FooterStatus.Parent -is [System.Windows.Controls.Grid]) -or
+        $wpfMain.Controls.FooterStatus.TextWrapping -ne [System.Windows.TextWrapping]::Wrap) {
+        throw 'FooterStatus must wrap inside a finite-width Grid.'
+    }
+    if ($wpf.Context.Controls.SourceText.TextWrapping -ne [System.Windows.TextWrapping]::Wrap -or
+        [System.Windows.Controls.Grid]::GetRow($wpf.Context.Controls.SourceText) -ne 1) {
+        throw 'Card SourceText must wrap cleanly on Grid row 1.'
+    }
+    $longDiagSource = 'Fireflies Desktop [obs:no_stop_button,sz=380x48,w=1,b=0,sr=0,n=0,t=0]'
+    & $wpf.SetState 'FF Assistant' 'Nie wykryto nagrania.' $longDiagSource $false $false $false '' $false $false @() @() '' ''
+    if ($wpf.Context.Controls.SourceText.Text -cne $longDiagSource -or
+        [string]$wpf.Context.Controls.SourceText.ToolTip -cne $longDiagSource -or
+        $wpf.Context.Controls.SourceText.Visibility -ne [System.Windows.Visibility]::Visible) {
+        throw 'Card SourceText did not preserve full diagnostic source and tooltip.'
+    }
+    & $wpf.SetStream 'Podpowiedz' 'Strumien...' $longDiagSource 'answer-short'
+    if ($wpf.Context.Controls.SourceText.Text -cne $longDiagSource -or
+        [string]$wpf.Context.Controls.SourceText.ToolTip -cne $longDiagSource -or
+        $wpf.Context.Controls.SourceText.Visibility -ne [System.Windows.Visibility]::Visible) {
+        throw 'Card SourceText did not sync full source and tooltip during stream.'
+    }
+    & $wpf.SetState 'FF Assistant' 'Brak zrodla' '' $false $false $false '' $false $false @() @() '' ''
+    if ($wpf.Context.Controls.SourceText.Visibility -ne [System.Windows.Visibility]::Collapsed) {
+        throw 'Card SourceText did not collapse when source is empty.'
+    }
+    $prevStatus = $status.Text
+    $status.Text = 'Test diag: ' + $longDiagSource
+    & $sessState.SyncWpfMainFn
+    if ($wpfMain.Controls.FooterStatus.Text -cne $status.Text -or
+        [string]$wpfMain.Controls.FooterStatus.ToolTip -cne $status.Text) {
+        throw 'FooterStatus did not sync full diagnostic status and tooltip.'
+    }
+    $status.Text = $prevStatus
+    & $sessState.SyncWpfMainFn
+
+    $form.Tag.TestComponentHealthOverride = @{
+        Fireflies = [pscustomobject]@{ Level = 'ok'; Label = 'Fireflies UIA: OK'; Detail = 'Flags OK'; ActionId = 'fireflies_launch' }
+    }
+    $fixWhenFfOk = & $sessState.ResolveErrorActionFn 'no_active_recording' 'obs:no_stop_button'
+    if ($null -ne $fixWhenFfOk -and -not [string]::IsNullOrWhiteSpace([string]$fixWhenFfOk.Id)) {
+        throw ('ResolveErrorActionFn must suppress fireflies_launch when Fireflies UIA is OK on no_active_recording, got: ' + $fixWhenFfOk.Id)
+    }
+    $fixWhenNotRunning = & $sessState.ResolveErrorActionFn 'fireflies_not_running' ''
+    if ($null -eq $fixWhenNotRunning -or $fixWhenNotRunning.Id -cne 'fireflies_launch') {
+        throw 'ResolveErrorActionFn must keep fireflies_launch for fireflies_not_running even when override is ok.'
+    }
+    $form.Tag.TestComponentHealthOverride = @{
+        Fireflies = [pscustomobject]@{ Level = 'warn'; Label = 'Fireflies UIA: brak flagi'; Detail = 'No flag'; ActionId = 'fireflies_launch' }
+    }
+    $fixWhenFfWarn = & $sessState.ResolveErrorActionFn 'no_active_recording' 'obs:no_stop_button'
+    if ($null -eq $fixWhenFfWarn -or $fixWhenFfWarn.Id -cne 'fireflies_launch') {
+        throw 'ResolveErrorActionFn must offer fireflies_launch on no_active_recording when Fireflies UIA is warn.'
+    }
+    $form.Tag.Remove('TestComponentHealthOverride')
+    & $sessState.SyncWpfMainFn
+
     if ($null -eq $wpf.Context.Controls.AdHocPanel -or $wpf.Context.Controls.AdHocPanel.Visibility -ne [System.Windows.Visibility]::Visible) {
         throw 'AdHocPanel missing or not visible on desktop notification card.'
     }

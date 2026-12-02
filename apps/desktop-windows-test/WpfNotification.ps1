@@ -1186,15 +1186,15 @@ function global:New-FfWpfNotification {
           <Button x:Name="ErrorActionBtn" Style="{StaticResource FfActionBtn}" Background="#4A2736" BorderBrush="#F87171" Foreground="#FFE4E6" Content="" Margin="0,0,8,6" Visibility="Collapsed"/>
         </WrapPanel>
         <Grid Margin="0,4,0,0">
-          <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="Auto"/>
-            <ColumnDefinition Width="*"/>
-          </Grid.ColumnDefinitions>
-          <StackPanel Grid.Column="0" Orientation="Horizontal">
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+          </Grid.RowDefinitions>
+          <StackPanel Grid.Row="0" Orientation="Horizontal">
             <Button x:Name="CopyBtn" Style="{StaticResource FfActionBtn}" Padding="9.5,5" Margin="0,0,6,0" Background="#6D4AD8" BorderBrush="#9B7BFF" Content="Kopiuj"/>
-            <Button x:Name="FullBtn" Style="{StaticResource FfActionBtn}" Padding="9.5,5" Margin="0,0,8,0" Content="Pelny widok"/>
+            <Button x:Name="FullBtn" Style="{StaticResource FfActionBtn}" Padding="9.5,5" Margin="0" Content="Pelny widok"/>
           </StackPanel>
-          <TextBlock x:Name="SourceText" Grid.Column="1" Text="" Foreground="#9E97B5" FontSize="10.5" HorizontalAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+          <TextBlock x:Name="SourceText" Grid.Row="1" Text="" Foreground="#9E97B5" FontSize="10.5" Margin="0,5,0,0" HorizontalAlignment="Left" TextWrapping="Wrap" Visibility="Collapsed"/>
         </Grid>
       </StackPanel>
     </Grid>
@@ -1545,6 +1545,14 @@ function global:New-FfWpfNotification {
     }.GetNewClosure()
     & $syncAdHocNotionUi
 
+    $setCardSource = {
+        param([string]$TextValue = '')
+        if ($sourceText.Text -cne $TextValue) { $sourceText.Text = $TextValue }
+        if ([string]$sourceText.ToolTip -cne $TextValue) { $sourceText.ToolTip = $TextValue }
+        $vis = if ([string]::IsNullOrWhiteSpace($TextValue)) { [System.Windows.Visibility]::Collapsed } else { [System.Windows.Visibility]::Visible }
+        if ($sourceText.Visibility -ne $vis) { $sourceText.Visibility = $vis }
+    }.GetNewClosure()
+
     $setNotionCandidatesImpl = {
         param([object[]]$Candidates = @())
         if ($null -eq $notionAmbiguousBar -or $null -eq $notionCandidatesPanel) { return }
@@ -1855,8 +1863,7 @@ function global:New-FfWpfNotification {
             $ctx.ErrorActionId = $ErrorActionId
             if ($Busy) { & $endAdHocFocus }
             $titleText.Text = $Title
-            $sourceText.Text = $Source
-            $sourceText.ToolTip = $Source
+            & $setCardSource $Source
             $freshBtn.IsEnabled = -not $Busy
             $adHocInputBox.IsEnabled = -not $Busy
             $adHocSendBtn.IsEnabled = -not $Busy
@@ -1949,7 +1956,7 @@ function global:New-FfWpfNotification {
             $errorActionBtn.Content = ''
             $errorActionBtn.Visibility = [System.Windows.Visibility]::Collapsed
             if ($titleText.Text -cne $Title) { $titleText.Text = $Title }
-            if ($sourceText.Text -cne $Source) { $sourceText.Text = $Source }
+            & $setCardSource $Source
             if ($copyBtn.IsEnabled) { $copyBtn.IsEnabled = $false }
             if ($fullBtn.IsEnabled) { $fullBtn.IsEnabled = $false }
             if ($copiedBadge.Visibility -ne [System.Windows.Visibility]::Collapsed) {
@@ -3143,10 +3150,14 @@ function global:New-FfWpfMainSurface {
             <ColumnDefinition Width="*"/>
             <ColumnDefinition Width="Auto"/>
           </Grid.ColumnDefinitions>
-          <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-            <Ellipse x:Name="FooterDot" Width="8" Height="8" Fill="#8E6BFF" Margin="0,0,9,0" VerticalAlignment="Center"/>
-            <TextBlock x:Name="FooterStatusText" Text="Gotowy." Foreground="#D2D6EE" FontSize="12.5" TextWrapping="Wrap" VerticalAlignment="Center"/>
-          </StackPanel>
+          <Grid Grid.Column="0" VerticalAlignment="Center">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto"/>
+              <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <Ellipse x:Name="FooterDot" Grid.Column="0" Width="8" Height="8" Fill="#8E6BFF" Margin="0,0,9,0" VerticalAlignment="Center"/>
+            <TextBlock x:Name="FooterStatusText" Grid.Column="1" Text="Gotowy." Foreground="#D2D6EE" FontSize="12.5" TextWrapping="Wrap" VerticalAlignment="Center" ToolTip="Gotowy."/>
+          </Grid>
           <Button Grid.Column="1" x:Name="BtnFooterFix" Style="{StaticResource FfSecondaryBtn}" Background="#4A2736" BorderBrush="#F87171" Foreground="#FFE4E6" Content="" Padding="10,4" FontSize="11.5" Margin="10,0,0,0" Visibility="Collapsed" VerticalAlignment="Center"/>
         </Grid>
       </Border>
@@ -3539,6 +3550,7 @@ function global:New-FfWpfMainSurface {
 
         $nextFooter = if ([string]::IsNullOrWhiteSpace($StatusText)) { 'Gotowy.' } else { $StatusText }
         if ($footerStatus.Text -cne $nextFooter) { $footerStatus.Text = $nextFooter }
+        if ([string]$footerStatus.ToolTip -cne $nextFooter) { $footerStatus.ToolTip = $nextFooter }
         $fixKey = "$FooterActionId|$FooterActionLabel"
         if ($ctx.LastFooterFixKey -cne $fixKey) {
             $ctx.FooterFixActionId = $FooterActionId

@@ -142,6 +142,7 @@ function global:Register-FfLiveManualUi {
         FirefliesFixProcess = $null
         FirefliesFixTimer = $null
         InvokeFixFn = $null
+        GetFirefliesDiagFn = $null
         GetDiagnosticsFn = $null
         ResolveErrorActionFn = $null
         SubmitCardAdHocFn = $null
@@ -2312,15 +2313,22 @@ public static class FfStdoutWakeup {
                             $state.LastNotionCandidates = @()
                         } else {
                             $state.LastErrorCode = $code
-                            $fix = if ($null -ne $state.ResolveErrorActionFn) { & $state.ResolveErrorActionFn $code } else { $null }
+                            $state.CachedFirefliesDiagUtc = [DateTime]::MinValue
+                            $state.CachedBudgetDiagUtc = [DateTime]::MinValue
+                            $fix = if ($null -ne $state.ResolveErrorActionFn) { & $state.ResolveErrorActionFn $code $diagTag } else { $null }
                             $state.ActiveFixActionId = if ($fix) { [string]$fix.Id } else { '' }
                             $state.ActiveFixActionLabel = if ($fix) { [string]$fix.Label } else { '' }
+                            if ($code -eq 'no_active_recording' -and [string]::IsNullOrWhiteSpace($state.ActiveFixActionId)) {
+                                $message = if ($diagTag -match '^obs:no_stop_button(?:[,;]|$)') {
+                                    'Okno Fireflies nie pokazuje aktywnego „Stop recording”. Rozpocznij nagranie lub rozwiń panel Transcript.'
+                                } else {
+                                    'Fireflies działa z obsługą odczytu, ale nie wykryto aktywnego nagrania. Rozpocznij nagranie i spróbuj ponownie.'
+                                }
+                            }
                             if ($state.LastAdHocUseNotion -and $state.LastAdHocInstruction -and $code -in @('fireflies_not_running','no_active_recording','transcript_closed','transcript_tab_required','capture_unavailable','capture_timeout','source_unconfirmed','panel_state_unknown','expand_failed','tab_switch_failed')) {
                                 $state.ActiveFixActionId = 'retry_adhoc_notion_only'
                                 $state.ActiveFixActionLabel = 'Zapytaj samo Notion'
                             }
-                            $state.CachedFirefliesDiagUtc = [DateTime]::MinValue
-                            $state.CachedBudgetDiagUtc = [DateTime]::MinValue
                         }
                         $Status.Text = if ($diagTag) { $message + ' [' + $diagTag + ']' } else { $message }
                         $state.LastBusyNoticeKey = ''
@@ -2953,9 +2961,15 @@ public static class FfStdoutWakeup {
     }.GetNewClosure()
 
     $resolveErrorAction = {
-        param([string]$Code)
+        param([string]$Code, [string]$DiagTag = '')
         switch ($Code) {
             { $_ -in @('fireflies_not_running','panel_state_unknown','expand_failed','tab_switch_failed','capture_unavailable','capture_timeout','restore_unconfirmed','source_unconfirmed','no_active_recording','transcript_closed','transcript_tab_required','multiple_controls') } {
+                if ($_ -eq 'no_active_recording' -and $null -ne $state.GetFirefliesDiagFn) {
+                    $ffDiag = & $state.GetFirefliesDiagFn -Force:$false
+                    if ($null -ne $ffDiag -and [string]$ffDiag.Level -eq 'ok') {
+                        return [pscustomobject]@{ Id = ''; Label = '' }
+                    }
+                }
                 return [pscustomobject]@{ Id = 'fireflies_launch'; Label = 'Uruchom Fireflies z obsługą odczytu' }
             }
             { $_ -in @('ai_unauthorized','openai_key_required') } {
@@ -3308,6 +3322,7 @@ public static class FfStdoutWakeup {
     }.GetNewClosure()
 
     $state.ResolveErrorActionFn = $resolveErrorAction
+    $state.GetFirefliesDiagFn = $getFirefliesDiag
     $state.GetDiagnosticsFn = $getComponentDiagnostics
     $state.InvokeFixFn = $invokeFixAction
     $Form.Tag.GetDiagnostics = $getComponentDiagnostics

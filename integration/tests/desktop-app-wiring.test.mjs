@@ -142,3 +142,15 @@ test('1-click Fireflies FF-011 flag launcher uses CRLF ASCII batch, safe startup
   assert.match(flagPs, /Get-FfLiveAssistWindows[\s\S]+active_recording/);
   assert.match(launcher, /if \(\$DesktopMode -eq 'Live'\)[\s\S]+Start-FirefliesWithFlag\.ps1[\s\S]+-EnsureOnly/);
 });
+
+test('no_active_recording suppresses fireflies_launch when Fireflies UIA is ok and keeps footer/card diagnostics untruncated', () => {
+  const wpf = read('apps/desktop-windows-test/WpfNotification.ps1');
+  assert.doesNotMatch(wpf.replace(/^\uFEFF/, ''), /[^\x00-\x7F]/);
+  assert.match(wpf, /<Grid Grid\.Column="0" VerticalAlignment="Center">[\s\S]*?<TextBlock x:Name="FooterStatusText" Grid\.Column="1"[\s\S]*?TextWrapping="Wrap"/);
+  assert.doesNotMatch(wpf, /<StackPanel[^>]*>[\s\S]{0,220}<TextBlock x:Name="FooterStatusText"/);
+  assert.match(wpf, /<TextBlock x:Name="SourceText" Grid\.Row="1"[\s\S]*?TextWrapping="Wrap"/);
+  assert.doesNotMatch(wpf, /<TextBlock x:Name="SourceText"[^>]*CharacterEllipsis/);
+  assert.match(manual, /CachedFirefliesDiagUtc = \[DateTime\]::MinValue[\s\S]{1,180}ResolveErrorActionFn \$code \$diagTag/);
+  assert.match(manual, /if \(\$_ -eq 'no_active_recording' -and \$null -ne \$state\.GetFirefliesDiagFn\)[\s\S]{1,180}\$ffDiag\.Level -eq 'ok'[\s\S]{1,80}Id = ''/);
+  assert.match(manual, /obs:no_stop_button/);
+});
