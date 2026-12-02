@@ -54,9 +54,11 @@ jobs:
       - name: Desktop P0 WinForms + WPF GUI, PrivacyGate & Emotion contracts
         shell: powershell
         run: .\ci\test-desktop-p0-gui.ps1
-      - name: Automatic question scheduling and retained answers
+      - name: Question controls, automatic question scheduling and retained answers
         shell: powershell
         run: |
+          powershell.exe -NoProfile -NonInteractive -STA -File .\ci\test-question-controls.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           powershell.exe -NoProfile -NonInteractive -STA -File .\ci\test-auto-question-schedule.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           powershell.exe -NoProfile -NonInteractive -STA -File .\ci\test-auto-answer-preservation.ps1
