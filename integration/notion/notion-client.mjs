@@ -5,10 +5,12 @@
  * pagination, retry/backoff on 429, and never logs API tokens or raw user content.
  */
 import { normalizeNotionId } from './notion-config.mjs';
-import { normalizeNotionPageToNote } from './fireflies-note-parser.mjs';
+import { normalizeNotionPageToNote, extractRichTextPlain, collectRelationIdsFromPage } from './fireflies-note-parser.mjs';
+import { setTimeout as delay } from 'node:timers/promises';
 
 const NOTION_BASE = 'https://api.notion.com/v1';
 const NOTION_VERSION = '2022-06-28';
+const NOTION_DATA_SOURCE_VERSION = '2025-09-03';
 const READ_ONLY_POST_RE = /^\/(?:search|(?:databases|data_sources)\/[a-f0-9-]{32,36}\/query)$/i;
 
 function assertReadOnlyRequest(method, path) {
@@ -18,8 +20,31 @@ function assertReadOnlyRequest(method, path) {
   throw Error('notion_read_only_violation');
 }
 
-function defaultSleep(ms) {
-  return new Promise(resolve => setTimeout(resolve, ms));
+async function defaultSleep(ms, signal) {
+  try {
+    await delay(ms, undefined, { signal });
+  } catch (err) {
+    if (signal?.aborted) throw Error('cancelled');
+    throw err;
+  }
+}
+
+function extractNotionObjectTitle(item) {
+  if (!item || typeof item !== 'object') return '';
+  if (Array.isArray(item.title)) {
+    const t = extractRichTextPlain(item.title).trim();
+    if (t) return t;
+  }
+  const meta = normalizeNotionPageToNote({ page: item, blocksOrMarkdown: [] });
+  return String(meta?.title || '').trim();
+}
+
+function assertPaginationCursor(data, seenCursors) {
+  if (!data?.has_more) return;
+  if (!data.next_cursor || seenCursors.has(data.next_cursor)) {
+    throw Error('notion_invalid_pagination');
+  }
+  seenCursors.add(data.next_cursor);
 }
 
 export function createNotionClient({
@@ -27,18 +52,39 @@ export function createNotionClient({
   fetchImpl = globalThis.fetch,
   timeoutMs = 12000,
   sleep = defaultSleep,
-  maxRetries429 = 2
+  maxRetries429 = 4,
+  minRequestIntervalMs = fetchImpl === globalThis.fetch ? 350 : 0
 } = {}) {
   const trimmedToken = typeof token === 'string' ? token.trim() : '';
   if (!trimmedToken || trimmedToken.length < 10) {
     throw Error('notion_token_required');
   }
   if (typeof fetchImpl !== 'function') throw TypeError('fetch_required');
+  let nextRequestAt = 0;
+  let sharedCooldownUntil = 0;
+  let gate = Promise.resolve();
 
-  async function requestJson(path, { method = 'GET', body = null, signal } = {}) {
+  async function waitForSlot(signal) {
+    const previous = gate;
+    let release;
+    gate = new Promise(resolve => { release = resolve; });
+    await previous;
+    try {
+      if (signal?.aborted) throw Error('cancelled');
+      const wait = Math.max(0, nextRequestAt - Date.now(), sharedCooldownUntil - Date.now());
+      if (wait > 0) await sleep(wait, signal);
+      if (signal?.aborted) throw Error('cancelled');
+      nextRequestAt = Date.now() + minRequestIntervalMs;
+    } finally {
+      release();
+    }
+  }
+
+  async function requestJson(path, { method = 'GET', body = null, signal, notionVersion = NOTION_VERSION } = {}) {
     assertReadOnlyRequest(method, path);
     const url = `${NOTION_BASE}${path}`;
     for (let attempt = 0; attempt <= maxRetries429; attempt++) {
+      await waitForSlot(signal);
       const timeoutSig = AbortSignal.timeout(timeoutMs);
       const effSig = signal ? AbortSignal.any([signal, timeoutSig]) : timeoutSig;
       let res;
@@ -48,7 +94,7 @@ export function createNotionClient({
           signal: effSig,
           headers: {
             Authorization: `Bearer ${trimmedToken}`,
-            'Notion-Version': NOTION_VERSION,
+            'Notion-Version': notionVersion,
             ...(body ? { 'Content-Type': 'application/json' } : {})
           },
           ...(body ? { body: JSON.stringify(body) } : {})
@@ -68,8 +114,11 @@ export function createNotionClient({
       if (res.status === 429) {
         if (attempt >= maxRetries429) throw Error('notion_rate_limited');
         const retrySec = Number.parseFloat(res.headers?.get?.('retry-after') || '1');
-        const waitMs = Number.isFinite(retrySec) && retrySec > 0 ? Math.min(4000, Math.round(retrySec * 1000)) : 500;
-        await sleep(waitMs);
+        const waitMs = Number.isFinite(retrySec) && retrySec > 0 ? Math.ceil(retrySec * 1000) : 1000 * (2 ** attempt);
+        if (waitMs > 60000) throw Error('notion_rate_limited');
+        sharedCooldownUntil = Math.max(sharedCooldownUntil, Date.now() + waitMs);
+        await sleep(waitMs, signal);
+        if (signal?.aborted) throw Error('cancelled');
         continue;
       }
       if (!res.ok) {
@@ -82,67 +131,105 @@ export function createNotionClient({
     throw Error('notion_unavailable');
   }
 
-  async function listBlockChildren(blockId, { signal, depth = 0, maxDepth = 3, maxBlocks = 250, collected = 0 } = {}) {
+  async function listBlockChildren(blockId, { signal, depth = 0, maxDepth = 3, maxBlocks = 250, tracker = { count: 0, complete: true } } = {}) {
     const id = normalizeNotionId(blockId);
     if (!id) return [];
     const blocks = [];
     let cursor = undefined;
-    let totalCount = collected;
+    const seenCursors = new Set();
 
     do {
       const qs = cursor ? `?page_size=100&start_cursor=${encodeURIComponent(cursor)}` : '?page_size=100';
       const data = await requestJson(`/blocks/${id}/children${qs}`, { signal });
       const results = Array.isArray(data?.results) ? data.results : [];
       for (const blk of results) {
-        if (totalCount >= maxBlocks) break;
-        totalCount++;
+        if (tracker.count >= maxBlocks) {
+          tracker.complete = false;
+          break;
+        }
+        tracker.count++;
         if (blk.has_children && blk.type !== 'child_page' && blk.type !== 'child_database' && depth < maxDepth) {
           blk.children = await listBlockChildren(blk.id, {
             signal,
             depth: depth + 1,
             maxDepth,
             maxBlocks,
-            collected: totalCount
+            tracker
           });
+        } else if (blk.type === 'synced_block' && blk.synced_block?.synced_from?.block_id && depth < maxDepth) {
+          try {
+            blk.children = await listBlockChildren(blk.synced_block.synced_from.block_id, {
+              signal,
+              depth: depth + 1,
+              maxDepth,
+              maxBlocks,
+              tracker
+            });
+          } catch (err) {
+            if (err?.message === 'notion_unauthorized' || err?.message === 'cancelled') throw err;
+          }
+        } else if (blk.has_children && blk.type !== 'child_page' && blk.type !== 'child_database' && depth >= maxDepth) {
+          tracker.complete = false;
         }
         blocks.push(blk);
       }
-      cursor = data?.has_more && totalCount < maxBlocks ? data.next_cursor : undefined;
+      assertPaginationCursor(data, seenCursors);
+      if (data?.has_more && tracker.count >= maxBlocks) tracker.complete = false;
+      cursor = data?.has_more && tracker.count < maxBlocks ? data.next_cursor : undefined;
     } while (cursor);
 
     return blocks;
   }
 
-  async function discoverChildPagesFromParentPage(parentPageId, { signal, maxPages = 150 } = {}) {
-    const blocks = await listBlockChildren(parentPageId, { signal, depth: 0, maxDepth: 2, maxBlocks: 500 });
+  function extractChildPageRefs(blocks, { seenIds, limit, tracker }) {
     const childRefs = [];
     const scan = list => {
       for (const b of list) {
-        if (childRefs.length >= maxPages) break;
+        if (childRefs.length >= limit) {
+          if (tracker) tracker.complete = false;
+          break;
+        }
         if (b?.type === 'child_page') {
-          childRefs.push({
-            id: normalizeNotionId(b.id),
-            title: String(b.child_page?.title || ''),
-            last_edited_time: String(b.last_edited_time || '')
-          });
+          const cid = normalizeNotionId(b.id);
+          if (cid && !seenIds.has(cid)) {
+            seenIds.add(cid);
+            childRefs.push({
+              id: cid,
+              title: String(b.child_page?.title || ''),
+              last_edited_time: String(b.last_edited_time || '')
+            });
+          }
         }
         if (Array.isArray(b?.children)) scan(b.children);
       }
     };
     scan(blocks);
-    return { parentBlocks: blocks, childRefs };
+    return childRefs;
   }
 
-  async function queryDatabasePages(dbId, { signal, maxPages = 150 } = {}) {
+  async function discoverChildPagesFromParentPage(parentPageId, { signal, maxPages = 150 } = {}) {
+    const tracker = { count: 0, complete: true };
+    const blocks = await listBlockChildren(parentPageId, { signal, depth: 0, maxDepth: 2, maxBlocks: 2500, tracker });
+    const seenIds = new Set([normalizeNotionId(parentPageId)]);
+    const childRefs = extractChildPageRefs(blocks, { seenIds, limit: maxPages, tracker });
+    return { parentBlocks: blocks, childRefs, complete: tracker.complete };
+  }
+
+  async function queryDatabasePages(dbId, { signal, maxPages = 150, kind = 'database' } = {}) {
     const id = normalizeNotionId(dbId);
     const pages = [];
     let cursor = undefined;
+    const seenCursors = new Set();
+    const isDataSource = kind === 'data_source';
+    const path = isDataSource ? `/data_sources/${id}/query` : `/databases/${id}/query`;
+    const notionVersion = isDataSource ? NOTION_DATA_SOURCE_VERSION : NOTION_VERSION;
     do {
-      const data = await requestJson(`/databases/${id}/query`, {
+      const data = await requestJson(path, {
         method: 'POST',
         signal,
+        notionVersion,
         body: {
-          page_size: 100,
+          page_size: Math.min(100, Math.max(1, maxPages - pages.length)),
           sorts: [{ timestamp: 'last_edited_time', direction: 'descending' }],
           ...(cursor ? { start_cursor: cursor } : {})
         }
@@ -152,27 +239,38 @@ export function createNotionClient({
         if (pages.length >= maxPages) break;
         pages.push(p);
       }
-      cursor = data?.has_more && pages.length < maxPages ? data.next_cursor : undefined;
+      assertPaginationCursor(data, seenCursors);
+      if (data?.has_more && pages.length >= maxPages) return { pages, complete: false };
+      cursor = data?.has_more ? data.next_cursor : undefined;
     } while (cursor);
-    return pages;
+    return { pages, complete: true };
   }
 
   async function mapWithConcurrency(items, concurrency, fn) {
     const out = new Array(items.length);
     let cursorIdx = 0;
+    let stopped = false;
     const workers = Array.from({ length: Math.min(Math.max(1, concurrency), Math.max(1, items.length)) }, async () => {
-      while (cursorIdx < items.length) {
+      while (!stopped && cursorIdx < items.length) {
         const idx = cursorIdx++;
-        out[idx] = await fn(items[idx], idx);
+        try {
+          out[idx] = await fn(items[idx], idx);
+        } catch (err) {
+          stopped = true;
+          throw err;
+        }
       }
     });
-    await Promise.all(workers);
+    const results = await Promise.allSettled(workers);
+    const failure = results.find(result => result.status === 'rejected');
+    if (failure) throw failure.reason;
     return out;
   }
 
   async function searchWorkspaceObjects({ filterObject = '', signal, maxItems = 200 } = {}) {
     const found = [];
     let cursor = undefined;
+    const seenCursors = new Set();
     do {
       const body = {
         page_size: Math.min(100, Math.max(1, maxItems - found.length)),
@@ -187,15 +285,39 @@ export function createNotionClient({
         if (item?.archived || item?.in_trash) continue;
         found.push(item);
       }
-      cursor = data?.has_more && found.length < maxItems ? data.next_cursor : undefined;
+      assertPaginationCursor(data, seenCursors);
+      if (data?.has_more && found.length >= maxItems) return { items: found, complete: false };
+      cursor = data?.has_more ? data.next_cursor : undefined;
     } while (cursor);
-    return found;
+    return { items: found, complete: true };
+  }
+
+  async function discoverSharedSources({ signal, maxItems = 100 } = {}) {
+    const { items: rawItems, complete } = await searchWorkspaceObjects({ signal, maxItems });
+    const mapped = [];
+    const seenIds = new Set();
+    for (const item of rawItems) {
+      const id = normalizeNotionId(item?.id);
+      if (!id || seenIds.has(id)) continue;
+      seenIds.add(id);
+      const obj = String(item?.object || '').toLowerCase();
+      const kind = obj === 'data_source' ? 'data_source' : (obj === 'database' ? 'database' : 'page');
+      const title = extractNotionObjectTitle(item) || (kind === 'page' ? 'Strona Notion' : 'Baza Notion');
+      mapped.push(Object.freeze({
+        id,
+        kind,
+        title,
+        url: typeof item?.url === 'string' ? item.url : '',
+        lastEditedTime: String(item?.last_edited_time || '')
+      }));
+    }
+    return { ok: true, complete, items: mapped };
   }
 
   async function testConnection({ config, signal } = {}) {
     const me = await requestJson('/users/me', { signal });
     if (config?.accessScope === 'workspace') {
-      const visible = await searchWorkspaceObjects({ signal, maxItems: 25 });
+      const { items: visible } = await searchWorkspaceObjects({ signal, maxItems: 25 });
       let pagesDetected = 0;
       let databasesDetected = 0;
       const sampleTitles = [];
@@ -203,8 +325,8 @@ export function createNotionClient({
         if (item?.object === 'page') pagesDetected++;
         else databasesDetected++;
         if (sampleTitles.length < 6) {
-          const parsedMeta = normalizeNotionPageToNote({ page: item, blocksOrMarkdown: [], mapping: config?.mapping });
-          if (parsedMeta?.title) sampleTitles.push(parsedMeta.title);
+          const title = extractNotionObjectTitle(item);
+          if (title) sampleTitles.push(title);
         }
       }
       return {
@@ -234,11 +356,15 @@ export function createNotionClient({
     for (const src of sources) {
       try {
         if (src.kind === 'database' || src.kind === 'data_source') {
-          const db = await requestJson(`/databases/${src.id}`, { signal });
+          const isDataSource = src.kind === 'data_source';
+          const notionVersion = isDataSource ? NOTION_DATA_SOURCE_VERSION : NOTION_VERSION;
+          const basePath = isDataSource ? `/data_sources/${src.id}` : `/databases/${src.id}`;
+          const db = await requestJson(basePath, { signal, notionVersion });
           const schemaFields = Object.keys(db?.properties || {});
-          const sampleRows = await requestJson(`/databases/${src.id}/query`, {
+          const sampleRows = await requestJson(`${basePath}/query`, {
             method: 'POST',
             signal,
+            notionVersion,
             body: { page_size: 3 }
           });
           previews.push({
@@ -255,7 +381,7 @@ export function createNotionClient({
           previews.push({
             id: src.id,
             kind: 'page',
-            label: src.label || page?.properties?.title?.title?.[0]?.plain_text || 'Strona Notion',
+            label: src.label || extractNotionObjectTitle(page) || 'Strona Notion',
             accessible: true,
             childPagesDetected: disc.childRefs.length,
             sampleTitles: disc.childRefs.slice(0, 5).map(c => c.title)
@@ -281,12 +407,45 @@ export function createNotionClient({
     };
   }
 
-  async function syncAllowlistedNotes({ config, existingUpdatedAt = new Map(), signal, maxPagesPerSource = 200 } = {}) {
+  async function resolveRelationTitles(pages, mapping, relationTitles, signal, maxRelationLookups = 30) {
+    if (!Array.isArray(pages) || pages.length === 0 || relationTitles.size >= maxRelationLookups) return;
+    const toLookup = [];
+    const seen = new Set();
+    for (const p of pages) {
+      for (const rid of collectRelationIdsFromPage(p, mapping)) {
+        if (!relationTitles.has(rid) && !seen.has(rid)) {
+          seen.add(rid);
+          toLookup.push(rid);
+          if (relationTitles.size + toLookup.length >= maxRelationLookups) break;
+        }
+      }
+      if (relationTitles.size + toLookup.length >= maxRelationLookups) break;
+    }
+    if (toLookup.length === 0) return;
+    await mapWithConcurrency(toLookup, 3, async rid => {
+      if (signal?.aborted) throw Error('cancelled');
+      try {
+        const relPage = await requestJson(`/pages/${rid}`, { signal });
+        const t = extractNotionObjectTitle(relPage);
+        if (t) relationTitles.set(rid, t);
+      } catch (err) {
+        if (err?.message === 'notion_unauthorized' || err?.message === 'cancelled') throw err;
+      }
+    });
+  }
+
+  async function syncAllowlistedNotes({ config, existingUpdatedAt = new Map(), signal, maxPagesPerSource = 2000 } = {}) {
+    let truncatedBlocks = 0;
+    let truncatedPages = 0;
+    const relationTitles = new Map();
+
     if (config?.accessScope === 'workspace') {
-      const allPages = await searchWorkspaceObjects({ filterObject: 'page', signal, maxItems: maxPagesPerSource });
+      const { items: allPages, complete: pagesComplete } = await searchWorkspaceObjects({ filterObject: 'page', signal, maxItems: maxPagesPerSource });
       const notes = [];
       const unchangedPageIds = [];
       const toFetch = [];
+      let complete = pagesComplete;
+      if (!pagesComplete) truncatedPages++;
       const workspaceSrc = { id: 'workspace', label: 'Całe Notion', clientHint: '', projectHint: '' };
 
       for (const p of allPages) {
@@ -301,29 +460,50 @@ export function createNotionClient({
         toFetch.push({ p, pid });
       }
 
+      await resolveRelationTitles(toFetch.map(x => x.p), config.mapping, relationTitles, signal);
+
       const fetched = await mapWithConcurrency(toFetch, 3, async ({ p, pid }) => {
         if (signal?.aborted) throw Error('cancelled');
-        const blocks = await listBlockChildren(pid, { signal });
-        return normalizeNotionPageToNote({ page: p, blocksOrMarkdown: blocks, sourceConfig: workspaceSrc, mapping: config.mapping });
+        const tracker = { count: 0, complete: true };
+        const blocks = await listBlockChildren(pid, { signal, tracker });
+        if (!tracker.complete) {
+          complete = false;
+          truncatedBlocks++;
+        }
+        return normalizeNotionPageToNote({ page: p, blocksOrMarkdown: blocks, sourceConfig: workspaceSrc, mapping: config.mapping, relationTitles });
       });
       for (const parsed of fetched) {
         if (parsed) notes.push(parsed);
       }
-      return { ok: true, accessScope: 'workspace', notes, unchangedPageIds };
+      return {
+        ok: true,
+        accessScope: 'workspace',
+        notes,
+        unchangedPageIds,
+        complete,
+        stats: { truncatedPages, truncatedBlocks }
+      };
     }
 
     const sources = Array.isArray(config?.sources) ? config.sources.filter(s => s.enabled) : [];
     if (sources.length === 0) {
-      return { ok: true, notes: [], unchangedPageIds: [], removedSources: false };
+      return { ok: true, notes: [], unchangedPageIds: [], removedSources: false, complete: true, stats: { truncatedPages: 0, truncatedBlocks: 0 } };
     }
 
     const notes = [];
     const unchangedPageIds = [];
+    let complete = true;
 
     for (const src of sources) {
       if (signal?.aborted) throw Error('cancelled');
       if (src.kind === 'database' || src.kind === 'data_source') {
-        const pages = await queryDatabasePages(src.id, { signal, maxPages: maxPagesPerSource });
+        const pageResult = await queryDatabasePages(src.id, { signal, maxPages: maxPagesPerSource, kind: src.kind });
+        const pages = pageResult.pages;
+        if (!pageResult.complete) {
+          complete = false;
+          truncatedPages++;
+        }
+        const toFetch = [];
         for (const p of pages) {
           const pid = normalizeNotionId(p.id);
           const updatedAt = String(p.last_edited_time || '');
@@ -331,44 +511,86 @@ export function createNotionClient({
             unchangedPageIds.push(pid);
             continue;
           }
-          const blocks = await listBlockChildren(pid, { signal });
-          const parsed = normalizeNotionPageToNote({ page: p, blocksOrMarkdown: blocks, sourceConfig: src, mapping: config.mapping });
+          if (pid) toFetch.push({ p, pid });
+        }
+        await resolveRelationTitles(toFetch.map(x => x.p), config.mapping, relationTitles, signal);
+        const fetched = await mapWithConcurrency(toFetch, 3, async ({ p, pid }) => {
+          if (signal?.aborted) throw Error('cancelled');
+          const tracker = { count: 0, complete: true };
+          const blocks = await listBlockChildren(pid, { signal, tracker });
+          if (!tracker.complete) {
+            complete = false;
+            truncatedBlocks++;
+          }
+          return normalizeNotionPageToNote({ page: p, blocksOrMarkdown: blocks, sourceConfig: src, mapping: config.mapping, relationTitles });
+        });
+        for (const parsed of fetched) {
           if (parsed) notes.push(parsed);
         }
       } else {
         const parentPage = await requestJson(`/pages/${src.id}`, { signal });
-        const { parentBlocks, childRefs } = await discoverChildPagesFromParentPage(src.id, { signal, maxPages: maxPagesPerSource });
+        const { parentBlocks, childRefs, complete: childrenComplete } = await discoverChildPagesFromParentPage(src.id, { signal, maxPages: maxPagesPerSource });
+        if (!childrenComplete) {
+          complete = false;
+          truncatedPages++;
+        }
         if (childRefs.length > 0) {
-          for (const ref of childRefs) {
-            if (signal?.aborted) throw Error('cancelled');
-            const cachedAt = existingUpdatedAt.get(ref.id);
-            const fullPage = await requestJson(`/pages/${ref.id}`, { signal });
-            const updatedAt = String(fullPage?.last_edited_time || '');
-            if (cachedAt && updatedAt && cachedAt === updatedAt) {
-              unchangedPageIds.push(ref.id);
-              continue;
+          const seenPageIds = new Set([normalizeNotionId(src.id), ...childRefs.map(r => r.id)]);
+          let frontier = childRefs;
+          for (let pageDepth = 0; pageDepth < 2 && frontier.length > 0; pageDepth++) {
+            const nextFrontier = [];
+            const fetchedChildren = await mapWithConcurrency(frontier, 3, async ref => {
+              if (signal?.aborted) throw Error('cancelled');
+              const cachedAt = existingUpdatedAt.get(ref.id);
+              const fullPage = await requestJson(`/pages/${ref.id}`, { signal });
+              const updatedAt = String(fullPage?.last_edited_time || '');
+              if (cachedAt && updatedAt && cachedAt === updatedAt) {
+                return { unchangedId: ref.id, note: null, nestedRefs: [] };
+              }
+              const tracker = { count: 0, complete: true };
+              const blocks = await listBlockChildren(ref.id, { signal, tracker });
+              if (!tracker.complete) {
+                complete = false;
+                truncatedBlocks++;
+              }
+              const remainingSlots = Math.max(0, maxPagesPerSource - seenPageIds.size + 1);
+              const nestedRefs = pageDepth === 0 && remainingSlots > 0
+                ? extractChildPageRefs(blocks, { seenIds: seenPageIds, limit: remainingSlots, tracker })
+                : [];
+              if (!tracker.complete) {
+                complete = false;
+                truncatedPages++;
+              }
+              await resolveRelationTitles([fullPage], config.mapping, relationTitles, signal);
+              const parsed = normalizeNotionPageToNote({ page: fullPage, blocksOrMarkdown: blocks, sourceConfig: src, mapping: config.mapping, relationTitles });
+              return { unchangedId: null, note: parsed, nestedRefs };
+            });
+            for (const entry of fetchedChildren) {
+              if (entry.unchangedId) unchangedPageIds.push(entry.unchangedId);
+              if (entry.note) notes.push(entry.note);
+              for (const nr of entry.nestedRefs) nextFrontier.push(nr);
             }
-            const blocks = await listBlockChildren(ref.id, { signal });
-            const parsed = normalizeNotionPageToNote({ page: fullPage, blocksOrMarkdown: blocks, sourceConfig: src, mapping: config.mapping });
-            if (parsed) notes.push(parsed);
+            frontier = nextFrontier;
           }
         } else {
           const updatedAt = String(parentPage?.last_edited_time || '');
           if (existingUpdatedAt.get(src.id) === updatedAt && updatedAt) {
             unchangedPageIds.push(src.id);
           } else {
-            const parsed = normalizeNotionPageToNote({ page: parentPage, blocksOrMarkdown: parentBlocks, sourceConfig: src, mapping: config.mapping });
+            await resolveRelationTitles([parentPage], config.mapping, relationTitles, signal);
+            const parsed = normalizeNotionPageToNote({ page: parentPage, blocksOrMarkdown: parentBlocks, sourceConfig: src, mapping: config.mapping, relationTitles });
             if (parsed) notes.push(parsed);
           }
         }
       }
     }
 
-    return { ok: true, notes, unchangedPageIds };
+    return { ok: true, notes, unchangedPageIds, complete, stats: { truncatedPages, truncatedBlocks } };
   }
 
   return {
     requestJson,
+    discoverSharedSources,
     testConnection,
     syncAllowlistedNotes
   };

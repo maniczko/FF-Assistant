@@ -27,6 +27,12 @@ export function createNotionService({
   let lastErrorCode = '';
   let cachedPageUpdated = new Map();
   let initializedDemo = false;
+  let indexComplete = null;
+  let lastSyncIncomplete = false;
+  let syncInFlight = null;
+  let syncController = null;
+  let generation = 0;
+  let lastSyncStats = Object.freeze({ truncatedPages: 0, truncatedBlocks: 0 });
 
   index.setAllowedSources(effectiveConfig.accessScope === 'workspace' ? [] : effectiveConfig.sources.filter(s => s.enabled).map(s => s.id));
 
@@ -39,15 +45,25 @@ export function createNotionService({
       notes,
       activeSourceIds: effectiveConfig.sources.filter(s => s.enabled).map(s => s.id)
     });
+    indexComplete = true;
+    lastSyncIncomplete = false;
+    lastSyncStats = Object.freeze({ truncatedPages: 0, truncatedBlocks: 0 });
   }
 
   function reloadConfig(nextPath = configPath, nextToken = undefined) {
+    const oldToken = effectiveToken;
+    const oldConfig = JSON.stringify(effectiveConfig);
     if (typeof nextToken === 'string') {
       effectiveToken = demo ? '' : nextToken.trim();
       if (!effectiveToken && !demo) {
+        generation++;
+        syncController?.abort();
         lastErrorCode = '';
         cachedPageUpdated.clear();
         index.invalidate('notion_token_required');
+        indexComplete = null;
+        lastSyncIncomplete = false;
+        lastSyncStats = Object.freeze({ truncatedPages: 0, truncatedBlocks: 0 });
       } else if (effectiveToken && lastErrorCode === 'notion_token_required') {
         lastErrorCode = '';
       }
@@ -59,6 +75,15 @@ export function createNotionService({
       if (effectiveConfig.accessScope === 'allowlist' && enabledIds.length === 0) {
         cachedPageUpdated.clear();
         index.clear();
+      }
+      if (effectiveToken && (oldToken !== effectiveToken || oldConfig !== JSON.stringify(effectiveConfig))) {
+        generation++;
+        syncController?.abort();
+        cachedPageUpdated.clear();
+        index.invalidate('configuration_changed');
+        indexComplete = null;
+        lastSyncIncomplete = false;
+        lastSyncStats = Object.freeze({ truncatedPages: 0, truncatedBlocks: 0 });
       }
     }
     return status();
@@ -75,10 +100,15 @@ export function createNotionService({
   }
 
   function clear() {
+    generation++;
+    syncController?.abort();
     pinnedClient = '';
     lastErrorCode = '';
     cachedPageUpdated.clear();
     initializedDemo = false;
+    indexComplete = null;
+    lastSyncIncomplete = false;
+    lastSyncStats = Object.freeze({ truncatedPages: 0, truncatedBlocks: 0 });
     index.clear();
   }
 
@@ -92,8 +122,48 @@ export function createNotionService({
       hasToken: Boolean(effectiveToken),
       sourcesCount: effectiveConfig.accessScope === 'workspace' ? 1 : effectiveConfig.sources.filter(s => s.enabled).length,
       pinnedClient: pinnedClient || null,
+      indexComplete,
+      lastSyncIncomplete,
+      syncInProgress: syncInFlight !== null,
+      truncatedPages: lastSyncStats.truncatedPages,
+      truncatedBlocks: lastSyncStats.truncatedBlocks,
       errorCode: lastErrorCode || st.errorCode || null
     });
+  }
+
+  async function discoverSources({ signal, maxItems = 100 } = {}) {
+    if (demo) {
+      return {
+        ok: true,
+        demo: true,
+        complete: true,
+        items: effectiveConfig.sources.map(s => ({
+          id: s.id,
+          kind: s.kind,
+          title: s.label,
+          url: '',
+          lastEditedTime: ''
+        }))
+      };
+    }
+    if (!effectiveToken) return { ok: false, code: 'notion_token_required', items: [] };
+    try {
+      const client = createNotionClient({ token: effectiveToken, fetchImpl });
+      const res = await client.discoverSharedSources({ signal, maxItems });
+      return { ok: true, complete: Boolean(res.complete), items: res.items || [] };
+    } catch (err) {
+      const code = err?.message || 'notion_unavailable';
+      if (code === 'notion_unauthorized') {
+        generation++;
+        syncController?.abort();
+        lastErrorCode = 'notion_unauthorized';
+        cachedPageUpdated.clear();
+        index.invalidate('notion_unauthorized');
+        indexComplete = null;
+        lastSyncIncomplete = true;
+      }
+      return { ok: false, code, items: [] };
+    }
   }
 
   async function testConnection({ signal } = {}) {
@@ -128,9 +198,13 @@ export function createNotionService({
     } catch (err) {
       const code = err?.message || 'notion_unavailable';
       if (code === 'notion_unauthorized') {
+        generation++;
+        syncController?.abort();
         lastErrorCode = 'notion_unauthorized';
         cachedPageUpdated.clear();
         index.invalidate('notion_unauthorized');
+        indexComplete = null;
+        lastSyncIncomplete = true;
       } else {
         lastErrorCode = code;
       }
@@ -138,7 +212,20 @@ export function createNotionService({
     }
   }
 
-  async function sync({ force = false, signal } = {}) {
+  function sync(options = {}) {
+    if (syncInFlight) return syncInFlight;
+    const startGeneration = generation;
+    syncController = new AbortController();
+    const signal = options.signal ? AbortSignal.any([options.signal, syncController.signal]) : syncController.signal;
+    const task = performSync({ ...options, signal }, startGeneration);
+    syncInFlight = task.then(result => ({ ...result, syncInProgress: false })).finally(() => {
+      syncInFlight = null;
+      syncController = null;
+    });
+    return syncInFlight;
+  }
+
+  async function performSync({ force = false, signal } = {}, startGeneration) {
     const t0 = performance.now();
     if (demo) {
       initializedDemo = false;
@@ -164,6 +251,18 @@ export function createNotionService({
         existingUpdatedAt: updatedMap,
         signal
       });
+      if (startGeneration !== generation || signal?.aborted) {
+        return { ok: false, code: 'cancelled', ...status() };
+      }
+      lastSyncStats = Object.freeze({
+        truncatedPages: Number(synced?.stats?.truncatedPages || 0),
+        truncatedBlocks: Number(synced?.stats?.truncatedBlocks || 0)
+      });
+      if (synced.complete === false && indexComplete === true) {
+        lastSyncIncomplete = true;
+        lastErrorCode = 'notion_sync_incomplete';
+        return { ok: false, code: 'notion_sync_incomplete', ...status(), syncMs: Number((performance.now() - t0).toFixed(3)) };
+      }
       const nextMap = new Map();
       for (const pid of synced.unchangedPageIds) {
         const ts = cachedPageUpdated.get(pid);
@@ -172,20 +271,25 @@ export function createNotionService({
       for (const note of synced.notes) {
         nextMap.set(note.pageId, note.updatedAt);
       }
-      cachedPageUpdated = nextMap;
+      cachedPageUpdated = synced.complete === false ? new Map() : nextMap;
       index.applySync({
         notes: synced.notes,
         unchangedPageIds: synced.unchangedPageIds,
         activeSourceIds: effectiveConfig.accessScope === 'workspace' ? [] : enabledSources.map(s => s.id)
       });
+      indexComplete = synced.complete !== false;
+      lastSyncIncomplete = !indexComplete;
       lastErrorCode = '';
       return { ok: true, ...status(), syncMs: Number((performance.now() - t0).toFixed(3)) };
     } catch (err) {
       const code = err?.message || 'notion_unavailable';
+      if (startGeneration !== generation) return { ok: false, code: 'cancelled', ...status() };
+      lastSyncIncomplete = true;
       lastErrorCode = code;
       if (code === 'notion_unauthorized') {
         cachedPageUpdated.clear();
         index.invalidate('notion_unauthorized');
+        indexComplete = null;
       }
       return { ok: false, code, ...status() };
     }
@@ -193,10 +297,12 @@ export function createNotionService({
 
   async function resolveContextForPrompt({
     transcriptText = '',
+    queryText = '',
     sessionId = '',
     meetingTitle = '',
     attendees = [],
     allowExternalEmbedding = true,
+    notionOnly = false,
     command = {}
   } = {}) {
     if (demo) ensureDemoLoaded();
@@ -214,18 +320,21 @@ export function createNotionService({
       if (!syncRes.ok) return { ok: false, code: syncRes.code || 'notion_unavailable' };
     }
 
+    const explicitQuery = String(queryText || (command?.id === 'adhoc' ? command?.instruction : '') || '').trim();
+    const embedInput = [explicitQuery, transcriptText].filter(Boolean).join('\n').slice(0, 1200);
+
     // Metered external embeddings if explicitly provided (FF-181 shares budgetGuard ledger).
-    if (allowExternalEmbedding && typeof embedFn === 'function' && budgetGuard && transcriptText.trim()) {
+    if (allowExternalEmbedding && typeof embedFn === 'function' && budgetGuard && embedInput.trim()) {
       const embReserve = budgetGuard.reserve({
         meetingId: `notion-embed-${pinnedClient || 'auto'}`,
-        context: transcriptText.slice(0, 1200)
+        context: embedInput
       });
       if (!embReserve?.ok) {
         return { ok: false, code: embReserve?.code || 'budget_cost_limit' };
       }
       let settled = false;
       try {
-        const embRes = await embedFn(transcriptText.slice(0, 1200));
+        const embRes = await embedFn(embedInput);
         budgetGuard.settle({ reservationId: embReserve.reservationId, usage: embRes?.usage || null });
         settled = true;
       } catch {
@@ -233,11 +342,12 @@ export function createNotionService({
       }
     }
 
+    const resolutionText = [explicitQuery, transcriptText].filter(Boolean).join(' ');
     const resolution = index.resolveMeetingContext({
       sessionId,
       meetingTitle,
       attendees,
-      recentText: transcriptText,
+      recentText: resolutionText,
       pinnedClient
     });
 
@@ -248,6 +358,7 @@ export function createNotionService({
       return {
         ok: true,
         status: resolution.status,
+        notionOnly: Boolean(notionOnly),
         indexVersion: index.status().indexVersion,
         resolvedClient: null,
         candidates: resolution.candidates,
@@ -259,7 +370,7 @@ export function createNotionService({
     }
 
     const searchRes = index.search({
-      query: transcriptText,
+      query: explicitQuery || transcriptText,
       recentText: transcriptText,
       client: allowWorkspaceUntagged ? null : resolution.client,
       mode: command.notionMode || 'auto',
@@ -285,6 +396,7 @@ export function createNotionService({
     return {
       ok: true,
       status: sanitizedSnippets.length > 0 ? 'ready' : 'no_matches',
+      notionOnly: Boolean(notionOnly),
       indexVersion: searchRes.indexVersion,
       resolvedClient: resolution.client,
       candidates: resolution.candidates,
@@ -323,6 +435,7 @@ export function createNotionService({
     status,
     reloadConfig,
     setPinnedClient,
+    discoverSources,
     testConnection,
     sync,
     resolveContextForPrompt,

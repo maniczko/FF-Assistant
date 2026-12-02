@@ -91,7 +91,7 @@ export class ManualHintService {
     this.#closed = true;
     this.cancel();
   }
-  async request({ commandId = 'answer-short', commandOverride = null, onAccepted, onDelta, latency, signal, isRerun = false, precomputedNotionContext = null } = {}) {
+  async request({ commandId = 'answer-short', commandOverride = null, onAccepted, onDelta, latency, signal, isRerun = false, precomputedNotionContext = null, allowEmptyTranscript = false } = {}) {
     const command = commandOverride ?? getCommand(commandId, this.#commandRegistry);
     if (onAccepted !== undefined && typeof onAccepted !== 'function') throw TypeError('invalid_acceptance_callback');
     if (onDelta !== undefined && typeof onDelta !== 'function') throw TypeError('invalid_delta_callback');
@@ -110,15 +110,30 @@ export class ManualHintService {
       latency.worker_to_snapshot_ms = snapshotStarted - latency.started;
       latency.snapshot_ms = performance.now() - snapshotStarted;
     }
-    if (!source.ok) return error('not_ready');
-    const { snapshot } = source;
-    if (!snapshot.chunks?.length || !snapshot.text?.trim()) return error('empty_context');
+    const hasTranscript = Boolean(source.ok && source.snapshot?.chunks?.length && source.snapshot?.text?.trim());
+    const isNotionOnly = Boolean(allowEmptyTranscript && command.useNotion && this.#notionService && !hasTranscript);
+    if (!hasTranscript && !isNotionOnly) {
+      return error(!source.ok ? 'not_ready' : 'empty_context');
+    }
+    const snapshot = hasTranscript
+      ? source.snapshot
+      : Object.freeze({
+          text: 'Brak aktywnego fragmentu rozmowy. Odpowiedz wyłącznie na podstawie dozwolonych fragmentów Notion.',
+          meetingId: 'notion-only',
+          epoch: 0,
+          changeSequence: 0,
+          latestEndSeconds: 0,
+          chunks: []
+        });
 
     let notionCtx = null;
     if (command.useNotion && this.#notionService) {
+      const queryText = command.id === 'adhoc' ? command.instruction : '';
       notionCtx = precomputedNotionContext || await this.#notionService.resolveContextForPrompt({
-        transcriptText: snapshot.text,
-        sessionId: snapshot.meetingId || '',
+        transcriptText: hasTranscript ? snapshot.text : '',
+        queryText,
+        sessionId: hasTranscript ? (snapshot.meetingId || '') : '',
+        notionOnly: isNotionOnly,
         command
       });
       if (latency && typeof notionCtx?.retrievalMs === 'number') {
@@ -137,7 +152,7 @@ export class ManualHintService {
     const budgetContextText = notionCtx?.promptContextText
       ? `${snapshot.text}\n${notionCtx.promptContextText}`.slice(0, 16384)
       : snapshot.text;
-    const allowance = this.#budgetGuard ? this.#budgetGuard.reserve({meetingId: snapshot.meetingId, context: budgetContextText}) : null;
+    const allowance = this.#budgetGuard ? this.#budgetGuard.reserve({meetingId: snapshot.meetingId, context: budgetContextText, modelId: command.model || undefined}) : null;
     if (latency && this.#budgetGuard) latency.budget_reserve_ms = performance.now() - reserveStarted;
     if (allowance && !allowance.ok) return error(allowance.code);
     const controller = new AbortController();
@@ -201,10 +216,12 @@ export class ManualHintService {
       if (!settledOk) return error('budget_unavailable',jobId);
       settled = true;
       if (job.cancelled || this.#closed) return error('cancelled', jobId);
-      const current = this.#session.safeSnapshot({ windowSeconds: this.#windowSeconds, maxChars: effectiveMaxChars });
-      if (!current.ok || current.snapshot.meetingId !== snapshot.meetingId ||
-          current.snapshot.epoch !== snapshot.epoch ||
-          current.snapshot.changeSequence !== snapshot.changeSequence) return error('stale_context', jobId);
+      if (!isNotionOnly) {
+        const current = this.#session.safeSnapshot({ windowSeconds: this.#windowSeconds, maxChars: effectiveMaxChars });
+        if (!current.ok || current.snapshot.meetingId !== snapshot.meetingId ||
+            current.snapshot.epoch !== snapshot.epoch ||
+            current.snapshot.changeSequence !== snapshot.changeSequence) return error('stale_context', jobId);
+      }
       if (notionCtx && this.#notionService) {
         const curVersion = this.#notionService.getIndexVersion();
         if (curVersion !== notionCtx.indexVersion) {

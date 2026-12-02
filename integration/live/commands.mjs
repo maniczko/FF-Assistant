@@ -7,13 +7,73 @@ const OUTPUT_MODES = new Set(['widget', 'full', 'both']);
 const STYLES = new Set(['plain', 'structured', 'table']);
 const LENGTHS = new Set(['brief', 'standard', 'detailed']);
 const NOTION_MODES = new Set(['auto', 'decisions', 'tasks', 'risks', 'reply']);
+const REASONING_EFFORTS = new Set(['auto', 'off', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh']);
+const REASONING_ALIASES = new Map([
+  ['auto', 'auto'],
+  ['default', 'auto'],
+  ['domyslna', 'auto'],
+  ['domyślna', 'auto'],
+  ['domyślny', 'auto'],
+  ['domyslny', 'auto'],
+  ['off', 'off'],
+  ['none', 'none'],
+  ['minimal', 'minimal'],
+  ['low', 'low'],
+  ['medium', 'medium'],
+  ['high', 'high'],
+  ['xhigh', 'xhigh']
+]);
+const ROLE_ALIASES = new Map([
+  ['auto', 'auto'],
+  ['default', 'auto'],
+  ['domyslna', 'auto'],
+  ['domyślna', 'auto'],
+  ['automatyczna', 'auto'],
+  ['neutral', 'neutral'],
+  ['neutralna', 'neutral'],
+  ['none', 'neutral'],
+  ['brak', 'neutral'],
+  ['pm', 'pm'],
+  ['project-manager', 'pm'],
+  ['project manager', 'pm'],
+  ['service-manager', 'service-manager'],
+  ['service manager', 'service-manager'],
+  ['sm', 'service-manager'],
+  ['pm-sm', 'pm-sm'],
+  ['pm/sm', 'pm-sm'],
+  ['pm / service manager', 'pm-sm'],
+  ['pm / service mgr', 'pm-sm'],
+  ['project & service manager', 'pm-sm'],
+  ['tech-lead', 'tech-lead'],
+  ['tech lead', 'tech-lead'],
+  ['architect', 'tech-lead'],
+  ['architekt', 'tech-lead']
+]);
 const MAX_COMMANDS = 200;
+
+export function normalizeCommandRole(rawRole) {
+  if (typeof rawRole !== 'string') return 'auto';
+  const clean = rawRole.replace(/[\x00-\x1f\x7f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+  if (!clean) return 'auto';
+  const mapped = ROLE_ALIASES.get(clean.toLowerCase());
+  return mapped ?? clean;
+}
+
+export function normalizeReasoningEffort(rawEffort) {
+  if (typeof rawEffort !== 'string') return 'auto';
+  const clean = rawEffort.replace(/[\x00-\x1f\x7f<>]/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+  if (!clean) return 'auto';
+  const mapped = REASONING_ALIASES.get(clean);
+  if (mapped && REASONING_EFFORTS.has(mapped)) return mapped;
+  return REASONING_EFFORTS.has(clean) ? clean : 'auto';
+}
 
 function freezeCommand(id, {
   title, instruction, profile, maxOutputTokens, maxAnswerChars, maxContextChars,
   outputMode = 'both', language = 'auto', style = 'plain', length = 'standard',
   triggerMode = 'manual', autoCopy = false, autoHideSeconds = 14, dualOutput = null,
-  useNotion = false, notionMode = 'auto', notionLimit = 5
+  useNotion = false, notionMode = 'auto', notionLimit = 5, role = 'auto',
+  model = '', reasoningEffort = 'auto'
 }) {
   const isExtended = profile === 'extended';
   const normalizedOutputMode = OUTPUT_MODES.has(outputMode) ? outputMode : 'both';
@@ -27,6 +87,9 @@ function freezeCommand(id, {
     ? autoHideSeconds : 14;
   const normalizedNotionMode = NOTION_MODES.has(notionMode) ? notionMode : 'auto';
   const normalizedNotionLimit = Number.isInteger(notionLimit) && notionLimit >= 1 && notionLimit <= 8 ? notionLimit : 5;
+  const normalizedRole = normalizeCommandRole(role);
+  const normalizedModel = typeof model === 'string' ? model.trim() : '';
+  const normalizedEffort = normalizeReasoningEffort(reasoningEffort);
   return Object.freeze({
     id,
     title,
@@ -36,12 +99,15 @@ function freezeCommand(id, {
     language: normalizedLanguage,
     style: normalizedStyle,
     length: normalizedLength,
+    role: normalizedRole,
     triggerMode: normalizedTrigger,
     autoCopy: autoCopy === true,
     autoHideSeconds: normalizedHide,
     useNotion: useNotion === true,
     notionMode: normalizedNotionMode,
     notionLimit: normalizedNotionLimit,
+    model: normalizedModel,
+    reasoningEffort: normalizedEffort,
     ...(typeof dualOutput === 'boolean' ? { dualOutput } : {}),
     maxOutputTokens: maxOutputTokens ?? (isExtended ? 900 : 240),
     maxAnswerChars: maxAnswerChars ?? (isExtended ? 4000 : 500),
@@ -52,8 +118,8 @@ function freezeCommand(id, {
 export const COMMANDS = Object.freeze({
   'suggest-questions': freezeCommand('suggest-questions', {
     title: 'Pytania do spotkania',
-    instruction: 'Na podstawie wyłącznie bieżącego fragmentu zaproponuj maksymalnie trzy krótkie, konkretne pytania, które pomogą doprecyzować ryzyka, odpowiedzialność, terminy lub dalsze kroki. Nie wymyślaj faktów. Jeśli nie ma podstaw do pytań, napisz, że brak wystarczającego kontekstu.',
-    profile: 'extended', outputMode: 'both', style: 'structured'
+    instruction: 'Na podstawie wyłącznie bieżącego fragmentu zaproponuj maksymalnie trzy krótkie, konkretne pytania gotowe do zadania na głos, wybierając tylko te obszary, których brakuje lub są niejasne w tym fragmencie: SLA i poziomy usług, kryteria akceptacji, właściciel działania, konkretny termin, blokery i zależności, ścieżka eskalacji oraz wpływ na zakres lub budżet. Oznacz każde pytanie krótkim tagiem obszaru (np. **[SLA]**, **[Kryteria akceptacji]**, **[Właściciel/Termin]**, **[Bloker/Eskalacja]**, **[Zakres/Budżet]**). Nie wymyślaj faktów ani liczb i nie zadawaj na siłę pytań niezwiązanych z treścią. Jeśli nie ma podstaw do pytań, napisz, że brak wystarczającego kontekstu.',
+    profile: 'extended', outputMode: 'both', style: 'structured', role: 'pm-sm'
   }),
   'answer-short': freezeCommand('answer-short', {
     title: 'Odpowiedz krótko',
@@ -136,30 +202,49 @@ export function createCommandRegistry(entries = []) {
     const rawUseNotion = raw.UseNotion ?? raw.useNotion ?? false;
     const rawNotionMode = String(raw.NotionMode ?? raw.notionMode ?? 'auto').trim().toLowerCase();
     const rawNotionLimit = raw.NotionLimit ?? raw.notionLimit ?? 5;
+    const rawRole = raw.Role ?? raw.role ?? 'auto';
+    const rawModel = raw.Model ?? raw.model ?? '';
+    const rawEffort = raw.ReasoningEffort ?? raw.reasoningEffort ?? 'auto';
     map[id] = freezeCommand(id, {
       title, instruction, profile,
       outputMode: OUTPUT_MODES.has(rawOutput) ? rawOutput : 'both',
       language: rawLang,
       style: rawStyle,
       length: rawLength,
+      role: typeof rawRole === 'string' ? rawRole : 'auto',
       triggerMode: rawTrig === 'oneClick' ? 'oneClick' : 'manual',
       autoCopy: rawAutoCopy === true,
       autoHideSeconds: Number.isInteger(rawHide) ? rawHide : 14,
       useNotion: rawUseNotion === true,
       notionMode: NOTION_MODES.has(rawNotionMode) ? rawNotionMode : 'auto',
       notionLimit: Number.isInteger(rawNotionLimit) ? rawNotionLimit : 5,
+      model: typeof rawModel === 'string' ? rawModel.trim() : '',
+      reasoningEffort: typeof rawEffort === 'string' ? rawEffort : 'auto',
       ...(typeof rawDual === 'boolean' ? { dualOutput: rawDual } : {})
     });
   }
   return Object.freeze(map);
 }
 
-export function createAdHocCommand(instruction) {
+export function createAdHocCommand(instruction, { role = 'auto', style = 'structured', model = '', reasoningEffort = 'auto', useNotion = false, notionMode = 'auto', notionLimit = 5 } = {}) {
   if (typeof instruction !== 'string' || !instruction.trim() || instruction.length > 2000 || /[\x00-\x1f\x7f]/.test(instruction)) {
     throw Error('invalid_ad_hoc_command');
   }
+  if (typeof role !== 'string' || role.length > 120 || /[\x00-\x1f\x7f]/.test(role)) {
+    throw Error('invalid_ad_hoc_command');
+  }
   return freezeCommand('adhoc', {
-    title: 'Polecenie jednorazowe', instruction: instruction.trim(), profile: 'extended', outputMode: 'both'
+    title: 'Polecenie jednorazowe',
+    instruction: instruction.trim(),
+    profile: 'extended',
+    outputMode: 'both',
+    style,
+    role,
+    model,
+    reasoningEffort,
+    useNotion: useNotion === true,
+    notionMode,
+    notionLimit
   });
 }
 

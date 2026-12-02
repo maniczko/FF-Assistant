@@ -172,7 +172,7 @@ if (modeDesktopDemo && typeof generate === 'function') {
           : '';
         return {
           text: shortTxt.slice(0, 320),
-          fullText: `## Podpowiedź z kontekstem Notion (${notionContext.resolvedClient || 'dozwolone źródło'})\n\n- **Bieżący fragment:** wdrożenie testowe — sprawdzenie harmonogramu i kolejnych kroków.\n\n### Źródła Notion\n${refs}${conflictWarn}`
+          fullText: `## Podpowiedź z kontekstem Notion (${notionContext.resolvedClient || 'dozwolone źródło'})\n\n- **Tryb:** ${notionContext.notionOnly ? 'zapytanie o bazę Notion (poza transkrypcją)' : 'rozmowa + notatki Notion'}.\n\n### Źródła Notion\n${refs}${conflictWarn}`
         };
       }
       return {
@@ -334,6 +334,10 @@ rl.on('line',async line=>{
         const res = await notionService.testConnection();
         emit({ type: 'notion.connection', ...res });
         emit({ type: 'notion.status', ...notionService.status() });
+      } else if (nAct === 'notion-discover' && !nArg1) {
+        const res = await notionService.discoverSources();
+        emit({ type: 'notion.discovered', ...res });
+        emit({ type: 'notion.status', ...notionService.status() });
       } else if (nAct === 'notion-reload' && !nArg1) {
         const st = notionService.reloadConfig(process.env.FF_NOTION_CONFIG_FILE?.trim() || '');
         emit({ type: 'notion.status', ...st });
@@ -365,18 +369,38 @@ rl.on('line',async line=>{
       return;
     }
     if (line.startsWith('adhoc ')) {
-      const match = /^adhoc ([a-f0-9]{32}) (preview|fast) ([A-Za-z0-9+/=]{4,11000})$/.exec(line);
+      const match = /^adhoc ([a-f0-9]{32}) (preview|fast|rerun|notion)(?: (\+notion))?(?: ([a-zA-Z0-9_-]{2,32}|b64:[A-Za-z0-9+/=]{4,400}))? ([A-Za-z0-9+/=]{4,11000})$/.exec(line);
       if (!match) return;
+      const useNotion = match[3] === '+notion' || match[2] === 'notion';
+      let roleOverride = null;
+      if (match[4]) {
+        if (match[4].startsWith('b64:')) {
+          try { roleOverride = new TextDecoder('utf-8', {fatal:true}).decode(Buffer.from(match[4].slice(4), 'base64')); } catch { return; }
+        } else {
+          roleOverride = match[4];
+        }
+      }
       let instruction = '';
-      try { instruction = new TextDecoder('utf-8', {fatal:true}).decode(Buffer.from(match[3], 'base64')); } catch { return; }
-      await desktop.run('adhoc', match[1], {fast:match[2] === 'fast', adHocInstruction:instruction});
+      try { instruction = new TextDecoder('utf-8', {fatal:true}).decode(Buffer.from(match[5], 'base64')); } catch { return; }
+      if (match[2] === 'notion') await desktop.runNotionOnly('adhoc', match[1], { adHocInstruction: instruction, roleOverride });
+      else if (match[2] === 'rerun') await desktop.rerun('adhoc', match[1], { adHocInstruction: instruction, roleOverride, useNotion });
+      else await desktop.run('adhoc', match[1], {fast:match[2] === 'fast', adHocInstruction:instruction, roleOverride, useNotion});
       return;
     }
-    if (line.length > 140) return;
-    const [action, first, second, third, ...rest] = line.trim().split(/\s+/);
+    if (line.length > 400) return;
+    const [action, first, second, third, fourth, ...rest] = line.trim().split(/\s+/);
     if (rest.length) return;
-    if (action === 'hint' && (!third || third === 'fast' || (third === 'auto' && first === 'suggest-questions'))) {
-      await desktop.run(first, second, {fast:third === 'fast' || third === 'auto', automatic:third === 'auto'});
+    if (action === 'hint' && (!third || third === 'fast' || (third === 'auto' && first === 'suggest-questions')) &&
+        (!fourth || (third === 'auto' && first === 'suggest-questions' && (/^[a-zA-Z0-9_-]{2,32}$/.test(fourth) || /^b64:[A-Za-z0-9+/=]{4,400}$/.test(fourth))))) {
+      let roleOverride = null;
+      if (fourth) {
+        if (fourth.startsWith('b64:')) {
+          try { roleOverride = new TextDecoder('utf-8', {fatal:true}).decode(Buffer.from(fourth.slice(4), 'base64')); } catch { return; }
+        } else {
+          roleOverride = fourth;
+        }
+      }
+      await desktop.run(first, second, {fast:third === 'fast' || third === 'auto', automatic:third === 'auto', roleOverride});
     }
     else if (action === 'rerun' && !third) await desktop.rerun(first, second);
     else if (action === 'emotion' && !third) await runEmotionAnalysis({ optIn: first === 'optin', operationId: second || null });

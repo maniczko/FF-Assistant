@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { loadCommandsFromFile, createCommandRegistry, getCommand } from '../live/commands.mjs';
+import { loadCommandsFromFile, createCommandRegistry, createAdHocCommand, getCommand } from '../live/commands.mjs';
 import { createOpenAIHintGenerator } from '../live/openai-hint-client.mjs';
 import { ManualHintService } from '../live/manual-hint-service.mjs';
 import { DesktopSession } from '../live/desktop-session.mjs';
@@ -477,4 +477,45 @@ test('FF-027 privacy slice sends strictly selected substring and fails closed on
   await badPromise;
   assert.equal(events.at(-1).type, 'desktop.error');
   assert.equal(events.at(-1).code, 'privacy_denied');
+});
+
+test('per-command Model and ReasoningEffort override session defaults cleanly, and ad-hoc prompts include structured scannable formatting', async () => {
+  const bodies = [];
+  const registry = createCommandRegistry([
+    { Id: 'deep', Name: 'Deep', Prompt: 'Przeanalizuj', Enabled: true, Style: 'structured', Model: 'gpt-5.4', ReasoningEffort: 'medium' },
+    { Id: 'fast-nano', Name: 'Nano', Prompt: 'Szybko', Enabled: true, Model: 'gpt-5.4-nano', ReasoningEffort: 'low' },
+    { Id: 'non-reason', Name: 'Classic', Prompt: 'Klasycznie', Enabled: true, Model: 'gpt-4.1-mini', ReasoningEffort: 'high' },
+    { Id: 'off-effort', Name: 'NoReason', Prompt: 'Off', Enabled: true, ReasoningEffort: 'off' },
+    { Id: 'default-cmd', Name: 'Default', Prompt: 'Domyślnie', Enabled: true }
+  ]);
+  const generate = createOpenAIHintGenerator({
+    apiKey: 'fake-key-test',
+    model: 'gpt-5.4-mini',
+    commandRegistry: registry,
+    fetchImpl: async (_url, opts) => {
+      bodies.push(JSON.parse(opts.body));
+      return {
+        ok: true,
+        text: async () => JSON.stringify({
+          status: 'completed',
+          output: [{ type: 'message', content: [{ type: 'output_text', text: 'OK' }] }]
+        })
+      };
+    }
+  });
+  for (const commandId of ['deep', 'fast-nano', 'non-reason', 'off-effort', 'default-cmd']) {
+    await generate({ context: 'Synthetic transcript context', commandId });
+  }
+  assert.deepEqual(bodies.map(b => b.model), ['gpt-5.4', 'gpt-5.4-nano', 'gpt-4.1-mini', 'gpt-5.4-mini', 'gpt-5.4-mini']);
+  assert.deepEqual(bodies[0].reasoning, { effort: 'medium' });
+  assert.deepEqual(bodies[1].reasoning, { effort: 'low' });
+  assert.equal('reasoning' in bodies[2], false);
+  assert.equal('reasoning' in bodies[3], false);
+  assert.deepEqual(bodies[4].reasoning, { effort: 'none' });
+  assert.match(bodies[0].input[0].content, /nagłówkami \(##\)/);
+
+  const adHoc = createAdHocCommand('Oceń speakera 2', { role: 'pm' });
+  assert.equal(adHoc.style, 'structured');
+  await generate({ context: 'Speaker 1: ok. Speaker 2: risk.', command: adHoc });
+  assert.match(bodies[5].input[0].content, /listami wypunktowanymi/);
 });

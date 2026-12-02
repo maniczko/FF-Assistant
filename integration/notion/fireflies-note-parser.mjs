@@ -49,7 +49,7 @@ export function parseDateToIso(rawText) {
   return '';
 }
 
-function readPropertyValue(prop) {
+function readPropertyValue(prop, relationTitles = null) {
   if (!prop || typeof prop !== 'object') return '';
   switch (prop.type) {
     case 'title': return extractRichTextPlain(prop.title);
@@ -59,6 +59,43 @@ function readPropertyValue(prop) {
     case 'multi_select': return Array.isArray(prop.multi_select) ? prop.multi_select.map(o => o?.name).filter(Boolean).join(', ') : '';
     case 'date': return String(prop.date?.start ?? '');
     case 'people': return Array.isArray(prop.people) ? prop.people.map(p => p?.name || p?.id).filter(Boolean).join(', ') : '';
+    case 'relation': {
+      if (!Array.isArray(prop.relation)) return '';
+      const titles = prop.relation.map(r => {
+        const rid = normalizeNotionId(String(r?.id || ''));
+        const resolved = rid && relationTitles instanceof Map ? relationTitles.get(rid) : '';
+        return cleanText(resolved || r?.name || r?.title || '');
+      }).filter(Boolean);
+      return titles.join(', ');
+    }
+    case 'formula': {
+      const f = prop.formula;
+      if (!f || typeof f !== 'object') return '';
+      if (f.type === 'string') return String(f.string ?? '');
+      if (f.type === 'number') return f.number === null || f.number === undefined ? '' : String(f.number);
+      if (f.type === 'boolean') return f.boolean ? 'true' : 'false';
+      if (f.type === 'date') return String(f.date?.start ?? '');
+      return '';
+    }
+    case 'rollup': {
+      const ru = prop.rollup;
+      if (!ru || typeof ru !== 'object') return '';
+      if (ru.type === 'number') return ru.number === null || ru.number === undefined ? '' : String(ru.number);
+      if (ru.type === 'date') return String(ru.date?.start ?? '');
+      if (ru.type === 'array' && Array.isArray(ru.array)) {
+        return ru.array.map(item => readPropertyValue(item, relationTitles)).filter(Boolean).join(', ');
+      }
+      return '';
+    }
+    case 'unique_id': {
+      const uid = prop.unique_id;
+      if (!uid || typeof uid !== 'object' || uid.number === null || uid.number === undefined) return '';
+      return `${uid.prefix ? `${uid.prefix}-` : ''}${uid.number}`;
+    }
+    case 'created_time': return String(prop.created_time ?? '');
+    case 'last_edited_time': return String(prop.last_edited_time ?? '');
+    case 'created_by': return String(prop.created_by?.name ?? '');
+    case 'last_edited_by': return String(prop.last_edited_by?.name ?? '');
     case 'url': return String(prop.url ?? '');
     case 'checkbox': return prop.checkbox ? 'true' : 'false';
     case 'number': return prop.number === null || prop.number === undefined ? '' : String(prop.number);
@@ -66,13 +103,36 @@ function readPropertyValue(prop) {
   }
 }
 
-function resolveMappedProperty(properties, candidatesSpec) {
+export function collectRelationIdsFromPage(page, mapping = {}) {
+  const props = page?.properties && typeof page.properties === 'object' ? page.properties : null;
+  if (!props) return [];
+  const effectiveMapping = { ...DEFAULT_FIELD_MAPPING, ...(mapping && typeof mapping === 'object' ? mapping : {}) };
+  const targetNames = new Set(
+    [effectiveMapping.client, effectiveMapping.project, effectiveMapping.title]
+      .flatMap(spec => String(spec || '').split('|').map(s => s.trim().toLowerCase()).filter(Boolean))
+  );
+  const out = [];
+  const seen = new Set();
+  for (const [propName, propVal] of Object.entries(props)) {
+    if (!targetNames.has(propName.toLowerCase()) || propVal?.type !== 'relation' || !Array.isArray(propVal.relation)) continue;
+    for (const rel of propVal.relation) {
+      const rid = normalizeNotionId(String(rel?.id || ''));
+      if (rid && !seen.has(rid)) {
+        seen.add(rid);
+        out.push(rid);
+      }
+    }
+  }
+  return out;
+}
+
+function resolveMappedProperty(properties, candidatesSpec, relationTitles = null) {
   if (!properties || typeof properties !== 'object') return '';
   const names = String(candidatesSpec || '').split('|').map(s => s.trim().toLowerCase()).filter(Boolean);
   for (const cand of names) {
     for (const [propName, propVal] of Object.entries(properties)) {
       if (propName.toLowerCase() === cand) {
-        const val = readPropertyValue(propVal);
+        const val = readPropertyValue(propVal, relationTitles);
         if (val) return cleanText(val);
       }
     }
@@ -97,6 +157,23 @@ export function classifyEvidenceKind(text, sectionHeading = '', isTask = false) 
   return 'note';
 }
 
+function formatTableRowCells(rowBlock, headerCells = null) {
+  const cells = Array.isArray(rowBlock?.table_row?.cells) ? rowBlock.table_row.cells : [];
+  const plainCells = cells.map(cell => cleanText(extractRichTextPlain(cell)));
+  if (!plainCells.some(Boolean)) return '';
+  if (Array.isArray(headerCells) && headerCells.length > 0) {
+    const pairs = [];
+    for (let i = 0; i < plainCells.length; i++) {
+      const val = plainCells[i];
+      if (!val) continue;
+      const hdr = cleanText(headerCells[i] || '');
+      pairs.push(hdr ? `${hdr}: ${val}` : val);
+    }
+    return pairs.join(' | ');
+  }
+  return plainCells.filter(Boolean).join(' | ');
+}
+
 export function extractLinesFromNotionBlocks(blocks = []) {
   const lines = [];
   if (!Array.isArray(blocks)) return lines;
@@ -104,10 +181,57 @@ export function extractLinesFromNotionBlocks(blocks = []) {
     if (!blk || typeof blk !== 'object') continue;
     const type = String(blk.type || '');
     const data = blk[type];
+
+    if (type === 'table' && Array.isArray(blk.children) && blk.children.length > 0) {
+      const rowBlocks = blk.children.filter(c => c?.type === 'table_row');
+      const hasColHeader = Boolean(data?.has_column_header) && rowBlocks.length >= 2;
+      const headerCells = hasColHeader
+        ? (Array.isArray(rowBlocks[0]?.table_row?.cells) ? rowBlocks[0].table_row.cells.map(c => cleanText(extractRichTextPlain(c))) : [])
+        : null;
+      const startIdx = hasColHeader ? 1 : 0;
+      for (let rIdx = startIdx; rIdx < rowBlocks.length; rIdx++) {
+        const formatted = formatTableRowCells(rowBlocks[rIdx], headerCells);
+        if (formatted) {
+          lines.push({
+            type: 'table_row',
+            headingLevel: 0,
+            checked: null,
+            isBullet: true,
+            text: formatted,
+            firefliesLink: ''
+          });
+        }
+      }
+      continue;
+    }
+
+    if (type === 'table_row') {
+      const formatted = formatTableRowCells(blk);
+      if (formatted) {
+        lines.push({ type: 'table_row', headingLevel: 0, checked: null, isBullet: true, text: formatted, firefliesLink: '' });
+      }
+      continue;
+    }
+
     let txt = '';
     if (data && Array.isArray(data.rich_text)) {
       txt = extractRichTextPlain(data.rich_text);
+      if (type === 'callout' && data?.icon?.emoji) {
+        txt = `${data.icon.emoji} ${txt}`;
+      }
+    } else if (type === 'child_database' && data?.title) {
+      txt = `Baza danych: ${String(data.title)}`;
+    } else if ((type === 'bookmark' || type === 'link_preview') && (data?.url || Array.isArray(data?.caption))) {
+      const cap = Array.isArray(data?.caption) ? cleanText(extractRichTextPlain(data.caption)) : '';
+      const rawUrl = typeof data?.url === 'string' ? data.url : '';
+      const ffUrl = rawUrl.includes('fireflies.ai/view/') ? rawUrl : '';
+      txt = cap || (rawUrl ? `Link: ${rawUrl}` : '');
+      if (txt && ffUrl) {
+        lines.push({ type, headingLevel: 0, checked: null, isBullet: true, text: cleanText(txt), firefliesLink: ffUrl });
+        txt = '';
+      }
     }
+
     const clean = cleanText(txt);
     if (clean) {
       let url = '';
@@ -174,7 +298,8 @@ export function normalizeNotionPageToNote({
   page,
   blocksOrMarkdown = [],
   sourceConfig = {},
-  mapping = {}
+  mapping = {},
+  relationTitles = null
 }) {
   if (!page || typeof page !== 'object') return null;
   const pageId = normalizeNotionId(String(page.id || page.url || ''));
@@ -182,7 +307,7 @@ export function normalizeNotionPageToNote({
   const effectiveMapping = { ...DEFAULT_FIELD_MAPPING, ...(mapping && typeof mapping === 'object' ? mapping : {}) };
 
   const props = page.properties && typeof page.properties === 'object' ? page.properties : {};
-  let title = cleanText(page.title || resolveMappedProperty(props, effectiveMapping.title) || '');
+  let title = cleanText(page.title || resolveMappedProperty(props, effectiveMapping.title, relationTitles) || '');
   if (!title) {
     for (const v of Object.values(props)) {
       if (v?.type === 'title') {
@@ -194,13 +319,13 @@ export function normalizeNotionPageToNote({
   if (!title) title = `Notatka ${pageId.slice(0, 8)}`;
 
   const updatedAt = cleanText(page.last_edited_time || page.updatedAt || '');
-  const propDate = resolveMappedProperty(props, effectiveMapping.date);
-  const propClient = resolveMappedProperty(props, effectiveMapping.client);
-  const propProject = resolveMappedProperty(props, effectiveMapping.project);
-  const propAttendees = resolveMappedProperty(props, effectiveMapping.attendees);
-  const propSummary = resolveMappedProperty(props, effectiveMapping.summary);
-  const propDecisions = resolveMappedProperty(props, effectiveMapping.decisions);
-  const propActionItems = resolveMappedProperty(props, effectiveMapping.actionItems);
+  const propDate = resolveMappedProperty(props, effectiveMapping.date, relationTitles);
+  const propClient = resolveMappedProperty(props, effectiveMapping.client, relationTitles);
+  const propProject = resolveMappedProperty(props, effectiveMapping.project, relationTitles);
+  const propAttendees = resolveMappedProperty(props, effectiveMapping.attendees, relationTitles);
+  const propSummary = resolveMappedProperty(props, effectiveMapping.summary, relationTitles);
+  const propDecisions = resolveMappedProperty(props, effectiveMapping.decisions, relationTitles);
+  const propActionItems = resolveMappedProperty(props, effectiveMapping.actionItems, relationTitles);
 
   const lines = splitMarkdownOrLines(blocksOrMarkdown);
   let meetingDate = parseDateToIso(propDate) || parseDateToIso(title);

@@ -28,6 +28,296 @@ test('Notion preview resolves locally with a configured external embedding provi
   await service.resolveContextForPrompt({transcriptText:'Approved'});
   assert.deepEqual(embedded,['Approved']);
 });
+
+const fakeJson = (body, status = 200, headers = {}) => ({
+  ok: status >= 200 && status < 300,
+  status,
+  headers: { get: key => headers[key.toLowerCase()] ?? null },
+  text: async () => JSON.stringify(body)
+});
+
+test('workspace pagination passes 200 pages and reports a bounded partial scan', async () => {
+  const pages = Array.from({ length: 205 }, (_, i) => ({
+    id: (i + 1).toString(16).padStart(32, '0'),
+    object: 'page',
+    last_edited_time: '2026-11-29T00:00:00Z',
+    properties: { Name: { type: 'title', title: [{ plain_text: 'Fixture ' + i }] } }
+  }));
+  const fetchImpl = async (url, init) => {
+    if (url.endsWith('/search')) {
+      const body = JSON.parse(init.body);
+      const start = Number(body.start_cursor || 0);
+      const end = Math.min(pages.length, start + body.page_size);
+      return fakeJson({ results: pages.slice(start, end), has_more: end < pages.length, next_cursor: end < pages.length ? String(end) : null });
+    }
+    return fakeJson({ results: [], has_more: false });
+  };
+  const client = createNotionClient({ token: 'fixture-token-value', fetchImpl });
+  const config = normalizeNotionSourcesConfig({ accessScope: 'workspace' });
+  const full = await client.syncAllowlistedNotes({ config });
+  assert.equal(full.notes.length, 205);
+  assert.equal(full.complete, true);
+  const partial = await client.syncAllowlistedNotes({ config, maxPagesPerSource: 100 });
+  assert.equal(partial.notes.length, 100);
+  assert.equal(partial.complete, false);
+  assert.equal(partial.stats.truncatedPages, 1);
+});
+
+test('partial block scan cannot replace a previously complete index or become a cached complete result', async () => {
+  const id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  let overLimit = false;
+  let blockRequests = 0;
+  const fetchImpl = async (url) => {
+    if (url.endsWith('/search')) {
+      return fakeJson({
+        results: [{ id, object: 'page', last_edited_time: '2026-11-29T00:00:00Z', properties: { Name: { type: 'title', title: [{ plain_text: 'Fixture' }] } } }],
+        has_more: false
+      });
+    }
+    if (url.includes('/children')) {
+      blockRequests++;
+      const n = overLimit ? 251 : 1;
+      return fakeJson({
+        has_more: false,
+        results: Array.from({ length: n }, (_, i) => ({
+          id: (i + 1).toString(16).padStart(32, '0'),
+          type: 'paragraph',
+          has_children: false,
+          paragraph: { rich_text: [{ plain_text: 'Synthetic note ' + i }] }
+        }))
+      });
+    }
+    return fakeJson({});
+  };
+  const svc = createNotionService({ token: 'fixture-token-value', config: { accessScope: 'workspace' }, fetchImpl });
+  const first = await svc.sync();
+  assert.equal(first.indexComplete, true);
+  assert.equal(first.noteCount, 1);
+  overLimit = true;
+  const failed = await svc.sync({ force: true });
+  assert.equal(failed.ok, false);
+  assert.equal(failed.code, 'notion_sync_incomplete');
+  assert.equal(failed.indexComplete, true);
+  assert.equal(failed.lastSyncIncomplete, true);
+  assert.equal(failed.truncatedBlocks, 1);
+  assert.equal(failed.noteCount, 1);
+  assert.equal(svc.status().syncInProgress, false);
+  svc.clear();
+  const initialPartial = await svc.sync();
+  assert.equal(initialPartial.indexComplete, false);
+  const before = blockRequests;
+  await svc.sync();
+  assert.ok(blockRequests > before);
+});
+
+test('429 honors full Retry-After and cancellation interrupts waiting', async () => {
+  const waits = [];
+  let attempts = 0;
+  const client = createNotionClient({
+    token: 'fixture-token-value',
+    minRequestIntervalMs: 0,
+    sleep: async ms => { waits.push(ms); },
+    fetchImpl: async () => ++attempts === 1 ? fakeJson({}, 429, { 'retry-after': '7' }) : fakeJson({ ok: true })
+  });
+  assert.deepEqual(await client.requestJson('/users/me'), { ok: true });
+  assert.equal(waits[0], 7000);
+  assert.equal(attempts, 2);
+  const controller = new AbortController();
+  const blocked = createNotionClient({
+    token: 'fixture-token-value',
+    minRequestIntervalMs: 0,
+    sleep: async () => { controller.abort(); },
+    fetchImpl: async () => fakeJson({}, 429, { 'retry-after': '1' })
+  });
+  await assert.rejects(() => blocked.requestJson('/users/me', { signal: controller.signal }), /cancelled/);
+});
+
+test('repeated pagination cursor stops the scan instead of looping', async () => {
+  let requests = 0;
+  const client = createNotionClient({
+    token: 'fixture-token-value',
+    fetchImpl: async () => {
+      requests++;
+      return fakeJson({ results: [], has_more: true, next_cursor: 'repeated' });
+    }
+  });
+  await assert.rejects(() => client.syncAllowlistedNotes({ config: normalizeNotionSourcesConfig({ accessScope: 'workspace' }) }), /notion_invalid_pagination/);
+  assert.equal(requests, 2);
+});
+
+test('clearing the service during sync prevents stale data from being committed', async () => {
+  let release;
+  let began;
+  const started = new Promise(resolve => { began = resolve; });
+  const fetchImpl = async () => {
+    began();
+    await new Promise(resolve => { release = resolve; });
+    return fakeJson({ results: [], has_more: false });
+  };
+  const svc = createNotionService({ token: 'fixture-token-value', config: { accessScope: 'workspace' }, fetchImpl });
+  const pending = svc.sync();
+  await started;
+  svc.clear();
+  release();
+  const result = await pending;
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'cancelled');
+  assert.equal(svc.status().noteCount, 0);
+});
+
+test('allowlist sync supports data_source API version, nested child_page discovery, and discoverSources', async () => {
+  const dsId = '11111111-1111-4111-8111-111111111101';
+  const parentPageId = '22222222-2222-4222-8222-222222222201';
+  const childPageId = '33333333-3333-4333-8333-333333333301';
+  const grandChildId = '44444444-4444-4444-8444-444444444401';
+  const seenDataSourceHeader = [];
+
+  const fetchImpl = async (url, init) => {
+    const hdr = init?.headers?.['Notion-Version'];
+    if (url.includes(`/data_sources/${dsId}/query`)) {
+      seenDataSourceHeader.push(hdr);
+      return fakeJson({
+        has_more: false,
+        results: [{
+          id: '55555555-5555-4555-8555-555555555501',
+          object: 'page',
+          last_edited_time: '2026-12-01T10:00:00Z',
+          properties: { Name: { type: 'title', title: [{ plain_text: 'CRM Row' }] } }
+        }]
+      });
+    }
+    if (url.endsWith(`/pages/${parentPageId}`)) {
+      return fakeJson({ id: parentPageId, object: 'page', last_edited_time: '2026-12-01T10:00:00Z', properties: { Name: { type: 'title', title: [{ plain_text: 'Root' }] } } });
+    }
+    if (url.includes(`/blocks/${parentPageId}/children`)) {
+      return fakeJson({ has_more: false, results: [{ id: childPageId, type: 'child_page', has_children: false, last_edited_time: '2026-12-01T10:00:00Z', child_page: { title: 'Klient L1' } }] });
+    }
+    if (url.endsWith(`/pages/${childPageId}`)) {
+      return fakeJson({ id: childPageId, object: 'page', last_edited_time: '2026-12-01T10:00:00Z', properties: { Name: { type: 'title', title: [{ plain_text: 'Klient L1' }] } } });
+    }
+    if (url.includes(`/blocks/${childPageId}/children`)) {
+      return fakeJson({
+        has_more: false,
+        results: [
+          { id: '66666666-6666-4666-8666-666666666601', type: 'paragraph', has_children: false, paragraph: { rich_text: [{ plain_text: 'Opis klienta L1' }] } },
+          { id: grandChildId, type: 'child_page', has_children: false, last_edited_time: '2026-12-01T10:05:00Z', child_page: { title: 'Spotkanie L2' } }
+        ]
+      });
+    }
+    if (url.endsWith(`/pages/${grandChildId}`)) {
+      return fakeJson({ id: grandChildId, object: 'page', last_edited_time: '2026-12-01T10:05:00Z', properties: { Name: { type: 'title', title: [{ plain_text: 'Spotkanie L2' }] } } });
+    }
+    if (url.includes(`/blocks/${grandChildId}/children`)) {
+      return fakeJson({ has_more: false, results: [{ id: '77777777-7777-4777-8777-777777777701', type: 'paragraph', has_children: false, paragraph: { rich_text: [{ plain_text: 'Decyzja L2 o wdrozeniu.' }] } }] });
+    }
+    if (url.endsWith('/search')) {
+      return fakeJson({
+        has_more: false,
+        results: [
+          { id: dsId, object: 'data_source', last_edited_time: '2026-12-01T10:00:00Z', title: [{ plain_text: 'Baza CRM' }] },
+          { id: parentPageId, object: 'page', last_edited_time: '2026-12-01T10:00:00Z', properties: { Name: { type: 'title', title: [{ plain_text: 'Wiki Root' }] } } }
+        ]
+      });
+    }
+    return fakeJson({ has_more: false, results: [] });
+  };
+
+  const svc = createNotionService({
+    token: 'fixture-token-value',
+    config: {
+      accessScope: 'allowlist',
+      sources: [
+        { id: dsId, kind: 'data_source', label: 'CRM DS', enabled: true },
+        { id: parentPageId, kind: 'page', label: 'Wiki Root', enabled: true }
+      ]
+    },
+    fetchImpl
+  });
+
+  const disc = await svc.discoverSources();
+  assert.equal(disc.ok, true);
+  assert.equal(disc.items.length, 2);
+  assert.equal(disc.items[0].kind, 'data_source');
+  assert.equal(disc.items[0].title, 'Baza CRM');
+
+  const syncRes = await svc.sync();
+  assert.equal(syncRes.ok, true);
+  assert.equal(syncRes.noteCount, 3);
+  assert.equal(seenDataSourceHeader[0], '2025-09-03');
+  const hit = svc.searchManual({ query: 'Decyzja L2 wdrozeniu' });
+  assert.ok(hit.items.some(it => it.title === 'Spotkanie L2'));
+});
+
+test('parser extracts table_row cells with column headers, synced_block, child_database, and DB relation/formula/rollup fields', async () => {
+  const dbId = '88888888-8888-4888-8888-888888888801';
+  const rowPageId = '99999999-9999-4999-8999-999999999901';
+  const relClientId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeee01';
+  const syncedOriginId = 'bbbbbbbb-cccc-4ddd-8eee-ffffffffff01';
+  const tableBlkId = 'cccccccc-dddd-4eee-8fff-111111111101';
+
+  const fetchImpl = async (url) => {
+    if (url.includes(`/databases/${dbId}/query`)) {
+      return fakeJson({
+        has_more: false,
+        results: [{
+          id: rowPageId,
+          object: 'page',
+          last_edited_time: '2026-12-02T09:00:00Z',
+          properties: {
+            Name: { type: 'title', title: [{ plain_text: 'Oferta i SLA' }] },
+            Client: { type: 'relation', relation: [{ id: relClientId }] },
+            Project: { type: 'formula', formula: { type: 'string', string: 'Platforma v2' } },
+            Summary: { type: 'rollup', rollup: { type: 'array', array: [{ type: 'rich_text', rich_text: [{ plain_text: 'Ustalono budzet 120 tys PLN' }] }] } }
+          }
+        }]
+      });
+    }
+    if (url.endsWith(`/pages/${relClientId}`)) {
+      return fakeJson({ id: relClientId, object: 'page', properties: { Name: { type: 'title', title: [{ plain_text: 'ACME Polska' }] } } });
+    }
+    if (url.includes(`/blocks/${rowPageId}/children`)) {
+      return fakeJson({
+        has_more: false,
+        results: [
+          { id: tableBlkId, type: 'table', has_children: true, table: { has_column_header: true } },
+          { id: '12121212-1212-4121-8121-121212121201', type: 'synced_block', has_children: false, synced_block: { synced_from: { block_id: syncedOriginId } } },
+          { id: '13131313-1313-4131-8131-131313131301', type: 'child_database', has_children: false, child_database: { title: 'Harmonogram dostaw' } }
+        ]
+      });
+    }
+    if (url.includes(`/blocks/${tableBlkId}/children`)) {
+      return fakeJson({
+        has_more: false,
+        results: [
+          { id: '21212121-2121-4212-8212-212121212101', type: 'table_row', table_row: { cells: [[{ plain_text: 'Parametr' }], [{ plain_text: 'SLA' }]] } },
+          { id: '22222222-2222-4222-8222-222222222202', type: 'table_row', table_row: { cells: [[{ plain_text: 'Czas reakcji P1' }], [{ plain_text: '15 minut 24/7' }]] } }
+        ]
+      });
+    }
+    if (url.includes(`/blocks/${syncedOriginId}/children`)) {
+      return fakeJson({
+        has_more: false,
+        results: [{ id: '31313131-3131-4313-8313-313131313101', type: 'callout', has_children: false, callout: { icon: { emoji: '!' }, rich_text: [{ plain_text: 'Obowiazuje aneks NDA 2026.' }] } }]
+      });
+    }
+    return fakeJson({ has_more: false, results: [] });
+  };
+
+  const svc = createNotionService({
+    token: 'fixture-token-value',
+    config: { accessScope: 'allowlist', sources: [{ id: dbId, kind: 'database', label: 'Umowy', enabled: true }] },
+    fetchImpl
+  });
+  const res = await svc.sync();
+  assert.equal(res.ok, true);
+  assert.deepEqual(res.clients, ['ACME Polska']);
+  const tableHit = svc.searchManual({ query: 'Czas reakcji 15 minut', client: 'ACME Polska' });
+  assert.ok(tableHit.items.some(it => it.excerpt.includes('Parametr: Czas reakcji P1 | SLA: 15 minut 24/7')));
+  const syncedHit = svc.searchManual({ query: 'aneks NDA 2026', client: 'ACME Polska' });
+  assert.ok(syncedHit.items.some(it => it.excerpt.includes('aneks NDA 2026')));
+  const childDbHit = svc.searchManual({ query: 'Harmonogram dostaw', client: 'ACME Polska' });
+  assert.ok(childDbHit.items.some(it => it.excerpt.includes('Harmonogram dostaw')));
+});
 import { isolateUntrustedBlock, isSafeNotionUrl, redactNotionSecretsAndContent, createNotionPrivacyGate } from '../notion/notion-privacy.mjs';
 import { buildDemoNotionNotes } from '../notion/demo-fixtures.mjs';
 import { createCommandRegistry, getCommand } from '../live/commands.mjs';
@@ -600,4 +890,43 @@ test('Workspace-wide Notion accessScope syncs via read-only POST /search while k
   const clearedSt = svc.reloadConfig('', '');
   assert.equal(clearedSt.hasToken, false);
   assert.equal(clearedSt.noteCount, 0);
+});
+
+test('question-aware Notion retrieval prioritizes adhoc instruction keywords and allows notionOnly queries without meeting speech', async () => {
+  const svc = createNotionService({ demo: true });
+  // Transcript does not mention SLA/audyt nor client name, while question asks specifically for Klient Alfa
+  const adhocCmd = createCommandRegistry([]).summarize;
+  const ctx = await svc.resolveContextForPrompt({
+    transcriptText: 'Czesc, jak mija tydzien?',
+    queryText: 'Klient Alfa SLA wdrozenie',
+    command: { ...adhocCmd, id: 'adhoc', useNotion: true, notionMode: 'auto', notionLimit: 5 }
+  });
+  assert.equal(ctx.ok, true);
+  assert.equal(ctx.status, 'ready');
+  assert.equal(ctx.resolvedClient, 'Klient Alfa');
+  assert.ok(ctx.snippets.length >= 1);
+
+  const session = new DesktopSession();
+  const svcAi = new ManualHintService({
+    session,
+    enabled: true,
+    cooldownMs: 0,
+    notionService: svc,
+    generate: async ({ notionContext }) => ({
+      text: `OK (${notionContext.snippets.length})`,
+      fullText: `## Notion\n${notionContext.promptContextText}`
+    })
+  });
+  // Empty transcript still fails closed for normal/default requests without allowEmptyTranscript
+  const denied = await svcAi.request({ commandOverride: { id: 'adhoc', title: 'Pytanie', instruction: 'Klient Alfa', profile: 'extended', outputMode: 'both', useNotion: true, maxContextChars: 4000, maxAnswerChars: 2000 } });
+  assert.equal(denied.ok, false);
+  assert.equal(denied.code, 'empty_context');
+
+  // With allowEmptyTranscript=true + useNotion=true, standalone Notion query works cleanly
+  const allowed = await svcAi.request({
+    commandOverride: { id: 'adhoc', title: 'Pytanie', instruction: 'Klient Alfa', profile: 'extended', outputMode: 'both', useNotion: true, maxContextChars: 4000, maxAnswerChars: 2000 },
+    allowEmptyTranscript: true
+  });
+  assert.equal(allowed.ok, true);
+  assert.match(allowed.hint.shortAnswer, /^OK \(/);
 });
