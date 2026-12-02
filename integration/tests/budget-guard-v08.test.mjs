@@ -2,10 +2,11 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtempSync,rmSync,mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {join,resolve} from 'node:path';
 import {LiveBudgetGuard,validateLiveBudgetConfig,readLiveBudgetConfig} from '../live/budget-guard.mjs';
 import {HintFreshnessTracker} from '../live/hint-freshness.mjs';
 import {ManualHintService} from '../live/manual-hint-service.mjs';
+import {createCommandRegistry} from '../live/commands.mjs';
 import {TranscriptBuffer} from '../../modules/live-copilot/src/transcript-buffer.js';
 const NOW=Date.parse('2026-11-23T10:00:00.000Z');
 const conf=()=>({version:1,limits:{maxRequestsPerMinute:2,maxRequestsPerSession:3,maxRequestsPerDay:4,maxInputTokens:16384,maxOutputTokens:240,maxEstimatedCostPerMeetingUsd:0.20,maxEstimatedCostPerDayUsd:0.5,currency:'USD'},pricing:{modelId:'gpt-test-only',inputUsdPerMillionTokens:1,outputUsdPerMillionTokens:4,updatedAt:'2026-11-23',validUntil:'2026-12-01',source:'https://openai.com/api/pricing/'}});
@@ -170,4 +171,47 @@ test('FF-169 streaming mid-stream cancel keeps conservative hold, completed stre
  const ledgerText=JSON.stringify(afterOk);
  assert.equal(ledgerText.includes('PRIVATE-STREAM-MEETING'),false);
  assert.equal(ledgerText.includes('TAJNY-TOKEN'),false);
+}));
+
+test('per-command model uses its own reservation and settlement prices, and unpriced models fail closed', async () => workspace(async path => {
+ const cfg = conf();
+ cfg.additionalPricing = [{ ...cfg.pricing, modelId: 'model-strong', inputUsdPerMillionTokens: 2.5, outputUsdPerMillionTokens: 15.0 }];
+ const g = guard(path, cfg);
+ assert.equal(g.reserve({ ...req, modelId: 'unpriced-model' }).code, 'pricing_unavailable');
+ const res = g.reserve({ ...req, modelId: 'model-strong' });
+ assert.equal(res.ok, true);
+ assert.equal(res.reservedMicros, Math.ceil(16384 * 2.5 + 240 * 15.0));
+ const updated = conf();
+ updated.additionalPricing = [{ ...cfg.additionalPricing[0], inputUsdPerMillionTokens: 20, outputUsdPerMillionTokens: 80 }];
+ assert.equal(guard(path, updated).settle({ reservationId: res.reservationId, usage: { input_tokens: 100, output_tokens: 50 } }), true);
+ assert.equal(read(path).daily.micros, 1000);
+
+ const buffer = new TranscriptBuffer({ meetingId: 'synthetic-meeting' });
+ buffer.ingest({ transcript_id: 'synthetic-meeting', chunk_id: 'one', text: 'Synthetic context', start_time: 0, end_time: 1 });
+ const commands = createCommandRegistry([{ Id: 'custom', Name: 'Test', Prompt: 'Summarize', Model: 'unknown-model', Enabled: true }]);
+ let calls = 0;
+ const service = new ManualHintService({
+  session: { safeSnapshot: o => ({ ok: true, snapshot: buffer.snapshot(o) }) },
+  enabled: true,
+  budgetGuard: guard(path),
+  commandRegistry: commands,
+  clock: () => NOW,
+  generate: async () => { calls++; return 'OK'; }
+ });
+ const blocked = await service.request({ commandId: 'custom' });
+ assert.equal(blocked.code, 'pricing_unavailable');
+ assert.equal(calls, 0);
+
+ const acceptCfg = readLiveBudgetConfig(resolve('config/acceptance-budget-2026-11-24.json'), Date.parse('2026-12-02T10:00:00.000Z'));
+ const acceptLedger = join(tmpdir(), 'ff-accept-pricing-' + Date.now() + '.json');
+ const acceptGuard = new LiveBudgetGuard({ config: acceptCfg, ledgerPath: acceptLedger, clock: () => Date.parse('2026-12-02T10:00:00.000Z') });
+ try {
+  for (const modelId of ['gpt-5.4-nano', 'gpt-5.4-mini', 'gpt-5.4', 'gpt-4.1-mini', 'gpt-4.1']) {
+   const r = acceptGuard.reserve({ ...req, modelId });
+   assert.equal(r.ok, true, `expected ${modelId} to reserve cleanly, got ${r.code}`);
+   acceptGuard.settle({ reservationId: r.reservationId, usage: { input_tokens: 50, output_tokens: 20 } });
+  }
+ } finally {
+  rmSync(acceptLedger, { force: true });
+ }
 }));

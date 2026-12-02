@@ -15,6 +15,16 @@ const money=(usd)=>Math.floor(usd*1_000_000+1e-7);
 const keyFor=(meetingId)=>createHash('sha256').update(meetingId,'utf8').digest('hex');
 const safeDay=(clock)=>new Date(clock()).toISOString().slice(0,10);
 
+function validatePricing(pricing,today){
+  if(!pricing||typeof pricing!=='object'||Array.isArray(pricing))throw Error('pricing_unavailable');
+  if(!/^[A-Za-z0-9._-]{3,60}$/.test(pricing.modelId??''))throw Error('invalid_budget_model');
+  if(!positive(pricing.inputUsdPerMillionTokens)||!positive(pricing.outputUsdPerMillionTokens))throw Error('pricing_unavailable');
+  if(!date(pricing.updatedAt)||!date(pricing.validUntil)||pricing.updatedAt>today||pricing.validUntil<today||
+     (Date.parse(pricing.validUntil+'T00:00:00Z')-Date.parse(pricing.updatedAt+'T00:00:00Z'))>30*86400000)throw Error('pricing_expired');
+  if(typeof pricing.source!=='string'||!/^https:\/\//i.test(pricing.source)||pricing.source.length>300)throw Error('invalid_pricing_source');
+  return pricing;
+}
+
 export function validateLiveBudgetConfig(input,{today=new Date().toISOString().slice(0,10)}={}) {
   if(!input||typeof input!=='object'||Array.isArray(input)||input.version!==1)throw Error('invalid_budget_config');
   const {limits,pricing}=input;
@@ -27,13 +37,15 @@ export function validateLiveBudgetConfig(input,{today=new Date().toISOString().s
   if(limits.maxInputTokens<4096)throw Error('invalid_input_token_budget');
   if(!positive(limits.maxEstimatedCostPerMeetingUsd)||!positive(limits.maxEstimatedCostPerDayUsd))throw Error('invalid_budget_amount');
   if(!['USD'].includes(limits.currency))throw Error('invalid_budget_currency');
-  if(!/^[A-Za-z0-9._-]{3,60}$/.test(pricing.modelId??''))throw Error('invalid_budget_model');
-  if(!positive(pricing.inputUsdPerMillionTokens)||!positive(pricing.outputUsdPerMillionTokens))throw Error('pricing_unavailable');
-  if(!date(pricing.updatedAt)||!date(pricing.validUntil)||pricing.updatedAt>today||pricing.validUntil<today ||
-     (Date.parse(pricing.validUntil+'T00:00:00Z')-Date.parse(pricing.updatedAt+'T00:00:00Z'))>30*86400000)throw Error('pricing_expired');
-  if(typeof pricing.source!=='string'||!/^https:\/\//i.test(pricing.source)||pricing.source.length>300)throw Error('invalid_pricing_source');
+  validatePricing(pricing,today);
+  if(input.additionalPricing!==undefined && !Array.isArray(input.additionalPricing))throw Error('invalid_budget_config');
+  const additionalPricing=(input.additionalPricing||[]).map(item=>{
+    if(!item||typeof item!=='object'||Array.isArray(item))throw Error('invalid_budget_config');
+    return Object.freeze({...item});
+  });
+  if(additionalPricing.length>50)throw Error('invalid_budget_config');
   if(money(limits.maxEstimatedCostPerMeetingUsd)<1||money(limits.maxEstimatedCostPerDayUsd)<1)throw Error('invalid_budget_amount');
-  return Object.freeze({version:1,limits:Object.freeze({...limits}),pricing:Object.freeze({...pricing})});
+  return Object.freeze({version:1,limits:Object.freeze({...limits}),pricing:Object.freeze({...pricing}),additionalPricing:Object.freeze(additionalPricing)});
 }
 export function readLiveBudgetConfig(configPath,now=Date.now()){
   if(!configPath||typeof configPath!=='string')throw Error('pricing_unavailable');
@@ -76,16 +88,23 @@ export class LiveBudgetGuard{
       return result;
     }finally{rmdirSync(lock);}
   }
-  reserve({meetingId,context}={}){
+  reserve({meetingId,context,modelId}={}){
     if(typeof meetingId!=='string'||!meetingId.trim()||meetingId.length>300||typeof context!=='string')return {ok:false,code:'budget_unavailable'};
     try{
       const today=safeDay(this.#clock);
-      try{validateLiveBudgetConfig(this.#cfg,{today});}catch{return {ok:false,code:'pricing_unavailable'};}
+      let pricing;
+      try{
+        validateLiveBudgetConfig(this.#cfg,{today});
+        const wanted=modelId||this.#cfg.pricing.modelId;
+        const matches=[this.#cfg.pricing,...this.#cfg.additionalPricing].filter(item=>item.modelId===wanted);
+        if(matches.length!==1)throw Error('pricing_unavailable');
+        pricing=validatePricing(matches[0],today);
+      }catch{return {ok:false,code:'pricing_unavailable'};}
       // Bound the entire input by a deliberately conservative byte upper bound.
       // The model-specific tokenizer can use fewer tokens; fixed overhead covers roles/prompt.
       if(Buffer.byteLength(context,'utf8')+4096>this.#cfg.limits.maxInputTokens) return {ok:false,code:'budget_input_too_large'};
-      const held=Math.ceil(this.#cfg.limits.maxInputTokens*this.#cfg.pricing.inputUsdPerMillionTokens +
-        this.#cfg.limits.maxOutputTokens*this.#cfg.pricing.outputUsdPerMillionTokens);
+      const held=Math.ceil(this.#cfg.limits.maxInputTokens*pricing.inputUsdPerMillionTokens +
+        this.#cfg.limits.maxOutputTokens*pricing.outputUsdPerMillionTokens);
       const limit=this.#cfg.limits;
       return this.#locked((state,now,day)=>{
         const id=keyFor(meetingId),m=state.meetings[id]??{requests:0,micros:0};
@@ -94,7 +113,7 @@ export class LiveBudgetGuard{
         const reservationId=randomUUID();
         m.requests++;m.micros+=held;state.meetings[id]=m;
         state.daily.requests++;state.daily.micros+=held;state.lastMinute.push(now);
-        state.pending[reservationId]={day,meetingHash:id,held};
+        state.pending[reservationId]={day,meetingHash:id,held,inputPrice:pricing.inputUsdPerMillionTokens,outputPrice:pricing.outputUsdPerMillionTokens};
         return {ok:true,reservationId,reservedMicros:held};
       });
     }catch{return {ok:false,code:'budget_unavailable'};}
@@ -105,7 +124,10 @@ export class LiveBudgetGuard{
       const record=state.pending[reservationId];if(!record)return false;
       // If provider omitted usage or request failed, keep full worst-case charge.
       if(usage&&integer(usage.input_tokens,0,10000000)&&integer(usage.output_tokens,0,1000000)){
-        const measured=Math.ceil(usage.input_tokens*this.#cfg.pricing.inputUsdPerMillionTokens +usage.output_tokens*this.#cfg.pricing.outputUsdPerMillionTokens);
+        const inputPrice=record.inputPrice??this.#cfg.pricing.inputUsdPerMillionTokens;
+        const outputPrice=record.outputPrice??this.#cfg.pricing.outputUsdPerMillionTokens;
+        if(!positive(inputPrice)||!positive(outputPrice))throw Error('budget_ledger_invalid');
+        const measured=Math.ceil(usage.input_tokens*inputPrice+usage.output_tokens*outputPrice);
         const delta=measured-record.held;
         state.meetings[record.meetingHash].micros+=delta;
         if(state.day===record.day)state.daily.micros+=delta;

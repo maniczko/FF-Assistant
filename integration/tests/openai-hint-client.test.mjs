@@ -1,11 +1,12 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {EventEmitter} from 'node:events';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {mkdtempSync,writeFileSync,existsSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {createOpenAIHintGenerator} from '../live/openai-hint-client.mjs';
+import {createOpenAIHintGenerator, createPersistentHttpsTransport} from '../live/openai-hint-client.mjs';
 function fakeResponse(text='Możesz doprecyzować termin?'){
  return {ok:true, text:async()=>JSON.stringify({status:'completed',output:[{type:'message',content:[{type:'output_text',text}]}]})};
 }
@@ -303,4 +304,192 @@ test('FF-165 SSE fails closed on truncated stream, oversized frame, idle timeout
     () => genNul({ context: 'Kontekst spotkania.', commandId: 'answer-short', onDelta: () => {} }),
     err => err.message === 'invalid_answer' && !String(err.stack || err.message).includes('sk-secret-do-not-leak')
   );
+});
+
+test('PM / Service Manager default on suggest-questions and distinct per-command roles in developer prompt', async () => {
+  const { createCommandRegistry, getCommand, normalizeCommandRole } = await import('../live/commands.mjs');
+  const seen = [];
+  const registry = createCommandRegistry([
+    { Id: 'sum-pm', Name: 'Podsumowanie PM', Prompt: 'Podsumuj ustalenia.', Profile: 'extended', Role: 'pm' },
+    { Id: 'risk-sm', Name: 'Ryzyko SM', Prompt: 'Ocen ryzyko.', Profile: 'extended', Role: 'service-manager' },
+    { Id: 'tr-neutral', Name: 'Tlumacz', Prompt: 'Przetlumacz tekst.', Profile: 'extended', Role: 'neutral' },
+    { Id: 'custom-aud', Name: 'Audyt', Prompt: 'Sprawdz zgodnosc.', Profile: 'extended', Role: 'Security <Auditor>\nTest' }
+  ]);
+  assert.equal(getCommand('suggest-questions', registry).role, 'pm-sm');
+  assert.equal(normalizeCommandRole('Project Manager'), 'pm');
+  assert.equal(normalizeCommandRole('PM / Service Manager'), 'pm-sm');
+  const gen = createOpenAIHintGenerator({
+    apiKey: 'fake-key',
+    commandRegistry: registry,
+    fetchImpl: async (_url, init) => {
+      seen.push(JSON.parse(init.body).input[0].content);
+      return fakeResponse('OK');
+    }
+  });
+  await gen({ context: 'Rozmowa testowa.', commandId: 'suggest-questions' });
+  await gen({ context: 'Rozmowa testowa.', commandId: 'sum-pm' });
+  await gen({ context: 'Rozmowa testowa.', commandId: 'risk-sm' });
+  await gen({ context: 'Rozmowa testowa.', commandId: 'tr-neutral' });
+  await gen({ context: 'Rozmowa testowa.', commandId: 'custom-aud' });
+  assert.match(seen[0], /Project Manager \/ Service Manager/);
+  assert.match(seen[0], /SLA.*kryteria akceptacji.*właściciel.*termin.*blokery.*eskalacj.*zakres/i);
+  assert.match(seen[1], /Perspektywa \/ rola: Project Manager/);
+  assert.match(seen[2], /Perspektywa \/ rola: Service Manager/);
+  assert.doesNotMatch(seen[3], /Perspektywa \/ rola:/);
+  assert.match(seen[4], /Perspektywa \/ rola: Security Auditor Test/);
+});
+
+test('createPersistentHttpsTransport evicts idle keep-alive sockets after idleSocketMs', async () => {
+  const makeMockSocket = () => {
+    const s = new EventEmitter();
+    s.destroyed = false;
+    s.destroyCount = 0;
+    s.destroy = () => {
+      s.destroyCount += 1;
+      if (!s.destroyed) {
+        s.destroyed = true;
+        s.emit('close');
+      }
+    };
+    return s;
+  };
+  const makeMockAgent = () => {
+    const a = new EventEmitter();
+    a.freeSockets = {};
+    a.destroyed = false;
+    a.destroy = () => { a.destroyed = true; };
+    return a;
+  };
+
+  // 1) Controlled clock test at default 25 s idle threshold
+  let now = 100000;
+  const agentDefault = makeMockAgent();
+  const requests = [];
+  const transportDefault = createPersistentHttpsTransport({
+    agent: agentDefault,
+    nowFn: () => now,
+    httpsImpl: {
+      request: (_opts, cb) => {
+        const req = new EventEmitter();
+        req.write = () => {};
+        req.end = () => {
+          const res = new EventEmitter();
+          res.statusCode = 200;
+          res.headers = {};
+          res.resume = () => {};
+          cb?.(res);
+          queueMicrotask(() => {
+            res.emit('data', Buffer.from('{"status":"completed"}'));
+            res.emit('end');
+          });
+        };
+        req.destroy = () => {};
+        requests.push(req);
+        return req;
+      }
+    }
+  });
+  const sockDefault = makeMockSocket();
+  agentDefault.freeSockets['api.openai.com:443'] = [sockDefault];
+  agentDefault.emit('free', sockDefault);
+  assert.equal(transportDefault.hasFreeKeepAliveSocket(), true);
+
+  now += 24000;
+  assert.equal(transportDefault.hasFreeKeepAliveSocket(), true);
+  assert.equal(sockDefault.destroyed, false);
+
+  now += 1000;
+  assert.equal(transportDefault.hasFreeKeepAliveSocket(), false);
+  assert.equal(sockDefault.destroyed, true);
+  assert.equal(sockDefault.destroyCount, 1);
+
+  // Calling fetchFn clears any stale socket beforehand and marks active socket busy
+  const sockBusy = makeMockSocket();
+  now = 200000;
+  agentDefault.freeSockets['api.openai.com:443'] = [sockBusy];
+  agentDefault.emit('free', sockBusy);
+  now += 30000;
+  const res = await transportDefault.fetchFn('https://api.openai.com/v1/responses', { body: '{}' });
+  assert.equal(sockBusy.destroyed, true);
+  assert.equal(res.status, 200);
+  transportDefault.close();
+  assert.equal(agentDefault.destroyed, true);
+
+  // 2) Real timer eviction test + busy socket does not get evicted while active
+  const agentTimer = makeMockAgent();
+  const transportTimer = createPersistentHttpsTransport({
+    idleSocketMs: 40,
+    agent: agentTimer,
+    httpsImpl: {
+      request: (_opts, _cb) => {
+        const req = new EventEmitter();
+        req.write = () => {};
+        req.end = () => { req.emit('socket', sockInUse); };
+        req.destroy = () => {};
+        return req;
+      }
+    }
+  });
+  const sockIdle = makeMockSocket();
+  agentTimer.freeSockets['api.openai.com:443'] = [sockIdle];
+  agentTimer.emit('free', sockIdle);
+  await new Promise(r => setTimeout(r, 85));
+  assert.equal(sockIdle.destroyed, true);
+  assert.equal(transportTimer.hasFreeKeepAliveSocket(), false);
+
+  const sockInUse = makeMockSocket();
+  agentTimer.freeSockets['api.openai.com:443'] = [sockInUse];
+  agentTimer.emit('free', sockInUse);
+  // Immediately mark busy via fetchFn socket assignment and remove from free pool as Agent does
+  transportTimer.fetchFn('https://api.openai.com/v1/responses', { body: '{}' });
+  delete agentTimer.freeSockets['api.openai.com:443'];
+  await new Promise(r => setTimeout(r, 70));
+  assert.equal(sockInUse.destroyed, false);
+  transportTimer.close();
+});
+
+test('createPersistentHttpsTransport clears prewarmPending on res close and req close', () => {
+  const created = [];
+  const agent = new EventEmitter();
+  agent.freeSockets = {};
+  agent.destroy = () => {};
+
+  const transport = createPersistentHttpsTransport({
+    agent,
+    httpsImpl: {
+      request: (_opts, cb) => {
+        const req = new EventEmitter();
+        req.destroy = () => { req.emit('close'); };
+        req.end = () => {};
+        created.push({ req, cb });
+        return req;
+      }
+    }
+  });
+
+  // Case 1: response closes abruptly without emitting 'end'
+  transport.prewarm();
+  assert.equal(transport.isPrewarmPending(), true);
+  transport.prewarm();
+  assert.equal(created.length, 1);
+
+  const res1 = new EventEmitter();
+  res1.resume = () => {};
+  created[0].cb(res1);
+  assert.equal(transport.isPrewarmPending(), true);
+  res1.emit('close');
+  assert.equal(transport.isPrewarmPending(), false);
+
+  // Case 2: subsequent prewarm can run and recovers if request emits 'close' with no response
+  transport.prewarm();
+  assert.equal(created.length, 2);
+  assert.equal(transport.isPrewarmPending(), true);
+  created[1].req.emit('close');
+  assert.equal(transport.isPrewarmPending(), false);
+
+  // Case 3: third prewarm succeeds cleanly
+  transport.prewarm();
+  assert.equal(created.length, 3);
+  transport.close();
+  assert.equal(transport.isPrewarmPending(), false);
 });
