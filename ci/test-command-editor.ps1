@@ -177,7 +177,7 @@ try {
         if ($null -eq $ed.ModelBox -or $ed.ModelBox.Items.Count -lt 5) { throw 'Missing ModelBox presets in Edytor-polecen' }
         if ($null -eq $ed.ReasoningBox -or $ed.ReasoningBox.Items.Count -lt 6) { throw 'Missing ReasoningBox presets in Edytor-polecen' }
 
-        # Tab 2: Action hotkeys (Q/K/R/P/F) + XButton1/XButton2 configuration + cross-conflict checks
+        # Tab 2: Action hotkeys (Q/K/R/P/F/V) + XButton1/XButton2 configuration + cross-conflict checks
         $ed.TabActionsBtn.RaiseEvent($clickEv)
         & $pumpWpf
         if ($ed.TabActionsPanel.Visibility -ne [System.Windows.Visibility]::Visible -or $ed.TabCommandsPanel.Visibility -ne [System.Windows.Visibility]::Collapsed) {
@@ -185,14 +185,15 @@ try {
         }
         $ed.ActionAdHocBox.Text = 'Ctrl+Alt+F9'
         $ed.ActionCopyBox.Text = 'Ctrl+Alt+F10'
+        $ed.ActionClipBox.Text = 'Ctrl+Alt+F11'
         $ed.MouseHookCheck.IsChecked = $true
-        $ed.MouseX1Box.SelectedIndex = 2
+        $ed.MouseX1Box.SelectedIndex = 7
         $ed.MouseX2Box.SelectedIndex = 4
         $ed.SaveBtn.RaiseEvent($clickEv)
         & $pumpWpf
         $savedAct = Read-FirefliesActionShortcuts -Path $ed.ActionShortcutsPath
-        if ($savedAct.adhocFocus -cne 'Ctrl+Alt+F9' -or $savedAct.copyAnswer -cne 'Ctrl+Alt+F10' -or $savedAct.mouseHookEnabled -ne $true -or $savedAct.mouseXButton1 -cne 'adhoc_focus' -or $savedAct.mouseXButton2 -cne 'copy_answer') {
-            throw 'Edytor-polecen did not persist custom action hotkeys and mouse button bindings.'
+        if ($savedAct.adhocFocus -cne 'Ctrl+Alt+F9' -or $savedAct.copyAnswer -cne 'Ctrl+Alt+F10' -or $savedAct.clipboardAssist -cne 'Ctrl+Alt+F11' -or $savedAct.mouseHookEnabled -ne $true -or $savedAct.mouseXButton1 -cne 'clipboard_assist' -or $savedAct.mouseXButton2 -cne 'copy_answer') {
+            throw 'Edytor-polecen did not persist custom action hotkeys (including clipboardAssist) and mouse button bindings.'
         }
         $ed.ActionCopyBox.Text = 'Ctrl+Alt+F9'
         & $pumpWpf
@@ -207,8 +208,8 @@ try {
         if (-not $conflictRejected) { throw 'Assert-FirefliesActionShortcuts did not reject conflict with enabled command shortcut.' }
         $ed.ActionResetBtn.RaiseEvent($clickEv)
         & $pumpWpf
-        if ($ed.ActionAdHocBox.Text -cne 'Ctrl+Alt+Q' -or $ed.ActionCopyBox.Text -cne 'Ctrl+Alt+K' -or $ed.MouseHookCheck.IsChecked -ne $false) {
-            throw 'ActionResetBtn did not restore default Q/K/R/P/F and disabled mouse hook.'
+        if ($ed.ActionAdHocBox.Text -cne 'Ctrl+Alt+Q' -or $ed.ActionCopyBox.Text -cne 'Ctrl+Alt+K' -or $ed.ActionClipBox.Text -cne 'Ctrl+Alt+V' -or $ed.MouseHookCheck.IsChecked -ne $false) {
+            throw 'ActionResetBtn did not restore default Q/K/R/P/F/V and disabled mouse hook.'
         }
     } finally {
         $ed.Window.Close()

@@ -359,13 +359,14 @@ function global:Get-DefaultFirefliesActionShortcuts {
         refreshCapture = 'Ctrl+Alt+R'
         togglePin = 'Ctrl+Alt+P'
         openFull = 'Ctrl+Alt+F'
+        clipboardAssist = 'Ctrl+Alt+V'
         mouseHookEnabled = $false
         mouseXButton1 = 'none'
         mouseXButton2 = 'none'
     }
 }
 function global:Get-FirefliesAllowedMouseActions {
-    @('none', 'default_hint', 'adhoc_focus', 'refresh_capture', 'copy_answer', 'toggle_pin', 'open_full')
+    @('none', 'default_hint', 'adhoc_focus', 'refresh_capture', 'copy_answer', 'toggle_pin', 'open_full', 'clipboard_assist')
 }
 function global:Get-FirefliesActionShortcutsPath {
     param([string]$CommandsPath = '')
@@ -406,6 +407,7 @@ function global:ConvertTo-NormalizedFirefliesActionShortcuts {
         refreshCapture = (& $readKeyField 'refreshCapture' $defaults.refreshCapture)
         togglePin = (& $readKeyField 'togglePin' $defaults.togglePin)
         openFull = (& $readKeyField 'openFull' $defaults.openFull)
+        clipboardAssist = (& $readKeyField 'clipboardAssist' $defaults.clipboardAssist)
         mouseHookEnabled = $hookEnabled
         mouseXButton1 = (& $readMouseField 'mouseXButton1')
         mouseXButton2 = (& $readMouseField 'mouseXButton2')
@@ -431,6 +433,7 @@ function global:Assert-FirefliesActionShortcuts {
         refreshCapture = 'Pobierz aktualny fragment'
         togglePin = 'Przypnij / odepnij kart' + [char]0x0119
         openFull = 'Pe' + [char]0x0142 + 'ny wynik'
+        clipboardAssist = 'Zaznaczony tekst / schowek'
     }
     foreach ($k in $labels.Keys) {
         $sc = [string]$norm.$k

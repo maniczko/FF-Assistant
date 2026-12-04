@@ -61,6 +61,18 @@ function global:Read-FfNotionSourcesFile {
             project = $(if ($null -ne $rawMap -and $null -ne $rawMap.PSObject.Properties['project']) { [string]$rawMap.project } else { '' })
             date = $(if ($null -ne $rawMap -and $null -ne $rawMap.PSObject.Properties['date']) { [string]$rawMap.date } else { '' })
         }
+        $wtObj = $null
+        if ($null -ne $parsed -and $null -ne $parsed.PSObject.Properties['writeTarget'] -and $null -ne $parsed.writeTarget) {
+            $wtCid = ConvertTo-FfCanonicalNotionId ([string]$parsed.writeTarget.id)
+            if ($wtCid) {
+                $wtKind = if ([string]$parsed.writeTarget.kind -in @('page','database','data_source')) { [string]$parsed.writeTarget.kind } else { 'page' }
+                $wtObj = [pscustomobject]@{
+                    id = $wtCid
+                    kind = $wtKind
+                    label = ([string]$parsed.writeTarget.label).Trim()
+                }
+            }
+        }
         return [pscustomobject]@{
             schemaVersion = 1
             readOnly = $true
@@ -68,9 +80,10 @@ function global:Read-FfNotionSourcesFile {
             accessScope = $effScope
             sources = @($list)
             mapping = $mapObj
+            writeTarget = $wtObj
         }
     } catch {
-        return [pscustomobject]@{ schemaVersion = 1; readOnly = $true; strictIsolation = $true; accessScope = 'allowlist'; sources = @(); mapping = $emptyMap }
+        return [pscustomobject]@{ schemaVersion = 1; readOnly = $true; strictIsolation = $true; accessScope = 'allowlist'; sources = @(); mapping = $emptyMap; writeTarget = $null }
     }
 }
 
@@ -79,7 +92,8 @@ function global:Save-FfNotionSourcesFile {
         [Parameter(Mandatory=$true)][string]$Path,
         [AllowEmptyCollection()][object[]]$Sources = @(),
         [string]$AccessScope = '',
-        [object]$Mapping = $null
+        [object]$Mapping = $null,
+        [object]$WriteTarget = $null
     )
     $dir = [IO.Path]::GetDirectoryName($Path)
     if (-not [IO.Directory]::Exists($dir)) { [void][IO.Directory]::CreateDirectory($dir) }
@@ -109,8 +123,28 @@ function global:Save-FfNotionSourcesFile {
         }
         if ($mapOut.Count -gt 0) { $objHt['mapping'] = [pscustomobject]$mapOut }
     }
+    if ($null -ne $WriteTarget) {
+        $wtCid = ConvertTo-FfCanonicalNotionId ([string]$WriteTarget.id)
+        if ($wtCid) {
+            $wtKind = if ([string]$WriteTarget.kind -in @('page','database','data_source')) { [string]$WriteTarget.kind } else { 'page' }
+            $objHt['writeTarget'] = [pscustomobject]@{
+                id = $wtCid
+                kind = $wtKind
+                label = ([string]$WriteTarget.label).Trim()
+            }
+        }
+    }
     $json = ConvertTo-Json -InputObject ([pscustomobject]$objHt) -Depth 5
     [IO.File]::WriteAllText($Path, $json, [Text.UTF8Encoding]::new($false))
+}
+
+function global:Save-FfNotionWriteTarget {
+    param(
+        [Parameter(Mandatory=$true)][string]$Path,
+        [Parameter(Mandatory=$true)]$WriteTarget
+    )
+    $existing = Read-FfNotionSourcesFile -Path $Path
+    Save-FfNotionSourcesFile -Path $Path -Sources @($existing.sources) -AccessScope ([string]$existing.accessScope) -Mapping $existing.mapping -WriteTarget $WriteTarget
 }
 
 function global:New-FfWpfKnowledgeWindow {
@@ -538,6 +572,7 @@ function global:New-FfWpfKnowledgeWindow {
         AccessScope = 'allowlist'
         NoteCount = 0
         EmptyPrimaryMode = 'sync'
+        WriteTarget = $null
         Sources = New-Object Collections.ArrayList
         Clients = @()
         Controls = @{
@@ -735,6 +770,7 @@ function global:New-FfWpfKnowledgeWindow {
         $loadedCfg = Read-FfNotionSourcesFile -Path $SourcesConfigPath
         foreach ($s in $loadedCfg.sources) { [void]$ctx.Sources.Add($s) }
         $ctx.AccessScope = [string]$loadedCfg.accessScope
+        $ctx.WriteTarget = $loadedCfg.writeTarget
         if ($null -ne $loadedCfg.PSObject.Properties['mapping'] -and $null -ne $loadedCfg.mapping) {
             if ($null -ne $mapClientBox) { $mapClientBox.Text = [string]$loadedCfg.mapping.client }
             if ($null -ne $mapProjectBox) { $mapProjectBox.Text = [string]$loadedCfg.mapping.project }
@@ -1143,7 +1179,7 @@ function global:New-FfWpfKnowledgeWindow {
             project = $(if ($null -ne $mapProjectBox) { [string]$mapProjectBox.Text } else { '' })
             date = $(if ($null -ne $mapDateBox) { [string]$mapDateBox.Text } else { '' })
         }
-        Save-FfNotionSourcesFile -Path $SourcesConfigPath -Sources @($ctx.Sources.ToArray()) -AccessScope $ctx.AccessScope -Mapping $mapToSave
+        Save-FfNotionSourcesFile -Path $SourcesConfigPath -Sources @($ctx.Sources.ToArray()) -AccessScope $ctx.AccessScope -Mapping $mapToSave -WriteTarget $ctx.WriteTarget
         if ($OnReloadConfig) { & $OnReloadConfig }
         $footerMsg.Text = if ($ctx.AccessScope -eq 'workspace') {
             'Zapisano zakres: Ca' + [char]0x0142 + 'e Notion udost' + [char]0x0119 + 'pnione tokenowi i prze' + [char]0x0142 + 'adowano sesj' + [char]0x0119 + '.'
@@ -1161,7 +1197,7 @@ function global:New-FfWpfKnowledgeWindow {
                 project = $(if ($null -ne $mapProjectBox) { [string]$mapProjectBox.Text } else { '' })
                 date = $(if ($null -ne $mapDateBox) { [string]$mapDateBox.Text } else { '' })
             }
-            Save-FfNotionSourcesFile -Path $SourcesConfigPath -Sources @($ctx.Sources.ToArray()) -AccessScope $ctx.AccessScope -Mapping $mapToSave
+            Save-FfNotionSourcesFile -Path $SourcesConfigPath -Sources @($ctx.Sources.ToArray()) -AccessScope $ctx.AccessScope -Mapping $mapToSave -WriteTarget $ctx.WriteTarget
             if ($OnReloadConfig) { & $OnReloadConfig }
             $footerMsg.Text = if ($ctx.AccessScope -eq 'workspace') {
                 'Prze' + [char]0x0142 + [char]0x0105 + 'czono na ca' + [char]0x0142 + 'e Notion udost' + [char]0x0119 + 'pnione tokenowi (Connections).'

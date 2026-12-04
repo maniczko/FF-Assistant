@@ -620,8 +620,72 @@ try {
     Save-FirefliesActionShortcuts -Path $actScPath -ActionShortcuts (Get-DefaultFirefliesActionShortcuts) -Commands $sessState.CommandDefs
     $null = & $form.Tag.ReloadActionShortcuts
 
-    & $form.Tag.SimulateSessionLock
-    Wait-ForUi { $sessState.AnswerHistory.Count -eq 0 -and $sessState.HistoryIndex -eq -1 -and $wpf.Context.Controls.HistoryNavPanel.Visibility -eq [System.Windows.Visibility]::Collapsed -and $wpf.Context.UseNotionForAdHoc -eq $false -and $sessState.LastAdHocUseNotion -eq $false } 'lock-wipes-ram-history'
+    # Krok 1: Card multi-turn Follow-up ("Do odp.") on existing answer
+    if ($wpf.Context.Controls.AdHocFollowUpToggle.Visibility -ne [System.Windows.Visibility]::Visible -or -not $wpf.Context.Controls.AdHocFollowUpToggle.IsEnabled) {
+        throw 'AdHocFollowUpToggle (Do odp.) should be visible and enabled after an answer.'
+    }
+    $wpf.Context.Controls.AdHocFollowUpToggle.RaiseEvent($trayClickEv)
+    if ($wpf.Context.FollowUpForAdHoc -ne $true) { throw 'Clicking Do odp. pill did not enable FollowUpForAdHoc.' }
+    Start-Sleep -Milliseconds 1350
+    $sessState.LastAskUtc = [DateTime]::UtcNow.AddSeconds(-5)
+    $wpf.Context.Controls.AdHocInput.Text = 'Skroc te odpowiedz do dwoch zdan dla zarzadu'
+    $trigBeforeFollowUp = $sessState.AcceptedTriggers
+    & $wpf.SubmitAdHoc
+    Wait-ForUi { $sessState.AcceptedTriggers -gt $trigBeforeFollowUp -and (& $wpf.IsShown) -and -not $sessState.ActiveHint -and -not $sessState.DesktopRequest -and $sessState.LastSourceLabel -match 'Follow-up' } 'card-adhoc-followup'
+    if ($wpf.Context.FollowUpForAdHoc -ne $false) { throw 'FollowUpForAdHoc should reset after submitting follow-up.' }
 
-    'PASS: Desktop WPF Fireflies main window, preview/slice, fast mode, rerun pill, DPI layout, WPF card, G09 copy guard, FF-087 lock wipe, FF-061 ConversationState, FF-021 debounce, FF-029 DPAPI, FF-038 edit, tray minimize/restore, preview auto-restore, readiness diodes/fix actions, card ad-hoc prompt, card +Notion ambiguous picker, action hotkeys Q/K/R/P/F, RAM history nav, rich Markdown formatting, and FF-056 Emotion verified.'
+    # Krok 1: Clipboard / selection assist with PrivacyGate preview & approval
+    $fast.Checked = $false
+    [System.Windows.Forms.Application]::DoEvents()
+    $form.Tag['TestClipboardOverride'] = 'Klient wymaga uruchomienia SSO do 15 stycznia.'
+    try {
+        Start-Sleep -Milliseconds 1350
+        $sessState.LastAskUtc = [DateTime]::UtcNow.AddSeconds(-5)
+        $trigBeforeClip = $sessState.AcceptedTriggers
+        $wpfMain.Controls.BtnClipboardAssist.RaiseEvent($trayClickEv)
+        Wait-ForUi { $sessState.AcceptedTriggers -gt $trigBeforeClip -and $approve.Enabled -and $preview.Text -match 'SSO do 15 stycznia' } 'clipboard-assist-preview'
+        $approve.PerformClick()
+        Wait-ForUi { (& $wpf.IsShown) -and -not $sessState.ActiveHint -and -not $sessState.DesktopRequest -and $sessState.LastSourceLabel -match 'Schowek systemowy' } 'clipboard-assist-complete'
+    } finally {
+        $null = $form.Tag.Remove('TestClipboardOverride')
+    }
+
+    # Krok 2: Running Context (MemoryBar) toggle, stats display & reset
+    $fast.Checked = $true
+    [System.Windows.Forms.Application]::DoEvents()
+    if ($null -eq $sessState.LastMemoryStats -or [int]$sessState.LastMemoryStats.utteranceCount -lt 1 -or $wpfMain.Controls.MemoryStatusText.Text -notmatch 'linii') {
+        throw ('Expected active Running Context memory stats, got: ' + $wpfMain.Controls.MemoryStatusText.Text)
+    }
+    $wpfMain.Controls.BtnResetMemory.RaiseEvent($trayClickEv)
+    Wait-ForUi { $null -ne $sessState.LastMemoryStats -and [int]$sessState.LastMemoryStats.utteranceCount -eq 0 -and $wpfMain.Controls.MemoryStatusText.Text -eq '0 wypowiedzi (RAM)' } 'memory-bar-reset'
+
+    # Repopulate memory via fast hint, then run Krok 2 Wrap-Up window (MoM / Action Items / Email)
+    Start-Sleep -Milliseconds 1350
+    $sessState.LastAskUtc = [DateTime]::UtcNow.AddSeconds(-5)
+    $trigBeforeMem = $sessState.AcceptedTriggers
+    & $form.Tag.TriggerAsk 'summarize'
+    Wait-ForUi { $sessState.AcceptedTriggers -gt $trigBeforeMem -and (& $wpf.IsShown) -and -not $sessState.ActiveHint -and -not $sessState.DesktopRequest -and $null -ne $sessState.LastMemoryStats -and [int]$sessState.LastMemoryStats.utteranceCount -ge 1 } 'repopulate-memory-for-wrapup'
+
+    Start-Sleep -Milliseconds 1350
+    $sessState.LastAskUtc = [DateTime]::UtcNow.AddSeconds(-5)
+    $wpfMain.Controls.BtnWrapUp.RaiseEvent($trayClickEv)
+    Wait-ForUi { $null -ne $sessState.WrapUpForm -and -not $sessState.WrapUpForm.IsDisposed -and $sessState.WrapUpForm.Window.IsVisible -and $null -ne $sessState.LastWrapUpData } 'wrapup-window-open'
+    $sessState.WrapUpForm.Controls.TabActionsBtn.RaiseEvent($trayClickEv)
+    [System.Windows.Forms.Application]::DoEvents()
+    if ($sessState.WrapUpForm.ActiveTab -cne 'actions') { throw 'WrapUpForm did not switch to Action Items tab.' }
+    $sessState.WrapUpForm.Controls.TabEmailBtn.RaiseEvent($trayClickEv)
+    [System.Windows.Forms.Application]::DoEvents()
+    if ($sessState.WrapUpForm.ActiveTab -cne 'email') { throw 'WrapUpForm did not switch to Email tab.' }
+    & $sessState.WrapUpForm.Close
+    [System.Windows.Forms.Application]::DoEvents()
+
+    $trayTexts = @($sessState.TrayMenu.Items | ForEach-Object { [string]$_.Text })
+    if (-not ($trayTexts | Where-Object { $_ -like 'Ze schowka*' }) -or -not ($trayTexts | Where-Object { $_ -like 'Podsumuj spotkanie*' })) {
+        throw 'TrayMenu is missing Krok 1 / Krok 2 items.'
+    }
+
+    & $form.Tag.SimulateSessionLock
+    Wait-ForUi { $sessState.AnswerHistory.Count -eq 0 -and $sessState.HistoryIndex -eq -1 -and $wpf.Context.Controls.HistoryNavPanel.Visibility -eq [System.Windows.Visibility]::Collapsed -and $wpf.Context.UseNotionForAdHoc -eq $false -and $sessState.LastAdHocUseNotion -eq $false -and $null -eq $sessState.LastWrapUpData -and ($null -eq $sessState.LastMemoryStats -or [int]$sessState.LastMemoryStats.utteranceCount -eq 0) } 'lock-wipes-ram-history'
+
+    'PASS: Desktop WPF Fireflies main window, preview/slice, fast mode, rerun pill, DPI layout, WPF card, G09 copy guard, FF-087 lock wipe, FF-061 ConversationState, FF-021 debounce, FF-029 DPAPI, FF-038 edit, tray minimize/restore, preview auto-restore, readiness diodes/fix actions, card ad-hoc prompt, card +Notion ambiguous picker, action hotkeys Q/K/R/P/F/V, RAM history nav, rich Markdown formatting, FF-056 Emotion, Krok 1 Follow-up + Clipboard Assist, and Krok 2 Running Context + WrapUp verified.'
 } finally { $form.Close(); $form.Dispose() }

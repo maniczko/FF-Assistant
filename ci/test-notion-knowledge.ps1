@@ -49,9 +49,10 @@ try {
     Save-FfNotionSourcesFile -Path $srcCfgPath -Sources @(
         [pscustomobject]@{ id = 'https://www.notion.so/416e1de1f67a8003bce0ff431967e1d3'; kind = 'page'; label = 'Fireflies'; clientHint = 'Klient Alfa'; projectHint = ''; enabled = $true }
     ) -Mapping @{ client = 'Konto|Klient'; project = 'Obszar'; date = 'Termin' }
+    Save-FfNotionWriteTarget -Path $srcCfgPath -WriteTarget ([pscustomobject]@{ id = 'https://www.notion.so/55555555555545558555555555555501'; kind = 'database'; label = 'Baza Spotkan' })
     $loadedCfg = Read-FfNotionSourcesFile -Path $srcCfgPath
-    if ($loadedCfg.accessScope -cne 'allowlist' -or $loadedCfg.sources.Count -ne 1 -or $loadedCfg.sources[0].id -cne '416e1de1-f67a-8003-bce0-ff431967e1d3' -or $loadedCfg.mapping.client -cne 'Konto|Klient') {
-        throw 'Notion allowlist config or mapping round-trip failed'
+    if ($loadedCfg.accessScope -cne 'allowlist' -or $loadedCfg.sources.Count -ne 1 -or $loadedCfg.sources[0].id -cne '416e1de1-f67a-8003-bce0-ff431967e1d3' -or $loadedCfg.mapping.client -cne 'Konto|Klient' -or $null -eq $loadedCfg.writeTarget -or $loadedCfg.writeTarget.id -cne '55555555-5555-4555-8555-555555555501' -or $loadedCfg.writeTarget.kind -cne 'database') {
+        throw 'Notion allowlist config, mapping, or writeTarget round-trip failed'
     }
 
     # 3. WPF Wiedza window rendering (status, workspace/allowlist radio toggle, discover picker, schema fields, conflict banner, AskAi)
@@ -117,18 +118,46 @@ try {
         & $notice.Close
     }
 
+    $saveClick = [ref]$false
     $fullWin = New-FfWpfFullResultWindow -Title 'Wynik z Notion' -Source 'Desktop + Notion' -Markdown '- Punkt [N1]' -NotionClient 'Klient Alfa' -NotionSources @(
         [pscustomobject]@{ title = 'Spotkanie CPA'; url = 'https://www.notion.so/11111111111141118111111111111101'; meetingDate = '2026-11-26'; evidenceKind = 'decision' }
-    )
+    ) -OnSaveNotion { param($d, $t, $c) $saveClick.Value = $true }
     try {
         if ($fullWin.Window.FindName('FullNotionBox').Visibility -ne [System.Windows.Visibility]::Visible) {
             throw 'FullResultWindow Notion source panel did not render'
         }
+        if ($fullWin.Controls.SaveNotionBtn.Visibility -ne [System.Windows.Visibility]::Visible) {
+            throw 'FullResultWindow SaveNotionBtn should be visible when -OnSaveNotion is provided'
+        }
+        $fullWin.Controls.SaveNotionBtn.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+        if (-not $saveClick.Value) { throw 'FullResultWindow SaveNotionBtn callback did not fire' }
     } finally {
         & $fullWin.Close
     }
 
-    Write-Output 'PASS: V1.1 Notion Knowledge Engine DPAPI, allowlist, WPF Wiedza browser, and source citations verified'
+    $script:wuSavedPayload = $null
+    $wuWin = New-FfWpfWrapUpWindow -Title 'Podsumowanie Krok 2' -SummaryMarkdown '- Decyzja A' -ActionItemsMarkdown '- [ ] Jan: Wyslac oferte' -EmailDraftMarkdown 'Czesc, wysylamy oferte.' -NotionClient 'Klient Alfa' -MemoryStats ([pscustomobject]@{ utteranceCount = 12 }) -OnSaveToNotion {
+        param($nTitle, $nDoc, $nClient)
+        $script:wuSavedPayload = [pscustomobject]@{ title = $nTitle; doc = $nDoc; client = $nClient }
+    }
+    try {
+        if ($wuWin.Controls.SaveNotionBtn.Visibility -ne [System.Windows.Visibility]::Visible) {
+            throw 'WrapUpWindow SaveNotionBtn should be visible when -OnSaveToNotion is provided'
+        }
+        $wuClick = [System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)
+        $wuWin.Controls.TabActionsBtn.RaiseEvent($wuClick)
+        if ($wuWin.ActiveTab -cne 'actions') { throw 'WrapUpWindow failed to switch to actions tab' }
+        $wuWin.Controls.TabEmailBtn.RaiseEvent($wuClick)
+        if ($wuWin.ActiveTab -cne 'email') { throw 'WrapUpWindow failed to switch to email tab' }
+        $wuWin.Controls.SaveNotionBtn.RaiseEvent($wuClick)
+        if ($null -eq $script:wuSavedPayload -or $script:wuSavedPayload.title -cne 'Podsumowanie Krok 2' -or $script:wuSavedPayload.doc -notmatch 'Action Items' -or $script:wuSavedPayload.client -cne 'Klient Alfa') {
+            throw 'WrapUpWindow SaveNotionBtn did not forward title, document, and client'
+        }
+    } finally {
+        & $wuWin.Close
+    }
+
+    Write-Output 'PASS: V1.1 Notion Knowledge Engine DPAPI, allowlist, writeTarget, WPF Wiedza/WrapUp, and source citations verified'
 } finally {
     if (Test-Path -LiteralPath $tmpDir) { Remove-Item -LiteralPath $tmpDir -Recurse -Force }
 }

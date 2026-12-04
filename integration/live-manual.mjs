@@ -23,6 +23,8 @@ import {createDesktopReader} from './capture/desktop-reader.mjs';
 import {createDesktopRequests} from './capture/desktop-requests.mjs';
 import {buildEmotionRequestPayload,validateAndNormalizeEmotionResult} from './emotion/emotion-analyzer.mjs';
 import {createNotionService} from './notion/notion-service.mjs';
+import {createMeetingMemory} from './live/meeting-memory.mjs';
+import {commitNotionWrite} from './notion/notion-writer.mjs';
 
 const argv = new Set(process.argv.slice(2));
 const valid = new Set(['--demo', '--demo-openai', '--live', '--desktop', '--desktop-demo', '--consent', '--send-to-openai']);
@@ -151,9 +153,10 @@ if (modeDesktopDemo) {
   generate=createOpenAIHintGenerator({apiKey:openaiKey,model:process.env.FF_OPENAI_MODEL || 'gpt-5.4-mini',timeoutMs:20000,returnUsage:true,commandRegistry,maxOutputTokensCap: budgetGuard?.maxOutputTokens,dualOutput:true});
 }
 let notionService = null;
+let runtimeNotionToken = modeDesktopDemo ? '' : (process.env.NOTION_API_KEY?.trim() || '');
 if (modeDesktop) {
   notionService = createNotionService({
-    token: modeDesktopDemo ? '' : (process.env.NOTION_API_KEY?.trim() || ''),
+    token: runtimeNotionToken,
     configPath: process.env.FF_NOTION_CONFIG_FILE?.trim() || '',
     demo: modeDesktopDemo,
     budgetGuard
@@ -161,7 +164,32 @@ if (modeDesktop) {
 }
 if (modeDesktopDemo && typeof generate === 'function') {
   const baseDemoGenerate = generate;
-  generate = async ({ commandId, command, notionContext }) => {
+  generate = async ({ commandId, command, context, notionContext, followUpContext, wrapUpMode }) => {
+    if (wrapUpMode) {
+      const title = 'Status testowego wdrożenia i kolejne kroki';
+      const summaryMarkdown = '## Główne ustalenia\n- **Gotowość etapu:** Testowe wdrożenie jest przygotowane do kolejnego kroku.\n- **Otwarte punkty:** Należy potwierdzić ostateczny harmonogram, zależności oraz właścicieli zadań.\n- **Decyzja robocza:** Przegląd ryzyk i terminów przed przejściem na produkcję.';
+      const actionItemsMarkdown = '| Właściciel | Zadanie | Termin |\n| --- | --- | --- |\n| PM / Service Mgr | Potwierdzić harmonogram wdrożenia i właścicieli | do ustalenia |\n| Zespół techniczny | Zweryfikować zależności i listę ryzyk przed produkcją | do ustalenia |';
+      const emailDraftMarkdown = `Temat: Podsumowanie ustaleń — ${title}\n\nCześć,\n\nPoniżej krótkie podsumowanie z dzisiejszej rozmowy:\n\n- Testowe wdrożenie jest gotowe do przejścia w kolejny etap.\n- Do potwierdzenia pozostają finalny harmonogram, zależności oraz lista ryzyk.\n\n**Kolejne kroki:**\n1. Potwierdzenie terminu i właściciela wdrożenia.\n2. Zamknięcie listy ryzyk przed uruchomieniem produkcyjnym.\n\nPozdrawiam`;
+      const notionBodyMarkdown = `## ${title}\n\n${summaryMarkdown}\n\n### Action Items\n${actionItemsMarkdown}`;
+      return {
+        title,
+        summaryMarkdown,
+        actionItemsMarkdown,
+        emailDraftMarkdown,
+        notionBodyMarkdown,
+        text: summaryMarkdown.slice(0, 320),
+        fullText: notionBodyMarkdown
+      };
+    }
+    if (followUpContext) {
+      const instr = String(command?.instruction || 'Doprecyzuj odpowiedź').trim();
+      const prev = String(followUpContext.previousAnswer || '').replace(/\s+/g, ' ').trim().slice(0, 140);
+      const fullText = `## Kontynuacja (follow-up)\n\n- **Polecenie:** ${instr}\n- **Na bazie poprzedniej odpowiedzi:** ${prev}${prev.length >= 140 ? '…' : ''}\n- **Skorygowana propozycja:** Ustalmy jednoznacznie właściciela, termin potwierdzenia i kryteria odbioru bez dodatkowych zobowiązań poza zakresem.`;
+      return {
+        text: `Follow-up (${instr.slice(0, 50)}): Ustalmy właściciela, termin i kryteria odbioru zgodnie z poprzednią odpowiedzią.`,
+        fullText
+      };
+    }
     if (command?.useNotion && notionContext) {
       if (notionContext.snippets?.length) {
         const s0 = notionContext.snippets[0];
@@ -180,11 +208,19 @@ if (modeDesktopDemo && typeof generate === 'function') {
         fullText: '## Kontekst Notion\n\nBrak potwierdzenia w dozwolonych notatkach Notion dla bieżącego fragmentu rozmowy.'
       };
     }
+    if (typeof context === 'string' && !context.includes('Testowe wdrożenie jest gotowe.') && commandId === 'summarize') {
+      const firstLine = context.trim().split(/\r?\n/)[0].slice(0, 140);
+      return {
+        text: `• Przeanalizowano zaznaczony tekst: ${firstLine}`,
+        fullText: `## Analiza tekstu zewnętrznego\n\n- **Źródło:** Schowek / zaznaczenie\n- **Główny punkt:** ${firstLine}\n- **Następny krok:** Potwierdzić odpowiedź i ewentualne zobowiązania.`
+      };
+    }
     return baseDemoGenerate({ commandId, command });
   };
 }
+const meetingMemory = modeDesktop ? createMeetingMemory() : null;
 const service=new ManualHintService({session,generate,enabled:true,maxRequests:modeDemoOpenAI?1:(modeDesktop?60:20),cooldownMs:modeDesktop?1200:8000,rerunCooldownMs:modeDesktop?250:undefined,origin:modeDemo||modeDesktopDemo?'synthetic-fixture-only':'openai-manual',budgetGuard,commandRegistry,notionService});
-const desktop = modeDesktop ? createDesktopRequests({session,service,emit,demo:modeDesktopDemo,commandRegistry,notionService,
+const desktop = modeDesktop ? createDesktopRequests({session,service,emit,demo:modeDesktopDemo,commandRegistry,notionService,meetingMemory,
   prewarmAi: modeDesktop && !modeDesktopDemo ? (() => generate?.prewarm?.()) : null,
   reader:modeDesktopDemo ? {
     capture:async()=>({ok:true,text:'Testowe wdrożenie jest gotowe.\nJakie są następne kroki?'}),
@@ -323,7 +359,7 @@ const rl=createInterface({input:process.stdin,crlfDelay:Infinity});
 rl.on('line',async line=>{
   if(ended) return;
   if (modeDesktop) {
-    if (line.startsWith('notion-') && line.length <= 1024 && notionService) {
+    if (line.startsWith('notion-') && !line.startsWith('notion-write ') && line.length <= 1024 && notionService) {
       const [nAct, nArg1, nArg2] = line.trim().split(/\s+/);
       if (nAct === 'notion-status' && !nArg1) {
         emit({ type: 'notion.status', ...notionService.status() });
@@ -346,6 +382,7 @@ rl.on('line',async line=>{
         if (nArg1 !== 'clear') {
           try { nextTok = Buffer.from(nArg1, 'base64').toString('utf8'); } catch {}
         }
+        runtimeNotionToken = modeDesktopDemo ? '' : nextTok.trim();
         const st = notionService.reloadConfig(process.env.FF_NOTION_CONFIG_FILE?.trim() || '', nextTok);
         emit({ type: 'notion.status', ...st });
       } else if (nAct === 'notion-client' && nArg1 && !nArg2) {
@@ -368,8 +405,51 @@ rl.on('line',async line=>{
       }
       return;
     }
+    if (line.startsWith('notion-write ')) {
+      const wMatch = /^notion-write ([a-f0-9]{32}) ([A-Za-z0-9+/=]{4,48000})$/.exec(line.trim());
+      if (!wMatch) return;
+      let wPayload;
+      try { wPayload = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(wMatch[2], 'base64'))); } catch { return; }
+      const writeRes = await commitNotionWrite({
+        token: runtimeNotionToken,
+        demo: modeDesktopDemo,
+        target: wPayload?.target,
+        title: wPayload?.title,
+        contentMarkdown: wPayload?.contentMarkdown,
+        clientName: wPayload?.clientName,
+        dateIso: wPayload?.dateIso
+      });
+      emit({ type: 'notion.written', operationId: wMatch[1], ...writeRes });
+      return;
+    }
+    if (line.startsWith('external ')) {
+      const eMatch = /^external ([a-f0-9]{32}) ([a-zA-Z0-9_-]{1,40}) (preview|fast)(?: (\+notion))?(?: ([a-zA-Z0-9_-]{2,32}|b64:[A-Za-z0-9+/=]{4,400}))? ([A-Za-z0-9+/=]{4,36000})$/.exec(line.trim());
+      if (!eMatch) return;
+      let extRole = null;
+      if (eMatch[5]) {
+        if (eMatch[5].startsWith('b64:')) {
+          try { extRole = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(eMatch[5].slice(4), 'base64')); } catch { return; }
+        } else {
+          extRole = eMatch[5];
+        }
+      }
+      let extPayload;
+      try { extPayload = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(eMatch[6], 'base64'))); } catch { return; }
+      const textVal = typeof extPayload?.text === 'string' ? extPayload.text : '';
+      const adHocInstr = typeof extPayload?.adHocInstruction === 'string' ? extPayload.adHocInstruction : null;
+      const sourceKind = typeof extPayload?.sourceKind === 'string' ? extPayload.sourceKind : 'clipboard';
+      await desktop.runExternalText(eMatch[2], eMatch[1], {
+        text: textVal,
+        fast: eMatch[3] === 'fast',
+        adHocInstruction: adHocInstr,
+        roleOverride: extRole,
+        useNotion: eMatch[4] === '+notion',
+        sourceKind
+      });
+      return;
+    }
     if (line.startsWith('adhoc ')) {
-      const match = /^adhoc ([a-f0-9]{32}) (preview|fast|rerun|notion)(?: (\+notion))?(?: ([a-zA-Z0-9_-]{2,32}|b64:[A-Za-z0-9+/=]{4,400}))? ([A-Za-z0-9+/=]{4,11000})$/.exec(line);
+      const match = /^adhoc ([a-f0-9]{32}) (preview|fast|rerun|notion|followup)(?: (\+notion))?(?: ([a-zA-Z0-9_-]{2,32}|b64:[A-Za-z0-9+/=]{4,400}))? ([A-Za-z0-9+/=]{4,11000})$/.exec(line);
       if (!match) return;
       const useNotion = match[3] === '+notion' || match[2] === 'notion';
       let roleOverride = null;
@@ -383,6 +463,7 @@ rl.on('line',async line=>{
       let instruction = '';
       try { instruction = new TextDecoder('utf-8', {fatal:true}).decode(Buffer.from(match[5], 'base64')); } catch { return; }
       if (match[2] === 'notion') await desktop.runNotionOnly('adhoc', match[1], { adHocInstruction: instruction, roleOverride });
+      else if (match[2] === 'followup') await desktop.followup(match[1], { adHocInstruction: instruction, roleOverride, useNotion });
       else if (match[2] === 'rerun') await desktop.rerun('adhoc', match[1], { adHocInstruction: instruction, roleOverride, useNotion });
       else await desktop.run('adhoc', match[1], {fast:match[2] === 'fast', adHocInstruction:instruction, roleOverride, useNotion});
       return;
@@ -390,7 +471,26 @@ rl.on('line',async line=>{
     if (line.length > 400) return;
     const [action, first, second, third, fourth, ...rest] = line.trim().split(/\s+/);
     if (rest.length) return;
-    if (action === 'hint' && (!third || third === 'fast' || (third === 'auto' && first === 'suggest-questions')) &&
+    if (action === 'memory-status' && !first) {
+      if (meetingMemory) emit({ type: 'memory.status', ...meetingMemory.getStats() });
+    } else if (action === 'memory-reset' && !first) {
+      desktop.resetMemory();
+    } else if (action === 'memory-toggle' && (first === 'on' || first === 'off') && !second) {
+      desktop.setMemoryEnabled(first === 'on');
+    } else if (action === 'wrapup' && /^[a-f0-9]{32}$/.test(first || '') && !fourth) {
+      let wuUseNotion = false;
+      let wuRole = null;
+      for (const arg of [second, third]) {
+        if (!arg) continue;
+        if (arg === '+notion') wuUseNotion = true;
+        else if (arg.startsWith('b64:')) {
+          try { wuRole = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(arg.slice(4), 'base64')); } catch { return; }
+        } else if (/^[a-zA-Z0-9_-]{2,32}$/.test(arg)) {
+          wuRole = arg;
+        }
+      }
+      await desktop.runWrapUp(first, { roleOverride: wuRole, useNotion: wuUseNotion });
+    } else if (action === 'hint' && (!third || third === 'fast' || (third === 'auto' && first === 'suggest-questions')) &&
         (!fourth || (third === 'auto' && first === 'suggest-questions' && (/^[a-zA-Z0-9_-]{2,32}$/.test(fourth) || /^b64:[A-Za-z0-9+/=]{4,400}$/.test(fourth))))) {
       let roleOverride = null;
       if (fourth) {

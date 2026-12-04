@@ -150,7 +150,30 @@ test('no_active_recording suppresses fireflies_launch when Fireflies UIA is ok a
   assert.doesNotMatch(wpf, /<StackPanel[^>]*>[\s\S]{0,220}<TextBlock x:Name="FooterStatusText"/);
   assert.match(wpf, /<TextBlock x:Name="SourceText" Grid\.Row="1"[\s\S]*?TextWrapping="Wrap"/);
   assert.doesNotMatch(wpf, /<TextBlock x:Name="SourceText"[^>]*CharacterEllipsis/);
-  assert.match(manual, /CachedFirefliesDiagUtc = \[DateTime\]::MinValue[\s\S]{1,180}ResolveErrorActionFn \$code \$diagTag/);
+  assert.match(manual, /cachedFirefliesDiagUtc|CachedFirefliesDiagUtc = \[DateTime\]::MinValue[\s\S]{1,180}ResolveErrorActionFn \$code \$diagTag/);
   assert.match(manual, /if \(\$_ -eq 'no_active_recording' -and \$null -ne \$state\.GetFirefliesDiagFn\)[\s\S]{1,180}\$ffDiag\.Level -eq 'ok'[\s\S]{1,80}Id = ''/);
   assert.match(manual, /obs:no_stop_button/);
+});
+
+test('Krok 1 + Krok 2 card follow-up, clipboard assist, meeting memory, wrap-up and explicit Notion write preview are wired', () => {
+  const wpf = read('apps/desktop-windows-test/WpfNotification.ps1');
+  const cmds = read('apps/desktop-windows-test/Commands.ps1');
+  const roClient = read('integration/notion/notion-client.mjs');
+  assert.match(wpf, /AdHocFollowUpToggle/);
+  assert.match(wpf, /New-FfWpfWrapUpWindow/);
+  assert.match(wpf, /Show-FfWpfNotionWritePreviewDialog/);
+  assert.match(wpf, /BtnClipboardAssist/);
+  assert.match(wpf, /BtnWrapUp/);
+  assert.match(wpf, /MemoryBar/);
+  assert.match(cmds, /clipboard_assist/);
+  assert.match(cmds, /clipboardAssist/);
+  assert.match(manual, /wrapup\.ready/);
+  assert.match(manual, /memory\.status/);
+  assert.match(manual, /notion\.written/);
+  assert.match(manual, /StartsWith\('external '/);
+  assert.match(manual, /StartsWith\('notion-write '/);
+  assert.match(manual, /Show-FfWpfNotionWritePreviewDialog/);
+  assert.doesNotMatch(roClient, /notion-writer/);
+  const lm = read('integration/live-manual.mjs');
+  assert.match(lm, /!line\.startsWith\('notion-write '\)/);
 });

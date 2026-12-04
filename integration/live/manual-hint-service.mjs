@@ -91,7 +91,7 @@ export class ManualHintService {
     this.#closed = true;
     this.cancel();
   }
-  async request({ commandId = 'answer-short', commandOverride = null, onAccepted, onDelta, latency, signal, isRerun = false, precomputedNotionContext = null, allowEmptyTranscript = false } = {}) {
+  async request({ commandId = 'answer-short', commandOverride = null, onAccepted, onDelta, latency, signal, isRerun = false, precomputedNotionContext = null, allowEmptyTranscript = false, memoryContext = null, followUpContext = null, wrapUpMode = false } = {}) {
     const command = commandOverride ?? getCommand(commandId, this.#commandRegistry);
     if (onAccepted !== undefined && typeof onAccepted !== 'function') throw TypeError('invalid_acceptance_callback');
     if (onDelta !== undefined && typeof onDelta !== 'function') throw TypeError('invalid_delta_callback');
@@ -112,19 +112,29 @@ export class ManualHintService {
     }
     const hasTranscript = Boolean(source.ok && source.snapshot?.chunks?.length && source.snapshot?.text?.trim());
     const isNotionOnly = Boolean(allowEmptyTranscript && command.useNotion && this.#notionService && !hasTranscript);
-    if (!hasTranscript && !isNotionOnly) {
+    const isFollowUpEmpty = Boolean(allowEmptyTranscript && followUpContext && !hasTranscript && !isNotionOnly);
+    if (!hasTranscript && !isNotionOnly && !isFollowUpEmpty) {
       return error(!source.ok ? 'not_ready' : 'empty_context');
     }
     const snapshot = hasTranscript
       ? source.snapshot
-      : Object.freeze({
-          text: 'Brak aktywnego fragmentu rozmowy. Odpowiedz wyłącznie na podstawie dozwolonych fragmentów Notion.',
-          meetingId: 'notion-only',
-          epoch: 0,
-          changeSequence: 0,
-          latestEndSeconds: 0,
-          chunks: []
-        });
+      : isNotionOnly
+        ? Object.freeze({
+            text: 'Brak aktywnego fragmentu rozmowy. Odpowiedz wyłącznie na podstawie dozwolonych fragmentów Notion.',
+            meetingId: 'notion-only',
+            epoch: 0,
+            changeSequence: 0,
+            latestEndSeconds: 0,
+            chunks: []
+          })
+        : Object.freeze({
+            text: 'Pytanie uzupełniające do poprzedniej odpowiedzi.',
+            meetingId: String(followUpContext?.meetingId || 'followup').slice(0, 80),
+            epoch: 0,
+            changeSequence: 0,
+            latestEndSeconds: 0,
+            chunks: [{ chunkId: 'followup', revision: 0 }]
+          });
 
     let notionCtx = null;
     if (command.useNotion && this.#notionService) {
@@ -149,9 +159,13 @@ export class ManualHintService {
 
     // Fail closed before the HTTP call; reserve accounting is persisted across restarts.
     const reserveStarted = latency ? performance.now() : null;
-    const budgetContextText = notionCtx?.promptContextText
-      ? `${snapshot.text}\n${notionCtx.promptContextText}`.slice(0, 16384)
-      : snapshot.text;
+    const budgetParts = [
+      snapshot.text,
+      memoryContext?.digestText ? String(memoryContext.digestText).slice(0, 3200) : '',
+      followUpContext?.previousAnswer ? String(followUpContext.previousAnswer).slice(0, 3500) : '',
+      notionCtx?.promptContextText || ''
+    ].filter(Boolean);
+    const budgetContextText = budgetParts.join('\n').slice(0, 16384);
     const allowance = this.#budgetGuard ? this.#budgetGuard.reserve({meetingId: snapshot.meetingId, context: budgetContextText, modelId: command.model || undefined}) : null;
     if (latency && this.#budgetGuard) latency.budget_reserve_ms = performance.now() - reserveStarted;
     if (allowance && !allowance.ok) return error(allowance.code);
@@ -186,6 +200,9 @@ export class ManualHintService {
         response = await this.#generate({
           context: snapshot.text, commandId, command, signal: controller.signal,
           ...(notionCtx ? { notionContext: notionCtx } : {}),
+          ...(memoryContext ? { memoryContext } : {}),
+          ...(followUpContext ? { followUpContext } : {}),
+          ...(wrapUpMode ? { wrapUpMode: true } : {}),
           ...(genTimings ? { timings: genTimings } : {}),
           ...(forwardDelta ? { onDelta: forwardDelta } : {})
         });
@@ -216,7 +233,7 @@ export class ManualHintService {
       if (!settledOk) return error('budget_unavailable',jobId);
       settled = true;
       if (job.cancelled || this.#closed) return error('cancelled', jobId);
-      if (!isNotionOnly) {
+      if (!isNotionOnly && !isFollowUpEmpty) {
         const current = this.#session.safeSnapshot({ windowSeconds: this.#windowSeconds, maxChars: effectiveMaxChars });
         if (!current.ok || current.snapshot.meetingId !== snapshot.meetingId ||
             current.snapshot.epoch !== snapshot.epoch ||
@@ -267,7 +284,16 @@ export class ManualHintService {
         } : {}),
         outputMode: command.outputMode ?? 'both',
         stale: false, origin: this.#origin, commandId
-      }) });
+      }),
+      ...(wrapUpMode && typeof response === 'object' ? {
+        wrapUp: Object.freeze({
+          title: String(response.title || 'Podsumowanie spotkania'),
+          summaryMarkdown: String(response.summaryMarkdown || value),
+          actionItemsMarkdown: String(response.actionItemsMarkdown || ''),
+          emailDraftMarkdown: String(response.emailDraftMarkdown || ''),
+          notionBodyMarkdown: String(response.notionBodyMarkdown || fullValue || value)
+        })
+      } : {}) });
     } catch (cause) {
       const code = job.cancelled || this.#closed ? 'cancelled'
         : cause?.message === 'openai_unauthorized' ? 'ai_unauthorized'

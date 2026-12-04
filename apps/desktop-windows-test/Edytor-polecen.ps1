@@ -434,7 +434,7 @@ $xaml = @'
                 <TextBlock Text="Skr&#x00F3;ty globalne akcji karty odpowiedzi" Foreground="#F4F5FA" FontSize="14.5" FontWeight="SemiBold"/>
                 <TextBlock Text="Dzia&#x0142;aj&#x0105; globalnie w aktywnej sesji, tak&#x017C;e gdy okno asystenta jest w trayu (wyczy&#x015B;&#x0107; pole, aby wy&#x0142;&#x0105;czy&#x0107; dany skr&#x00F3;t)." Foreground="#9FA4C6" FontSize="12" Margin="0,2,0,0" TextWrapping="Wrap"/>
               </StackPanel>
-              <Button x:Name="FfEdActReset" Style="{StaticResource FfEdSecBtn}" Content="Przywr&#x00F3;&#x0107; domy&#x015B;lne (Q/K/R/P/F)" HorizontalAlignment="Right" VerticalAlignment="Top"/>
+              <Button x:Name="FfEdActReset" Style="{StaticResource FfEdSecBtn}" Content="Przywr&#x00F3;&#x0107; domy&#x015B;lne (Q/K/R/P/F/V)" HorizontalAlignment="Right" VerticalAlignment="Top"/>
             </Grid>
 
             <Grid Margin="0,4,0,6">
@@ -487,6 +487,16 @@ $xaml = @'
               <Button Grid.Column="3" x:Name="FfEdActFullClr" Style="{StaticResource FfEdSecBtn}" Content="Wyczy&#x015B;&#x0107;"/>
             </Grid>
 
+            <Grid Margin="0,4,0,6">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="260"/><ColumnDefinition Width="190"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <TextBlock Grid.Column="0" Text="Zaznaczony tekst / schowek:" Foreground="#D6D9EE" FontSize="12.5" VerticalAlignment="Center"/>
+              <TextBox Grid.Column="1" x:Name="FfEdActClip" Style="{StaticResource FfEdTextBox}" Margin="0,0,8,0"/>
+              <Button Grid.Column="2" x:Name="FfEdActClipRec" Style="{StaticResource FfEdSecBtn}" Content="Nagraj" Margin="0,0,6,0"/>
+              <Button Grid.Column="3" x:Name="FfEdActClipClr" Style="{StaticResource FfEdSecBtn}" Content="Wyczy&#x015B;&#x0107;"/>
+            </Grid>
+
             <TextBlock x:Name="FfEdActWarn" Text="" Foreground="#9FA4C6" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0"/>
           </StackPanel>
         </Border>
@@ -509,6 +519,7 @@ $xaml = @'
                   <ComboBoxItem Content="Kopiuj ostatni&#x0105; odpowied&#x017A;"/>
                   <ComboBoxItem Content="Przypnij / odepnij kart&#x0119;"/>
                   <ComboBoxItem Content="Otw&#x00F3;rz pe&#x0142;ny wynik"/>
+                  <ComboBoxItem Content="Przetw&#x00F3;rz zaznaczony tekst / schowek"/>
                 </ComboBox>
               </StackPanel>
               <StackPanel Grid.Column="2">
@@ -521,6 +532,7 @@ $xaml = @'
                   <ComboBoxItem Content="Kopiuj ostatni&#x0105; odpowied&#x017A;"/>
                   <ComboBoxItem Content="Przypnij / odepnij kart&#x0119;"/>
                   <ComboBoxItem Content="Otw&#x00F3;rz pe&#x0142;ny wynik"/>
+                  <ComboBoxItem Content="Przetw&#x00F3;rz zaznaczony tekst / schowek"/>
                 </ComboBox>
               </StackPanel>
             </Grid>
@@ -603,16 +615,19 @@ $actCopyBox = $wpfRoot.FindName('FfEdActCopy')
 $actRefreshBox = $wpfRoot.FindName('FfEdActRefresh')
 $actPinBox = $wpfRoot.FindName('FfEdActPin')
 $actFullBox = $wpfRoot.FindName('FfEdActFull')
+$actClipBox = $wpfRoot.FindName('FfEdActClip')
 $actAdHocRec = $wpfRoot.FindName('FfEdActAdHocRec')
 $actCopyRec = $wpfRoot.FindName('FfEdActCopyRec')
 $actRefreshRec = $wpfRoot.FindName('FfEdActRefreshRec')
 $actPinRec = $wpfRoot.FindName('FfEdActPinRec')
 $actFullRec = $wpfRoot.FindName('FfEdActFullRec')
+$actClipRec = $wpfRoot.FindName('FfEdActClipRec')
 $actAdHocClr = $wpfRoot.FindName('FfEdActAdHocClr')
 $actCopyClr = $wpfRoot.FindName('FfEdActCopyClr')
 $actRefreshClr = $wpfRoot.FindName('FfEdActRefreshClr')
 $actPinClr = $wpfRoot.FindName('FfEdActPinClr')
 $actFullClr = $wpfRoot.FindName('FfEdActFullClr')
+$actClipClr = $wpfRoot.FindName('FfEdActClipClr')
 $mouseHookChk = $wpfRoot.FindName('FfEdMouseHookChk')
 $mouseX1Box = $wpfRoot.FindName('FfEdMouseX1')
 $mouseX2Box = $wpfRoot.FindName('FfEdMouseX2')
@@ -629,7 +644,7 @@ Set-FfWpfBtnIconText -Button $recordBtn -IconName 'wave' -Text 'Nagraj skrót' -
 Set-FfWpfBtnIconText -Button $clearShortcutBtn -IconName 'close' -Text 'Wyczyść' -IconHex '#C8CCE6' -IconSize 11
 Set-FfWpfBtnIconText -Button $discardBtn -IconName 'undo' -Text 'Odrzuć zmiany' -IconHex '#C8CCE6' -IconSize 11.5
 Set-FfWpfBtnIconText -Button $save -IconName 'check' -Text 'Zapisz' -IconHex '#FFFFFF' -IconSize 12.5
-foreach ($rb in @($actAdHocRec, $actCopyRec, $actRefreshRec, $actPinRec, $actFullRec)) {
+foreach ($rb in @($actAdHocRec, $actCopyRec, $actRefreshRec, $actPinRec, $actFullRec, $actClipRec)) {
     Set-FfWpfBtnIconText -Button $rb -IconName 'wave' -Text 'Nagraj' -IconHex '#C4B5FD' -IconSize 11
 }
 
@@ -659,11 +674,12 @@ $edState = [pscustomobject]@{
 
 $mouseActionOrder = @(Get-FirefliesAllowedMouseActions)
 $actionFieldMap = @(
-    @{ prop = 'adhocFocus';     label = ('Fokus w' + [char]0x0142 + 'asnego pytania'); box = $actAdHocBox;    rec = $actAdHocRec;    clr = $actAdHocClr }
-    @{ prop = 'copyAnswer';     label = ('Kopiuj odpowied' + [char]0x017A);            box = $actCopyBox;     rec = $actCopyRec;     clr = $actCopyClr }
-    @{ prop = 'refreshCapture'; label = 'Pobierz aktualny fragment';                   box = $actRefreshBox;  rec = $actRefreshRec;  clr = $actRefreshClr }
-    @{ prop = 'togglePin';      label = ('Przypnij / odepnij kart' + [char]0x0119);   box = $actPinBox;      rec = $actPinRec;      clr = $actPinClr }
-    @{ prop = 'openFull';       label = ('Pe' + [char]0x0142 + 'ny wynik');            box = $actFullBox;     rec = $actFullRec;     clr = $actFullClr }
+    @{ prop = 'adhocFocus';      label = ('Fokus w' + [char]0x0142 + 'asnego pytania'); box = $actAdHocBox;    rec = $actAdHocRec;    clr = $actAdHocClr }
+    @{ prop = 'copyAnswer';      label = ('Kopiuj odpowied' + [char]0x017A);            box = $actCopyBox;     rec = $actCopyRec;     clr = $actCopyClr }
+    @{ prop = 'refreshCapture';  label = 'Pobierz aktualny fragment';                   box = $actRefreshBox;  rec = $actRefreshRec;  clr = $actRefreshClr }
+    @{ prop = 'togglePin';       label = ('Przypnij / odepnij kart' + [char]0x0119);   box = $actPinBox;      rec = $actPinRec;      clr = $actPinClr }
+    @{ prop = 'openFull';        label = ('Pe' + [char]0x0142 + 'ny wynik');            box = $actFullBox;     rec = $actFullRec;     clr = $actFullClr }
+    @{ prop = 'clipboardAssist'; label = 'Zaznaczony tekst / schowek';                  box = $actClipBox;     rec = $actClipRec;     clr = $actClipClr }
 )
 
 $setStatusMsg = {
@@ -703,6 +719,7 @@ $getActionShortcutsDraft = {
         refreshCapture = [string]$actRefreshBox.Text
         togglePin = [string]$actPinBox.Text
         openFull = [string]$actFullBox.Text
+        clipboardAssist = [string]$actClipBox.Text
         mouseHookEnabled = [bool]$mouseHookChk.IsChecked
         mouseXButton1 = [string]$mouseActionOrder[$x1Idx]
         mouseXButton2 = [string]$mouseActionOrder[$x2Idx]
@@ -1298,6 +1315,7 @@ if ($PassThru) {
         ActionRefreshBox = $actRefreshBox
         ActionPinBox = $actPinBox
         ActionFullBox = $actFullBox
+        ActionClipBox = $actClipBox
         ActionResetBtn = $actResetBtn
         ActionWarningLabel = $actWarn
         MouseHookCheck = $mouseHookChk

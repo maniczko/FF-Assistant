@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {createPrivacyGate} from './privacy-gate.mjs';
 import {getCommand, createAdHocCommand, normalizeCommandRole} from '../live/commands.mjs';
 import {createDeltaEmitter} from '../live/manual-hint-service.mjs';
@@ -30,11 +31,44 @@ function resolveDesktopCommand(commandId, commandRegistry, { adHocInstruction = 
   return baseCmd;
 }
 
-export function createDesktopRequests({reader, session, service, emit, demo=false, approvalMs=60000, maxContextAgeMs=90000, now=() => Date.now(), commandRegistry=null, prewarmAi=null, notionService=null, meetingIdentity=createMeetingIdentityResolver()}) {
+export function createDesktopRequests({reader, session, service, emit, demo=false, approvalMs=60000, maxContextAgeMs=90000, now=() => Date.now(), commandRegistry=null, prewarmAi=null, notionService=null, meetingMemory=null, meetingIdentity=createMeetingIdentityResolver()}) {
   let active = null;
   let lastCaptured = null;
   let lastAutoContext = null;
+  let lastExchange = null;
   const usedIds = new Set();
+
+  function emitMemoryStatus() {
+    if (meetingMemory && typeof meetingMemory.getStats === 'function') {
+      emit({ type: 'memory.status', ...meetingMemory.getStats() });
+    }
+  }
+
+  function recordExchange({ commandId, instruction = '', hint, sourceKind = 'fireflies', meetingId = 'desktop' }) {
+    if (!hint) return;
+    const answerText = String(hint.fullResultMarkdown || hint.shortAnswer || '').trim();
+    if (!answerText) return;
+    lastExchange = {
+      commandId,
+      shortAnswer: String(hint.shortAnswer || '').trim(),
+      fullText: answerText,
+      question: String(instruction || commandId || '').trim(),
+      sourceKind,
+      meetingId,
+      turns: [{ role: 'assistant', text: answerText.slice(0, 1800) }],
+      createdAt: now()
+    };
+  }
+
+  function buildMemoryForPrompt(recentText, command) {
+    if (!meetingMemory || !meetingMemory.isEnabled?.()) return null;
+    if (command?.id === 'answer-short' || command?.profile === 'short') {
+      // Short live nudges keep ultra-low latency with recent utterance context only unless explicitly extended.
+      return null;
+    }
+    const digest = meetingMemory.buildMemoryDigest({ recentText, maxEarlierChars: 2400 });
+    return digest?.hasEarlierMemory ? digest : null;
+  }
 
   function cancel() {
     if (!active || active.controller.signal.aborted) return false;
@@ -42,6 +76,40 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     active.controller.abort();
     service.cancel();
     return true;
+  }
+
+  function requestPrivacyApproval({ job, signal, operationId, commandId, previewText, notices = [], notionMeta = null }) {
+    let pendingDecision;
+    const waitDecision = id => new Promise(resolve => {
+      const finish = decision => {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', abort);
+        job.decision = null;
+        resolve(decision);
+      };
+      const abort = () => finish(null);
+      const timer = setTimeout(abort, approvalMs);
+      job.decision = { id, finish };
+      if (signal.aborted) abort();
+      else signal.addEventListener('abort', abort, { once: true });
+    });
+    const gate = createPrivacyGate({
+      // Create the decision slot before sending the preview to the local UI.
+      showPreview: async ({ id, context: shown }) => {
+        pendingDecision = waitDecision(id);
+        const notice = (notices ?? []).find(code => NOTICES.has(code));
+        emit({
+          type: 'desktop.preview',
+          operationId,
+          approvalId: id,
+          context: shown,
+          ...(notice ? { notice } : {}),
+          ...(notionMeta ? { notion: notionMeta } : {})
+        });
+      },
+      requestDecision: () => pendingDecision
+    });
+    return gate({ context: String(previewText ?? '').replaceAll('\r\n', '\n'), commandId, signal });
   }
 
   async function run(commandId, operationId, { fast = false, adHocInstruction = null, automatic = false, roleOverride = null, useNotion = null } = {}) {
@@ -63,39 +131,8 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
       const cleanDiag = safeDiag(diag);
       emit({type:'desktop.error',operationId,code,jobId,...(cleanDiag ? {diag:cleanDiag} : {}),latency:{...latency,operationId,worker_ms:performance.now()-started}});
     };
-    const openPreviewGate = (previewText, notices, notionMeta = null) => {
-      let pendingDecision;
-      const waitDecision = id => new Promise(resolve => {
-        const finish = decision => {
-          clearTimeout(timer);
-          signal.removeEventListener('abort', abort);
-          job.decision = null;
-          resolve(decision);
-        };
-        const abort = () => finish(null);
-        const timer = setTimeout(abort, approvalMs);
-        job.decision = {id, finish};
-        if (signal.aborted) abort();
-        else signal.addEventListener('abort', abort, {once:true});
-      });
-      const gate = createPrivacyGate({
-        // Create the decision slot before sending the preview to the local UI.
-        showPreview: async ({id, context: shown}) => {
-          pendingDecision = waitDecision(id);
-          const notice = (notices ?? []).find(code => NOTICES.has(code));
-          emit({
-            type:'desktop.preview',
-            operationId,
-            approvalId:id,
-            context:shown,
-            ...(notice ? {notice} : {}),
-            ...(notionMeta ? { notion: notionMeta } : {})
-          });
-        },
-        requestDecision: () => pendingDecision
-      });
-      return gate({context: previewText.replaceAll('\r\n', '\n'), commandId, signal});
-    };
+    const openPreviewGate = (previewText, notices, notionMeta = null) =>
+      requestPrivacyApproval({ job, signal, operationId, commandId, previewText, notices, notionMeta });
 
     try {
       const cmd = resolveDesktopCommand(commandId, commandRegistry, { adHocInstruction, roleOverride, useNotion });
@@ -248,6 +285,15 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         }
       }
       if (!session.update(contextToSend, { meetingId: idInfo.meetingId, epoch: idInfo.epoch })) return error('empty_context');
+      const memStats = meetingMemory
+        ? meetingMemory.ingestCapture({
+            meetingId: idInfo.meetingId,
+            epoch: idInfo.epoch,
+            text: fast ? fullContext : contextToSend,
+            capturedAt: capTimestamp
+          })
+        : null;
+      const memoryContext = buildMemoryForPrompt(contextToSend, cmd);
       const deltaEmitter = createDeltaEmitter({ emit, operationId, commandId });
       let result;
       try {
@@ -255,6 +301,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
           commandId,
           ...(commandId === 'adhoc' || roleOverride || useNotion !== null ? {commandOverride: cmd} : {}),
           precomputedNotionContext,
+          ...(memoryContext ? { memoryContext } : {}),
           latency,
           signal,
           onAccepted: data => {
@@ -274,9 +321,12 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         return error(result.code,result.jobId);
       }
       if (automatic) lastAutoContext = {meetingId:idInfo.meetingId, text:context};
-      lastCaptured = { text: fast ? fullContext : contextToSend, sourceId: captured.sourceId ?? early?.sourceId ?? null, meetingMeta: idInfo, capturedAt: capTimestamp };
+      lastCaptured = { text: fast ? fullContext : contextToSend, sourceKind: 'fireflies', sourceId: captured.sourceId ?? early?.sourceId ?? null, meetingMeta: idInfo, capturedAt: capTimestamp };
+      if (!automatic) {
+        recordExchange({ commandId, instruction: adHocInstruction || cmd.title, hint: result.hint, sourceKind: 'fireflies', meetingId: idInfo.meetingId });
+      }
       const notice = (captured.notices ?? []).find(code => NOTICES.has(code));
-      emit({...result.hint,operationId,capturedAt:capTimestamp,meeting:meetingSummary,...(notice ? {notice} : {}),latency:{...latency,operationId,worker_ms:performance.now()-started,...(safeDiag(captured.diag) ? {diag:safeDiag(captured.diag)} : {})}});
+      emit({...result.hint,operationId,capturedAt:capTimestamp,meeting:meetingSummary,...(memStats ? { memoryStats: memStats } : {}),...(memoryContext ? { usedMeetingMemory: true } : {}),...(notice ? {notice} : {}),latency:{...latency,operationId,worker_ms:performance.now()-started,...(safeDiag(captured.diag) ? {diag:safeDiag(captured.diag)} : {})}});
     } catch {
       error(signal.aborted ? 'cancelled' : 'command_failed');
     } finally {
@@ -304,12 +354,14 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     try {
       const cmd = resolveDesktopCommand(commandId, commandRegistry, { adHocInstruction, roleOverride, useNotion });
       if (!lastCaptured || !lastCaptured.text) return error('empty_context');
-      if (now() - lastCaptured.capturedAt > maxContextAgeMs * 2) {
+      const isClipboardSource = lastCaptured.sourceKind === 'clipboard';
+      const reuseWindowMs = isClipboardSource ? Math.max(maxContextAgeMs * 2, 15 * 60 * 1000) : maxContextAgeMs * 2;
+      if (now() - lastCaptured.capturedAt > reuseWindowMs) {
         lastCaptured = null;
         return error('stale_context');
       }
       if (!demo && typeof prewarmAi === 'function') prewarmAi();
-      if (!demo) {
+      if (!demo && !isClipboardSource) {
         const verify = reader.verify ?? reader.verifyForReuse;
         if (typeof verify !== 'function' || !lastCaptured.sourceId) {
           lastCaptured = null;
@@ -317,7 +369,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         }
         const current = await verify.call(reader,{signal,sourceId:lastCaptured.sourceId});
         if (signal.aborted) return error('cancelled');
-        if (!current.ok || now() - lastCaptured.capturedAt > maxContextAgeMs * 2) {
+        if (!current.ok || now() - lastCaptured.capturedAt > reuseWindowMs) {
           lastCaptured = null;
           return error(current.ok || current.code === 'source_changed' ? 'stale_context' : current.code, undefined, current.diag);
         }
@@ -325,12 +377,14 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
       const context = selectTranscriptContext(lastCaptured.text, cmd.maxContextChars ?? 3000);
       const rerunMeta = lastCaptured.meetingMeta;
       if (!session.update(context, rerunMeta ? { meetingId: rerunMeta.meetingId, epoch: rerunMeta.epoch } : {})) return error('empty_context');
+      const memoryContext = isClipboardSource ? null : buildMemoryForPrompt(context, cmd);
       const deltaEmitter = createDeltaEmitter({ emit, operationId, commandId });
       let result;
       try {
         result = await service.request({
           commandId,
           commandOverride: cmd,
+          ...(memoryContext ? { memoryContext } : {}),
           latency,
           isRerun: true,
           signal,
@@ -350,7 +404,8 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         }
         return error(result.code,result.jobId);
       }
-      emit({...result.hint,operationId,capturedAt:lastCaptured.capturedAt,reusedContext:true,latency:{...latency,operationId,worker_ms:performance.now()-started}});
+      recordExchange({ commandId, instruction: adHocInstruction || cmd.title, hint: result.hint, sourceKind: isClipboardSource ? 'clipboard' : 'fireflies', meetingId: rerunMeta?.meetingId || 'desktop' });
+      emit({...result.hint,operationId,capturedAt:lastCaptured.capturedAt,reusedContext:true,...(isClipboardSource ? { externalSource: true, sourceKind: 'clipboard' } : {}),...(memoryContext ? { usedMeetingMemory: true } : {}),latency:{...latency,operationId,worker_ms:performance.now()-started}});
     } catch {
       error(signal.aborted ? 'cancelled' : 'command_failed');
     } finally {
@@ -421,7 +476,290 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         }
         return error(result.code,result.jobId);
       }
+      recordExchange({ commandId, instruction: adHocInstruction || cmd.title, hint: result.hint, sourceKind: 'notion', meetingId: 'notion-only' });
       emit({...result.hint,operationId,notionOnly:true,reusableContext:Boolean(lastCaptured),latency:{...latency,operationId,worker_ms:performance.now()-started}});
+    } catch {
+      error(signal.aborted ? 'cancelled' : 'command_failed');
+    } finally {
+      session.clear();
+      active = null;
+    }
+  }
+
+  async function followup(operationId, { adHocInstruction = null, roleOverride = null, useNotion = false } = {}) {
+    if (active || usedIds.has(operationId) || !/^[a-f0-9]{32}$/.test(operationId ?? '')) return;
+    if (usedIds.size >= 4096) {
+      emit({type:'desktop.error',operationId,code:'quota_exceeded'});
+      return;
+    }
+    usedIds.add(operationId);
+    const job = {controller:new AbortController(),decision:null};
+    const {signal} = job.controller;
+    active = job;
+    const started = performance.now();
+    const latency = {started,api_attempts:0,capture_ms:0};
+    const error = (code, jobId, diag) => {
+      const cleanDiag = safeDiag(diag);
+      emit({type:'desktop.error',operationId,code,jobId,reusableContext:Boolean(lastCaptured),...(cleanDiag ? {diag:cleanDiag} : {}),latency:{...latency,operationId,worker_ms:performance.now()-started}});
+    };
+    try {
+      if (!lastExchange || !lastExchange.fullText) return error('empty_context');
+      const cmd = resolveDesktopCommand('adhoc', commandRegistry, { adHocInstruction, roleOverride, useNotion: Boolean(useNotion) });
+      if (!demo && typeof prewarmAi === 'function') prewarmAi();
+      const hasSnippet = Boolean(lastCaptured?.text && (now() - lastCaptured.capturedAt) <= Math.max(maxContextAgeMs * 4, 15 * 60 * 1000));
+      const contextText = hasSnippet ? selectTranscriptContext(lastCaptured.text, Math.min(4500, cmd.maxContextChars ?? 4500)) : '';
+      if (contextText) {
+        const meta = lastCaptured.meetingMeta;
+        session.update(contextText, meta ? { meetingId: meta.meetingId, epoch: meta.epoch } : {});
+      }
+      const followUpContext = {
+        previousAnswer: lastExchange.fullText.slice(0, 5000),
+        turns: lastExchange.turns.slice(-4),
+        hasTranscript: Boolean(contextText),
+        meetingId: lastExchange.meetingId || 'followup'
+      };
+      const deltaEmitter = createDeltaEmitter({ emit, operationId, commandId: 'adhoc' });
+      let result;
+      try {
+        result = await service.request({
+          commandId: 'adhoc',
+          commandOverride: cmd,
+          followUpContext,
+          allowEmptyTranscript: true,
+          latency,
+          isRerun: true,
+          signal,
+          onAccepted: data => {
+            if (!demo) latency.api_attempts = 1;
+            emit({type:'hint.started',...data,operationId});
+          },
+          onDelta: ev => deltaEmitter.push(ev)
+        });
+      } finally {
+        deltaEmitter.stop();
+      }
+      if (signal.aborted) return error('cancelled',result?.jobId ?? result?.hint?.jobId);
+      if (!result.ok) {
+        if (result.code === 'notion_ambiguous_client' && result.candidates) {
+          emit({ type: 'notion.ambiguous', operationId, candidates: result.candidates });
+        }
+        return error(result.code,result.jobId);
+      }
+      const newAnswer = String(result.hint.fullResultMarkdown || result.hint.shortAnswer || '').trim();
+      lastExchange.turns = [...lastExchange.turns.slice(-4), { role: 'user', text: String(adHocInstruction || '').slice(0, 900) }, { role: 'assistant', text: newAnswer.slice(0, 1800) }];
+      lastExchange.shortAnswer = String(result.hint.shortAnswer || '').trim();
+      lastExchange.fullText = newAnswer;
+      emit({
+        ...result.hint,
+        operationId,
+        followUp: true,
+        reusedContext: true,
+        ...(hasSnippet ? { capturedAt: lastCaptured.capturedAt } : {}),
+        ...(lastCaptured?.sourceKind === 'clipboard' ? { externalSource: true, sourceKind: 'clipboard' } : {}),
+        latency:{...latency,operationId,worker_ms:performance.now()-started}
+      });
+    } catch {
+      error(signal.aborted ? 'cancelled' : 'command_failed');
+    } finally {
+      session.clear();
+      active = null;
+    }
+  }
+
+  async function runExternalText(commandId, operationId, { text = '', fast = false, adHocInstruction = null, roleOverride = null, useNotion = null, sourceKind = 'clipboard' } = {}) {
+    if (active || usedIds.has(operationId) || !/^[a-f0-9]{32}$/.test(operationId ?? '')) return;
+    if (usedIds.size >= 4096) {
+      emit({type:'desktop.error',operationId,code:'quota_exceeded'});
+      return;
+    }
+    usedIds.add(operationId);
+    const job = {controller:new AbortController(),decision:null};
+    const {signal} = job.controller;
+    active = job;
+    const started = performance.now();
+    const latency = {started,api_attempts:0,capture_ms:0};
+    const error = (code, jobId, diag) => {
+      const cleanDiag = safeDiag(diag);
+      emit({type:'desktop.error',operationId,code,jobId,reusableContext:Boolean(lastCaptured),...(cleanDiag ? {diag:cleanDiag} : {}),latency:{...latency,operationId,worker_ms:performance.now()-started}});
+    };
+    try {
+      const rawText = typeof text === 'string' ? text.replace(/\0/g, '').trim() : '';
+      if (!rawText) return error('empty_context');
+      const cmd = resolveDesktopCommand(commandId, commandRegistry, { adHocInstruction, roleOverride, useNotion });
+      if (!demo && typeof prewarmAi === 'function') prewarmAi();
+      const boundedFull = selectTranscriptContext(rawText, 12000);
+      const context = selectTranscriptContext(boundedFull, cmd.maxContextChars ?? 3000);
+      let contextToSend = context;
+      let precomputedNotionContext = null;
+      let notionPreviewMeta = null;
+      const hashId = createHash('sha256').update(boundedFull).digest('hex').slice(0, 12);
+      const extMeetingMeta = Object.freeze({ id: `clipboard-${hashId}`, epoch: 0, stability: 'clipboard', changed: false });
+
+      if (!fast && cmd.useNotion && notionService) {
+        precomputedNotionContext = await notionService.resolveContextForPrompt({
+          transcriptText: context,
+          queryText: cmd.id === 'adhoc' ? cmd.instruction : '',
+          allowExternalEmbedding: false,
+          sessionId: extMeetingMeta.id,
+          command: cmd
+        });
+        if (!precomputedNotionContext?.ok) return error(precomputedNotionContext?.code || 'notion_unavailable');
+        if (precomputedNotionContext.status === 'ambiguous') {
+          emit({ type: 'notion.ambiguous', operationId, candidates: precomputedNotionContext.candidates || [] });
+          return error('notion_ambiguous_client');
+        }
+        notionPreviewMeta = {
+          status: precomputedNotionContext.status,
+          client: precomputedNotionContext.resolvedClient || null,
+          indexVersion: precomputedNotionContext.indexVersion ?? 0,
+          conflictsCount: (precomputedNotionContext.conflicts || []).length,
+          sources: (precomputedNotionContext.snippets || []).map(s => ({
+            title: s.title, url: s.url, meetingDate: s.meetingDate, evidenceKind: s.evidenceKind, excerpt: s.excerpt
+          }))
+        };
+      }
+      if (!fast) {
+        const approval = await requestPrivacyApproval({ job, signal, operationId, commandId, previewText: context, notices: [], notionMeta: notionPreviewMeta });
+        if (signal.aborted) return error('cancelled');
+        if (!approval.approved) return error('privacy_denied');
+        contextToSend = approval.context;
+      }
+      if (!session.update(contextToSend, { meetingId: extMeetingMeta.id, epoch: 0 })) return error('empty_context');
+      const deltaEmitter = createDeltaEmitter({ emit, operationId, commandId });
+      let result;
+      try {
+        result = await service.request({
+          commandId,
+          ...(commandId === 'adhoc' || roleOverride || useNotion !== null ? {commandOverride: cmd} : {}),
+          precomputedNotionContext,
+          latency,
+          signal,
+          onAccepted: data => {
+            if (!demo) latency.api_attempts = 1;
+            emit({type:'hint.started',...data,operationId});
+          },
+          onDelta: ev => deltaEmitter.push(ev)
+        });
+      } finally {
+        deltaEmitter.stop();
+      }
+      if (signal.aborted) return error('cancelled',result?.jobId ?? result?.hint?.jobId);
+      if (!result.ok) {
+        if (result.code === 'notion_ambiguous_client' && result.candidates) {
+          emit({ type: 'notion.ambiguous', operationId, candidates: result.candidates });
+        }
+        return error(result.code,result.jobId);
+      }
+      const capAt = now();
+      lastCaptured = { text: fast ? boundedFull : contextToSend, sourceKind: 'clipboard', sourceId: `clipboard:${hashId}`, meetingMeta: { meetingId: extMeetingMeta.id, epoch: 0, stability: 'clipboard', changed: false }, capturedAt: capAt };
+      recordExchange({ commandId, instruction: adHocInstruction || cmd.title, hint: result.hint, sourceKind: 'clipboard', meetingId: extMeetingMeta.id });
+      emit({...result.hint,operationId,capturedAt:capAt,externalSource:true,sourceKind,reusableContext:true,latency:{...latency,operationId,worker_ms:performance.now()-started}});
+    } catch {
+      error(signal.aborted ? 'cancelled' : 'command_failed');
+    } finally {
+      session.clear();
+      active = null;
+    }
+  }
+
+  async function runWrapUp(operationId, { roleOverride = null, useNotion = false } = {}) {
+    if (active || usedIds.has(operationId) || !/^[a-f0-9]{32}$/.test(operationId ?? '')) return;
+    if (usedIds.size >= 4096) {
+      emit({type:'desktop.error',operationId,code:'quota_exceeded'});
+      return;
+    }
+    usedIds.add(operationId);
+    const job = {controller:new AbortController(),decision:null};
+    const {signal} = job.controller;
+    active = job;
+    const started = performance.now();
+    const latency = {started,api_attempts:0,capture_ms:0};
+    const error = (code, jobId, diag) => {
+      const cleanDiag = safeDiag(diag);
+      emit({type:'desktop.error',operationId,code,jobId,reusableContext:Boolean(lastCaptured),...(cleanDiag ? {diag:cleanDiag} : {}),latency:{...latency,operationId,worker_ms:performance.now()-started}});
+    };
+    try {
+      if (!demo && typeof prewarmAi === 'function') prewarmAi();
+      let sourceText = meetingMemory ? meetingMemory.getFullTranscript({ maxChars: 10000 }) : '';
+      let metaId = meetingMemory?.getStats?.().meetingId || lastCaptured?.meetingMeta?.meetingId || 'wrapup';
+      let metaEpoch = meetingMemory?.getStats?.().epoch ?? lastCaptured?.meetingMeta?.epoch ?? 0;
+
+      if (!sourceText && lastCaptured?.text) {
+        sourceText = selectTranscriptContext(lastCaptured.text, 10000);
+      }
+      if (!sourceText) {
+        const cap = await reader.capture({ signal, maxTokens: 1200, maxChars: 24000 });
+        if (signal.aborted) return error('cancelled');
+        if (!cap?.ok || !cap.text?.trim()) return error(cap?.code || 'empty_context', undefined, cap?.diag);
+        sourceText = selectTranscriptContext(cap.text, 10000);
+        const capMeta = meetingIdentity.resolve({
+          sourceId: cap.sourceId ?? '',
+          text: sourceText,
+          externalMeetingId: cap.meetingHint ?? '',
+          nowMs: Number.isFinite(cap.capturedAt) ? cap.capturedAt : now()
+        });
+        metaId = capMeta.meetingId;
+        metaEpoch = capMeta.epoch;
+        if (meetingMemory) {
+          meetingMemory.ingestCapture({ meetingId: metaId, epoch: metaEpoch, text: cap.text, capturedAt: now() });
+        }
+        lastCaptured = { text: sourceText, sourceKind: 'fireflies', sourceId: cap.sourceId ?? null, meetingMeta: capMeta, capturedAt: now() };
+      }
+
+      const wrapUpCmd = createAdHocCommand(
+        'Przygotuj zwięzłe podsumowanie całego spotkania: główne ustalenia i decyzje (MoM), listę Action Items (kto / co / termin) oraz gotowy szkic maila follow-up po spotkaniu.',
+        {
+          role: roleOverride ?? 'auto',
+          style: 'structured',
+          useNotion: Boolean(useNotion)
+        }
+      );
+      const wrapCmdFull = Object.freeze({
+        ...wrapUpCmd,
+        id: 'wrapup',
+        title: 'Podsumowanie spotkania',
+        maxContextChars: 10500,
+        maxOutputTokens: 1600,
+        maxAnswerChars: 6000
+      });
+      if (!session.update(sourceText, { meetingId: metaId, epoch: metaEpoch })) return error('empty_context');
+      const result = await service.request({
+        commandId: 'wrapup',
+        commandOverride: wrapCmdFull,
+        wrapUpMode: true,
+        latency,
+        isRerun: true,
+        signal,
+        onAccepted: data => {
+          if (!demo) latency.api_attempts = 1;
+          emit({type:'hint.started',...data,operationId});
+        }
+      });
+      if (signal.aborted) return error('cancelled',result?.jobId ?? result?.hint?.jobId);
+      if (!result.ok) {
+        if (result.code === 'notion_ambiguous_client' && result.candidates) {
+          emit({ type: 'notion.ambiguous', operationId, candidates: result.candidates });
+        }
+        return error(result.code,result.jobId);
+      }
+      const wu = result.wrapUp || {};
+      if (meetingMemory && wu.summaryMarkdown) meetingMemory.setAiDigest(wu.summaryMarkdown);
+      recordExchange({ commandId: 'wrapup', instruction: 'Podsumowanie spotkania', hint: result.hint, sourceKind: lastCaptured?.sourceKind || 'fireflies', meetingId: metaId });
+      emit({
+        schemaVersion: 1,
+        type: 'wrapup.ready',
+        operationId,
+        origin: result.hint.origin,
+        title: wu.title || 'Podsumowanie spotkania',
+        summaryMarkdown: wu.summaryMarkdown || result.hint.fullResultMarkdown || result.hint.shortAnswer,
+        actionItemsMarkdown: wu.actionItemsMarkdown || '',
+        emailDraftMarkdown: wu.emailDraftMarkdown || '',
+        notionBodyMarkdown: wu.notionBodyMarkdown || wu.summaryMarkdown || result.hint.shortAnswer,
+        notionClient: result.hint.notionClient || null,
+        notionSources: result.hint.notionSources || [],
+        stats: meetingMemory ? meetingMemory.getStats() : null,
+        latency:{...latency,operationId,worker_ms:performance.now()-started}
+      });
     } catch {
       error(signal.aborted ? 'cancelled' : 'command_failed');
     } finally {
@@ -434,6 +772,21 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     run,
     rerun,
     runNotionOnly,
+    followup,
+    runExternalText,
+    runWrapUp,
+    resetMemory() {
+      meetingMemory?.reset?.();
+      lastExchange = null;
+      emitMemoryStatus();
+    },
+    setMemoryEnabled(val) {
+      meetingMemory?.setEnabled?.(Boolean(val));
+      emitMemoryStatus();
+    },
+    getMemoryStats() {
+      return meetingMemory?.getStats?.() || null;
+    },
     warmUp() {
       return typeof reader.warmUp === 'function' ? reader.warmUp() : false;
     },
@@ -450,6 +803,8 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     stop() {
       lastCaptured = null;
       lastAutoContext = null;
+      lastExchange = null;
+      meetingMemory?.reset?.();
       meetingIdentity?.reset?.();
       cancel();
       return reader.stop();
