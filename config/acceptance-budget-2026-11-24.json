@@ -15,7 +15,7 @@
     "inputUsdPerMillionTokens": 0.75,
     "outputUsdPerMillionTokens": 4.5,
     "updatedAt": "2026-11-24",
-    "validUntil": "2026-12-08",
+    "validUntil": "2026-12-24",
     "source": "https://developers.openai.com/api/docs/models/gpt-5.4-mini"
   },
   "additionalPricing": [
@@ -24,7 +24,7 @@
       "inputUsdPerMillionTokens": 0.2,
       "outputUsdPerMillionTokens": 1.25,
       "updatedAt": "2026-12-01",
-      "validUntil": "2026-12-08",
+      "validUntil": "2026-12-24",
       "source": "https://developers.openai.com/api/docs/models/gpt-5.4-nano"
     },
     {
@@ -32,7 +32,7 @@
       "inputUsdPerMillionTokens": 2.5,
       "outputUsdPerMillionTokens": 15.0,
       "updatedAt": "2026-12-01",
-      "validUntil": "2026-12-08",
+      "validUntil": "2026-12-24",
       "source": "https://developers.openai.com/api/docs/models/gpt-5.4"
     },
     {
@@ -40,7 +40,7 @@
       "inputUsdPerMillionTokens": 0.4,
       "outputUsdPerMillionTokens": 1.6,
       "updatedAt": "2026-12-01",
-      "validUntil": "2026-12-08",
+      "validUntil": "2026-12-24",
       "source": "https://developers.openai.com/api/docs/models/gpt-4.1-mini"
     },
     {
@@ -48,7 +48,7 @@
       "inputUsdPerMillionTokens": 2.0,
       "outputUsdPerMillionTokens": 8.0,
       "updatedAt": "2026-12-01",
-      "validUntil": "2026-12-08",
+      "validUntil": "2026-12-24",
       "source": "https://developers.openai.com/api/docs/models/gpt-4.1"
     }
   ]

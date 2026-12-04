@@ -566,7 +566,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     }
   }
 
-  async function runExternalText(commandId, operationId, { text = '', fast = false, adHocInstruction = null, roleOverride = null, useNotion = null, sourceKind = 'clipboard' } = {}) {
+  async function runExternalText(commandId, operationId, { text = '', fast = false, adHocInstruction = null, roleOverride = null, useNotion = null, sourceKind = 'clipboard', windowTitle = '' } = {}) {
     if (active || usedIds.has(operationId) || !/^[a-f0-9]{32}$/.test(operationId ?? '')) return;
     if (usedIds.size >= 4096) {
       emit({type:'desktop.error',operationId,code:'quota_exceeded'});
@@ -585,6 +585,9 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     try {
       const rawText = typeof text === 'string' ? text.replace(/\0/g, '').trim() : '';
       if (!rawText) return error('empty_context');
+      const cleanWindowTitle = typeof windowTitle === 'string'
+        ? windowTitle.replace(/[\x00-\x1f\x7f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80)
+        : '';
       const cmd = resolveDesktopCommand(commandId, commandRegistry, { adHocInstruction, roleOverride, useNotion });
       if (!demo && typeof prewarmAi === 'function') prewarmAi();
       const boundedFull = selectTranscriptContext(rawText, 12000);
@@ -651,9 +654,9 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         return error(result.code,result.jobId);
       }
       const capAt = now();
-      lastCaptured = { text: fast ? boundedFull : contextToSend, sourceKind: 'clipboard', sourceId: `clipboard:${hashId}`, meetingMeta: { meetingId: extMeetingMeta.id, epoch: 0, stability: 'clipboard', changed: false }, capturedAt: capAt };
+      lastCaptured = { text: fast ? boundedFull : contextToSend, sourceKind: 'clipboard', sourceId: `clipboard:${hashId}`, ...(cleanWindowTitle ? { windowTitle: cleanWindowTitle } : {}), meetingMeta: { meetingId: extMeetingMeta.id, epoch: 0, stability: 'clipboard', changed: false }, capturedAt: capAt };
       recordExchange({ commandId, instruction: adHocInstruction || cmd.title, hint: result.hint, sourceKind: 'clipboard', meetingId: extMeetingMeta.id });
-      emit({...result.hint,operationId,capturedAt:capAt,externalSource:true,sourceKind,reusableContext:true,latency:{...latency,operationId,worker_ms:performance.now()-started}});
+      emit({...result.hint,operationId,capturedAt:capAt,externalSource:true,sourceKind,...(cleanWindowTitle ? { windowTitle: cleanWindowTitle } : {}),reusableContext:true,latency:{...latency,operationId,worker_ms:performance.now()-started}});
     } catch {
       error(signal.aborted ? 'cancelled' : 'command_failed');
     } finally {
@@ -662,7 +665,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     }
   }
 
-  async function runWrapUp(operationId, { roleOverride = null, useNotion = false } = {}) {
+  async function runWrapUp(operationId, { roleOverride = null, useNotion = false, modelOverride = null, refineInstruction = null } = {}) {
     if (active || usedIds.has(operationId) || !/^[a-f0-9]{32}$/.test(operationId ?? '')) return;
     if (usedIds.size >= 4096) {
       emit({type:'desktop.error',operationId,code:'quota_exceeded'});
@@ -679,6 +682,12 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
       emit({type:'desktop.error',operationId,code,jobId,reusableContext:Boolean(lastCaptured),...(cleanDiag ? {diag:cleanDiag} : {}),latency:{...latency,operationId,worker_ms:performance.now()-started}});
     };
     try {
+      const cleanModel = typeof modelOverride === 'string' && /^[a-zA-Z0-9._-]{3,60}$/.test(modelOverride.trim())
+        ? modelOverride.trim()
+        : '';
+      const cleanRefine = typeof refineInstruction === 'string'
+        ? refineInstruction.replace(/[\x00-\x1f\x7f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 1400)
+        : '';
       if (!demo && typeof prewarmAi === 'function') prewarmAi();
       let sourceText = meetingMemory ? meetingMemory.getFullTranscript({ maxChars: 10000 }) : '';
       let metaId = meetingMemory?.getStats?.().meetingId || lastCaptured?.meetingMeta?.meetingId || 'wrapup';
@@ -687,7 +696,8 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
       if (!sourceText && lastCaptured?.text) {
         sourceText = selectTranscriptContext(lastCaptured.text, 10000);
       }
-      if (!sourceText) {
+      const prevWrapUp = lastExchange?.fullText ? String(lastExchange.fullText) : '';
+      if (!sourceText && !(cleanRefine && prevWrapUp)) {
         const cap = await reader.capture({ signal, maxTokens: 1200, maxChars: 24000 });
         if (signal.aborted) return error('cancelled');
         if (!cap?.ok || !cap.text?.trim()) return error(cap?.code || 'empty_context', undefined, cap?.diag);
@@ -706,11 +716,16 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         lastCaptured = { text: sourceText, sourceKind: 'fireflies', sourceId: cap.sourceId ?? null, meetingMeta: capMeta, capturedAt: now() };
       }
 
+      const baseInstr = cleanRefine
+        ? `Przygotuj zaktualizowane podsumowanie całego spotkania (MoM, Action Items i szkic maila follow-up) zgodnie ze wskazówką użytkownika: ${cleanRefine}`.slice(0, 1950)
+        : 'Przygotuj zwięzłe podsumowanie całego spotkania: główne ustalenia i decyzje (MoM), listę Action Items (kto / co / termin) oraz gotowy szkic maila follow-up po spotkaniu.';
+
       const wrapUpCmd = createAdHocCommand(
-        'Przygotuj zwięzłe podsumowanie całego spotkania: główne ustalenia i decyzje (MoM), listę Action Items (kto / co / termin) oraz gotowy szkic maila follow-up po spotkaniu.',
+        baseInstr,
         {
           role: roleOverride ?? 'auto',
           style: 'structured',
+          model: cleanModel,
           useNotion: Boolean(useNotion)
         }
       );
@@ -722,11 +737,21 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         maxOutputTokens: 1600,
         maxAnswerChars: 6000
       });
-      if (!session.update(sourceText, { meetingId: metaId, epoch: metaEpoch })) return error('empty_context');
+      if (sourceText && !session.update(sourceText, { meetingId: metaId, epoch: metaEpoch })) return error('empty_context');
+      const followUpCtx = cleanRefine && prevWrapUp
+        ? {
+            previousAnswer: prevWrapUp.slice(0, 5000),
+            turns: (lastExchange.turns || []).slice(-2),
+            hasTranscript: Boolean(sourceText),
+            meetingId: metaId
+          }
+        : null;
       const result = await service.request({
         commandId: 'wrapup',
         commandOverride: wrapCmdFull,
         wrapUpMode: true,
+        followUpContext: followUpCtx,
+        allowEmptyTranscript: Boolean(cleanRefine && prevWrapUp),
         latency,
         isRerun: true,
         signal,
@@ -744,7 +769,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
       }
       const wu = result.wrapUp || {};
       if (meetingMemory && wu.summaryMarkdown) meetingMemory.setAiDigest(wu.summaryMarkdown);
-      recordExchange({ commandId: 'wrapup', instruction: 'Podsumowanie spotkania', hint: result.hint, sourceKind: lastCaptured?.sourceKind || 'fireflies', meetingId: metaId });
+      recordExchange({ commandId: 'wrapup', instruction: baseInstr, hint: result.hint, sourceKind: lastCaptured?.sourceKind || 'fireflies', meetingId: metaId });
       emit({
         schemaVersion: 1,
         type: 'wrapup.ready',
@@ -757,6 +782,8 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         notionBodyMarkdown: wu.notionBodyMarkdown || wu.summaryMarkdown || result.hint.shortAnswer,
         notionClient: result.hint.notionClient || null,
         notionSources: result.hint.notionSources || [],
+        modelId: cleanModel || null,
+        refined: Boolean(cleanRefine),
         stats: meetingMemory ? meetingMemory.getStats() : null,
         latency:{...latency,operationId,worker_ms:performance.now()-started}
       });
@@ -768,6 +795,43 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     }
   }
 
+  let silentCaptureInFlight = false;
+  async function refreshMemorySilently() {
+    if (!meetingMemory || !meetingMemory.isEnabled?.()) {
+      emitMemoryStatus();
+      return { ok: false, skipped: 'memory_disabled' };
+    }
+    if (active || silentCaptureInFlight) {
+      return { ok: false, skipped: 'busy' };
+    }
+    silentCaptureInFlight = true;
+    const jobController = new AbortController();
+    try {
+      const cap = await reader.capture({ signal: jobController.signal, maxTokens: 900, maxChars: 14000 });
+      if (!cap?.ok || !cap.text?.trim()) {
+        return { ok: false, skipped: cap?.code || 'capture_unavailable' };
+      }
+      const idInfo = meetingIdentity.resolve({
+        sourceId: cap.sourceId ?? '',
+        text: cap.text,
+        externalMeetingId: cap.meetingHint ?? '',
+        nowMs: Number.isFinite(cap.capturedAt) ? cap.capturedAt : now()
+      });
+      const nextStats = meetingMemory.ingestCapture({
+        meetingId: idInfo.meetingId,
+        epoch: idInfo.epoch,
+        text: cap.text,
+        capturedAt: Number.isFinite(cap.capturedAt) ? cap.capturedAt : now()
+      });
+      emit({ type: 'memory.status', ...nextStats, silentCapture: true });
+      return { ok: true, stats: nextStats };
+    } catch {
+      return { ok: false, skipped: 'capture_failed' };
+    } finally {
+      silentCaptureInFlight = false;
+    }
+  }
+
   return {
     run,
     rerun,
@@ -775,6 +839,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     followup,
     runExternalText,
     runWrapUp,
+    refreshMemorySilently,
     resetMemory() {
       meetingMemory?.reset?.();
       lastExchange = null;
@@ -786,6 +851,14 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     },
     getMemoryStats() {
       return meetingMemory?.getStats?.() || null;
+    },
+    getMemoryLines(opts) {
+      return meetingMemory?.getLines?.(opts) || [];
+    },
+    deleteMemoryLine(index) {
+      const res = meetingMemory?.removeLine?.(index) || { removed: false, stats: null };
+      emitMemoryStatus();
+      return res;
     },
     warmUp() {
       return typeof reader.warmUp === 'function' ? reader.warmUp() : false;

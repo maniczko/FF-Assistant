@@ -634,10 +634,11 @@ try {
     Wait-ForUi { $sessState.AcceptedTriggers -gt $trigBeforeFollowUp -and (& $wpf.IsShown) -and -not $sessState.ActiveHint -and -not $sessState.DesktopRequest -and $sessState.LastSourceLabel -match 'Follow-up' } 'card-adhoc-followup'
     if ($wpf.Context.FollowUpForAdHoc -ne $false) { throw 'FollowUpForAdHoc should reset after submitting follow-up.' }
 
-    # Krok 1: Clipboard / selection assist with PrivacyGate preview & approval
+    # Krok 1: Clipboard / selection assist with PrivacyGate preview, approval & window title context
     $fast.Checked = $false
     [System.Windows.Forms.Application]::DoEvents()
     $form.Tag['TestClipboardOverride'] = 'Klient wymaga uruchomienia SSO do 15 stycznia.'
+    $form.Tag['TestWindowTitleOverride'] = 'Outlook - Re: Oferta Q1'
     try {
         Start-Sleep -Milliseconds 1350
         $sessState.LastAskUtc = [DateTime]::UtcNow.AddSeconds(-5)
@@ -645,12 +646,13 @@ try {
         $wpfMain.Controls.BtnClipboardAssist.RaiseEvent($trayClickEv)
         Wait-ForUi { $sessState.AcceptedTriggers -gt $trigBeforeClip -and $approve.Enabled -and $preview.Text -match 'SSO do 15 stycznia' } 'clipboard-assist-preview'
         $approve.PerformClick()
-        Wait-ForUi { (& $wpf.IsShown) -and -not $sessState.ActiveHint -and -not $sessState.DesktopRequest -and $sessState.LastSourceLabel -match 'Schowek systemowy' } 'clipboard-assist-complete'
+        Wait-ForUi { (& $wpf.IsShown) -and -not $sessState.ActiveHint -and -not $sessState.DesktopRequest -and $sessState.LastSourceLabel -match 'Schowek systemowy' -and $sessState.LastSourceLabel -match 'Outlook - Re: Oferta Q1' } 'clipboard-assist-complete'
     } finally {
         $null = $form.Tag.Remove('TestClipboardOverride')
+        $null = $form.Tag.Remove('TestWindowTitleOverride')
     }
 
-    # Krok 2: Running Context (MemoryBar) toggle, stats display & reset
+    # Krok 2: Running Context (MemoryBar) toggle, silent 0-API refresh, RAM timeline viewer & reset
     $fast.Checked = $true
     [System.Windows.Forms.Application]::DoEvents()
     if ($null -eq $sessState.LastMemoryStats -or [int]$sessState.LastMemoryStats.utteranceCount -lt 1 -or $wpfMain.Controls.MemoryStatusText.Text -notmatch 'linii') {
@@ -659,7 +661,25 @@ try {
     $wpfMain.Controls.BtnResetMemory.RaiseEvent($trayClickEv)
     Wait-ForUi { $null -ne $sessState.LastMemoryStats -and [int]$sessState.LastMemoryStats.utteranceCount -eq 0 -and $wpfMain.Controls.MemoryStatusText.Text -eq '0 wypowiedzi (RAM)' } 'memory-bar-reset'
 
-    # Repopulate memory via fast hint, then run Krok 2 Wrap-Up window (MoM / Action Items / Email)
+    # Silent auto-buffer refresh populates RAM with 0 OpenAI calls
+    $wpfMain.Controls.ToggleAutoMemory.IsChecked = $true
+    [System.Windows.Forms.Application]::DoEvents()
+    & $form.Tag.TestAutoMemoryTick
+    Wait-ForUi { $null -ne $sessState.LastMemoryStats -and [int]$sessState.LastMemoryStats.utteranceCount -ge 1 } 'memory-silent-auto-refresh'
+    $wpfMain.Controls.ToggleAutoMemory.IsChecked = $false
+    [System.Windows.Forms.Application]::DoEvents()
+
+    # Open RAM Timeline Viewer and delete 1 line
+    $memWin = & $form.Tag.OpenMemoryTimeline
+    Wait-ForUi { $null -ne $sessState.MemoryTimelineForm -and -not $sessState.MemoryTimelineForm.IsDisposed -and $sessState.MemoryTimelineForm.Controls.ListBox.Items.Count -ge 1 } 'memory-timeline-open'
+    $beforeDelCnt = $sessState.MemoryTimelineForm.Controls.ListBox.Items.Count
+    $sessState.MemoryTimelineForm.Controls.ListBox.SelectedIndex = 0
+    $sessState.MemoryTimelineForm.Controls.DeleteBtn.RaiseEvent($trayClickEv)
+    Wait-ForUi { $sessState.MemoryTimelineForm.Controls.ListBox.Items.Count -lt $beforeDelCnt } 'memory-timeline-delete-line'
+    & $sessState.MemoryTimelineForm.Close
+    [System.Windows.Forms.Application]::DoEvents()
+
+    # Repopulate memory cleanly via fast hint, then run Krok 2 Wrap-Up window + in-place EN refinement
     Start-Sleep -Milliseconds 1350
     $sessState.LastAskUtc = [DateTime]::UtcNow.AddSeconds(-5)
     $trigBeforeMem = $sessState.AcceptedTriggers
@@ -676,8 +696,31 @@ try {
     $sessState.WrapUpForm.Controls.TabEmailBtn.RaiseEvent($trayClickEv)
     [System.Windows.Forms.Application]::DoEvents()
     if ($sessState.WrapUpForm.ActiveTab -cne 'email') { throw 'WrapUpForm did not switch to Email tab.' }
+    Start-Sleep -Milliseconds 1350
+    $sessState.LastAskUtc = [DateTime]::UtcNow.AddSeconds(-5)
+    $sessState.WrapUpForm.Controls.ModelCombo.SelectedIndex = 2
+    $sessState.WrapUpForm.Controls.QuickEnBtn.RaiseEvent($trayClickEv)
+    Wait-ForUi { -not $sessState.ActiveHint -and -not $sessState.DesktopRequest -and $sessState.WrapUpForm.Title -match 'Meeting Summary' } 'wrapup-inplace-en-refine'
     & $sessState.WrapUpForm.Close
     [System.Windows.Forms.Application]::DoEvents()
+
+    # Budget pricing validity helper (isolated temp file only, never mutates repo file)
+    $budgetTmpDir = Join-Path ([IO.Path]::GetTempPath()) ('ff-budget-test-' + [guid]::NewGuid().ToString('N'))
+    try {
+        [void][IO.Directory]::CreateDirectory($budgetTmpDir)
+        $tmpBudget = Join-Path $budgetTmpDir 'temp-budget.json'
+        Copy-Item -LiteralPath (Join-Path $root 'config\acceptance-budget-2026-11-24.json') -Destination $tmpBudget -Force
+        $updBudget = Update-FfBudgetPricingValidity -Path $tmpBudget -ValidDays 29 -ReferenceUtc ([DateTime]::new(2026, 12, 4, 12, 0, 0, [DateTimeKind]::Utc))
+        if ($updBudget.UpdatedAt -cne '2026-12-04' -or $updBudget.ValidUntil -cne '2027-01-02') {
+            throw ('Unexpected renewed budget validity dates: ' + $updBudget.UpdatedAt + ' -> ' + $updBudget.ValidUntil)
+        }
+        $bakBudgets = @(Get-ChildItem -LiteralPath $budgetTmpDir -Filter 'budget-pricing-*.bak' -File)
+        if ($bakBudgets.Count -lt 1) { throw 'Update-FfBudgetPricingValidity did not create .bak backup.' }
+    } finally {
+        if (Test-Path -LiteralPath $budgetTmpDir) {
+            Remove-Item -LiteralPath $budgetTmpDir -Recurse -Force
+        }
+    }
 
     $trayTexts = @($sessState.TrayMenu.Items | ForEach-Object { [string]$_.Text })
     if (-not ($trayTexts | Where-Object { $_ -like 'Ze schowka*' }) -or -not ($trayTexts | Where-Object { $_ -like 'Podsumuj spotkanie*' })) {
@@ -685,7 +728,7 @@ try {
     }
 
     & $form.Tag.SimulateSessionLock
-    Wait-ForUi { $sessState.AnswerHistory.Count -eq 0 -and $sessState.HistoryIndex -eq -1 -and $wpf.Context.Controls.HistoryNavPanel.Visibility -eq [System.Windows.Visibility]::Collapsed -and $wpf.Context.UseNotionForAdHoc -eq $false -and $sessState.LastAdHocUseNotion -eq $false -and $null -eq $sessState.LastWrapUpData -and ($null -eq $sessState.LastMemoryStats -or [int]$sessState.LastMemoryStats.utteranceCount -eq 0) } 'lock-wipes-ram-history'
+    Wait-ForUi { $sessState.AnswerHistory.Count -eq 0 -and $sessState.HistoryIndex -eq -1 -and $wpf.Context.Controls.HistoryNavPanel.Visibility -eq [System.Windows.Visibility]::Collapsed -and $wpf.Context.UseNotionForAdHoc -eq $false -and $sessState.LastAdHocUseNotion -eq $false -and $null -eq $sessState.LastWrapUpData -and ($null -eq $sessState.LastMemoryStats -or [int]$sessState.LastMemoryStats.utteranceCount -eq 0) -and $sessState.AutoMemoryEnabled -eq $false } 'lock-wipes-ram-history'
 
-    'PASS: Desktop WPF Fireflies main window, preview/slice, fast mode, rerun pill, DPI layout, WPF card, G09 copy guard, FF-087 lock wipe, FF-061 ConversationState, FF-021 debounce, FF-029 DPAPI, FF-038 edit, tray minimize/restore, preview auto-restore, readiness diodes/fix actions, card ad-hoc prompt, card +Notion ambiguous picker, action hotkeys Q/K/R/P/F/V, RAM history nav, rich Markdown formatting, FF-056 Emotion, Krok 1 Follow-up + Clipboard Assist, and Krok 2 Running Context + WrapUp verified.'
+    'PASS: Desktop WPF Fireflies main window, preview/slice, fast mode, rerun pill, DPI layout, WPF card, G09 copy guard, FF-087 lock wipe, FF-061 ConversationState, FF-021 debounce, FF-029 DPAPI, FF-038 edit, tray minimize/restore, preview auto-restore, readiness diodes/fix actions, card ad-hoc prompt, card +Notion ambiguous picker, action hotkeys Q/K/R/P/F/V, RAM history nav, rich Markdown formatting, FF-056 Emotion, Krok 1 Follow-up + Clipboard Assist + Window Context, and Krok 2 Running Context Timeline + Silent Auto-Buffer + WrapUp Refine + Budget Renew verified.'
 } finally { $form.Close(); $form.Dispose() }

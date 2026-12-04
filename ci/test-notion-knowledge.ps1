@@ -136,25 +136,82 @@ try {
     }
 
     $script:wuSavedPayload = $null
+    $script:wuRegenPayload = $null
+    $script:wuOpenedUrl = ''
     $wuWin = New-FfWpfWrapUpWindow -Title 'Podsumowanie Krok 2' -SummaryMarkdown '- Decyzja A' -ActionItemsMarkdown '- [ ] Jan: Wyslac oferte' -EmailDraftMarkdown 'Czesc, wysylamy oferte.' -NotionClient 'Klient Alfa' -MemoryStats ([pscustomobject]@{ utteranceCount = 12 }) -OnSaveToNotion {
         param($nTitle, $nDoc, $nClient)
         $script:wuSavedPayload = [pscustomobject]@{ title = $nTitle; doc = $nDoc; client = $nClient }
+    } -OnRegenerate {
+        param($refInstr, $useNot, $modId)
+        $script:wuRegenPayload = [pscustomobject]@{ instr = $refInstr; useNotion = $useNot; model = $modId }
+    } -OnOpenNotionUrl {
+        param($u)
+        $script:wuOpenedUrl = [string]$u
     }
     try {
         if ($wuWin.Controls.SaveNotionBtn.Visibility -ne [System.Windows.Visibility]::Visible) {
             throw 'WrapUpWindow SaveNotionBtn should be visible when -OnSaveToNotion is provided'
+        }
+        if ($wuWin.Controls.OpenNotionBtn.Visibility -ne [System.Windows.Visibility]::Collapsed) {
+            throw 'WrapUpWindow OpenNotionBtn must stay hidden before saving to Notion'
         }
         $wuClick = [System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)
         $wuWin.Controls.TabActionsBtn.RaiseEvent($wuClick)
         if ($wuWin.ActiveTab -cne 'actions') { throw 'WrapUpWindow failed to switch to actions tab' }
         $wuWin.Controls.TabEmailBtn.RaiseEvent($wuClick)
         if ($wuWin.ActiveTab -cne 'email') { throw 'WrapUpWindow failed to switch to email tab' }
+        $wuWin.Controls.NotionChk.IsChecked = $true
+        $wuWin.Controls.ModelCombo.SelectedIndex = 2
+        $wuWin.Controls.QuickEnBtn.RaiseEvent($wuClick)
+        if ($null -eq $script:wuRegenPayload -or $script:wuRegenPayload.useNotion -ne $true -or $script:wuRegenPayload.model -cne 'gpt-5.4') {
+            throw 'WrapUpWindow QuickEnBtn did not pass +Notion and gpt-5.4 model override to OnRegenerate'
+        }
+        & $wuWin.SetWrapUpData ([pscustomobject]@{
+            title = 'Meeting Summary EN'
+            summaryMarkdown = '- Decision A'
+            actionItemsMarkdown = '- [ ] Jan: Send offer'
+            emailDraftMarkdown = 'Subject: Summary'
+            notionBodyMarkdown = '## Summary'
+            notionClient = 'Klient Alfa'
+            modelId = 'gpt-5.4'
+            stats = [pscustomobject]@{ utteranceCount = 12 }
+        })
+        if ($wuWin.Title -cne 'Meeting Summary EN' -or -not $wuWin.Controls.RefineBtn.IsEnabled) {
+            throw 'SetWrapUpData did not update WrapUpWindow in place or re-enable RefineBtn'
+        }
+        & $wuWin.SetNotionSavedStatus 'Zapisano OK' 'https://www.notion.so/11111111111141118111111111111101'
+        if ($wuWin.Controls.OpenNotionBtn.Visibility -ne [System.Windows.Visibility]::Visible) {
+            throw 'SetNotionSavedStatus did not show OpenNotionBtn for safe HTTPS URL'
+        }
+        $wuWin.Controls.OpenNotionBtn.RaiseEvent($wuClick)
+        if ($script:wuOpenedUrl -cne 'https://www.notion.so/11111111111141118111111111111101') {
+            throw 'WrapUpWindow OpenNotionBtn did not forward saved Notion URL'
+        }
         $wuWin.Controls.SaveNotionBtn.RaiseEvent($wuClick)
-        if ($null -eq $script:wuSavedPayload -or $script:wuSavedPayload.title -cne 'Podsumowanie Krok 2' -or $script:wuSavedPayload.doc -notmatch 'Action Items' -or $script:wuSavedPayload.client -cne 'Klient Alfa') {
-            throw 'WrapUpWindow SaveNotionBtn did not forward title, document, and client'
+        if ($null -eq $script:wuSavedPayload -or $script:wuSavedPayload.title -cne 'Meeting Summary EN' -or $script:wuSavedPayload.doc -notmatch 'Action Items' -or $script:wuSavedPayload.client -cne 'Klient Alfa') {
+            throw 'WrapUpWindow SaveNotionBtn did not forward updated title, document, and client'
         }
     } finally {
         & $wuWin.Close
+    }
+
+    $script:memDelIdx = -1
+    $memWin = New-FfWpfMemoryTimelineWindow -Lines @(
+        [pscustomobject]@{ index = 0; text = 'Anna: Ustalamy budzet 45k PLN.' },
+        [pscustomobject]@{ index = 1; text = 'Piotr: Wysle draft do piatku.' }
+    ) -Stats ([pscustomobject]@{ utteranceCount = 2; totalChars = 64; speakers = @('Anna', 'Piotr') }) -OnDeleteLine {
+        param($idx)
+        $script:memDelIdx = $idx
+    }
+    try {
+        if ($memWin.Controls.ListBox.Items.Count -ne 2) { throw 'MemoryTimelineWindow did not populate 2 RAM lines' }
+        $memWin.Controls.SearchBox.Text = 'Piotr'
+        if ($memWin.Controls.ListBox.Items.Count -ne 1) { throw 'MemoryTimelineWindow SearchBox did not filter lines' }
+        $memWin.Controls.ListBox.SelectedIndex = 0
+        $memWin.Controls.DeleteBtn.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+        if ($script:memDelIdx -ne 1) { throw ('MemoryTimelineWindow DeleteBtn expected index 1, got: ' + $script:memDelIdx) }
+    } finally {
+        & $memWin.Close
     }
 
     Write-Output 'PASS: V1.1 Notion Knowledge Engine DPAPI, allowlist, writeTarget, WPF Wiedza/WrapUp, and source citations verified'

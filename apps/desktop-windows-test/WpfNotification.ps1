@@ -2775,9 +2775,12 @@ function global:New-FfWpfMainSurface {
         [scriptblock]$OnMinimizeToTray,
         [scriptblock]$OnDiagAction,
         [scriptblock]$OnClipboardAssist,
+        [scriptblock]$OnClipboardChooser,
         [scriptblock]$OnWrapUp,
         [scriptblock]$OnToggleMemory,
-        [scriptblock]$OnResetMemory
+        [scriptblock]$OnToggleAutoMemory,
+        [scriptblock]$OnResetMemory,
+        [scriptblock]$OnViewMemory
     )
     Initialize-FfWpfRuntime
 
@@ -3096,7 +3099,8 @@ function global:New-FfWpfMainSurface {
           <WrapPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
             <Button x:Name="BtnHint" Style="{StaticResource FfPrimaryBtn}" Content="Podpowiedz" Margin="0,0,8,4" IsEnabled="False"/>
             <Button x:Name="BtnAdHoc" Style="{StaticResource FfSecondaryBtn}" Content="Wlasne polecenie" Margin="0,0,8,4" IsEnabled="False"/>
-            <Button x:Name="BtnClipboardAssist" Style="{StaticResource FfSecondaryBtn}" Content="Ze schowka" Margin="0,0,8,4" IsEnabled="False" Visibility="Collapsed"/>
+            <Button x:Name="BtnClipboardAssist" Style="{StaticResource FfSecondaryBtn}" Content="Ze schowka" Margin="0,0,4,4" IsEnabled="False" Visibility="Collapsed"/>
+            <Button x:Name="BtnClipboardPick" Style="{StaticResource FfSecondaryBtn}" Content="..." Padding="10,7" Margin="0,0,8,4" IsEnabled="False" Visibility="Collapsed"/>
             <Button x:Name="BtnWrapUp" Style="{StaticResource FfSecondaryBtn}" Content="Podsumuj spotkanie" Margin="0,0,8,4" IsEnabled="False" Visibility="Collapsed"/>
             <Button x:Name="BtnAutoQuestions" Style="{StaticResource FfAutoQBtn}" Content="Auto pytania: wyl." Margin="0,0,8,4" IsEnabled="False"/>
             <Button x:Name="BtnCancel" Style="{StaticResource FfSecondaryBtn}" Content="Anuluj" Margin="0,0,8,4" IsEnabled="False"/>
@@ -3120,7 +3124,9 @@ function global:New-FfWpfMainSurface {
         </WrapPanel>
         <WrapPanel x:Name="MemoryBar" Grid.Row="4" Orientation="Horizontal" Margin="0,8,0,0" VerticalAlignment="Center" Visibility="Collapsed">
           <CheckBox x:Name="ToggleMemory" Style="{StaticResource FfToggleSwitch}" Content="Pamiec spotkania" IsChecked="True" VerticalAlignment="Center" Margin="0,0,12,0"/>
+          <CheckBox x:Name="ToggleAutoMemory" Style="{StaticResource FfToggleSwitch}" Content="Auto bufor (0 API)" IsChecked="False" VerticalAlignment="Center" Margin="0,0,12,0"/>
           <TextBlock x:Name="MemoryStatusText" Text="0 wypowiedzi (RAM)" Foreground="#9FA4C6" FontSize="11.5" VerticalAlignment="Center" Margin="0,0,10,0"/>
+          <Button x:Name="BtnViewMemory" Style="{StaticResource FfSecondaryBtn}" Content="Podglad osi czasu" Padding="9,3" FontSize="11" Margin="0,0,6,0" IsEnabled="False" VerticalAlignment="Center"/>
           <Button x:Name="BtnResetMemory" Style="{StaticResource FfSecondaryBtn}" Content="Resetuj pamiec" Padding="9,3" FontSize="11" IsEnabled="False" VerticalAlignment="Center"/>
         </WrapPanel>
       </Grid>
@@ -3277,6 +3283,7 @@ function global:New-FfWpfMainSurface {
     $btnHint = $root.FindName('BtnHint')
     $btnAdHoc = $root.FindName('BtnAdHoc')
     $btnClipboardAssist = $root.FindName('BtnClipboardAssist')
+    $btnClipboardPick = $root.FindName('BtnClipboardPick')
     $btnWrapUp = $root.FindName('BtnWrapUp')
     $btnAutoQuestions = $root.FindName('BtnAutoQuestions')
     $autoInterval = $root.FindName('AutoInterval')
@@ -3284,7 +3291,9 @@ function global:New-FfWpfMainSurface {
     $autoSchedule = $root.FindName('AutoSchedule')
     $memoryBar = $root.FindName('MemoryBar')
     $toggleMemory = $root.FindName('ToggleMemory')
+    $toggleAutoMemory = $root.FindName('ToggleAutoMemory')
     $memoryStatusText = $root.FindName('MemoryStatusText')
+    $btnViewMemory = $root.FindName('BtnViewMemory')
     $btnResetMemory = $root.FindName('BtnResetMemory')
     $btnCancel = $root.FindName('BtnCancel')
     $activeCmdHint = $root.FindName('ActiveCmdHint')
@@ -3341,6 +3350,11 @@ function global:New-FfWpfMainSurface {
         Set-FfWpfBtnIconText -Button $btnClipboardAssist -IconName 'copy' -Text 'Ze schowka' -IconHex '#C4B5FD' -IconSize 12
         $btnClipboardAssist.ToolTip = ('Przetw' + [char]0x00F3 + 'rz tekst ze schowka lub zaznaczenia poza spotkaniem')
     }
+    if ($null -ne $btnClipboardPick) {
+        $btnClipboardPick.Visibility = if ($IsDesktop) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
+        Set-FfWpfBtnIconText -Button $btnClipboardPick -IconName 'sliders' -Text 'Akcja...' -IconHex '#C4B5FD' -IconSize 11
+        $btnClipboardPick.ToolTip = ('Wybierz konkretn' + [char]0x0105 + ' akcj' + [char]0x0119 + ' lub wpisz pytanie dla tekstu ze schowka')
+    }
     if ($null -ne $btnWrapUp) {
         $btnWrapUp.Visibility = if ($IsDesktop) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
         Set-FfWpfBtnIconText -Button $btnWrapUp -IconName 'book' -Text 'Podsumuj spotkanie' -IconHex '#9EEAD9' -IconSize 12
@@ -3351,6 +3365,13 @@ function global:New-FfWpfMainSurface {
     }
     if ($null -ne $toggleMemory) {
         $toggleMemory.Content = ('Pami' + [char]0x0119 + [char]0x0107 + ' spotkania (Running Context)')
+    }
+    if ($null -ne $toggleAutoMemory) {
+        $toggleAutoMemory.Content = 'Auto bufor (0 API)'
+        $toggleAutoMemory.ToolTip = ('Co 2 min lokalnie pobiera now' + [char]0x0105 + ' tre' + [char]0x015B + [char]0x0107 + ' z Fireflies wy' + [char]0x0142 + [char]0x0105 + 'cznie do pami' + [char]0x0119 + 'ci RAM (bez OpenAI). Mo' + [char]0x017C + 'e na chwil' + [char]0x0119 + ' rozwin' + [char]0x0105 + [char]0x0107 + ' panel Fireflies.')
+    }
+    if ($null -ne $btnViewMemory) {
+        Set-FfWpfBtnIconText -Button $btnViewMemory -IconName 'book' -Text ('Podgl' + [char]0x0105 + 'd osi czasu') -IconHex '#C4B5FD' -IconSize 11
     }
     if ($null -ne $btnResetMemory) {
         Set-FfWpfBtnIconText -Button $btnResetMemory -IconName 'undo' -Text ('Resetuj pami' + [char]0x0119 + [char]0x0107) -IconHex '#C4B5FD' -IconSize 11
@@ -3616,8 +3637,11 @@ function global:New-FfWpfMainSurface {
         $btnHint.IsEnabled = $HintEnabled
         $btnAdHoc.IsEnabled = $HintEnabled -and $IsDesktop
         if ($null -ne $btnClipboardAssist) { $btnClipboardAssist.IsEnabled = $HintEnabled -and $IsDesktop }
+        if ($null -ne $btnClipboardPick) { $btnClipboardPick.IsEnabled = $HintEnabled -and $IsDesktop }
         if ($null -ne $btnWrapUp) { $btnWrapUp.IsEnabled = $HintEnabled -and $IsDesktop }
         if ($null -ne $toggleMemory) { $toggleMemory.IsEnabled = $Connected -and $IsDesktop }
+        if ($null -ne $toggleAutoMemory) { $toggleAutoMemory.IsEnabled = $Connected -and $IsDesktop }
+        if ($null -ne $btnViewMemory) { $btnViewMemory.IsEnabled = $Connected -and $IsDesktop }
         if ($null -ne $btnResetMemory) { $btnResetMemory.IsEnabled = $Connected -and $IsDesktop }
         $btnAutoQuestions.IsEnabled = $Connected -and $IsDesktop
         $btnCancel.IsEnabled = $CancelEnabled
@@ -3719,12 +3743,22 @@ function global:New-FfWpfMainSurface {
     if ($null -ne $btnClipboardAssist) {
         $btnClipboardAssist.Add_Click({ if ($OnClipboardAssist) { & $OnClipboardAssist } }.GetNewClosure())
     }
+    if ($null -ne $btnClipboardPick) {
+        $btnClipboardPick.Add_Click({ if ($OnClipboardChooser) { & $OnClipboardChooser } }.GetNewClosure())
+    }
     if ($null -ne $btnWrapUp) {
         $btnWrapUp.Add_Click({ if ($OnWrapUp) { & $OnWrapUp } }.GetNewClosure())
     }
     if ($null -ne $toggleMemory) {
         $toggleMemory.Add_Checked({ if (-not $ctx.SuppressToggle -and $OnToggleMemory) { & $OnToggleMemory $true } }.GetNewClosure())
         $toggleMemory.Add_Unchecked({ if (-not $ctx.SuppressToggle -and $OnToggleMemory) { & $OnToggleMemory $false } }.GetNewClosure())
+    }
+    if ($null -ne $toggleAutoMemory) {
+        $toggleAutoMemory.Add_Checked({ if (-not $ctx.SuppressToggle -and $OnToggleAutoMemory) { & $OnToggleAutoMemory $true } }.GetNewClosure())
+        $toggleAutoMemory.Add_Unchecked({ if (-not $ctx.SuppressToggle -and $OnToggleAutoMemory) { & $OnToggleAutoMemory $false } }.GetNewClosure())
+    }
+    if ($null -ne $btnViewMemory) {
+        $btnViewMemory.Add_Click({ if ($OnViewMemory) { & $OnViewMemory } }.GetNewClosure())
     }
     if ($null -ne $btnResetMemory) {
         $btnResetMemory.Add_Click({ if ($OnResetMemory) { & $OnResetMemory } }.GetNewClosure())
@@ -3735,6 +3769,10 @@ function global:New-FfWpfMainSurface {
         if ($null -eq $memoryStatusText) { return }
         if ($null -eq $stats) {
             $memoryStatusText.Text = '0 wypowiedzi (RAM)'
+            if ($null -ne $toggleAutoMemory) {
+                $ctx.SuppressToggle = $true
+                try { $toggleAutoMemory.IsChecked = $false } finally { $ctx.SuppressToggle = $false }
+            }
             return
         }
         $en = if ($null -ne $stats.PSObject.Properties['enabled']) { [bool]$stats.enabled } else { $true }
@@ -3743,6 +3781,10 @@ function global:New-FfWpfMainSurface {
         if ($null -ne $toggleMemory) {
             $ctx.SuppressToggle = $true
             try { if ($toggleMemory.IsChecked -ne $en) { $toggleMemory.IsChecked = $en } } finally { $ctx.SuppressToggle = $false }
+        }
+        if (-not $en -and $null -ne $toggleAutoMemory -and $toggleAutoMemory.IsChecked -eq $true) {
+            $ctx.SuppressToggle = $true
+            try { $toggleAutoMemory.IsChecked = $false } finally { $ctx.SuppressToggle = $false }
         }
         if (-not $en) {
             $memoryStatusText.Text = ('Wy' + [char]0x0142 + [char]0x0105 + 'czona')
@@ -3805,9 +3847,12 @@ function global:New-FfWpfMainSurface {
             BtnHint = $btnHint
             BtnAdHoc = $btnAdHoc
             BtnClipboardAssist = $btnClipboardAssist
+            BtnClipboardPick = $btnClipboardPick
             BtnWrapUp = $btnWrapUp
             ToggleMemory = $toggleMemory
+            ToggleAutoMemory = $toggleAutoMemory
             MemoryStatusText = $memoryStatusText
+            BtnViewMemory = $btnViewMemory
             BtnResetMemory = $btnResetMemory
             BtnAutoQuestions = $btnAutoQuestions
             AutoInterval = $autoInterval
@@ -4227,16 +4272,18 @@ function global:Show-FfWpfBudgetDialog {
         $OwnerForm = $null,
         $Summary,
         [scriptblock]$OnOpenConfigDir,
-        [scriptblock]$OnOpenKnowledge
+        [scriptblock]$OnOpenKnowledge,
+        [scriptblock]$OnOpenPricingUrl = $null,
+        [scriptblock]$OnRenewBudget = $null
     )
     Initialize-FfWpfRuntime
     $xaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="FF Assistant - Budzet i cennik modelu"
-        Width="540"
+        Width="600"
         SizeToContent="Height"
-        MinWidth="460"
+        MinWidth="500"
         WindowStartupLocation="CenterOwner"
         ResizeMode="NoResize"
         ShowInTaskbar="False"
@@ -4250,8 +4297,8 @@ function global:Show-FfWpfBudgetDialog {
       <Setter Property="Background" Value="#1E2038"/>
       <Setter Property="BorderBrush" Value="#34375C"/>
       <Setter Property="BorderThickness" Value="1"/>
-      <Setter Property="Padding" Value="13,7"/>
-      <Setter Property="FontSize" Value="12.5"/>
+      <Setter Property="Padding" Value="12,7"/>
+      <Setter Property="FontSize" Value="12"/>
       <Setter Property="FontWeight" Value="SemiBold"/>
       <Setter Property="Cursor" Value="Hand"/>
       <Setter Property="Template">
@@ -4264,6 +4311,9 @@ function global:Show-FfWpfBudgetDialog {
               <Trigger Property="IsMouseOver" Value="True">
                 <Setter TargetName="bd" Property="Background" Value="#2A2D4F"/>
                 <Setter TargetName="bd" Property="BorderBrush" Value="#8E6BFF"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter TargetName="bd" Property="Opacity" Value="0.45"/>
               </Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
@@ -4288,10 +4338,12 @@ function global:Show-FfWpfBudgetDialog {
       <TextBlock x:Name="BdDetails" Text="" Foreground="#E2E4F5" FontSize="12.5" LineHeight="20" TextWrapping="Wrap"/>
     </Border>
     <Grid Grid.Row="2">
-      <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
-        <Button x:Name="BdOpenDirBtn" Style="{StaticResource FfBdSecondaryBtn}" Content="Otworz folder config" Margin="0,0,8,0"/>
+      <WrapPanel Orientation="Horizontal" HorizontalAlignment="Left">
+        <Button x:Name="BdOpenDirBtn" Style="{StaticResource FfBdSecondaryBtn}" Content="Folder config" Margin="0,0,6,0"/>
+        <Button x:Name="BdPricingBtn" Style="{StaticResource FfBdSecondaryBtn}" Content="Cennik OpenAI" Margin="0,0,6,0"/>
+        <Button x:Name="BdRenewBtn" Style="{StaticResource FfBdSecondaryBtn}" Content="Przedluz o 30 dni" Background="#173835" BorderBrush="#2D7A72" Foreground="#CCFBF1" Margin="0,0,6,0" Visibility="Collapsed"/>
         <Button x:Name="BdNotionBtn" Style="{StaticResource FfBdSecondaryBtn}" Content="Wiedza (Notion)"/>
-      </StackPanel>
+      </WrapPanel>
       <Button x:Name="BdCloseBtn" Style="{StaticResource FfBdSecondaryBtn}" Content="Zamknij" HorizontalAlignment="Right"/>
     </Grid>
   </Grid>
@@ -4308,35 +4360,76 @@ function global:Show-FfWpfBudgetDialog {
     $subTb = $win.FindName('BdStatusSub')
     $detailsTb = $win.FindName('BdDetails')
     $dirBtn = $win.FindName('BdOpenDirBtn')
+    $pricingBtn = $win.FindName('BdPricingBtn')
+    $renewBtn = $win.FindName('BdRenewBtn')
     $notionBtn = $win.FindName('BdNotionBtn')
     $closeBtn = $win.FindName('BdCloseBtn')
 
     $win.Title = 'FF Assistant ' + [char]0x2014 + ' Bud' + [char]0x017C + 'et i cennik modelu'
     if ($null -ne $badge) { $badge.Child = New-FfWpfIconPath -Name 'shield' -Size 14 -BrushHex '#C4B5FD' }
     $titleTb.Text = 'Bud' + [char]0x017C + 'et i cennik modelu'
-    $statusStr = if (-not $Summary.Exists) {
-        'Brak pliku bud' + [char]0x017C + 'etu: ' + $Summary.BudgetPath
-    } elseif (-not $Summary.ValidJson) {
-        'Niepoprawny JSON konfiguracji bud' + [char]0x017C + 'etu'
-    } elseif ($Summary.Expired) {
-        'WYGAS' + [char]0x0141 + ' (' + $Summary.ValidUntil + ') ' + [char]0x2014 + ' zaktualizuj cennik OpenAI!'
-    } else {
-        'Aktywny ' + [char]0x2014 + ' wa' + [char]0x017C + 'ny do ' + $Summary.ValidUntil + ' (pozosta' + [char]0x0142 + 'o ' + $Summary.DaysLeft + ' dni)'
-    }
-    $subTb.Text = $statusStr
-    $subTb.Foreground = if ($Summary.Expired -or -not $Summary.Exists -or -not $Summary.ValidJson) { New-FfWpfBrush '#FCA5A5' } else { New-FfWpfBrush '#86EFAC' }
-    $detailsTb.Text = @(
-        'Domy' + [char]0x015B + 'lny model: ' + $(if ($Summary.ModelId) { $Summary.ModelId } else { 'nieznany' })
-        ('Koszt dzienny: $' + $Summary.SpentDayUsd + ' / $' + $Summary.MaxDayUsd + ' USD (' + $Summary.DayRequests + ' zapyta' + [char]0x0144 + ' dzisiaj)')
-        'Plik bud' + [char]0x017C + 'etu: ' + $Summary.BudgetPath
-        'Licznik lokalny: ' + $(if ($Summary.LedgerPath) { $Summary.LedgerPath } else { 'brak' })
-    ) -join [Environment]::NewLine
 
-    Set-FfWpfBtnIconText -Button $dirBtn -IconName 'folder' -Text ('Otw' + [char]0x00F3 + 'rz folder config') -IconHex '#C4B5FD' -IconSize 12
+    $renderBudgetSummary = {
+        param($curSum)
+        $statusStr = if (-not $curSum.Exists) {
+            'Brak pliku bud' + [char]0x017C + 'etu: ' + $curSum.BudgetPath
+        } elseif (-not $curSum.ValidJson) {
+            'Niepoprawny JSON konfiguracji bud' + [char]0x017C + 'etu'
+        } elseif ($curSum.Expired) {
+            'WYGAS' + [char]0x0141 + ' (' + $curSum.ValidUntil + ') ' + [char]0x2014 + ' sprawd' + [char]0x017A + ' stawki i od' + [char]0x015B + 'wie' + [char]0x017C + ' cennik OpenAI!'
+        } elseif ($curSum.DaysLeft -le 7) {
+            'UWAGA: wygasa za ' + $curSum.DaysLeft + ' dni (' + $curSum.ValidUntil + ') ' + [char]0x2014 + ' zweryfikuj cennik OpenAI.'
+        } else {
+            'Aktywny ' + [char]0x2014 + ' wa' + [char]0x017C + 'ny do ' + $curSum.ValidUntil + ' (pozosta' + [char]0x0142 + 'o ' + $curSum.DaysLeft + ' dni)'
+        }
+        $subTb.Text = $statusStr
+        $subTb.Foreground = if ($curSum.Expired -or -not $curSum.Exists -or -not $curSum.ValidJson) {
+            New-FfWpfBrush '#FCA5A5'
+        } elseif ($curSum.DaysLeft -le 7) {
+            New-FfWpfBrush '#FCD34D'
+        } else {
+            New-FfWpfBrush '#86EFAC'
+        }
+        $detailsTb.Text = @(
+            'Domy' + [char]0x015B + 'lny model: ' + $(if ($curSum.ModelId) { $curSum.ModelId } else { 'nieznany' })
+            ('Koszt dzienny: $' + $curSum.SpentDayUsd + ' / $' + $curSum.MaxDayUsd + ' USD (' + $curSum.DayRequests + ' zapyta' + [char]0x0144 + ' dzisiaj)')
+            'Plik bud' + [char]0x017C + 'etu: ' + $curSum.BudgetPath
+            'Licznik lokalny: ' + $(if ($curSum.LedgerPath) { $curSum.LedgerPath } else { 'brak' })
+        ) -join [Environment]::NewLine
+        if ($null -ne $renewBtn) {
+            $canRenew = ($null -ne $OnRenewBudget) -and $curSum.Exists -and $curSum.ValidJson
+            $renewBtn.Visibility = if ($canRenew) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
+        }
+    }.GetNewClosure()
+
+    & $renderBudgetSummary $Summary
+
+    Set-FfWpfBtnIconText -Button $dirBtn -IconName 'folder' -Text 'Folder config' -IconHex '#C4B5FD' -IconSize 12
+    Set-FfWpfBtnIconText -Button $pricingBtn -IconName 'shield' -Text 'Cennik OpenAI' -IconHex '#C4B5FD' -IconSize 11.5
+    if ($null -ne $renewBtn) {
+        Set-FfWpfBtnIconText -Button $renewBtn -IconName 'refresh' -Text ('Od' + [char]0x015B + 'wie' + [char]0x017C + ' (+30 dni)') -IconHex '#9EEAD9' -IconSize 11.5
+        $renewBtn.ToolTip = ('Potwierdza sprawdzenie aktualnych stawek OpenAI i od' + [char]0x015B + 'wie' + [char]0x017C + 'a dat' + [char]0x0119 + ' wa' + [char]0x017C + 'no' + [char]0x015B + 'ci pliku bud' + [char]0x017C + 'etu o 29 dni.')
+    }
     Set-FfWpfBtnIconText -Button $notionBtn -IconName 'book' -Text 'Wiedza (Notion)' -IconHex '#C4B5FD' -IconSize 12
     Set-FfWpfBtnIconText -Button $closeBtn -IconName 'close' -Text 'Zamknij' -IconHex '#C8CCE6' -IconSize 11.5
 
+    if ($null -eq $OnOpenPricingUrl -and $null -ne $pricingBtn) { $pricingBtn.Visibility = [System.Windows.Visibility]::Collapsed }
     $dirBtn.Add_Click({ if ($OnOpenConfigDir) { & $OnOpenConfigDir } }.GetNewClosure())
+    if ($null -ne $pricingBtn) {
+        $pricingBtn.Add_Click({ if ($OnOpenPricingUrl) { & $OnOpenPricingUrl 'https://developers.openai.com/api/docs/models/gpt-5.4-mini' } }.GetNewClosure())
+    }
+    if ($null -ne $renewBtn) {
+        $renewBtn.Add_Click({
+            if (-not $OnRenewBudget) { return }
+            try {
+                $updated = & $OnRenewBudget
+                if ($null -ne $updated) { & $renderBudgetSummary $updated }
+            } catch {
+                $subTb.Text = [string]$_.Exception.Message
+                $subTb.Foreground = New-FfWpfBrush '#FCA5A5'
+            }
+        }.GetNewClosure())
+    }
     $notionBtn.Add_Click({ $win.Close(); if ($OnOpenKnowledge) { & $OnOpenKnowledge } }.GetNewClosure())
     $closeBtn.Add_Click({ $win.Close() }.GetNewClosure())
     $win.Add_PreviewKeyDown({ if ($_.Key -eq [System.Windows.Input.Key]::Escape) { $win.Close(); $_.Handled = $true } }.GetNewClosure())
@@ -4529,18 +4622,22 @@ function global:New-FfWpfWrapUpWindow {
         [string]$NotionClient = '',
         [object[]]$NotionSources = @(),
         [object]$MemoryStats = $null,
+        [bool]$InitialUseNotion = $false,
+        [string]$InitialModel = '',
         [scriptblock]$OnCopyText = $null,
-        [scriptblock]$OnSaveToNotion = $null
+        [scriptblock]$OnSaveToNotion = $null,
+        [scriptblock]$OnRegenerate = $null,
+        [scriptblock]$OnOpenNotionUrl = $null
     )
     Initialize-FfWpfRuntime
     $xaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="FF Assistant - Podsumowanie spotkania"
-        Width="780"
-        Height="620"
-        MinWidth="560"
-        MinHeight="440"
+        Width="820"
+        Height="680"
+        MinWidth="600"
+        MinHeight="480"
         WindowStartupLocation="CenterScreen"
         Background="#111327"
         Foreground="#F4F5FA"
@@ -4567,6 +4664,9 @@ function global:New-FfWpfWrapUpWindow {
                 <Setter TargetName="bd" Property="Background" Value="#363965"/>
                 <Setter TargetName="bd" Property="BorderBrush" Value="#8F6EFF"/>
               </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter TargetName="bd" Property="Opacity" Value="0.45"/>
+              </Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
         </Setter.Value>
@@ -4581,6 +4681,7 @@ function global:New-FfWpfWrapUpWindow {
   </Window.Resources>
   <Grid Margin="20">
     <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
       <RowDefinition Height="Auto"/>
       <RowDefinition Height="Auto"/>
       <RowDefinition Height="*"/>
@@ -4599,12 +4700,39 @@ function global:New-FfWpfWrapUpWindow {
         <TextBlock x:Name="WuCopiedText" Text="Skopiowano" Foreground="#81E6D9" FontSize="11.5" FontWeight="SemiBold"/>
       </Border>
     </Grid>
-    <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,10">
+    <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,8">
       <Button x:Name="WuTabSummaryBtn" Style="{StaticResource FfWuPrimaryBtn}" Content="Podsumowanie (MoM)"/>
       <Button x:Name="WuTabActionsBtn" Style="{StaticResource FfWuBtn}" Content="Action Items"/>
       <Button x:Name="WuTabEmailBtn" Style="{StaticResource FfWuBtn}" Content="Szkic maila" Margin="0"/>
     </StackPanel>
-    <Grid Grid.Row="2">
+    <Border x:Name="WuRefineBar" Grid.Row="2" Background="#16182E" BorderBrush="#2D3158" BorderThickness="1" CornerRadius="9" Padding="9,7" Margin="0,0,0,10">
+      <Grid>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*"/>
+          <ColumnDefinition Width="Auto"/>
+          <ColumnDefinition Width="Auto"/>
+          <ColumnDefinition Width="Auto"/>
+          <ColumnDefinition Width="Auto"/>
+          <ColumnDefinition Width="Auto"/>
+        </Grid.ColumnDefinitions>
+        <Grid Grid.Column="0" Margin="0,0,8,0">
+          <TextBox x:Name="WuRefineBox" Background="#101222" Foreground="#F4F5FA" CaretBrush="#A88BFF" BorderBrush="#464972" BorderThickness="1" Padding="8,5" FontSize="12" VerticalContentAlignment="Center"/>
+          <TextBlock x:Name="WuRefinePh" Text="Korekta / np. przetlumacz na EN, skroc maila..." Foreground="#7D82A8" FontSize="11.5" Margin="10,0,8,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+        </Grid>
+        <ComboBox x:Name="WuModelCombo" Grid.Column="1" Width="138" Margin="0,0,8,0" VerticalAlignment="Center" ToolTip="Model do przeliczenia">
+          <ComboBoxItem Content="Domyslny" Tag=""/>
+          <ComboBoxItem Content="gpt-5.4-mini" Tag="gpt-5.4-mini"/>
+          <ComboBoxItem Content="gpt-5.4 (glebszy)" Tag="gpt-5.4"/>
+          <ComboBoxItem Content="gpt-5.4-nano" Tag="gpt-5.4-nano"/>
+          <ComboBoxItem Content="gpt-4.1" Tag="gpt-4.1"/>
+        </ComboBox>
+        <CheckBox x:Name="WuNotionChk" Grid.Column="2" Content="+ Notion" Foreground="#DFD6FF" VerticalAlignment="Center" Margin="0,0,8,0"/>
+        <Button x:Name="WuRefineBtn" Grid.Column="3" Style="{StaticResource FfWuPrimaryBtn}" Content="Przelicz" Padding="11,5" FontSize="12" Margin="0,0,6,0"/>
+        <Button x:Name="WuQuickEnBtn" Grid.Column="4" Style="{StaticResource FfWuBtn}" Content="EN" Padding="9,5" FontSize="11.5" Margin="0,0,6,0"/>
+        <Button x:Name="WuQuickShortBtn" Grid.Column="5" Style="{StaticResource FfWuBtn}" Content="Krocej" Padding="9,5" FontSize="11.5" Margin="0"/>
+      </Grid>
+    </Border>
+    <Grid Grid.Row="3">
       <Border x:Name="WuPreviewBorder" Background="#1C1D39" BorderBrush="#32345B" BorderThickness="1" CornerRadius="10" Padding="18,14">
         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
           <StackPanel x:Name="WuBodyPanel" Margin="0,0,4,0"/>
@@ -4624,12 +4752,13 @@ function global:New-FfWpfWrapUpWindow {
                FontFamily="Consolas, Segoe UI"
                FontSize="13"/>
     </Grid>
-    <Grid Grid.Row="3" Margin="0,12,0,0">
+    <Grid Grid.Row="4" Margin="0,12,0,0">
       <WrapPanel Orientation="Horizontal" HorizontalAlignment="Left">
         <Button x:Name="WuCopyTabBtn" Style="{StaticResource FfWuPrimaryBtn}" Content="Kopiuj zakladke" Margin="0,0,8,4"/>
         <Button x:Name="WuCopyAllBtn" Style="{StaticResource FfWuBtn}" Content="Kopiuj raport MD" Margin="0,0,8,4"/>
         <Button x:Name="WuEditToggleBtn" Style="{StaticResource FfWuBtn}" Content="Edytuj" Margin="0,0,8,4"/>
         <Button x:Name="WuSaveNotionBtn" Style="{StaticResource FfWuBtn}" Background="#173835" BorderBrush="#2D7A72" Foreground="#CCFBF1" Content="Zapisz do Notion" Margin="0,0,8,4"/>
+        <Button x:Name="WuOpenNotionBtn" Style="{StaticResource FfWuBtn}" Background="#1E3A5F" BorderBrush="#3B82F6" Foreground="#DBEAFE" Content="Otworz w Notion" Margin="0,0,8,4" Visibility="Collapsed"/>
       </WrapPanel>
       <Button x:Name="WuCloseBtn" Style="{StaticResource FfWuBtn}" HorizontalAlignment="Right" Margin="0,0,0,4" Content="Zamknij"/>
     </Grid>
@@ -4649,6 +4778,14 @@ function global:New-FfWpfWrapUpWindow {
     $tabSumBtn = $win.FindName('WuTabSummaryBtn')
     $tabActBtn = $win.FindName('WuTabActionsBtn')
     $tabMailBtn = $win.FindName('WuTabEmailBtn')
+    $refineBar = $win.FindName('WuRefineBar')
+    $refineBox = $win.FindName('WuRefineBox')
+    $refinePh = $win.FindName('WuRefinePh')
+    $modelCombo = $win.FindName('WuModelCombo')
+    $notionChk = $win.FindName('WuNotionChk')
+    $refineBtn = $win.FindName('WuRefineBtn')
+    $quickEnBtn = $win.FindName('WuQuickEnBtn')
+    $quickShortBtn = $win.FindName('WuQuickShortBtn')
     $previewBorder = $win.FindName('WuPreviewBorder')
     $bodyPanel = $win.FindName('WuBodyPanel')
     $editBox = $win.FindName('WuEditBox')
@@ -4656,18 +4793,28 @@ function global:New-FfWpfWrapUpWindow {
     $copyAllBtn = $win.FindName('WuCopyAllBtn')
     $editBtn = $win.FindName('WuEditToggleBtn')
     $saveNotionBtn = $win.FindName('WuSaveNotionBtn')
+    $openNotionBtn = $win.FindName('WuOpenNotionBtn')
     $closeBtn = $win.FindName('WuCloseBtn')
 
     $win.Title = 'FF Assistant ' + [char]0x2014 + ' Podsumowanie spotkania'
-    $titleTb.Text = if ($Title) { $Title } else { 'Podsumowanie spotkania' }
-    $metaParts = @('Tryb ko' + [char]0x0144 + 'cowy spotkania')
-    if ($null -ne $MemoryStats -and $null -ne $MemoryStats.PSObject.Properties['utteranceCount']) {
-        $metaParts += ('Pami' + [char]0x0119 + [char]0x0107 + ': ' + [string]$MemoryStats.utteranceCount + ' linii')
+    $refinePh.Text = 'Korekta / np. przet' + [char]0x0142 + 'umacz na EN, skr' + [char]0x00F3 + [char]0x0107 + ' maila...'
+    if ($null -ne $modelCombo -and $modelCombo.Items.Count -ge 3) {
+        $modelCombo.Items[0].Content = 'Domy' + [char]0x015B + 'lny model'
+        $modelCombo.Items[2].Content = 'gpt-5.4 (g' + [char]0x0142 + [char]0x0119 + 'bszy)'
+        $selIdx = 0
+        for ($mi = 0; $mi -lt $modelCombo.Items.Count; $mi++) {
+            if ([string]$modelCombo.Items[$mi].Tag -ceq $InitialModel) { $selIdx = $mi; break }
+        }
+        $modelCombo.SelectedIndex = $selIdx
     }
-    if ($NotionClient) { $metaParts += ('Klient: ' + $NotionClient) }
-    $metaTb.Text = ($metaParts -join '  |  ')
-    $copiedText.Text = 'Skopiowano ' + [char]0x2713
+    if ($null -ne $notionChk) { $notionChk.IsChecked = $InitialUseNotion }
+    if ($null -eq $OnRegenerate -and $null -ne $refineBar) { $refineBar.Visibility = [System.Windows.Visibility]::Collapsed }
+    if ($null -ne $quickShortBtn) { $quickShortBtn.Content = 'Kr' + [char]0x00F3 + 'cej' }
+    if ($null -ne $openNotionBtn) {
+        Set-FfWpfBtnIconText -Button $openNotionBtn -IconName 'book' -Text ('Otw' + [char]0x00F3 + 'rz w Notion') -IconHex '#93C5FD' -IconSize 12
+    }
 
+    $copiedText.Text = 'Skopiowano ' + [char]0x2713
     Set-FfWpfBtnIconText -Button $copyTabBtn -IconName 'copy' -Text ('Kopiuj zak' + [char]0x0142 + 'adk' + [char]0x0119) -IconHex '#FFFFFF' -IconSize 12
     Set-FfWpfBtnIconText -Button $copyAllBtn -IconName 'copy' -Text 'Kopiuj raport MD' -IconHex '#DFD6FF' -IconSize 12
     Set-FfWpfBtnIconText -Button $editBtn -IconName 'sliders' -Text 'Edytuj' -IconHex '#DFD6FF' -IconSize 12
@@ -4680,25 +4827,34 @@ function global:New-FfWpfWrapUpWindow {
         IsDisposed = $false
         ActiveTab = 'summary'
         IsEditMode = $false
-        Title = $titleTb.Text
+        Title = ''
         NotionClient = $NotionClient
+        SavedNotionUrl = ''
         Tabs = @{
-            summary = [string]$SummaryMarkdown
-            actions = $(if ($ActionItemsMarkdown) { [string]$ActionItemsMarkdown } else { '- Brak wyodr' + [char]0x0119 + 'bnionych zada' + [char]0x0144 + '.' })
-            email   = $(if ($EmailDraftMarkdown) { [string]$EmailDraftMarkdown } else { 'Temat: ' + $titleTb.Text + "`n`n" + [string]$SummaryMarkdown })
+            summary = ''
+            actions = ''
+            email   = ''
         }
         InitialNotionBody = [string]$NotionBodyMarkdown
         Controls = @{
             TitleText = $titleTb
+            MetaText = $metaTb
             BodyPanel = $bodyPanel
             EditBox = $editBox
             TabSummaryBtn = $tabSumBtn
             TabActionsBtn = $tabActBtn
             TabEmailBtn = $tabMailBtn
+            RefineBox = $refineBox
+            ModelCombo = $modelCombo
+            NotionChk = $notionChk
+            RefineBtn = $refineBtn
+            QuickEnBtn = $quickEnBtn
+            QuickShortBtn = $quickShortBtn
             CopyTabBtn = $copyTabBtn
             CopyAllBtn = $copyAllBtn
             EditToggleBtn = $editBtn
             SaveNotionBtn = $saveNotionBtn
+            OpenNotionBtn = $openNotionBtn
             CloseBtn = $closeBtn
             CopiedBadge = $copiedBadge
         }
@@ -4708,6 +4864,8 @@ function global:New-FfWpfWrapUpWindow {
             [void]$win.Activate()
         }.GetNewClosure()
         Close = { try { $win.Close() } catch {} }.GetNewClosure()
+        SetWrapUpData = $null
+        SetNotionSavedStatus = $null
     }
 
     $primSt = $win.TryFindResource('FfWuPrimaryBtn')
@@ -4740,12 +4898,105 @@ function global:New-FfWpfWrapUpWindow {
         }
     }.GetNewClosure()
 
+    $applyDataImpl = {
+        param(
+            [string]$nextTitle,
+            [string]$nextSummary,
+            [string]$nextActions,
+            [string]$nextEmail,
+            [string]$nextNotionBody,
+            [string]$nextClient,
+            $nextStats,
+            [string]$nextModelId = ''
+        )
+        $cleanTitle = if ($nextTitle) { $nextTitle } else { 'Podsumowanie spotkania' }
+        $wuState.Title = $cleanTitle
+        $wuState.NotionClient = $nextClient
+        $wuState.IsEditMode = $false
+        $titleTb.Text = $cleanTitle
+        $metaParts = @('Tryb ko' + [char]0x0144 + 'cowy spotkania')
+        if ($null -ne $nextStats -and $null -ne $nextStats.PSObject.Properties['utteranceCount']) {
+            $metaParts += ('Pami' + [char]0x0119 + [char]0x0107 + ': ' + [string]$nextStats.utteranceCount + ' linii')
+        }
+        if ($nextClient) { $metaParts += ('Klient: ' + $nextClient) }
+        if ($nextModelId) { $metaParts += ('Model: ' + $nextModelId) }
+        $metaTb.Text = ($metaParts -join '  |  ')
+        $wuState.Tabs['summary'] = [string]$nextSummary
+        $wuState.Tabs['actions'] = if ($nextActions) { [string]$nextActions } else { '- Brak wyodr' + [char]0x0119 + 'bnionych zada' + [char]0x0144 + '.' }
+        $wuState.Tabs['email'] = if ($nextEmail) { [string]$nextEmail } else { 'Temat: ' + $cleanTitle + "`n`n" + [string]$nextSummary }
+        $wuState.InitialNotionBody = [string]$nextNotionBody
+        if ($null -ne $refineBtn) { $refineBtn.IsEnabled = $true }
+        if ($null -ne $quickEnBtn) { $quickEnBtn.IsEnabled = $true }
+        if ($null -ne $quickShortBtn) { $quickShortBtn.IsEnabled = $true }
+        & $renderActiveTab
+    }.GetNewClosure()
+
+    $wuState.SetWrapUpData = {
+        param($payload)
+        if ($null -eq $payload -or $wuState.IsDisposed) { return }
+        $pTitle = if ($payload.PSObject.Properties['title'] -and $payload.title) { [string]$payload.title } else { 'Podsumowanie spotkania' }
+        $pSum = if ($payload.PSObject.Properties['summaryMarkdown']) { [string]$payload.summaryMarkdown } else { '' }
+        $pAct = if ($payload.PSObject.Properties['actionItemsMarkdown']) { [string]$payload.actionItemsMarkdown } else { '' }
+        $pMail = if ($payload.PSObject.Properties['emailDraftMarkdown']) { [string]$payload.emailDraftMarkdown } else { '' }
+        $pNb = if ($payload.PSObject.Properties['notionBodyMarkdown']) { [string]$payload.notionBodyMarkdown } else { $pSum }
+        $pCl = if ($payload.PSObject.Properties['notionClient'] -and $payload.notionClient) { [string]$payload.notionClient } else { '' }
+        $pSt = if ($payload.PSObject.Properties['stats']) { $payload.stats } else { $null }
+        $pMod = if ($payload.PSObject.Properties['modelId'] -and $payload.modelId) { [string]$payload.modelId } else { '' }
+        & $applyDataImpl $pTitle $pSum $pAct $pMail $pNb $pCl $pSt $pMod
+    }.GetNewClosure()
+
+    $wuState.SetNotionSavedStatus = {
+        param([string]$msg, [string]$url = '')
+        if ($wuState.IsDisposed) { return }
+        if ($null -ne $copiedText) { $copiedText.Text = if ($msg) { $msg } else { 'Zapisano w Notion ' + [char]0x2713 } }
+        if ($null -ne $copiedBadge) { $copiedBadge.Visibility = [System.Windows.Visibility]::Visible }
+        $wuState.SavedNotionUrl = $url
+        if ($null -ne $openNotionBtn) {
+            $openNotionBtn.Visibility = if ($url -match '^https://') { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
+        }
+    }.GetNewClosure()
+
     $switchTab = {
         param([string]$nextTab)
         & $syncCurrentEditToState
         $wuState.ActiveTab = $nextTab
         & $renderActiveTab
     }.GetNewClosure()
+
+    $triggerRegen = {
+        param([string]$overrideInstr = $null)
+        if (-not $OnRegenerate) { return }
+        $instrVal = if ($null -ne $overrideInstr) { $overrideInstr } elseif ($null -ne $refineBox) { ([string]$refineBox.Text).Trim() } else { '' }
+        $selModel = if ($null -ne $modelCombo -and $null -ne $modelCombo.SelectedItem) { [string]$modelCombo.SelectedItem.Tag } else { '' }
+        $useNot = ($null -ne $notionChk -and $notionChk.IsChecked -eq $true)
+        if ($null -ne $refineBtn) { $refineBtn.IsEnabled = $false }
+        if ($null -ne $quickEnBtn) { $quickEnBtn.IsEnabled = $false }
+        if ($null -ne $quickShortBtn) { $quickShortBtn.IsEnabled = $false }
+        try {
+            & $OnRegenerate $instrVal $useNot $selModel
+        } catch {
+            if ($null -ne $refineBtn) { $refineBtn.IsEnabled = $true }
+            if ($null -ne $quickEnBtn) { $quickEnBtn.IsEnabled = $true }
+            if ($null -ne $quickShortBtn) { $quickShortBtn.IsEnabled = $true }
+        }
+    }.GetNewClosure()
+
+    if ($null -ne $refineBox) {
+        $refineBox.Add_TextChanged({
+            if ($null -ne $refinePh) {
+                $refinePh.Visibility = if ([string]::IsNullOrEmpty($refineBox.Text)) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
+            }
+        }.GetNewClosure())
+        $refineBox.Add_KeyDown({
+            if ($_.Key -eq [System.Windows.Input.Key]::Return) {
+                & $triggerRegen $null
+                $_.Handled = $true
+            }
+        }.GetNewClosure())
+    }
+    if ($null -ne $refineBtn) { $refineBtn.Add_Click({ & $triggerRegen $null }.GetNewClosure()) }
+    if ($null -ne $quickEnBtn) { $quickEnBtn.Add_Click({ & $triggerRegen 'Przetlumacz cale podsumowanie, Action Items i szkic maila na jezyk angielski (English).' }.GetNewClosure()) }
+    if ($null -ne $quickShortBtn) { $quickShortBtn.Add_Click({ & $triggerRegen 'Skroc podsumowanie i szkic maila do najbardziej zwiezlej formy (maks. 4-5 zdan).' }.GetNewClosure()) }
 
     $tabSumBtn.Add_Click({ & $switchTab 'summary' }.GetNewClosure())
     $tabActBtn.Add_Click({ & $switchTab 'actions' }.GetNewClosure())
@@ -4763,6 +5014,7 @@ function global:New-FfWpfWrapUpWindow {
         $raw = [string]$wuState.Tabs[$wuState.ActiveTab]
         $plain = if ($wuState.ActiveTab -ceq 'email') { $raw } else { ConvertTo-FfPlainText -Markdown $raw }
         if ($OnCopyText) { & $OnCopyText $plain }
+        if ($null -ne $copiedText) { $copiedText.Text = 'Skopiowano ' + [char]0x2713 }
         $copiedBadge.Visibility = [System.Windows.Visibility]::Visible
     }.GetNewClosure())
 
@@ -4781,6 +5033,7 @@ function global:New-FfWpfWrapUpWindow {
             [string]$wuState.Tabs['email']
         ) -join "`n"
         if ($OnCopyText) { & $OnCopyText $fullMd }
+        if ($null -ne $copiedText) { $copiedText.Text = 'Skopiowano ' + [char]0x2713 }
         $copiedBadge.Visibility = [System.Windows.Visibility]::Visible
     }.GetNewClosure())
 
@@ -4798,13 +5051,21 @@ function global:New-FfWpfWrapUpWindow {
         }
     }.GetNewClosure())
 
+    if ($null -ne $openNotionBtn) {
+        $openNotionBtn.Add_Click({
+            if ($wuState.SavedNotionUrl -and $OnOpenNotionUrl) {
+                & $OnOpenNotionUrl ([string]$wuState.SavedNotionUrl)
+            }
+        }.GetNewClosure())
+    }
+
     $closeBtn.Add_Click({ $win.Close() }.GetNewClosure())
     $win.Add_Closed({ $wuState.IsDisposed = $true }.GetNewClosure())
     $win.Add_PreviewKeyDown({
         if ($_.Key -eq [System.Windows.Input.Key]::Escape) { $win.Close(); $_.Handled = $true }
     }.GetNewClosure())
 
-    & $renderActiveTab
+    & $applyDataImpl $Title $SummaryMarkdown $ActionItemsMarkdown $EmailDraftMarkdown $NotionBodyMarkdown $NotionClient $MemoryStats $InitialModel
     return $wuState
 }
 
@@ -4815,17 +5076,18 @@ function global:Show-FfWpfNotionWritePreviewDialog {
         [string]$InitialContent = '',
         [string]$InitialClient = '',
         $SourcesConfig = $null,
-        [scriptblock]$OnSaveWriteTarget = $null
+        [scriptblock]$OnSaveWriteTarget = $null,
+        [scriptblock]$OnInspectTarget = $null
     )
     Initialize-FfWpfRuntime
     $xaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="FF Assistant - Podglad zapisu do Notion"
-        Width="660"
-        Height="610"
-        MinWidth="520"
-        MinHeight="460"
+        Width="720"
+        Height="680"
+        MinWidth="540"
+        MinHeight="500"
         WindowStartupLocation="CenterOwner"
         ShowInTaskbar="False"
         Background="#111327"
@@ -4872,6 +5134,7 @@ function global:Show-FfWpfNotionWritePreviewDialog {
       <RowDefinition Height="Auto"/>
       <RowDefinition Height="Auto"/>
       <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
       <RowDefinition Height="*"/>
       <RowDefinition Height="Auto"/>
     </Grid.RowDefinitions>
@@ -4887,13 +5150,15 @@ function global:Show-FfWpfNotionWritePreviewDialog {
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width="*"/>
             <ColumnDefinition Width="120"/>
+            <ColumnDefinition Width="Auto"/>
           </Grid.ColumnDefinitions>
           <TextBox x:Name="NwTargetIdBox" Grid.Column="0" Background="#101222" Foreground="#F4F5FA" CaretBrush="#A88BFF" BorderBrush="#464972" BorderThickness="1" Padding="7,5" Margin="0,0,8,0" ToolTip="URL lub ID bazy/strony Notion"/>
-          <ComboBox x:Name="NwKindCombo" Grid.Column="1">
+          <ComboBox x:Name="NwKindCombo" Grid.Column="1" Margin="0,0,8,0">
             <ComboBoxItem Content="database"/>
             <ComboBoxItem Content="page"/>
             <ComboBoxItem Content="data_source"/>
           </ComboBox>
+          <Button x:Name="NwInspectBtn" Grid.Column="2" Style="{StaticResource FfNwBtn}" Content="Sprawdz kolumny" Padding="10,5" FontSize="11.5"/>
         </Grid>
         <Grid>
           <Grid.ColumnDefinitions>
@@ -4903,9 +5168,12 @@ function global:Show-FfWpfNotionWritePreviewDialog {
           <TextBlock x:Name="NwModeHint" Grid.Column="0" Text="" Foreground="#9FA4C6" FontSize="11.5" VerticalAlignment="Center" TextWrapping="Wrap"/>
           <CheckBox x:Name="NwRememberChk" Grid.Column="1" Content="Zapamietaj jako domyslny cel" Foreground="#D6D9EE" FontSize="11.5" VerticalAlignment="Center"/>
         </Grid>
+        <Border x:Name="NwSchemaBorder" Background="#121428" BorderBrush="#2A2E52" BorderThickness="1" CornerRadius="7" Padding="8,6" Margin="0,8,0,0" Visibility="Collapsed">
+          <TextBlock x:Name="NwSchemaText" Text="" Foreground="#A5F3FC" FontSize="11.5" TextWrapping="Wrap"/>
+        </Border>
       </StackPanel>
     </Border>
-    <Grid Grid.Row="2" Margin="0,0,0,10">
+    <Grid Grid.Row="2" Margin="0,0,0,8">
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="2*"/>
         <ColumnDefinition Width="*"/>
@@ -4915,7 +5183,17 @@ function global:Show-FfWpfNotionWritePreviewDialog {
       <TextBox x:Name="NwClientBox" Grid.Column="1" Background="#17192D" Foreground="#F4F5FA" CaretBrush="#A88BFF" BorderBrush="#464972" BorderThickness="1" Padding="8,6" Margin="0,0,8,0" ToolTip="Klient (opcjonalnie)"/>
       <TextBox x:Name="NwDateBox" Grid.Column="2" Background="#17192D" Foreground="#F4F5FA" CaretBrush="#A88BFF" BorderBrush="#464972" BorderThickness="1" Padding="8,6" ToolTip="Data (RRRR-MM-DD)"/>
     </Grid>
-    <Grid Grid.Row="3" Margin="0,0,0,12">
+    <Grid x:Name="NwExtraGrid" Grid.Row="3" Margin="0,0,0,10">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*"/>
+        <ColumnDefinition Width="150"/>
+        <ColumnDefinition Width="*"/>
+      </Grid.ColumnDefinitions>
+      <TextBox x:Name="NwProjectBox" Grid.Column="0" Background="#17192D" Foreground="#F4F5FA" CaretBrush="#A88BFF" BorderBrush="#464972" BorderThickness="1" Padding="8,6" Margin="0,0,8,0" ToolTip="Projekt / Obszar (opcjonalnie)"/>
+      <ComboBox x:Name="NwStatusCombo" Grid.Column="1" IsEditable="True" Margin="0,0,8,0" ToolTip="Status wpisu w bazie Notion (opcjonalnie)"/>
+      <TextBox x:Name="NwTagsBox" Grid.Column="2" Background="#17192D" Foreground="#F4F5FA" CaretBrush="#A88BFF" BorderBrush="#464972" BorderThickness="1" Padding="8,6" ToolTip="Tagi oddzielone przecinkiem (opcjonalnie)"/>
+    </Grid>
+    <Grid Grid.Row="4" Margin="0,0,0,12">
       <Grid.RowDefinitions>
         <RowDefinition Height="Auto"/>
         <RowDefinition Height="*"/>
@@ -4923,8 +5201,8 @@ function global:Show-FfWpfNotionWritePreviewDialog {
       <TextBlock x:Name="NwBodyHdr" Grid.Row="0" Text="Dokladna tresc do wyslania (mozesz jeszcze poprawic):" Foreground="#B6B8CE" FontSize="11.5" Margin="0,0,0,5"/>
       <TextBox x:Name="NwBodyBox" Grid.Row="1" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Background="#101222" Foreground="#F4F5FA" CaretBrush="#A88BFF" BorderBrush="#393D6B" BorderThickness="1" Padding="10,8" FontFamily="Consolas, Segoe UI" FontSize="12.5"/>
     </Grid>
-    <Grid Grid.Row="4">
-      <TextBlock x:Name="NwErrText" Text="" Foreground="#FCA5A5" FontSize="11.5" VerticalAlignment="Center" HorizontalAlignment="Left" TextWrapping="Wrap" MaxWidth="310"/>
+    <Grid Grid.Row="5">
+      <TextBlock x:Name="NwErrText" Text="" Foreground="#FCA5A5" FontSize="11.5" VerticalAlignment="Center" HorizontalAlignment="Left" TextWrapping="Wrap" MaxWidth="340"/>
       <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
         <Button x:Name="NwCancelBtn" Style="{StaticResource FfNwBtn}" Content="Anuluj" Margin="0,0,8,0"/>
         <Button x:Name="NwConfirmBtn" Style="{StaticResource FfNwPrimaryBtn}" Content="Zatwierdz i zapisz w Notion"/>
@@ -4945,11 +5223,18 @@ function global:Show-FfWpfNotionWritePreviewDialog {
     $targetCombo = $win.FindName('NwTargetCombo')
     $idBox = $win.FindName('NwTargetIdBox')
     $kindCombo = $win.FindName('NwKindCombo')
+    $inspectBtn = $win.FindName('NwInspectBtn')
     $modeHint = $win.FindName('NwModeHint')
     $rememberChk = $win.FindName('NwRememberChk')
+    $schemaBorder = $win.FindName('NwSchemaBorder')
+    $schemaText = $win.FindName('NwSchemaText')
     $titleBox = $win.FindName('NwTitleBox')
     $clientBox = $win.FindName('NwClientBox')
     $dateBox = $win.FindName('NwDateBox')
+    $extraGrid = $win.FindName('NwExtraGrid')
+    $projectBox = $win.FindName('NwProjectBox')
+    $statusCombo = $win.FindName('NwStatusCombo')
+    $tagsBox = $win.FindName('NwTagsBox')
     $bodyHdr = $win.FindName('NwBodyHdr')
     $bodyBox = $win.FindName('NwBodyBox')
     $errText = $win.FindName('NwErrText')
@@ -4961,6 +5246,10 @@ function global:Show-FfWpfNotionWritePreviewDialog {
     $hdrSub.Text = 'Nic nie zostanie zapisane w Notion, dop' + [char]0x00F3 + 'ki nie klikniesz Zatwierd' + [char]0x017A + ' i zapisz.'
     $rememberChk.Content = 'Zapami' + [char]0x0119 + 'taj jako domy' + [char]0x015B + 'lny cel zapisu'
     $bodyHdr.Text = 'Dok' + [char]0x0142 + 'adna tre' + [char]0x015B + [char]0x0107 + ' do wys' + [char]0x0142 + 'ania (mo' + [char]0x017C + 'esz j' + [char]0x0105 + ' poprawi' + [char]0x0107 + '):'
+    if ($null -ne $inspectBtn) {
+        Set-FfWpfBtnIconText -Button $inspectBtn -IconName 'refresh' -Text 'Sprawd' + [char]0x017A + ' kolumny' -IconHex '#C4B5FD' -IconSize 11.5
+        if ($null -eq $OnInspectTarget) { $inspectBtn.Visibility = [System.Windows.Visibility]::Collapsed }
+    }
     Set-FfWpfBtnIconText -Button $cancelBtn -IconName 'close' -Text 'Anuluj' -IconHex '#C8CCE6' -IconSize 11.5
     Set-FfWpfBtnIconText -Button $confirmBtn -IconName 'check' -Text ('Zatwierd' + [char]0x017A + ' i zapisz w Notion') -IconHex '#FFFFFF' -IconSize 12
 
@@ -5017,6 +5306,12 @@ function global:Show-FfWpfNotionWritePreviewDialog {
         } else {
             'Tryb: utworzy nowy wpis (stron' + [char]0x0119 + ') w wybranej bazie.'
         }
+        if ($null -ne $extraGrid) {
+            $extraGrid.Visibility = if ($kStr -ceq 'page') { [System.Windows.Visibility]::Collapsed } else { [System.Windows.Visibility]::Visible }
+        }
+        if ($null -ne $inspectBtn) {
+            $inspectBtn.IsEnabled = (-not [string]::IsNullOrWhiteSpace($cid))
+        }
         $hasBody = -not [string]::IsNullOrWhiteSpace($bodyBox.Text)
         $hasTitle = -not [string]::IsNullOrWhiteSpace($titleBox.Text)
         $confirmBtn.IsEnabled = (-not [string]::IsNullOrWhiteSpace($cid)) -and $hasBody -and $hasTitle
@@ -5025,6 +5320,60 @@ function global:Show-FfWpfNotionWritePreviewDialog {
         } elseif (-not $hasTitle -or -not $hasBody) {
             'Tytu' + [char]0x0142 + ' i tre' + [char]0x015B + [char]0x0107 + ' nie mog' + [char]0x0105 + ' by' + [char]0x0107 + ' puste.'
         } else { '' }
+    }.GetNewClosure()
+
+    $applySchemaInspection = {
+        $cid = & $extractId $idBox.Text
+        if (-not $cid -or -not $OnInspectTarget) { return }
+        $kStr = if ($kindCombo.SelectedIndex -ge 0) { [string]$kindCombo.SelectedItem.Content } else { 'database' }
+        if ($null -ne $schemaBorder -and $null -ne $schemaText) {
+            $schemaText.Text = 'Sprawdzam schemat celu Notion...'
+            $schemaText.Foreground = New-FfWpfBrush '#C4B5FD'
+            $schemaBorder.Visibility = [System.Windows.Visibility]::Visible
+        }
+        try {
+            $insRes = & $OnInspectTarget ([pscustomobject]@{ id = $cid; kind = $kStr; label = '' })
+            if ($null -eq $insRes -or $insRes.ok -ne $true) {
+                $failCode = if ($null -ne $insRes -and $insRes.PSObject.Properties['code']) { [string]$insRes.code } else { 'inspection_unavailable' }
+                if ($null -ne $schemaText) {
+                    $schemaText.Text = 'Nie uda' + [char]0x0142 + 'o si' + [char]0x0119 + ' pobra' + [char]0x0107 + ' kolumn (' + $failCode + ').'
+                    $schemaText.Foreground = New-FfWpfBrush '#FCD34D'
+                }
+                return
+            }
+            if ($insRes.PSObject.Properties['appendMode'] -and $insRes.appendMode -eq $true) {
+                if ($null -ne $schemaText) {
+                    $schemaText.Text = 'Strona docelowa: ' + [string]$insRes.title + ' (dopisanie blok' + [char]0x00F3 + 'w na ko' + [char]0x0144 + 'cu strony).'
+                    $schemaText.Foreground = New-FfWpfBrush '#86EFAC'
+                }
+                return
+            }
+            $fList = @($insRes.fields | Where-Object { $null -ne $_ })
+            $mappedNames = New-Object Collections.Generic.List[string]
+            if ($null -ne $statusCombo) { $statusCombo.Items.Clear() }
+            foreach ($f in $fList) {
+                $r = [string]$f.role
+                $lbl = [string]$f.name + ' (' + [string]$f.type + ')'
+                if ($r -cne 'other') { $lbl += ' -> [' + $r + ']' }
+                [void]$mappedNames.Add($lbl)
+                if ($r -ceq 'status' -and $null -ne $statusCombo -and $null -ne $f.options) {
+                    foreach ($opt in @($f.options)) { [void]$statusCombo.Items.Add([string]$opt) }
+                }
+            }
+            if ($null -ne $schemaText) {
+                $schemaText.Text = if ($mappedNames.Count -gt 0) {
+                    'Rozpoznane pola (' + [string]$insRes.title + '): ' + ($mappedNames -join ', ')
+                } else {
+                    'Baza: ' + [string]$insRes.title + ' (brak dodatkowych kolumn).'
+                }
+                $schemaText.Foreground = New-FfWpfBrush '#A5F3FC'
+            }
+        } catch {
+            if ($null -ne $schemaText) {
+                $schemaText.Text = 'B' + [char]0x0142 + [char]0x0105 + 'd odczytu kolumn: ' + [string]$_.Exception.Message
+                $schemaText.Foreground = New-FfWpfBrush '#FCA5A5'
+            }
+        }
     }.GetNewClosure()
 
     $targetCombo.Add_SelectionChanged({
@@ -5038,6 +5387,7 @@ function global:Show-FfWpfNotionWritePreviewDialog {
             $idBox.Text = ''
             $kindCombo.SelectedIndex = 0
         }
+        if ($null -ne $schemaBorder) { $schemaBorder.Visibility = [System.Windows.Visibility]::Collapsed }
         & $syncHintAndValid
     }.GetNewClosure())
 
@@ -5045,6 +5395,7 @@ function global:Show-FfWpfNotionWritePreviewDialog {
     $titleBox.Add_TextChanged({ & $syncHintAndValid }.GetNewClosure())
     $bodyBox.Add_TextChanged({ & $syncHintAndValid }.GetNewClosure())
     $kindCombo.Add_SelectionChanged({ & $syncHintAndValid }.GetNewClosure())
+    if ($null -ne $inspectBtn) { $inspectBtn.Add_Click({ & $applySchemaInspection }.GetNewClosure()) }
 
     if ($presetTargets.Count -gt 0) {
         $targetCombo.SelectedIndex = 0
@@ -5065,11 +5416,15 @@ function global:Show-FfWpfNotionWritePreviewDialog {
         if ($rememberChk.IsChecked -eq $true -and $OnSaveWriteTarget) {
             try { & $OnSaveWriteTarget $targetObj } catch {}
         }
+        $tagParts = @((([string]$tagsBox.Text) -split '[,;]') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
         $resState.Result = [pscustomobject]@{
             Accepted = $true
             Target = $targetObj
             Title = ([string]$titleBox.Text).Trim()
             ClientName = ([string]$clientBox.Text).Trim()
+            ProjectName = if ($null -ne $projectBox) { ([string]$projectBox.Text).Trim() } else { '' }
+            StatusName = if ($null -ne $statusCombo) { ([string]$statusCombo.Text).Trim() } else { '' }
+            Tags = $tagParts
             DateIso = ([string]$dateBox.Text).Trim()
             ContentMarkdown = ([string]$bodyBox.Text).Trim()
         }
@@ -5082,4 +5437,363 @@ function global:Show-FfWpfNotionWritePreviewDialog {
 
     [void]$win.ShowDialog()
     return $resState.Result
+}
+
+function global:New-FfWpfMemoryTimelineWindow {
+    param(
+        [object[]]$Lines = @(),
+        $Stats = $null,
+        [scriptblock]$OnRefreshNow = $null,
+        [scriptblock]$OnDeleteLine = $null,
+        [scriptblock]$OnResetMemory = $null,
+        [scriptblock]$OnRunWrapUp = $null
+    )
+    Initialize-FfWpfRuntime
+    $xaml = @'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="FF Assistant - Pamiec spotkania (RAM)"
+        Width="760"
+        Height="580"
+        MinWidth="560"
+        MinHeight="420"
+        WindowStartupLocation="CenterScreen"
+        Background="#111327"
+        Foreground="#F4F5FA"
+        FontFamily="Segoe UI">
+  <Window.Resources>
+    <Style x:Key="FfMemBtn" TargetType="Button">
+      <Setter Property="Foreground" Value="#F4F5FA"/>
+      <Setter Property="Background" Value="#252745"/>
+      <Setter Property="BorderBrush" Value="#464972"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="Padding" Value="11,6"/>
+      <Setter Property="Margin" Value="0,0,8,0"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8" Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="bd" Property="Background" Value="#363965"/>
+                <Setter TargetName="bd" Property="BorderBrush" Value="#8F6EFF"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter TargetName="bd" Property="Opacity" Value="0.45"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="FfMemPrimaryBtn" BasedOn="{StaticResource FfMemBtn}" TargetType="Button">
+      <Setter Property="Background" Value="#6D4AD8"/>
+      <Setter Property="BorderBrush" Value="#9B7BFF"/>
+      <Setter Property="Foreground" Value="#FFFFFF"/>
+    </Style>
+    __FF_MEM_STYLES__
+  </Window.Resources>
+  <Grid Margin="20">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="*"/>
+      <RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+    <StackPanel Grid.Row="0" Margin="0,0,0,10">
+      <TextBlock x:Name="MemTitle" Text="Os czasu biezacego spotkania (wylacznie w RAM)" Foreground="#F4F5FA" FontSize="16" FontWeight="SemiBold"/>
+      <TextBlock x:Name="MemStatsText" Text="" Foreground="#A2A7C8" FontSize="12" Margin="0,3,0,0" TextWrapping="Wrap"/>
+    </StackPanel>
+    <Grid Grid.Row="1" Margin="0,0,0,10">
+      <TextBox x:Name="MemSearchBox" Background="#17192D" Foreground="#F4F5FA" CaretBrush="#A88BFF" BorderBrush="#464972" BorderThickness="1" Padding="9,6" FontSize="12.5"/>
+      <TextBlock x:Name="MemSearchPh" Text="Filtruj wypowiedzi po frazie lub osobie..." Foreground="#7D82A8" FontSize="12" Margin="11,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+    </Grid>
+    <ListBox x:Name="MemListBox" Grid.Row="2" Background="#14162B" Foreground="#ECEDFA" BorderBrush="#2E3258" BorderThickness="1" Padding="6" FontSize="12.5" ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
+    <Grid Grid.Row="3" Margin="0,12,0,0">
+      <WrapPanel Orientation="Horizontal" HorizontalAlignment="Left">
+        <Button x:Name="MemRefreshBtn" Style="{StaticResource FfMemBtn}" Content="Odswiez teraz (0 API)"/>
+        <Button x:Name="MemDeleteBtn" Style="{StaticResource FfMemBtn}" Content="Usun zaznaczona" IsEnabled="False"/>
+        <Button x:Name="MemResetBtn" Style="{StaticResource FfMemBtn}" Content="Resetuj RAM"/>
+        <Button x:Name="MemWrapUpBtn" Style="{StaticResource FfMemPrimaryBtn}" Content="Podsumuj spotkanie"/>
+      </WrapPanel>
+      <Button x:Name="MemCloseBtn" Style="{StaticResource FfMemBtn}" Content="Zamknij" HorizontalAlignment="Right" Margin="0"/>
+    </Grid>
+  </Grid>
+</Window>
+'@
+    $xaml = $xaml.Replace('__FF_MEM_STYLES__', (Get-FfWpfDarkControlStylesXaml))
+    $reader = New-Object System.Xml.XmlNodeReader ([xml]$xaml)
+    $win = [Windows.Markup.XamlReader]::Load($reader)
+    try { [System.Windows.Forms.Integration.ElementHost]::EnableModelessKeyboardInterop($win) } catch {}
+    Set-FfWpfWindowDarkChrome -Window $win
+
+    $titleTb = $win.FindName('MemTitle')
+    $statsTb = $win.FindName('MemStatsText')
+    $searchBox = $win.FindName('MemSearchBox')
+    $searchPh = $win.FindName('MemSearchPh')
+    $listBox = $win.FindName('MemListBox')
+    $refreshBtn = $win.FindName('MemRefreshBtn')
+    $deleteBtn = $win.FindName('MemDeleteBtn')
+    $resetBtn = $win.FindName('MemResetBtn')
+    $wrapBtn = $win.FindName('MemWrapUpBtn')
+    $closeBtn = $win.FindName('MemCloseBtn')
+
+    $win.Title = 'FF Assistant ' + [char]0x2014 + ' Pami' + [char]0x0119 + [char]0x0107 + ' spotkania (RAM)'
+    $titleTb.Text = 'O' + [char]0x015B + ' czasu bie' + [char]0x017C + [char]0x0105 + 'cego spotkania (wy' + [char]0x0142 + [char]0x0105 + 'cznie w RAM)'
+    Set-FfWpfBtnIconText -Button $refreshBtn -IconName 'refresh' -Text ('Od' + [char]0x015B + 'wie' + [char]0x017C + ' teraz (0 API)') -IconHex '#C4B5FD' -IconSize 11.5
+    Set-FfWpfBtnIconText -Button $deleteBtn -IconName 'close' -Text ('Usu' + [char]0x0144 + ' zaznaczon' + [char]0x0105) -IconHex '#FCA5A5' -IconSize 11
+    Set-FfWpfBtnIconText -Button $resetBtn -IconName 'undo' -Text 'Resetuj RAM' -IconHex '#C4B5FD' -IconSize 11
+    Set-FfWpfBtnIconText -Button $wrapBtn -IconName 'book' -Text 'Podsumuj spotkanie' -IconHex '#FFFFFF' -IconSize 11.5
+    Set-FfWpfBtnIconText -Button $closeBtn -IconName 'close' -Text 'Zamknij' -IconHex '#C8CCE6' -IconSize 11
+
+    if ($null -eq $OnRefreshNow) { $refreshBtn.Visibility = [System.Windows.Visibility]::Collapsed }
+    if ($null -eq $OnRunWrapUp) { $wrapBtn.Visibility = [System.Windows.Visibility]::Collapsed }
+
+    $memState = [pscustomobject]@{
+        Window = $win
+        IsDisposed = $false
+        RawLines = @()
+        Controls = @{
+            StatsText = $statsTb
+            SearchBox = $searchBox
+            ListBox = $listBox
+            RefreshBtn = $refreshBtn
+            DeleteBtn = $deleteBtn
+            ResetBtn = $resetBtn
+            WrapUpBtn = $wrapBtn
+            CloseBtn = $closeBtn
+        }
+        Show = { $win.Show() }.GetNewClosure()
+        Activate = {
+            if ($win.WindowState -eq [System.Windows.WindowState]::Minimized) { $win.WindowState = [System.Windows.WindowState]::Normal }
+            [void]$win.Activate()
+        }.GetNewClosure()
+        Close = { try { $win.Close() } catch {} }.GetNewClosure()
+        UpdateLines = $null
+    }
+
+    $renderFiltered = {
+        $q = if ($null -ne $searchBox) { ([string]$searchBox.Text).Trim() } else { '' }
+        $listBox.Items.Clear()
+        foreach ($ln in @($memState.RawLines)) {
+            if ($null -eq $ln) { continue }
+            $txt = [string]$ln.text
+            if ($q -and $txt.IndexOf($q, [StringComparison]::OrdinalIgnoreCase) -lt 0) { continue }
+            $lbItem = New-Object System.Windows.Controls.ListBoxItem
+            $lbItem.Tag = [int]$ln.index
+            $tb = New-Object System.Windows.Controls.TextBlock
+            $tb.Text = ('[' + [string]$ln.index + '] ' + $txt)
+            $tb.TextWrapping = [System.Windows.TextWrapping]::Wrap
+            $tb.Margin = New-Object System.Windows.Thickness(4, 3, 4, 3)
+            $lbItem.Content = $tb
+            [void]$listBox.Items.Add($lbItem)
+        }
+        $deleteBtn.IsEnabled = ($null -ne $listBox.SelectedItem)
+    }.GetNewClosure()
+
+    $memState.UpdateLines = {
+        param([object[]]$nextLines = @(), $nextStats = $null)
+        if ($memState.IsDisposed) { return }
+        $memState.RawLines = @($nextLines)
+        $cnt = if ($null -ne $nextStats -and $nextStats.PSObject.Properties['utteranceCount']) { [int]$nextStats.utteranceCount } else { $memState.RawLines.Count }
+        $ch = if ($null -ne $nextStats -and $nextStats.PSObject.Properties['totalChars']) { [int]$nextStats.totalChars } else { 0 }
+        $spList = if ($null -ne $nextStats -and $null -ne $nextStats.PSObject.Properties['speakers'] -and $null -ne $nextStats.speakers) { @($nextStats.speakers) } else { @() }
+        $spStr = if ($spList.Count -gt 0) { ' | M' + [char]0x00F3 + 'wcy: ' + ($spList -join ', ') } else { '' }
+        $statsTb.Text = 'Wypowiedzi w RAM: ' + [string]$cnt + ' (' + [string]$ch + ' zn.)' + $spStr + ' | Nic nie jest zapisywane na dysk.'
+        & $renderFiltered
+    }.GetNewClosure()
+
+    $searchBox.Add_TextChanged({
+        $searchPh.Visibility = if ([string]::IsNullOrEmpty($searchBox.Text)) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
+        & $renderFiltered
+    }.GetNewClosure())
+    $listBox.Add_SelectionChanged({ $deleteBtn.IsEnabled = ($null -ne $listBox.SelectedItem) }.GetNewClosure())
+    $refreshBtn.Add_Click({ if ($OnRefreshNow) { & $OnRefreshNow } }.GetNewClosure())
+    $deleteBtn.Add_Click({
+        $sel = $listBox.SelectedItem
+        if ($null -ne $sel -and $null -ne $sel.Tag -and $OnDeleteLine) {
+            & $OnDeleteLine ([int]$sel.Tag)
+        }
+    }.GetNewClosure())
+    $resetBtn.Add_Click({ if ($OnResetMemory) { & $OnResetMemory } }.GetNewClosure())
+    $wrapBtn.Add_Click({ if ($OnRunWrapUp) { & $OnRunWrapUp } }.GetNewClosure())
+    $closeBtn.Add_Click({ $win.Close() }.GetNewClosure())
+    $win.Add_Closed({ $memState.IsDisposed = $true }.GetNewClosure())
+    $win.Add_PreviewKeyDown({ if ($_.Key -eq [System.Windows.Input.Key]::Escape) { $win.Close(); $_.Handled = $true } }.GetNewClosure())
+
+    & $memState.UpdateLines $Lines $Stats
+    return $memState
+}
+
+function global:Show-FfWpfClipboardActionDialog {
+    param(
+        $OwnerForm = $null,
+        [string]$InitialText = '',
+        [string]$SourceKind = 'clipboard',
+        [string]$WindowTitle = '',
+        [object[]]$Commands = @()
+    )
+    Initialize-FfWpfRuntime
+    $xaml = @'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="FF Assistant - Akcja na tekscie ze schowka"
+        Width="640"
+        Height="520"
+        MinWidth="500"
+        MinHeight="400"
+        WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False"
+        Background="#111327"
+        Foreground="#F4F5FA"
+        FontFamily="Segoe UI">
+  <Window.Resources>
+    <Style x:Key="FfCbBtn" TargetType="Button">
+      <Setter Property="Foreground" Value="#F4F5FA"/>
+      <Setter Property="Background" Value="#252745"/>
+      <Setter Property="BorderBrush" Value="#464972"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="Padding" Value="12,6"/>
+      <Setter Property="Margin" Value="0,0,8,6"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8" Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="bd" Property="Background" Value="#363965"/>
+                <Setter TargetName="bd" Property="BorderBrush" Value="#8F6EFF"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter TargetName="bd" Property="Opacity" Value="0.45"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="FfCbPrimaryBtn" BasedOn="{StaticResource FfCbBtn}" TargetType="Button">
+      <Setter Property="Background" Value="#6D4AD8"/>
+      <Setter Property="BorderBrush" Value="#9B7BFF"/>
+      <Setter Property="Foreground" Value="#FFFFFF"/>
+    </Style>
+    __FF_CB_STYLES__
+  </Window.Resources>
+  <Grid Margin="20">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="*"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+    <StackPanel Grid.Row="0" Margin="0,0,0,10">
+      <TextBlock x:Name="CbHeader" Text="Przetworz tekst poza spotkaniem" Foreground="#F4F5FA" FontSize="15.5" FontWeight="SemiBold"/>
+      <TextBlock x:Name="CbSourceInfo" Text="" Foreground="#A2A7C8" FontSize="12" Margin="0,3,0,0" TextWrapping="Wrap"/>
+    </StackPanel>
+    <TextBox x:Name="CbTextBox" Grid.Row="1" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Background="#14162B" Foreground="#F4F5FA" CaretBrush="#A88BFF" BorderBrush="#393D6B" BorderThickness="1" Padding="10,8" FontSize="12.5" Margin="0,0,0,12"/>
+    <StackPanel Grid.Row="2" Margin="0,0,0,10">
+      <TextBlock x:Name="CbCmdHdr" Text="Wybierz akcje 1 kliknieciem:" Foreground="#C4B5FD" FontSize="11.5" FontWeight="SemiBold" Margin="0,0,0,6"/>
+      <WrapPanel x:Name="CbCommandButtons" Orientation="Horizontal"/>
+      <Grid Margin="0,4,0,0">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*"/>
+          <ColumnDefinition Width="Auto"/>
+          <ColumnDefinition Width="Auto"/>
+        </Grid.ColumnDefinitions>
+        <TextBox x:Name="CbAdHocBox" Grid.Column="0" Background="#17192D" Foreground="#F4F5FA" CaretBrush="#A88BFF" BorderBrush="#464972" BorderThickness="1" Padding="8,6" Margin="0,0,8,0"/>
+        <CheckBox x:Name="CbNotionChk" Grid.Column="1" Content="+ Notion" Foreground="#DFD6FF" VerticalAlignment="Center" Margin="0,0,8,0"/>
+        <Button x:Name="CbSendAdHocBtn" Grid.Column="2" Style="{StaticResource FfCbPrimaryBtn}" Content="Wyslij wlasne" Margin="0"/>
+      </Grid>
+    </StackPanel>
+    <Button x:Name="CbCancelBtn" Grid.Row="3" Style="{StaticResource FfCbBtn}" Content="Anuluj" HorizontalAlignment="Right" Margin="0"/>
+  </Grid>
+</Window>
+'@
+    $xaml = $xaml.Replace('__FF_CB_STYLES__', (Get-FfWpfDarkControlStylesXaml))
+    $reader = New-Object System.Xml.XmlNodeReader ([xml]$xaml)
+    $win = [Windows.Markup.XamlReader]::Load($reader)
+    try { [System.Windows.Forms.Integration.ElementHost]::EnableModelessKeyboardInterop($win) } catch {}
+    Set-FfWpfWindowDarkChrome -Window $win
+    Set-FfWpfDialogOwner -Window $win -Owner $OwnerForm
+
+    $headerTb = $win.FindName('CbHeader')
+    $srcTb = $win.FindName('CbSourceInfo')
+    $textBox = $win.FindName('CbTextBox')
+    $cmdHdr = $win.FindName('CbCmdHdr')
+    $cmdWrap = $win.FindName('CbCommandButtons')
+    $adHocBox = $win.FindName('CbAdHocBox')
+    $notionChk = $win.FindName('CbNotionChk')
+    $sendBtn = $win.FindName('CbSendAdHocBtn')
+    $cancelBtn = $win.FindName('CbCancelBtn')
+
+    $win.Title = 'FF Assistant ' + [char]0x2014 + ' Akcja dla tekstu ze schowka'
+    $headerTb.Text = 'Przetw' + [char]0x00F3 + 'rz pobrany tekst poza spotkaniem'
+    $kindTxt = if ($SourceKind -ceq 'selection') { 'Zaznaczenie ekranu' } else { 'Schowek systemowy' }
+    $srcTb.Text = if ($WindowTitle) { $kindTxt + ' | Okno: ' + $WindowTitle } else { $kindTxt + ' (mo' + [char]0x017C + 'esz przyci' + [char]0x0105 + [char]0x0107 + ' tekst przed wys' + [char]0x0142 + 'aniem)' }
+    $cmdHdr.Text = 'Wybierz polecenie 1 klikni' + [char]0x0119 + 'ciem lub wpisz w' + [char]0x0142 + 'asne pytanie:'
+    $textBox.Text = $InitialText
+    Set-FfWpfBtnIconText -Button $sendBtn -IconName 'send' -Text ('Wy' + [char]0x015B + 'lij w' + [char]0x0142 + 'asne') -IconHex '#FFFFFF' -IconSize 11.5
+    Set-FfWpfBtnIconText -Button $cancelBtn -IconName 'close' -Text 'Anuluj' -IconHex '#C8CCE6' -IconSize 11
+
+    $cbRes = [pscustomobject]@{ Result = [pscustomobject]@{ Accepted = $false } }
+    $cmdStyle = $win.TryFindResource('FfCbBtn')
+    foreach ($cmd in @($Commands)) {
+        if ($null -eq $cmd -or -not $cmd.Id) { continue }
+        $btn = New-Object System.Windows.Controls.Button
+        if ($null -ne $cmdStyle) { $btn.Style = $cmdStyle }
+        $btn.Content = [string]$cmd.Name
+        $btn.Tag = [string]$cmd.Id
+        $btn.Add_Click({
+            param($s, $e)
+            $null = $e
+            $txt = ([string]$textBox.Text).Trim()
+            if (-not $txt) { return }
+            $cbRes.Result = [pscustomobject]@{
+                Accepted = $true
+                CommandId = [string]$s.Tag
+                AdHocInstruction = ''
+                UseNotion = ($null -ne $notionChk -and $notionChk.IsChecked -eq $true)
+                Text = $txt
+            }
+            $win.Close()
+        }.GetNewClosure())
+        [void]$cmdWrap.Children.Add($btn)
+    }
+
+    $submitCustom = {
+        $txt = ([string]$textBox.Text).Trim()
+        $instr = ([string]$adHocBox.Text).Trim()
+        if (-not $txt -or -not $instr) { return }
+        $cbRes.Result = [pscustomobject]@{
+            Accepted = $true
+            CommandId = 'adhoc'
+            AdHocInstruction = $instr
+            UseNotion = ($null -ne $notionChk -and $notionChk.IsChecked -eq $true)
+            Text = $txt
+        }
+        $win.Close()
+    }.GetNewClosure()
+
+    $sendBtn.Add_Click($submitCustom)
+    $adHocBox.Add_KeyDown({
+        if ($_.Key -eq [System.Windows.Input.Key]::Return) {
+            & $submitCustom
+            $_.Handled = $true
+        }
+    }.GetNewClosure())
+    $cancelBtn.Add_Click({ $win.Close() }.GetNewClosure())
+    $win.Add_PreviewKeyDown({ if ($_.Key -eq [System.Windows.Input.Key]::Escape) { $win.Close(); $_.Handled = $true } }.GetNewClosure())
+
+    [void]$win.ShowDialog()
+    return $cbRes.Result
 }

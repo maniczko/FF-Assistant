@@ -267,10 +267,38 @@ export function createMeetingMemory({ maxLines = 2500, maxChars = 180000 } = {})
     });
   }
 
+  function rebuildSpeakers() {
+    speakers.clear();
+    for (const line of timelineLines) recordSpeaker(line);
+  }
+
+  function removeLine(index) {
+    if (!Number.isInteger(index) || index < 0 || index >= timelineLines.length) {
+      return { removed: false, stats: getStats() };
+    }
+    timelineLines.splice(index, 1);
+    normalizedLines.splice(index, 1);
+    totalChars = timelineLines.reduce((acc, s) => acc + s.length + 1, 0);
+    rebuildSpeakers();
+    aiDigest = '';
+    return { removed: true, stats: getStats() };
+  }
+
+  function getLines({ limit = 400 } = {}) {
+    const cap = Number.isInteger(limit) && limit > 0 ? Math.min(limit, 2500) : 400;
+    const sliceStart = Math.max(0, timelineLines.length - cap);
+    return timelineLines.slice(sliceStart).map((text, offset) => ({
+      index: sliceStart + offset,
+      text
+    }));
+  }
+
   return {
     ingestCapture,
     buildMemoryDigest,
     getFullTranscript,
+    getLines,
+    removeLine,
     setAiDigest,
     setEnabled,
     getStats,

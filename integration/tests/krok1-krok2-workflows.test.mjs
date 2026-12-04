@@ -13,6 +13,7 @@ import {
   parseNotionWriteTarget,
   markdownToNotionBlocks,
   buildNotionWritePreview,
+  inspectNotionWriteTarget,
   commitNotionWrite
 } from '../notion/notion-writer.mjs';
 import { createNotionClient } from '../notion/notion-client.mjs';
@@ -379,6 +380,186 @@ test('E2E desktop-demo worker protocol handles external preview, followup, memor
     assert.ok(seen.nw?.blocksWritten >= 1);
     assert.equal(seen.memOff?.enabled, false);
     assert.equal(seen.memReset?.utteranceCount, 0);
+  } finally {
+    child.kill();
+    lines.close();
+  }
+});
+
+test('UX upgrades: memory getLines/removeLine, silent refresh, wrap-up model+refine, Notion schema inspect & windowTitle', async () => {
+  const mem = createMeetingMemory();
+  mem.ingestCapture({
+    meetingId: 'mtg-ux',
+    epoch: 0,
+    capturedAt: 1000,
+    text: 'Anna · 00:01 Dzien dobry.\nPiotr · 00:05 Szum testowy.\nAnna · 00:10 Ustalono budżet 50k PLN.'
+  });
+  const lines0 = mem.getLines();
+  assert.equal(lines0.length, 3);
+  const del = mem.removeLine(1);
+  assert.equal(del.removed, true);
+  assert.equal(del.stats.utteranceCount, 2);
+  assert.deepEqual(del.stats.speakers, ['Anna']);
+
+  const session = new DesktopSession();
+  const capturedCalls = [];
+  const emitted = [];
+  const serviceCalls = [];
+  const reader = {
+    capture: async () => {
+      capturedCalls.push(1);
+      return {
+        ok: true,
+        sourceId: 'ff-ux',
+        capturedAt: 7000,
+        meetingMeta: { meetingId: 'mtg-ux2', epoch: 0, stability: 'confirmed' },
+        text: 'Marek · 01:00 Decyzja o wdrożeniu w poniedziałek.\nAnna · 01:15 Wysyłam maila do klienta.'
+      };
+    },
+    verify: async () => ({ ok: true })
+  };
+  const service = new ManualHintService({
+    session,
+    enabled: true,
+    cooldownMs: 0,
+    generate: async ({ command, wrapUpMode, followUpContext }) => {
+      serviceCalls.push({ model: command.model, instr: command.instruction, wrapUpMode, followUpContext });
+      if (wrapUpMode) {
+        return {
+          text: 'English wrapup',
+          title: 'Monday Rollout Recap',
+          summaryMarkdown: '- Go-live approved for Monday.',
+          actionItemsMarkdown: '- Anna: Send client email.',
+          emailDraftMarkdown: 'Subject: Monday Go-Live'
+        };
+      }
+      return 'Krótki wynik zewnętrzny.';
+    }
+  });
+  const desktop = createDesktopRequests({
+    reader,
+    session,
+    service,
+    meetingMemory: mem,
+    now: () => 7000,
+    emit: ev => emitted.push(ev)
+  });
+
+  // Silent refresh updates RAM cleanly with zero OpenAI calls
+  const silentRes = await desktop.refreshMemorySilently();
+  assert.equal(silentRes.ok, true);
+  assert.equal(capturedCalls.length, 1);
+  assert.equal(serviceCalls.length, 0);
+  assert.equal(emitted.at(-1).type, 'memory.status');
+  assert.equal(emitted.at(-1).silentCapture, true);
+  assert.equal(emitted.at(-1).utteranceCount, 2);
+
+  // External assist forwards windowTitle
+  await desktop.runExternalText('summarize', '1'.repeat(32), {
+    fast: true,
+    sourceKind: 'clipboard',
+    windowTitle: 'Microsoft Teams | Project Sync',
+    text: 'Klient prosi o potwierdzenie terminu.'
+  });
+  assert.equal(emitted.findLast(e => e.type === 'hint.ready').windowTitle, 'Microsoft Teams | Project Sync');
+
+  // Wrap-Up supports explicit modelOverride + refineInstruction
+  await desktop.runWrapUp('2'.repeat(32), { modelOverride: 'gpt-5.4', refineInstruction: 'Translate to English' });
+  const wu = emitted.findLast(e => e.type === 'wrapup.ready');
+  assert.equal(wu.modelId, 'gpt-5.4');
+  assert.equal(wu.refined, true);
+  assert.equal(wu.title, 'Monday Rollout Recap');
+  assert.equal(serviceCalls.at(-1).model, 'gpt-5.4');
+
+  // Schema inspector & extended database properties (project, status, tags)
+  const demoSchema = await inspectNotionWriteTarget({ demo: true, target: { id: '416e1de1f67a8003bce0ff431967e1d3', kind: 'database', label: 'Demo' } });
+  assert.equal(demoSchema.ok, true);
+  assert.ok(demoSchema.fields.some(f => f.role === 'status' && f.options.includes('Zakończone')));
+
+  let writtenProps = null;
+  const liveWrite = await commitNotionWrite({
+    token: 'ntn_live_test_token',
+    target: { id: '416e1de1f67a8003bce0ff431967e1d3', kind: 'database', label: 'CRM' },
+    title: 'Sync UX',
+    clientName: 'Klient Alfa',
+    projectName: 'CPA',
+    statusName: 'do przeglądu',
+    tags: ['MoM', 'Urgent'],
+    dateIso: '2026-12-04',
+    contentMarkdown: '- Wdrożono poprawki.',
+    fetchImpl: async (url, init) => {
+      if (url.endsWith('/databases/416e1de1-f67a-8003-bce0-ff431967e1d3')) {
+        return new Response(JSON.stringify({
+          properties: {
+            Name: { type: 'title' },
+            Klient: { type: 'select' },
+            Projekt: { type: 'select' },
+            Status: { type: 'status', status: { options: [{ name: 'Nowe' }, { name: 'Do przeglądu' }] } },
+            Tagi: { type: 'multi_select' },
+            Termin: { type: 'date' }
+          }
+        }), { status: 200 });
+      }
+      writtenProps = JSON.parse(init.body).properties;
+      return new Response(JSON.stringify({ id: '77777777-7777-4777-8777-777777777701' }), { status: 200 });
+    }
+  });
+  assert.equal(liveWrite.ok, true);
+  assert.equal(writtenProps.Projekt.select.name, 'CPA');
+  assert.equal(writtenProps.Status.status.name, 'Do przeglądu');
+  assert.deepEqual(writtenProps.Tagi.multi_select.map(x => x.name), ['MoM', 'Urgent']);
+  assert.equal(writtenProps.Termin.date.start, '2026-12-04');
+});
+
+test('E2E desktop-demo worker: notion-write-inspect, memory-refresh/dump/delete-line & wrapup refine', { timeout: 12000 }, async () => {
+  const child = spawn(process.execPath, [resolve('integration/live-manual.mjs'), '--desktop-demo'], {
+    env: { ...process.env, NODE_OPTIONS: '', OPENAI_API_KEY: '' },
+    stdio: ['pipe', 'pipe', 'pipe']
+  });
+  const lines = createInterface({ input: child.stdout });
+  const opIns = 'e'.repeat(32);
+  const opWuEn = 'f'.repeat(32);
+  let step = 0;
+  let schemaEv = null;
+  let linesBefore = 0;
+  let linesAfter = 0;
+  let enWrapUp = null;
+
+  try {
+    for await (const raw of lines) {
+      const ev = JSON.parse(raw);
+      if (ev.type === 'session.status' && ev.status === 'connected' && step === 0) {
+        step = 1;
+        const insJson = Buffer.from(JSON.stringify({ target: { id: '416e1de1f67a8003bce0ff431967e1d3', kind: 'database', label: 'Demo DB' } }), 'utf8').toString('base64');
+        child.stdin.write(`notion-write-inspect ${opIns} ${insJson}\n`);
+      } else if (ev.type === 'notion.write_schema' && ev.operationId === opIns && step === 1) {
+        schemaEv = ev;
+        step = 2;
+        child.stdin.write('memory-refresh\n');
+      } else if (ev.type === 'memory.status' && ev.silentCapture === true && step === 2) {
+        step = 3;
+        child.stdin.write('memory-dump\n');
+      } else if (ev.type === 'memory.lines' && step === 3) {
+        linesBefore = ev.lines.length;
+        step = 4;
+        child.stdin.write('memory-delete-line 0\n');
+      } else if (ev.type === 'memory.lines' && step === 4) {
+        linesAfter = ev.lines.length;
+        step = 5;
+        const b64Prompt = Buffer.from('Translate to English', 'utf8').toString('base64');
+        child.stdin.write(`wrapup ${opWuEn} model:gpt-5.4 b64prompt:${b64Prompt}\n`);
+      } else if (ev.type === 'wrapup.ready' && ev.operationId === opWuEn && step === 5) {
+        enWrapUp = ev;
+        break;
+      }
+    }
+    assert.equal(schemaEv?.ok, true);
+    assert.ok(schemaEv?.fields?.some(f => f.role === 'title'));
+    assert.ok(linesBefore >= 1);
+    assert.equal(linesAfter, linesBefore - 1);
+    assert.equal(enWrapUp?.modelId, 'gpt-5.4');
+    assert.equal(enWrapUp?.refined, true);
+    assert.match(enWrapUp?.title || '', /Meeting Summary/);
   } finally {
     child.kill();
     lines.close();

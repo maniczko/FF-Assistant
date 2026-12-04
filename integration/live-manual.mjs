@@ -24,7 +24,7 @@ import {createDesktopRequests} from './capture/desktop-requests.mjs';
 import {buildEmotionRequestPayload,validateAndNormalizeEmotionResult} from './emotion/emotion-analyzer.mjs';
 import {createNotionService} from './notion/notion-service.mjs';
 import {createMeetingMemory} from './live/meeting-memory.mjs';
-import {commitNotionWrite} from './notion/notion-writer.mjs';
+import {commitNotionWrite, inspectNotionWriteTarget} from './notion/notion-writer.mjs';
 
 const argv = new Set(process.argv.slice(2));
 const valid = new Set(['--demo', '--demo-openai', '--live', '--desktop', '--desktop-demo', '--consent', '--send-to-openai']);
@@ -165,6 +165,27 @@ if (modeDesktop) {
 if (modeDesktopDemo && typeof generate === 'function') {
   const baseDemoGenerate = generate;
   generate = async ({ commandId, command, context, notionContext, followUpContext, wrapUpMode }) => {
+    if (wrapUpMode) {
+      const instr = String(command?.instruction || '');
+      const isEn = /\b(angielsk|english|translate\s+to\s+en|\bEN\b)\b/i.test(instr);
+      const isShort = /\b(skróć|krócej|short|concise|zwięz)\b/i.test(instr);
+      if (isEn) {
+        const title = 'Meeting Summary & Next Steps';
+        const summaryMarkdown = '## Key Decisions\\n- **Stage readiness:** Test rollout is ready for the next milestone.\\n- **Open items:** Confirm final schedule, dependencies, and owners.\\n- **Decision:** Review blockers and dates prior to production cutover.';
+        const actionItemsMarkdown = '| Owner | Task | Due Date |\\n| --- | --- | --- |\\n| PM / Service Mgr | Confirm rollout schedule and owners | TBD |\\n| Tech Team | Verify dependencies and production risks | TBD |';
+        const emailDraftMarkdown = `Subject: Meeting Summary — ${title}\\n\\nHi team,\\n\\nHere is a quick recap of today's call:\\n\\n- Test rollout is ready for the next stage.\\n- Final timeline, dependencies, and risk checklist remain to be confirmed.\\n\\nBest regards`;
+        const notionBodyMarkdown = `## ${title}\\n\\n${summaryMarkdown}\\n\\n### Action Items\\n${actionItemsMarkdown}`;
+        return { title, summaryMarkdown, actionItemsMarkdown, emailDraftMarkdown, notionBodyMarkdown, text: summaryMarkdown.slice(0, 320), fullText: notionBodyMarkdown };
+      }
+      if (isShort) {
+        const title = 'Krótkie podsumowanie spotkania';
+        const summaryMarkdown = '- **Gotowość:** Wdrożenie testowe gotowe do kolejnego etapu.\\n- **Do potwierdzenia:** Finalny harmonogram, właściciele zadań i przegląd ryzyk.';
+        const actionItemsMarkdown = '| Właściciel | Zadanie | Termin |\\n| --- | --- | --- |\\n| PM / Service Mgr | Potwierdzić harmonogram i właścicieli | do ustalenia |';
+        const emailDraftMarkdown = `Temat: Krótkie podsumowanie — ${title}\\n\\nCześć,\\n\\nPodsumowanie w 2 punktach:\\n1. Wdrożenie gotowe — potwierdzamy harmonogram i właścicieli.\\n2. Przed produkcją domykamy przegląd ryzyk.\\n\\nPozdrawiam`;
+        const notionBodyMarkdown = `## ${title}\\n\\n${summaryMarkdown}\\n\\n### Action Items\\n${actionItemsMarkdown}`;
+        return { title, summaryMarkdown, actionItemsMarkdown, emailDraftMarkdown, notionBodyMarkdown, text: summaryMarkdown.slice(0, 320), fullText: notionBodyMarkdown };
+      }
+    }
     if (wrapUpMode) {
       const title = 'Status testowego wdrożenia i kolejne kroki';
       const summaryMarkdown = '## Główne ustalenia\n- **Gotowość etapu:** Testowe wdrożenie jest przygotowane do kolejnego kroku.\n- **Otwarte punkty:** Należy potwierdzić ostateczny harmonogram, zależności oraz właścicieli zadań.\n- **Decyzja robocza:** Przegląd ryzyk i terminów przed przejściem na produkcję.';
@@ -359,7 +380,7 @@ const rl=createInterface({input:process.stdin,crlfDelay:Infinity});
 rl.on('line',async line=>{
   if(ended) return;
   if (modeDesktop) {
-    if (line.startsWith('notion-') && !line.startsWith('notion-write ') && line.length <= 1024 && notionService) {
+    if (line.startsWith('notion-') && !line.startsWith('notion-write') && line.length <= 1024 && notionService) {
       const [nAct, nArg1, nArg2] = line.trim().split(/\s+/);
       if (nAct === 'notion-status' && !nArg1) {
         emit({ type: 'notion.status', ...notionService.status() });
@@ -405,6 +426,19 @@ rl.on('line',async line=>{
       }
       return;
     }
+    if (line.startsWith('notion-write-inspect ')) {
+      const iMatch = /^notion-write-inspect ([a-f0-9]{32}) ([A-Za-z0-9+/=]{4,8000})$/.exec(line.trim());
+      if (!iMatch) return;
+      let iPayload;
+      try { iPayload = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(iMatch[2], 'base64'))); } catch { return; }
+      const insRes = await inspectNotionWriteTarget({
+        token: runtimeNotionToken,
+        demo: modeDesktopDemo,
+        target: iPayload?.target
+      });
+      emit({ type: 'notion.write_schema', operationId: iMatch[1], ...insRes });
+      return;
+    }
     if (line.startsWith('notion-write ')) {
       const wMatch = /^notion-write ([a-f0-9]{32}) ([A-Za-z0-9+/=]{4,48000})$/.exec(line.trim());
       if (!wMatch) return;
@@ -417,6 +451,9 @@ rl.on('line',async line=>{
         title: wPayload?.title,
         contentMarkdown: wPayload?.contentMarkdown,
         clientName: wPayload?.clientName,
+        projectName: wPayload?.projectName,
+        statusName: wPayload?.statusName,
+        tags: wPayload?.tags,
         dateIso: wPayload?.dateIso
       });
       emit({ type: 'notion.written', operationId: wMatch[1], ...writeRes });
@@ -438,14 +475,42 @@ rl.on('line',async line=>{
       const textVal = typeof extPayload?.text === 'string' ? extPayload.text : '';
       const adHocInstr = typeof extPayload?.adHocInstruction === 'string' ? extPayload.adHocInstruction : null;
       const sourceKind = typeof extPayload?.sourceKind === 'string' ? extPayload.sourceKind : 'clipboard';
+      const windowTitle = typeof extPayload?.windowTitle === 'string' ? extPayload.windowTitle : '';
       await desktop.runExternalText(eMatch[2], eMatch[1], {
         text: textVal,
         fast: eMatch[3] === 'fast',
         adHocInstruction: adHocInstr,
         roleOverride: extRole,
         useNotion: eMatch[4] === '+notion',
-        sourceKind
+        sourceKind,
+        windowTitle
       });
+      return;
+    }
+    if (line.startsWith('wrapup ')) {
+      if (line.length > 4096) return;
+      const parts = line.trim().split(/\s+/);
+      const opId = parts[1] || '';
+      if (!/^[a-f0-9]{32}$/.test(opId)) return;
+      let wuUseNotion = false;
+      let wuRole = null;
+      let wuModel = null;
+      let wuRefine = null;
+      for (const arg of parts.slice(2)) {
+        if (!arg) continue;
+        if (arg === '+notion') wuUseNotion = true;
+        else if (arg.startsWith('model:')) {
+          const cand = arg.slice(6).trim();
+          if (/^[a-zA-Z0-9._-]{3,60}$/.test(cand)) wuModel = cand;
+        } else if (arg.startsWith('b64prompt:')) {
+          try { wuRefine = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(arg.slice(10), 'base64')); } catch { return; }
+        } else if (arg.startsWith('b64:')) {
+          try { wuRole = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(arg.slice(4), 'base64')); } catch { return; }
+        } else if (/^[a-zA-Z0-9_-]{2,32}$/.test(arg)) {
+          wuRole = arg;
+        }
+      }
+      await desktop.runWrapUp(opId, { roleOverride: wuRole, useNotion: wuUseNotion, modelOverride: wuModel, refineInstruction: wuRefine });
       return;
     }
     if (line.startsWith('adhoc ')) {
@@ -475,21 +540,18 @@ rl.on('line',async line=>{
       if (meetingMemory) emit({ type: 'memory.status', ...meetingMemory.getStats() });
     } else if (action === 'memory-reset' && !first) {
       desktop.resetMemory();
+    } else if (action === 'memory-dump' && !first) {
+      if (desktop) emit({ type: 'memory.lines', lines: desktop.getMemoryLines({ limit: 400 }), stats: desktop.getMemoryStats() });
+    } else if (action === 'memory-delete-line' && /^\d{1,5}$/.test(first || '') && !second) {
+      if (desktop) {
+        const delIdx = Number.parseInt(first, 10);
+        const delRes = desktop.deleteMemoryLine(delIdx);
+        emit({ type: 'memory.lines', lines: desktop.getMemoryLines({ limit: 400 }), stats: delRes.stats });
+      }
+    } else if (action === 'memory-refresh' && !first) {
+      if (desktop) await desktop.refreshMemorySilently();
     } else if (action === 'memory-toggle' && (first === 'on' || first === 'off') && !second) {
       desktop.setMemoryEnabled(first === 'on');
-    } else if (action === 'wrapup' && /^[a-f0-9]{32}$/.test(first || '') && !fourth) {
-      let wuUseNotion = false;
-      let wuRole = null;
-      for (const arg of [second, third]) {
-        if (!arg) continue;
-        if (arg === '+notion') wuUseNotion = true;
-        else if (arg.startsWith('b64:')) {
-          try { wuRole = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(arg.slice(4), 'base64')); } catch { return; }
-        } else if (/^[a-zA-Z0-9_-]{2,32}$/.test(arg)) {
-          wuRole = arg;
-        }
-      }
-      await desktop.runWrapUp(first, { roleOverride: wuRole, useNotion: wuUseNotion });
     } else if (action === 'hint' && (!third || third === 'fast' || (third === 'auto' && first === 'suggest-questions')) &&
         (!fourth || (third === 'auto' && first === 'suggest-questions' && (/^[a-zA-Z0-9_-]{2,32}$/.test(fourth) || /^b64:[A-Za-z0-9+/=]{4,400}$/.test(fourth))))) {
       let roleOverride = null;

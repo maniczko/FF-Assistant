@@ -170,10 +170,17 @@ test('Krok 1 + Krok 2 card follow-up, clipboard assist, meeting memory, wrap-up 
   assert.match(manual, /wrapup\.ready/);
   assert.match(manual, /memory\.status/);
   assert.match(manual, /notion\.written/);
+  assert.match(manual, /notion\.write_schema/);
+  assert.match(manual, /memory\.lines/);
+  assert.match(manual, /GetForegroundWindowTitle/);
   assert.match(manual, /StartsWith\('external '/);
   assert.match(manual, /StartsWith\('notion-write '/);
   assert.match(manual, /Show-FfWpfNotionWritePreviewDialog/);
+  assert.match(wpf, /New-FfWpfMemoryTimelineWindow/);
+  assert.match(wpf, /Show-FfWpfClipboardActionDialog/);
+  assert.match(wpf, /SetWrapUpData/);
+  assert.match(cmds, /Update-FfBudgetPricingValidity/);
   assert.doesNotMatch(roClient, /notion-writer/);
   const lm = read('integration/live-manual.mjs');
-  assert.match(lm, /!line\.startsWith\('notion-write '\)/);
+  assert.match(lm, /!line\.startsWith\('notion-write'\)/);
 });

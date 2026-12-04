@@ -176,37 +176,204 @@ async function requestNotionWrite(token, fetchImpl, path, { method = 'GET', body
   }
 }
 
-function buildDatabaseProperties(schemaProps = {}, { title, clientName, dateIso }) {
-  const properties = {};
-  let titleKey = '';
+function extractPlainTitle(titleArr) {
+  if (!Array.isArray(titleArr)) return '';
+  return titleArr.map(t => String(t?.plain_text || t?.text?.content || '')).join('').trim();
+}
+
+function getPropertyOptionNames(propDef) {
+  if (!propDef || typeof propDef !== 'object') return [];
+  const rawOpts = propDef.status?.options || propDef.select?.options || propDef.multi_select?.options || [];
+  if (!Array.isArray(rawOpts)) return [];
+  return rawOpts
+    .map(o => sanitizePlain(o?.name ?? '', 60))
+    .filter(Boolean)
+    .slice(0, 25);
+}
+
+export function inspectDatabaseSchemaProperties(schemaProps = {}) {
+  let titleProp = '';
   let clientProp = null;
   let dateProp = null;
+  let fallbackDateProp = null;
+  let projectProp = null;
+  let statusProp = null;
+  let tagsProp = null;
+  const fields = [];
 
   for (const [propName, propDef] of Object.entries(schemaProps || {})) {
     if (!propDef || typeof propDef !== 'object') continue;
-    if (propDef.type === 'title' && !titleKey) {
-      titleKey = propName;
-    } else if (propDef.type === 'date' && /^(date|data|meeting date|termin)$/i.test(propName) && !dateProp) {
-      dateProp = propName;
-    } else if (/^(client|klient|account|customer|firma)$/i.test(propName) && !clientProp) {
-      clientProp = { name: propName, type: propDef.type };
+    const t = String(propDef.type || '');
+    const options = getPropertyOptionNames(propDef);
+    let role = 'other';
+
+    if (t === 'title' && !titleProp) {
+      titleProp = propName;
+      role = 'title';
+    } else if (t === 'date') {
+      if (/^(?:date|data|meeting\s*date|termin)$/i.test(propName) && !dateProp) {
+        dateProp = propName;
+        role = 'date';
+      } else if (!fallbackDateProp) {
+        fallbackDateProp = propName;
+        role = 'date';
+      }
+    } else if (/^(?:client|klient|account|customer|firma|konto)$/i.test(propName) && !clientProp && ['rich_text', 'select', 'multi_select'].includes(t)) {
+      clientProp = { name: propName, type: t, options };
+      role = 'client';
+    } else if (/^(?:project|projekt|obszar|area|temat)$/i.test(propName) && !projectProp && ['rich_text', 'select', 'multi_select'].includes(t)) {
+      projectProp = { name: propName, type: t, options };
+      role = 'project';
+    } else if (/^(?:status|stan|etap)$/i.test(propName) && !statusProp && ['status', 'select'].includes(t)) {
+      statusProp = { name: propName, type: t, options };
+      role = 'status';
+    } else if (/^(?:tags|tagi|labels|kategoria)$/i.test(propName) && !tagsProp && t === 'multi_select') {
+      tagsProp = { name: propName, type: t, options };
+      role = 'tags';
+    }
+
+    fields.push({ name: sanitizePlain(propName, 60), type: t, role, options });
+  }
+
+  return {
+    matched: {
+      titleProp: titleProp || 'Name',
+      dateProp: dateProp || fallbackDateProp || null,
+      clientProp,
+      projectProp,
+      statusProp,
+      tagsProp
+    },
+    fields
+  };
+}
+
+function buildTextOrSelectPropertyValue(propDef, rawVal) {
+  const val = sanitizePlain(rawVal, 100);
+  if (!propDef || !val) return null;
+  if (propDef.type === 'rich_text') return { rich_text: richText(val, 120) };
+  if (propDef.type === 'select') return { select: { name: val.slice(0, 80) } };
+  if (propDef.type === 'status') return { status: { name: val.slice(0, 80) } };
+  if (propDef.type === 'multi_select') return { multi_select: [{ name: val.slice(0, 80) }] };
+  return null;
+}
+
+function buildDatabaseProperties(schemaProps = {}, { title, clientName = '', projectName = '', statusName = '', tags = [], dateIso = '' }) {
+  const { matched } = inspectDatabaseSchemaProperties(schemaProps);
+  const properties = {};
+  properties[matched.titleProp] = { title: richText(title, 200) };
+  if (matched.dateProp && dateIso) {
+    properties[matched.dateProp] = { date: { start: dateIso } };
+  }
+  const clientVal = buildTextOrSelectPropertyValue(matched.clientProp, clientName);
+  if (clientVal) properties[matched.clientProp.name] = clientVal;
+
+  const projectVal = buildTextOrSelectPropertyValue(matched.projectProp, projectName);
+  if (projectVal) properties[matched.projectProp.name] = projectVal;
+
+  if (matched.statusProp && statusName) {
+    const cleanStatus = sanitizePlain(statusName, 80);
+    const opts = matched.statusProp.options || [];
+    const exactOrCase = opts.length
+      ? (opts.find(o => o.toLowerCase() === cleanStatus.toLowerCase()) || '')
+      : cleanStatus;
+    if (exactOrCase) {
+      const statusVal = buildTextOrSelectPropertyValue(matched.statusProp, exactOrCase);
+      if (statusVal) properties[matched.statusProp.name] = statusVal;
     }
   }
 
-  properties[titleKey || 'Name'] = { title: richText(title, 200) };
-  if (dateProp && dateIso) {
-    properties[dateProp] = { date: { start: dateIso } };
-  }
-  if (clientProp && clientName) {
-    if (clientProp.type === 'rich_text') {
-      properties[clientProp.name] = { rich_text: richText(clientName, 120) };
-    } else if (clientProp.type === 'select') {
-      properties[clientProp.name] = { select: { name: sanitizePlain(clientName, 80) } };
-    } else if (clientProp.type === 'multi_select') {
-      properties[clientProp.name] = { multi_select: [{ name: sanitizePlain(clientName, 80) }] };
+  if (matched.tagsProp) {
+    const tagArr = Array.isArray(tags)
+      ? tags
+      : String(tags || '').split(/[,;]/);
+    const cleanTags = tagArr
+      .map(x => sanitizePlain(x, 40))
+      .filter(Boolean)
+      .slice(0, 8);
+    if (cleanTags.length) {
+      properties[matched.tagsProp.name] = { multi_select: cleanTags.map(name => ({ name })) };
     }
   }
   return properties;
+}
+
+export async function inspectNotionWriteTarget({
+  token = '',
+  demo = false,
+  fetchImpl = globalThis.fetch,
+  signal,
+  target
+} = {}) {
+  const parsed = parseNotionWriteTarget(target);
+  if (!parsed.id) return { ok: false, code: 'notion_target_required' };
+  if (demo) {
+    if (parsed.kind === 'page') {
+      return {
+        ok: true,
+        demo: true,
+        targetId: parsed.id,
+        targetKind: 'page',
+        title: parsed.label || 'Strona notatek (Demo)',
+        appendMode: true,
+        fields: []
+      };
+    }
+    return {
+      ok: true,
+      demo: true,
+      targetId: parsed.id,
+      targetKind: parsed.kind,
+      title: parsed.label || 'Baza spotkań (Demo)',
+      appendMode: false,
+      fields: [
+        { name: 'Temat spotkania', type: 'title', role: 'title', options: [] },
+        { name: 'Klient', type: 'select', role: 'client', options: ['Klient Alfa', 'Klient Beta'] },
+        { name: 'Projekt', type: 'select', role: 'project', options: ['CPA', 'SSO'] },
+        { name: 'Data', type: 'date', role: 'date', options: [] },
+        { name: 'Status', type: 'status', role: 'status', options: ['Nowe', 'Do przeglądu', 'Zakończone'] },
+        { name: 'Tagi', type: 'multi_select', role: 'tags', options: ['MoM', 'ActionItems'] }
+      ]
+    };
+  }
+  const cleanToken = typeof token === 'string' ? token.trim() : '';
+  if (!cleanToken) return { ok: false, code: 'notion_token_required' };
+  if (typeof fetchImpl !== 'function') return { ok: false, code: 'notion_unavailable' };
+  try {
+    if (parsed.kind === 'page') {
+      const pageMeta = await requestNotionWrite(cleanToken, fetchImpl, `/pages/${parsed.id}`, {
+        method: 'GET',
+        version: NOTION_VERSION,
+        signal
+      });
+      const titlePropEntry = Object.values(pageMeta?.properties || {}).find(p => p?.type === 'title');
+      const title = extractPlainTitle(titlePropEntry?.title) || parsed.label || 'Strona Notion';
+      return { ok: true, targetId: parsed.id, targetKind: 'page', title, appendMode: true, fields: [] };
+    }
+    const schemaVersion = parsed.kind === 'data_source' ? NOTION_DATA_SOURCE_VERSION : NOTION_VERSION;
+    const schemaPath = parsed.kind === 'data_source' ? `/data_sources/${parsed.id}` : `/databases/${parsed.id}`;
+    const meta = await requestNotionWrite(cleanToken, fetchImpl, schemaPath, {
+      method: 'GET',
+      version: schemaVersion,
+      signal
+    });
+    const inspected = inspectDatabaseSchemaProperties(meta?.properties || {});
+    return {
+      ok: true,
+      targetId: parsed.id,
+      targetKind: parsed.kind,
+      title: extractPlainTitle(meta?.title) || parsed.label || parsed.id,
+      appendMode: false,
+      fields: inspected.fields
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      code: err?.message?.startsWith?.('notion_') || err?.message === 'cancelled'
+        ? err.message
+        : 'notion_write_failed'
+    };
+  }
 }
 
 export async function commitNotionWrite({
@@ -218,6 +385,9 @@ export async function commitNotionWrite({
   title = 'Podsumowanie spotkania',
   contentMarkdown = '',
   clientName = '',
+  projectName = '',
+  statusName = '',
+  tags = [],
   dateIso = ''
 } = {}) {
   const preview = buildNotionWritePreview({ target, title, contentMarkdown, clientName, dateIso });
@@ -254,6 +424,9 @@ export async function commitNotionWrite({
       const props = buildDatabaseProperties(dbMeta?.properties, {
         title: preview.title,
         clientName: preview.clientName,
+        projectName,
+        statusName,
+        tags,
         dateIso: preview.dateIso
       });
       const parent = preview.targetKind === 'data_source'

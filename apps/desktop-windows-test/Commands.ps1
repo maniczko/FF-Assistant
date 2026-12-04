@@ -511,3 +511,31 @@ function global:Restore-FirefliesCommandsBackup {
     Save-FirefliesCommands -Path $Path -Commands $restored
     return $restored
 }
+function global:Update-FfBudgetPricingValidity {
+    param(
+        [Parameter(Mandatory=$true)][string]$Path,
+        [int]$ValidDays = 29,
+        [datetime]$ReferenceUtc = [DateTime]::UtcNow
+    )
+    if (-not [IO.File]::Exists($Path)) { throw ('Brak pliku konfiguracji budżetu: ' + $Path) }
+    $raw = [IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8)
+    $cfg = ConvertFrom-Json -InputObject $raw -ErrorAction Stop
+    if ($null -eq $cfg -or $null -eq $cfg.pricing -or $null -eq $cfg.limits) {
+        throw 'Niepoprawna struktura pliku konfiguracji budżetu.'
+    }
+    $daysClamped = [Math]::Max(1, [Math]::Min(30, $ValidDays))
+    $todayStr = $ReferenceUtc.ToUniversalTime().ToString('yyyy-MM-dd')
+    $untilStr = $ReferenceUtc.ToUniversalTime().Date.AddDays($daysClamped).ToString('yyyy-MM-dd')
+    $cfg.pricing.updatedAt = $todayStr
+    $cfg.pricing.validUntil = $untilStr
+    if ($null -ne $cfg.PSObject.Properties['additionalPricing'] -and $null -ne $cfg.additionalPricing) {
+        foreach ($item in @($cfg.additionalPricing)) {
+            if ($null -ne $item) {
+                $item.updatedAt = $todayStr
+                $item.validUntil = $untilStr
+            }
+        }
+    }
+    Write-FfAtomicJsonFile -Path $Path -InputObject $cfg -BackupPrefix 'budget-pricing-' -Depth 6
+    return [pscustomobject]@{ UpdatedAt = $todayStr; ValidUntil = $untilStr; Path = $Path }
+}
