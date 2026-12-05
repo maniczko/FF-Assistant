@@ -10,8 +10,11 @@ $root = Split-Path -Parent $PSScriptRoot
 
 . (Join-Path $root 'scripts\ApiSecretStore.ps1')
 . (Join-Path $root 'apps\desktop-windows-test\WpfNotification.ps1')
-. (Join-Path $root 'scripts\NotionKnowledgeWindow.ps1')
-. (Join-Path $root 'apps\desktop-windows-test\LiveManualUi.ps1')
+function Import-HostFromLauncherScope {
+    . (Join-Path $root 'apps\desktop-windows-test\LiveManualUi.ps1')
+}
+Import-HostFromLauncherScope
+if (-not (Import-FfNotionKnowledgeModule)) { throw 'Lazy Notion module loader failed after launcher scope ended.' }
 
 $tmpDir = Join-Path ([IO.Path]::GetTempPath()) ('ff-notion-ps-test-' + [guid]::NewGuid().ToString('N'))
 try {

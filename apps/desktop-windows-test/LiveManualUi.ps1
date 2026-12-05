@@ -17,11 +17,11 @@ $apiSecretStoreScript = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScr
 if ((-not (Get-Command Get-FfOpenAiApiKeyStatus -CommandType Function -ErrorAction SilentlyContinue)) -and (Test-Path -LiteralPath $apiSecretStoreScript -PathType Leaf)) {
     . $apiSecretStoreScript
 }
-$script:FfNotionWindowScriptPath = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'scripts\NotionKnowledgeWindow.ps1'
-function script:Import-FfNotionKnowledgeModule {
+$global:FfNotionWindowScriptPath = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'scripts\NotionKnowledgeWindow.ps1'
+function global:Import-FfNotionKnowledgeModule {
     if (Get-Command New-FfWpfKnowledgeWindow -CommandType Function -ErrorAction SilentlyContinue) { return $true }
-    if ($script:FfNotionWindowScriptPath -and [IO.File]::Exists($script:FfNotionWindowScriptPath)) {
-        . $script:FfNotionWindowScriptPath
+    if ($global:FfNotionWindowScriptPath -and [IO.File]::Exists($global:FfNotionWindowScriptPath)) {
+        . $global:FfNotionWindowScriptPath
         return [bool](Get-Command New-FfWpfKnowledgeWindow -CommandType Function -ErrorAction SilentlyContinue)
     }
     return $false
