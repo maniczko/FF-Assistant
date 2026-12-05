@@ -49,3 +49,19 @@ test('a blocked reader is terminated and a later operation can start again', {ti
     assert.equal(starts,2);
   } finally {reader.stop();}
 });
+
+test('validateDesktopCapture keeps default 3000 char bound and preserves up to maxChars when requested', () => {
+  const tokens = [];
+  for (let i = 0; i < 60; i++) {
+    const m = String(Math.floor(i / 60)).padStart(2, '0');
+    const s = String(i % 60).padStart(2, '0');
+    tokens.push('Speaker 1', `${m}:${s}`, 'To jest dluga wypowiedz numer ' + i + ' do zachowania pelnego kontekstu spotkania. '.repeat(2));
+  }
+  const defRes = validateDesktopCapture({ ok: true, sourceId: '5.1', tokens });
+  assert.equal(defRes.ok, true);
+  assert.ok(defRes.text.length <= 3000);
+
+  const extRes = validateDesktopCapture({ ok: true, sourceId: '5.1', tokens }, { maxChars: 12000 });
+  assert.equal(extRes.ok, true);
+  assert.ok(extRes.text.length > 3000 && extRes.text.length <= 12000);
+});

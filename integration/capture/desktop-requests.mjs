@@ -809,7 +809,10 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
       if (!sourceText && !(cleanRefine && prevWrapUp)) {
         await abortSilentRefresh(signal);
         if (signal.aborted) return error('cancelled');
+        const capStarted = performance.now();
         const cap = await reader.capture({ signal, maxTokens: 1200, maxChars: 24000 });
+        latency.capture_ms = performance.now() - capStarted;
+        mergeTiming(latency, cap?.timing);
         if (signal.aborted) return error('cancelled');
         if (!cap?.ok || !cap.text?.trim()) return error(cap?.code || 'empty_context', undefined, cap?.diag);
         sourceText = selectTranscriptContext(cap.text, 10000);

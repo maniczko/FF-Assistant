@@ -49,6 +49,12 @@ let generate;
 let socket;
 let budgetGuard=null;
 let commandRegistry = loadCommandsFromFile(process.env.FF_COMMANDS_FILE);
+const resolveEnvReasoningEffort = () => {
+  const raw = process.env.FF_OPENAI_REASONING_EFFORT?.trim().toLowerCase();
+  if (!raw || raw === 'auto' || raw === 'off') return undefined;
+  return raw === 'omit' ? 'off' : raw;
+};
+const envReasoningEffort = resolveEnvReasoningEffort();
 const freshness=new HintFreshnessTracker();
 if (modeDesktopDemo) {
   session = new DesktopSession();
@@ -81,7 +87,7 @@ if (modeDesktopDemo) {
   session = new DesktopSession();
   generate = createOpenAIHintGenerator({
     apiKey:openaiKey, model:process.env.FF_OPENAI_MODEL || 'gpt-5.4-mini', timeoutMs:20000, returnUsage:true, commandRegistry, maxOutputTokensCap: budgetGuard?.maxOutputTokens, dualOutput:true,
-    reasoningEffort: process.env.FF_OPENAI_REASONING_EFFORT
+    reasoningEffort: envReasoningEffort
   });
 } else if (modeDemo || modeDemoOpenAI) {
   const root=dirname(fileURLToPath(import.meta.url));
@@ -113,7 +119,7 @@ if (modeDesktopDemo) {
       const ledgerPath=process.env.FF_LIVE_LEDGER_PATH || join(process.env.LOCALAPPDATA || process.env.HOME || '.', 'FfAssistant-Preview', 'Budzet', 'live-ledger.json');
       budgetGuard=new LiveBudgetGuard({config:budgetConfig,ledgerPath});
     } catch {fail('Live cost guard requires a fresh local FF_LIVE_BUDGET_FILE with official USD pricing. No API call performed.');}
-    generate=createOpenAIHintGenerator({apiKey:openaiKey,model:process.env.FF_OPENAI_MODEL || 'gpt-5.4-mini',timeoutMs:20000,returnUsage:true,commandRegistry,maxOutputTokensCap: budgetGuard?.maxOutputTokens,dualOutput:true});
+    generate=createOpenAIHintGenerator({apiKey:openaiKey,model:process.env.FF_OPENAI_MODEL || 'gpt-5.4-mini',timeoutMs:20000,returnUsage:true,commandRegistry,maxOutputTokensCap: budgetGuard?.maxOutputTokens,dualOutput:true,reasoningEffort:envReasoningEffort});
   }
 } else {
   const key=process.env.FIREFLIES_API_KEY?.trim();
@@ -150,7 +156,7 @@ if (modeDesktopDemo) {
       emit({type:'transcript.meta',kind,reasonCode:reasonCode??null,eventNumber,chunks:chunks??null});
     }
   });
-  generate=createOpenAIHintGenerator({apiKey:openaiKey,model:process.env.FF_OPENAI_MODEL || 'gpt-5.4-mini',timeoutMs:20000,returnUsage:true,commandRegistry,maxOutputTokensCap: budgetGuard?.maxOutputTokens,dualOutput:true});
+  generate=createOpenAIHintGenerator({apiKey:openaiKey,model:process.env.FF_OPENAI_MODEL || 'gpt-5.4-mini',timeoutMs:20000,returnUsage:true,commandRegistry,maxOutputTokensCap: budgetGuard?.maxOutputTokens,dualOutput:true,reasoningEffort:envReasoningEffort});
 }
 let notionService = null;
 let runtimeNotionToken = modeDesktopDemo ? '' : (process.env.NOTION_API_KEY?.trim() || '');
@@ -253,7 +259,7 @@ if (modeDesktop && !modeDesktopDemo && generate?.prewarm) {
   generate.prewarm();
   prewarmTimer = setInterval(() => {
     if (!ended) generate.prewarm();
-  }, 45000);
+  }, 40000);
   prewarmTimer.unref?.();
 }
 const heartbeat=createHeartbeatReporter({emit,getStatus:()=>session.status});

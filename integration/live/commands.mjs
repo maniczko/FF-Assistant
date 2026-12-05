@@ -220,7 +220,9 @@ export function createCommandRegistry(entries = []) {
       notionLimit: Number.isInteger(rawNotionLimit) ? rawNotionLimit : 5,
       model: typeof rawModel === 'string' ? rawModel.trim() : '',
       reasoningEffort: typeof rawEffort === 'string' ? rawEffort : 'auto',
-      ...(typeof rawDual === 'boolean' ? { dualOutput: rawDual } : {})
+      ...(typeof rawDual === 'boolean'
+        ? { dualOutput: rawDual }
+        : (typeof COMMANDS[id]?.dualOutput === 'boolean' ? { dualOutput: COMMANDS[id].dualOutput } : {}))
     });
   }
   return Object.freeze(map);

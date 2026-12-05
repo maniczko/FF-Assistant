@@ -6,7 +6,7 @@ const ENDPOINT = 'https://api.openai.com/v1/responses';
 
 export function createPersistentHttpsTransport({
   keepAliveMsecs = 65000,
-  idleSocketMs = 25000,
+  idleSocketMs = 55000,
   httpsImpl = https,
   agent: passedAgent = null,
   nowFn = () => Date.now()
@@ -375,7 +375,7 @@ function parseWrapUpResponse(rawAnswer) {
   };
 }
 
-function parseDualResponse(rawAnswer, maxShortChars, maxFullChars) {
+function parseDualResponse(rawAnswer, maxShortChars, maxFullChars, derivePreview = true) {
   const trimmed = String(rawAnswer || '').trim();
   const unwrapped = trimmed.replace(/^```(?:json)?\s*\r?\n/i, '').replace(/\r?\n```$/i, '').trim();
   if (unwrapped.startsWith('{') && unwrapped.endsWith('}')) {
@@ -400,9 +400,9 @@ function parseDualResponse(rawAnswer, maxShortChars, maxFullChars) {
       }
     } catch {}
   }
-  const truncatedFallback = trimmed.length > maxShortChars;
+  const truncatedFallback = derivePreview && trimmed.length > maxShortChars;
   return {
-    text: deriveShortPreview(trimmed, maxShortChars),
+    text: derivePreview ? deriveShortPreview(trimmed, maxShortChars) : trimmed,
     fullText: trimmed,
     shortComplete: !truncatedFallback,
     needsFull: truncatedFallback
@@ -572,7 +572,7 @@ async function readSseResponse(response, { signal, timeoutSignal, userSignal, id
 
 export function createOpenAIHintGenerator({apiKey, model='gpt-5.4-mini', fetchImpl=undefined,
   timeoutMs=10000, idleTimeoutMs=null, returnUsage=false, commandRegistry=null, maxOutputTokensCap=null, dualOutput=false,
-  reasoningEffort=undefined, keepAliveMsecs=65000, idleSocketMs=25000 }={}) {
+  reasoningEffort=undefined, keepAliveMsecs=65000, idleSocketMs=55000 }={}) {
   if (typeof apiKey !== 'string' || !apiKey.trim()) throw Error('openai_key_required');
   if (typeof model !== 'string' || !/^[a-zA-Z0-9._-]{3,60}$/.test(model)) throw Error('invalid_model_name');
   let persistent = null;
@@ -594,13 +594,11 @@ export function createOpenAIHintGenerator({apiKey, model='gpt-5.4-mini', fetchIm
     ? idleTimeoutMs
     : Math.min(timeoutMs, 10000);
   let resolvedEffort = null;
-  const hasDefaultEffortOverride = typeof reasoningEffort === 'string';
-  if (hasDefaultEffortOverride) {
-    const normEffort = reasoningEffort.trim().toLowerCase();
-    if (normEffort && normEffort !== 'off') {
-      if (!REASONING_EFFORTS.has(normEffort)) throw RangeError('invalid_reasoning_effort');
-      resolvedEffort = normEffort;
-    }
+  const rawDefaultEffort = typeof reasoningEffort === 'string' ? reasoningEffort.trim().toLowerCase() : '';
+  const hasDefaultEffortOverride = Boolean(rawDefaultEffort && rawDefaultEffort !== 'auto');
+  if (hasDefaultEffortOverride && rawDefaultEffort !== 'off') {
+    if (!REASONING_EFFORTS.has(rawDefaultEffort)) throw RangeError('invalid_reasoning_effort');
+    resolvedEffort = rawDefaultEffort;
   }
   const runGenerate = async ({context, commandId, command: passedCommand, notionContext = null, memoryContext = null, followUpContext = null, wrapUpMode = false, signal, timings, onDelta}) => {
     if (typeof context !== 'string' || (!context.trim() && !followUpContext) || context.length > 12000) throw Error('invalid_context');
@@ -777,7 +775,7 @@ export function createOpenAIHintGenerator({apiKey, model='gpt-5.4-mini', fetchIm
       return returnUsage ? { ...parsedWrapUp, usage: decodedUsage } : parsedWrapUp;
     }
     if (wantDual) {
-      const parsedDual = parseDualResponse(answer, 480, dualCap);
+      const parsedDual = parseDualResponse(answer, 480, dualCap, command.dualOutput !== false);
       if (!parsedDual.text || !parsedDual.fullText || parsedDual.fullText.length > dualCap) throw Error('invalid_answer');
       return returnUsage
         ? {

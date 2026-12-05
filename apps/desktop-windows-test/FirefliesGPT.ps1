@@ -85,7 +85,9 @@ try {
  $copyAgain.Add_Click({try{if([string]::IsNullOrWhiteSpace($editor.Text)){throw 'Pusty tekst.'};[Windows.Forms.Clipboard]::SetText($editor.Text);$status.Text='Skopiowano aktualny tekst.'}catch{$status.Text='Nie udało się skopiować tekstu.'}})
  $settings.Add_Click({[Windows.Forms.MessageBox]::Show('Zamknij to okno i uruchom Edytor-polecen.ps1. Zmiany wczytują się po ponownym uruchomieniu. Skróty nie są jeszcze rejestrowane.','Polecenia')|Out-Null})
  $form.Add_KeyDown({if($_.KeyCode -eq [Windows.Forms.Keys]::Escape){$form.Close()}})
- $form.Add_Shown({$timer.Start()})
+ if (-not (Get-Command Register-FfLiveManualUi -CommandType Function -ErrorAction SilentlyContinue)) {
+  $form.Add_Shown({$timer.Start()})
+ }
  [void][Windows.Forms.Application]::Run($form)
 } finally {
  if($timer){$timer.Stop();$timer.Dispose()}

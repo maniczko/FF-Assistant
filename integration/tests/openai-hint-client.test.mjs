@@ -361,7 +361,7 @@ test('createPersistentHttpsTransport evicts idle keep-alive sockets after idleSo
     return a;
   };
 
-  // 1) Controlled clock test at default 25 s idle threshold
+  // 1) Controlled clock test at default 55 s idle threshold
   let now = 100000;
   const agentDefault = makeMockAgent();
   const requests = [];
@@ -394,7 +394,7 @@ test('createPersistentHttpsTransport evicts idle keep-alive sockets after idleSo
   agentDefault.emit('free', sockDefault);
   assert.equal(transportDefault.hasFreeKeepAliveSocket(), true);
 
-  now += 24000;
+  now += 54000;
   assert.equal(transportDefault.hasFreeKeepAliveSocket(), true);
   assert.equal(sockDefault.destroyed, false);
 
@@ -408,7 +408,7 @@ test('createPersistentHttpsTransport evicts idle keep-alive sockets after idleSo
   now = 200000;
   agentDefault.freeSockets['api.openai.com:443'] = [sockBusy];
   agentDefault.emit('free', sockBusy);
-  now += 30000;
+  now += 60000;
   const res = await transportDefault.fetchFn('https://api.openai.com/v1/responses', { body: '{}' });
   assert.equal(sockBusy.destroyed, true);
   assert.equal(res.status, 200);
@@ -492,4 +492,65 @@ test('createPersistentHttpsTransport clears prewarmPending on res close and req 
   assert.equal(created.length, 3);
   transport.close();
   assert.equal(transport.isPrewarmPending(), false);
+});
+
+test('Faza A: auto/empty reasoningEffort defaults to none on gpt-5, translate-fr skips parseDualResponse, and default idleSocketMs exceeds 40s prewarm', async () => {
+  const { createOpenAIHintGenerator, createPersistentHttpsTransport } = await import('../live/openai-hint-client.mjs');
+  const { createCommandRegistry } = await import('../live/commands.mjs');
+
+  let now = 1000;
+  const sock = new EventEmitter();
+  sock.destroyed = false;
+  sock.destroy = () => { sock.destroyed = true; sock.emit('close'); };
+  const mockAgent = new EventEmitter();
+  mockAgent.freeSockets = { 'api.openai.com:443:': [sock] };
+  mockAgent.destroy = () => {};
+  const transport = createPersistentHttpsTransport({
+    nowFn: () => now,
+    agent: mockAgent
+  });
+  mockAgent.emit('free', sock);
+  now += 41000;
+  transport.evictStaleSockets();
+  assert.equal(sock.destroyed, false, 'socket must remain alive past 40s prewarm cadence');
+  now += 15000;
+  transport.evictStaleSockets();
+  assert.equal(sock.destroyed, true, 'socket must be evicted at default 55s idle threshold');
+  transport.close();
+
+  const seenBodies = [];
+  const longFrench = ('Bonjour à tous, voici un compte rendu détaillé de la réunion projet. ' + 'Clause de validation numéro 1 confirmée pour vendredi avec toutes les équipes techniques. '.repeat(7)).trim();
+  assert.ok(longFrench.length > 520);
+  const customReg = createCommandRegistry([
+    { Id: 'translate-fr', Name: 'Przetłumacz na francuski', Prompt: 'Przetłumacz na francuski', Shortcut: 'Ctrl+Alt+2', Enabled: true, Profile: 'extended', OutputMode: 'both' }
+  ]);
+  assert.equal(customReg['translate-fr'].dualOutput, false);
+
+  for (const effortOpt of ['', 'auto']) {
+    const gen = createOpenAIHintGenerator({
+      apiKey: 'fake-key',
+      model: 'gpt-5.4-mini',
+      dualOutput: true,
+      commandRegistry: customReg,
+      reasoningEffort: effortOpt,
+      fetchImpl: async (_url, init) => {
+        seenBodies.push(JSON.parse(init.body));
+        return {
+          ok: true,
+          async text() {
+            return JSON.stringify({
+              status: 'completed',
+              output: [{ content: [{ type: 'output_text', text: longFrench }] }]
+            });
+          }
+        };
+      }
+    });
+    const res = await gen({ context: 'Spotkanie dotyczy wdrożenia w piątek.', commandId: 'translate-fr' });
+    assert.deepEqual(seenBodies.at(-1).reasoning, { effort: 'none' });
+    assert.equal(res.text, longFrench);
+    assert.equal(res.fullText, longFrench);
+    assert.equal(res.shortComplete, true);
+    assert.equal(res.needsFull, false);
+  }
 });

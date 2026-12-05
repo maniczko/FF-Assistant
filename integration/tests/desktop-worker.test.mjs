@@ -487,3 +487,49 @@ test('Stage 2 latency: Fast +notion resolves Notion in parallel during restore a
   assert.equal(failEvents.some(e => e.type === 'notion.ambiguous'), false, 'restore failure must suppress early ambiguous emit');
   assert.equal(failEvents.at(-1)?.code, 'restore_unconfirmed');
 });
+
+test('Faza A: runWrapUp fallback capture records capture_ms and capture timing metrics', async () => {
+  const wuEvents = [];
+  const wuSession = new DesktopSession();
+  const desktop = createDesktopRequests({
+    reader: {
+      capture: async () => {
+        await new Promise(r => setTimeout(r, 15));
+        return {
+          ok: true,
+          sourceId: 'rec-wu',
+          capturedAt: Date.now(),
+          text: 'Rozmowa koncowa: zatwierdzono wdrozenie na piatek.',
+          timing: { observe_ms: 11, read_ms: 22, restore_ms: 33 }
+        };
+      },
+      stop() {}
+    },
+    session: wuSession,
+    service: new ManualHintService({
+      session: wuSession,
+      enabled: true,
+      cooldownMs: 0,
+      rerunCooldownMs: 0,
+      generate: async () => ({
+        title: 'Podsumowanie',
+        summaryMarkdown: '- Zatwierdzono piatek.',
+        actionItemsMarkdown: '- Brak',
+        emailDraftMarkdown: 'Temat: OK',
+        notionBodyMarkdown: '## OK',
+        text: '- Zatwierdzono piatek.',
+        fullText: '- Zatwierdzono piatek.'
+      })
+    }),
+    emit: e => wuEvents.push(e)
+  });
+
+  await desktop.runWrapUp('f'.repeat(32), {});
+  const ready = wuEvents.find(e => e.type === 'wrapup.ready');
+  assert.ok(ready);
+  assert.equal(typeof ready.latency.capture_ms, 'number');
+  assert.ok(ready.latency.capture_ms > 0);
+  assert.equal(ready.latency.observe_ms, 11);
+  assert.equal(ready.latency.read_ms, 22);
+  assert.equal(ready.latency.restore_ms, 33);
+});

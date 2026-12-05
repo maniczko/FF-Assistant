@@ -156,9 +156,11 @@ test('no_active_recording suppresses fireflies_launch when Fireflies UIA is ok a
 });
 
 test('Krok 1 + Krok 2 card follow-up, clipboard assist, meeting memory, wrap-up and explicit Notion write preview are wired', () => {
-  const wpf = read('apps/desktop-windows-test/WpfNotification.ps1');
+  const wpfMain = read('apps/desktop-windows-test/WpfNotification.ps1');
+  const wpf = wpfMain + '\n' + read('scripts/WpfDialogs.ps1');
   const cmds = read('apps/desktop-windows-test/Commands.ps1');
   const roClient = read('integration/notion/notion-client.mjs');
+  assert.match(wpfMain, /Import-FfWpfDialogsModule/);
   assert.match(wpf, /AdHocFollowUpToggle/);
   assert.match(wpf, /New-FfWpfWrapUpWindow/);
   assert.match(wpf, /Show-FfWpfNotionWritePreviewDialog/);

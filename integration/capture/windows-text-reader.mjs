@@ -105,20 +105,21 @@ export function segmentTranscriptTokens(tokens) {
   return rows.slice(-MAX_ROWS);
 }
 
-export function validateDesktopCapture(data) {
+export function validateDesktopCapture(data, { maxChars = 3000 } = {}) {
+  const boundedMax = Number.isInteger(maxChars) ? Math.min(24000, Math.max(100, maxChars)) : 3000;
   if (data?.ok !== true) return {ok:false,code:errors.has(data?.code) ? data.code : 'capture_unavailable'};
   const unconfirmed = {ok:false,code:'source_unconfirmed'};
   if (Object.hasOwn(data,'clipboardText')) {
     if (!/^-?\d+(?:\.-?\d+)*$/.test(data.sourceId ?? '') || typeof data.clipboardText !== 'string' ||
         data.clipboardText.length > 500000 || data.clipboardText.includes('\0') || !data.clipboardText.trim()) return unconfirmed;
-    const text = selectTranscriptContext(data.clipboardText);
+    const text = selectTranscriptContext(data.clipboardText, boundedMax);
     if (!text) return unconfirmed;
     return {ok:true,sourceId:data.sourceId,text,utteranceCount:0,lastSeconds:0};
   }
   if (Object.hasOwn(data, 'tokens')) {
     const rows = segmentTranscriptTokens(data.tokens);
     if (!rows) return unconfirmed;
-    return validateDesktopCapture({ok: true, sourceId: data.sourceId, rows});
+    return validateDesktopCapture({ok: true, sourceId: data.sourceId, rows}, { maxChars: boundedMax });
   }
   if (!/^-?\d+(?:\.-?\d+)*$/.test(data.sourceId ?? '') || !Array.isArray(data.rows) || !data.rows.length) return unconfirmed;
   let lastSeconds = -1;
@@ -136,7 +137,7 @@ export function validateDesktopCapture(data) {
     utterances.push(row.slice(2).join(' '));
     lastSeconds = at;
   }
-  return {ok:true,sourceId:data.sourceId,text:selectTranscriptContext(utterances.join('\n')),
+  return {ok:true,sourceId:data.sourceId,text:selectTranscriptContext(utterances.join('\n'), boundedMax),
     utteranceCount:utterances.length,lastSeconds};
 }
 

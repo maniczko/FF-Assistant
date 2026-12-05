@@ -7,12 +7,25 @@ No automatic capture on startup, no clipboard reads, no microphone, no audio.
 The legacy/v4-recovered-candidate source tree is never changed by this module.
 #>
 
-. (Join-Path $PSScriptRoot 'Commands.ps1')
-. (Join-Path $PSScriptRoot 'WpfNotification.ps1')
+if (-not (Get-Command Read-FirefliesCommands -CommandType Function -ErrorAction SilentlyContinue)) {
+    . (Join-Path $PSScriptRoot 'Commands.ps1')
+}
+if (-not (Get-Command New-FfWpfNotification -CommandType Function -ErrorAction SilentlyContinue)) {
+    . (Join-Path $PSScriptRoot 'WpfNotification.ps1')
+}
 $apiSecretStoreScript = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'scripts\ApiSecretStore.ps1'
-if (Test-Path -LiteralPath $apiSecretStoreScript -PathType Leaf) { . $apiSecretStoreScript }
-$notionWindowScript = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'scripts\NotionKnowledgeWindow.ps1'
-if (Test-Path -LiteralPath $notionWindowScript -PathType Leaf) { . $notionWindowScript }
+if ((-not (Get-Command Get-FfOpenAiApiKeyStatus -CommandType Function -ErrorAction SilentlyContinue)) -and (Test-Path -LiteralPath $apiSecretStoreScript -PathType Leaf)) {
+    . $apiSecretStoreScript
+}
+$script:FfNotionWindowScriptPath = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'scripts\NotionKnowledgeWindow.ps1'
+function script:Import-FfNotionKnowledgeModule {
+    if (Get-Command New-FfWpfKnowledgeWindow -CommandType Function -ErrorAction SilentlyContinue) { return $true }
+    if ($script:FfNotionWindowScriptPath -and [IO.File]::Exists($script:FfNotionWindowScriptPath)) {
+        . $script:FfNotionWindowScriptPath
+        return [bool](Get-Command New-FfWpfKnowledgeWindow -CommandType Function -ErrorAction SilentlyContinue)
+    }
+    return $false
+}
 
 function global:Register-FfLiveManualUi {
     [CmdletBinding()]
@@ -666,7 +679,7 @@ public static class FfStdoutWakeup {
 
     $openSafeNotionUrl = {
         param([string]$url)
-        if (-not (Get-Command Test-FfSafeNotionUrl -CommandType Function -ErrorAction SilentlyContinue)) { return }
+        if (-not (Import-FfNotionKnowledgeModule)) { return }
         if (Test-FfSafeNotionUrl -Url $url) {
             try { Start-Process -FilePath $url } catch {}
         }
@@ -1808,7 +1821,7 @@ public static class FfStdoutWakeup {
             return
         }
         $nCfgObj = $null
-        if (Get-Command Read-FfNotionSourcesFile -CommandType Function -ErrorAction SilentlyContinue) {
+        if (Import-FfNotionKnowledgeModule) {
             try { $nCfgObj = Read-FfNotionSourcesFile -Path $notionConfigPath } catch {}
         }
         $effTitle = if ($state.LastCommandId -cne 'wrapup' -and $state.LastExternalWindowTitle) {
@@ -2549,7 +2562,7 @@ public static class FfStdoutWakeup {
         if ($null -ne $state.SyncWpfMainFn) { & $state.SyncWpfMainFn }
     }.GetNewClosure())
     $openKnowledgeWindow = {
-        if (-not (Get-Command New-FfWpfKnowledgeWindow -CommandType Function -ErrorAction SilentlyContinue)) {
+        if (-not (Import-FfNotionKnowledgeModule)) {
             $Status.Text = 'Moduł Wiedza (NotionKnowledgeWindow.ps1) nie został załadowany.'
             return
         }
@@ -2845,11 +2858,13 @@ public static class FfStdoutWakeup {
                         if ($isDesktop -and -not $state.NotionPreSyncSent) {
                             $state.NotionPreSyncSent = $true
                             try {
-                                if ($DesktopMode -eq 'Live' -and (Get-Command Get-FfNotionApiTokenStatus -CommandType Function -ErrorAction SilentlyContinue) -and (Get-Command Read-FfNotionSourcesFile -CommandType Function -ErrorAction SilentlyContinue)) {
+                                if ($DesktopMode -eq 'Live' -and (Get-Command Get-FfNotionApiTokenStatus -CommandType Function -ErrorAction SilentlyContinue)) {
                                     $tokSt = Get-FfNotionApiTokenStatus
-                                    $cfgObj = Read-FfNotionSourcesFile -Path $notionConfigPath
-                                    $hasAnySrc = ($cfgObj.accessScope -ceq 'workspace') -or (@($cfgObj.sources | Where-Object { $_.enabled }).Count -gt 0)
-                                    if ($tokSt.HasKey -and $hasAnySrc) { [void](& $sendCommand 'notion-sync') }
+                                    if ($tokSt.HasKey -and [IO.File]::Exists($notionConfigPath) -and (Import-FfNotionKnowledgeModule)) {
+                                        $cfgObj = Read-FfNotionSourcesFile -Path $notionConfigPath
+                                        $hasAnySrc = ($cfgObj.accessScope -ceq 'workspace') -or (@($cfgObj.sources | Where-Object { $_.enabled }).Count -gt 0)
+                                        if ($hasAnySrc) { [void](& $sendCommand 'notion-sync') }
+                                    }
                                 }
                             } catch {}
                         }
@@ -3451,7 +3466,7 @@ public static class FfStdoutWakeup {
                     if ($nwOk) {
                         $nwTitle = if ($msg.PSObject.Properties['title'] -and $msg.title) { [string]$msg.title } else { 'Notatka' }
                         $nwRawUrl = if ($msg.PSObject.Properties['url'] -and $msg.url) { [string]$msg.url } else { '' }
-                        $nwSafeUrl = if ($nwRawUrl -and (Get-Command Test-FfSafeNotionUrl -CommandType Function -ErrorAction SilentlyContinue) -and (Test-FfSafeNotionUrl -Url $nwRawUrl)) { $nwRawUrl } else { '' }
+                        $nwSafeUrl = if ($nwRawUrl -and (Import-FfNotionKnowledgeModule) -and (Test-FfSafeNotionUrl -Url $nwRawUrl)) { $nwRawUrl } else { '' }
                         $nwSuffix = if ($msg.PSObject.Properties['demo'] -and $msg.demo -eq $true) { ' (symulacja Desktop Demo)' } elseif ($nwSafeUrl) { ' (' + $nwSafeUrl + ')' } else { '' }
                         $nwDoneMsg = 'Notion: zapisano "' + $nwTitle + '"' + $nwSuffix
                         $Status.Text = $nwDoneMsg
@@ -3642,11 +3657,13 @@ public static class FfStdoutWakeup {
                 if ($DesktopMode -eq 'Live' -and -not $state.NotionPreSyncSent) {
                     $state.NotionPreSyncSent = $true
                     try {
-                        if ((Get-Command Get-FfNotionApiTokenStatus -CommandType Function -ErrorAction SilentlyContinue) -and (Get-Command Read-FfNotionSourcesFile -CommandType Function -ErrorAction SilentlyContinue)) {
+                        if ((Get-Command Get-FfNotionApiTokenStatus -CommandType Function -ErrorAction SilentlyContinue)) {
                             $tokSt = Get-FfNotionApiTokenStatus
-                            $cfgObj = Read-FfNotionSourcesFile -Path $notionConfigPath
-                            $hasAnySrc = ($cfgObj.accessScope -ceq 'workspace') -or (@($cfgObj.sources | Where-Object { $_.enabled }).Count -gt 0)
-                            if ($tokSt.HasKey -and $hasAnySrc) { [void](& $sendCommand 'notion-sync') }
+                            if ($tokSt.HasKey -and [IO.File]::Exists($notionConfigPath) -and (Import-FfNotionKnowledgeModule)) {
+                                $cfgObj = Read-FfNotionSourcesFile -Path $notionConfigPath
+                                $hasAnySrc = ($cfgObj.accessScope -ceq 'workspace') -or (@($cfgObj.sources | Where-Object { $_.enabled }).Count -gt 0)
+                                if ($hasAnySrc) { [void](& $sendCommand 'notion-sync') }
+                            }
                         }
                     } catch {}
                 }
