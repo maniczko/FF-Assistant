@@ -1,0 +1,137 @@
+#requires -Version 5.1
+# Layout-tolerant transcript reader for Fireflies Desktop 2.x (FF-009). ASCII-only source.
+# Read-only: it never invokes, focuses, scrolls or clicks anything and never uses the clipboard.
+# It returns the text pieces of the visible Transcript tab in UI tree order; the host (Node)
+# splits them into utterances, where that logic is unit-tested. Text stays in memory only and is
+# never logged or written to disk. Requires FirefliesUiaCommon.ps1 to be dot-sourced first.
+
+function Get-FfAncestorChain {
+    param($Element, $Walker, $Stop, [int]$Limit = 60)
+    $chain = [Collections.Generic.List[object]]::new()
+    $node = $Walker.GetParent($Element)
+    while ($null -ne $node -and $chain.Count -lt $Limit) {
+        $chain.Add($node)
+        if ($null -ne $Stop -and $node.Equals($Stop)) { break }
+        $node = $Walker.GetParent($node)
+    }
+    return , $chain
+}
+
+function Test-FfInChain {
+    param($Chain, $Element)
+    foreach ($item in $Chain) { if ($item.Equals($Element)) { return $true } }
+    return $false
+}
+
+# Check the same scoped anchors used by the token reader, without reading any text.
+function Get-FfTranscriptSurface {
+    param($Window, $ExpectedPanel = $null, $Buckets = $null)
+    try {
+        if ($null -eq $Window) { return @{ ok = $false; code = 'source_unconfirmed'; diag = 'v2:window' } }
+        $buckets = if ($null -ne $Buckets -and $null -eq $ExpectedPanel) { $Buckets } else { Find-FfSurfaceBucketed -Window $Window }
+        $stops = $buckets.stops
+        if ($stops.Count -ne 1 -or !$stops[0].Current.IsEnabled) { return @{ ok = $false; code = 'source_unconfirmed'; diag = 'v2:stop' } }
+        $search = $buckets.search
+        $copy = $buckets.copy
+        $tabs = $buckets.transcript
+        if ($search.Count -ne 1 -or $copy.Count -ne 1 -or $tabs.Count -ne 1) {
+            return @{ ok = $false; code = 'source_unconfirmed'; diag = 'v2:anchors' }
+        }
+        # The transcript panel is the highest common ancestor of Search, Copy and the Transcript tab
+        # that does not also contain the recording controls of the pill bar.
+        $walker = [System.Windows.Automation.TreeWalker]::RawViewWalker
+        if ($null -ne $ExpectedPanel) {
+            $searchChain = Get-FfAncestorChain $search[0] $walker $ExpectedPanel
+            $copyChain = Get-FfAncestorChain $copy[0] $walker $ExpectedPanel
+            $tabChain = Get-FfAncestorChain $tabs[0] $walker $ExpectedPanel
+            if (-not ((Test-FfInChain $searchChain $ExpectedPanel) -and
+                (Test-FfInChain $copyChain $ExpectedPanel) -and
+                (Test-FfInChain $tabChain $ExpectedPanel))) {
+                return @{ ok = $false; code = 'source_changed'; diag = 'v2:panel' }
+            }
+            return @{ ok = $true; diag = 'v2:surface'; panel = $ExpectedPanel; stop = $stops[0]; copy = $copy[0] }
+        }
+        $searchChain = Get-FfAncestorChain $search[0] $walker $Window
+        $copyChain = Get-FfAncestorChain $copy[0] $walker $Window
+        $tabChain = Get-FfAncestorChain $tabs[0] $walker $Window
+        $stopChain = Get-FfAncestorChain $stops[0] $walker $Window
+        $panel = $null
+        foreach ($node in $searchChain) {
+            if ($node.Equals($Window) -or (Test-FfInChain $stopChain $node)) { break }
+            if ((Test-FfInChain $copyChain $node) -and (Test-FfInChain $tabChain $node)) { $panel = $node }
+        }
+        if ($null -eq $panel) { return @{ ok = $false; code = 'source_unconfirmed'; diag = 'v2:panel' } }
+        return @{ ok = $true; diag = 'v2:surface'; panel = $panel; stop = $stops[0]; copy = $copy[0] }
+    } catch {
+        return @{ ok = $false; code = 'capture_unavailable'; diag = 'v2:error' }
+    }
+}
+
+$script:FfTokAE = [System.Windows.Automation.AutomationElement]
+$script:FfTokCT = [System.Windows.Automation.ControlType]
+$script:FfTokScope = [System.Windows.Automation.TreeScope]
+$script:FfTokScrollCond = [System.Windows.Automation.PropertyCondition]::new($script:FfTokAE::IsScrollPatternAvailableProperty, $true)
+$script:FfTokTextCond = [System.Windows.Automation.PropertyCondition]::new($script:FfTokAE::ControlTypeProperty, $script:FfTokCT::Text)
+$script:FfTokCacheReq = [System.Windows.Automation.CacheRequest]::new()
+$script:FfTokCacheReq.Add($script:FfTokAE::NameProperty)
+$script:FfTokCacheReq.Add($script:FfTokAE::ControlTypeProperty)
+$script:FfTokCacheReq.TreeScope = $script:FfTokScope::Element
+$script:FfTokCacheReq.TreeFilter = [System.Windows.Automation.Automation]::RawViewCondition
+
+# Returns @{ok; code; diag; sourceId; tokens}
+function Get-FfTranscriptTokens {
+    param($Window, [string]$ExpectedRecordingId = '', [int]$MaxTokens = 600, [int]$MaxChars = 36000, $SurfaceBuckets = $null)
+    $scope = $script:FfTokScope
+    try {
+        $surface = Get-FfTranscriptSurface -Window $Window -Buckets $SurfaceBuckets
+        if (!$surface.ok) { return $surface }
+        $sourceId = Get-FfRuntimeId $surface.stop
+        if ($ExpectedRecordingId -and $sourceId -ne $ExpectedRecordingId) {
+            return @{ ok = $false; code = 'source_changed'; diag = 'v2:changed' }
+        }
+        # Prefer a single scrollable list inside the panel: it excludes the toolbar and footer notes.
+        $panel = $surface.panel
+        $root = $panel; $rootKind = 'panel'
+        $scrollers = @($panel.FindAll($scope::Descendants, $script:FfTokScrollCond))
+        if ($scrollers.Count -eq 1) { $root = $scrollers[0]; $rootKind = 'scroll' }
+        elseif ($scrollers.Count -gt 1) { $rootKind = 'panel_multi_scroll' }
+
+        $found = $null
+        $activation = $script:FfTokCacheReq.Activate()
+        try { $found = $root.FindAll($scope::Descendants, $script:FfTokTextCond) } finally { $activation.Dispose() }
+        # Walk backwards so only the newest tail tokens up to MaxTokens / MaxChars are materialized.
+        $pieces = [Collections.Generic.List[string]]::new([Math]::Min($MaxTokens, [Math]::Max(1, $found.Count)))
+        $chars = 0; $sawNonEmpty = $false; $tooLong = $false
+        for ($i = $found.Count - 1; $i -ge 0; $i--) {
+            $name = [string]$found[$i].Cached.Name
+            if ([string]::IsNullOrWhiteSpace($name)) { continue }
+            $sawNonEmpty = $true
+            if ($pieces.Count -ge $MaxTokens) { break }
+            if ($chars + $name.Length -gt $MaxChars) {
+                if ($pieces.Count -eq 0) { $tooLong = $true }
+                break
+            }
+            $pieces.Add($name)
+            $chars += $name.Length
+        }
+        if (-not $sawNonEmpty) { return @{ ok = $false; code = 'source_unconfirmed'; diag = ('v2:empty,root=' + $rootKind) } }
+        if ($tooLong -or $pieces.Count -eq 0) { return @{ ok = $false; code = 'source_unconfirmed'; diag = 'v2:too_long' } }
+        $pieces.Reverse()
+        $tokens = [string[]]$pieces.ToArray()
+        $pieces = $null
+
+        # The recording and the Transcript tab must still be the same after the read.
+        $after = Get-FfTranscriptSurface -Window $Window -ExpectedPanel $panel
+        if (!$after.ok -or (Get-FfRuntimeId $after.stop) -ne $sourceId -or !$after.panel.Equals($panel)) {
+            return @{ ok = $false; code = 'source_changed'; diag = 'v2:changed' }
+        }
+        return @{
+            ok = $true; code = $null
+            diag = ('v2:ok,root=' + $rootKind + ',tokens=' + $tokens.Count)
+            sourceId = $sourceId
+            tokens = $tokens
+        }
+    } catch {
+        return @{ ok = $false; code = 'capture_unavailable'; diag = 'v2:error' }
+    }
+}

@@ -1,0 +1,28 @@
+FF Assistant p08 — NIEUKOŃCZONE, MIGAWKA PRAC
+
+Ta kopia powstała z p07. W syntetycznym koordynatorze capture utrwalono
+potwierdzoną tożsamość celu i wyłączono przywracanie fokusu, jeżeli nie
+zmieniono stanu panelu lub nie potwierdzono jednego właściwego okna.
+Dodano testy tych przypadków. Koordynator nadal NIE jest podłączony do
+rzeczywistego adaptera Fireflies.
+
+Kolejna zmiana w prototypie: obsługa AbortSignal. Po anulowaniu nowa
+operacja pozostaje zablokowana aż do zakończenia przywracania panelu.
+Nie rozwiązuje to jeszcze zabijania prawdziwego procesu UIA ani nie daje
+gwarancji odzyskania panelu po awarii Windows lub aplikacji.
+
+P08 NIE obsługuje zwiniętej pastylki i nie jest gotowa do spotkań. Nie
+potwierdzono przywracania pastylki, jej responsywności, przycisku,
+skrótu, wysyłki OpenAI ani widgetu w tym przepływie. Testy automatyczne
+korzystają z danych syntetycznych i nie są testem prawdziwego Fireflies.
+
+W aktualnym runtime nadal obowiązują ograniczenia p07, w tym możliwość
+nadpisania schowka oraz konieczność potwierdzenia źródła transkrypcji.
+Nie zmieniono istniejących ustawień użytkownika ani kluczy API.
+
+Obserwacja na rzeczywistym Fireflies 2.0.9: przycisk Notes w belce
+dwukrotnie otworzył i zamknął panel; po tych działaniach przycisk Pause
+recording nadal był widoczny. Po otwarciu panelu domyślnie wyświetlały
+się Notes, a nie Transcript. To nie jest dowód automatycznego odczytu,
+zachowania stanu po błędach ani responsywności po dłuższej pracy.
+Przycisk Minimize nie był użyty do przywracania pastylki.

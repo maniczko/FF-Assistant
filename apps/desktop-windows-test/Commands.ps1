@@ -1,0 +1,541 @@
+﻿#requires -version 5.1
+function global:ConvertTo-NormalizedFirefliesRole {
+    param([string]$Role)
+    if ([string]::IsNullOrWhiteSpace($Role)) { return 'auto' }
+    $clean = ([regex]::Replace($Role, '[\x00-\x1F\x7F<>]', ' ') -replace '\s+', ' ').Trim()
+    if ($clean.Length -gt 120) { $clean = $clean.Substring(0, 120).Trim() }
+    if ([string]::IsNullOrWhiteSpace($clean)) { return 'auto' }
+    switch ($clean.ToLowerInvariant()) {
+        'auto' { return 'auto' }
+        'default' { return 'auto' }
+        'domyslna' { return 'auto' }
+        'domyślna' { return 'auto' }
+        'automatyczna' { return 'auto' }
+        'automatyczna (auto)' { return 'auto' }
+        'neutral' { return 'neutral' }
+        'neutralna' { return 'neutral' }
+        'neutralna (brak roli)' { return 'neutral' }
+        'neutralna (neutral)' { return 'neutral' }
+        'none' { return 'neutral' }
+        'brak' { return 'neutral' }
+        'pm' { return 'pm' }
+        'project-manager' { return 'pm' }
+        'project manager' { return 'pm' }
+        'project manager (pm)' { return 'pm' }
+        'service-manager' { return 'service-manager' }
+        'service manager' { return 'service-manager' }
+        'service manager (service-manager)' { return 'service-manager' }
+        'sm' { return 'service-manager' }
+        'pm-sm' { return 'pm-sm' }
+        'pm/sm' { return 'pm-sm' }
+        'pm / service manager' { return 'pm-sm' }
+        'pm / service manager (pm-sm)' { return 'pm-sm' }
+        'pm / service mgr' { return 'pm-sm' }
+        'project & service manager' { return 'pm-sm' }
+        'tech-lead' { return 'tech-lead' }
+        'tech lead' { return 'tech-lead' }
+        'tech lead (tech-lead)' { return 'tech-lead' }
+        'architect' { return 'tech-lead' }
+        'architekt' { return 'tech-lead' }
+        default { return $clean }
+    }
+}
+function global:ConvertTo-NormalizedFirefliesModel {
+    param([string]$Model)
+    if ([string]::IsNullOrWhiteSpace($Model)) { return '' }
+    $clean = ([regex]::Replace($Model, '[\x00-\x1F\x7F<>]', ' ') -replace '\s+', ' ').Trim()
+    if ([string]::IsNullOrWhiteSpace($clean) -or $clean -ieq '(domyślny sesji)' -or $clean -ieq '(domyslny sesji)' -or $clean -ieq 'default' -or $clean -ieq 'auto') {
+        return ''
+    }
+    return $clean
+}
+function global:ConvertTo-NormalizedFirefliesReasoningEffort {
+    param([string]$Effort)
+    if ([string]::IsNullOrWhiteSpace($Effort)) { return 'auto' }
+    $clean = ([regex]::Replace($Effort, '[\x00-\x1F\x7F<>]', ' ') -replace '\s+', ' ').Trim().ToLowerInvariant()
+    switch ($clean) {
+        'auto' { return 'auto' }
+        'default' { return 'auto' }
+        'domyslna' { return 'auto' }
+        'domyślna' { return 'auto' }
+        'domyślna (auto)' { return 'auto' }
+        'domyslna (auto)' { return 'auto' }
+        'off' { return 'off' }
+        'none' { return 'none' }
+        'minimal' { return 'minimal' }
+        'low' { return 'low' }
+        'medium' { return 'medium' }
+        'high' { return 'high' }
+        'xhigh' { return 'xhigh' }
+        default { return $clean }
+    }
+}
+function global:ConvertTo-NormalizedFirefliesCommand {
+    param([Parameter(Mandatory=$true)]$Command)
+    $id = [string]$Command.Id
+    $shortDefaultIds = @('answer-short', 'ask-risk', 'next-step')
+    $pProp = $Command.PSObject.Properties['Profile']
+    $profile = if ($null -ne $pProp -and -not [string]::IsNullOrWhiteSpace([string]$pProp.Value)) {
+        ([string]$pProp.Value).Trim().ToLowerInvariant()
+    } elseif ($id -in $shortDefaultIds) {
+        'short'
+    } else {
+        'extended'
+    }
+    $outProp = $Command.PSObject.Properties['OutputMode']
+    $outputMode = if ($null -ne $outProp -and -not [string]::IsNullOrWhiteSpace([string]$outProp.Value)) {
+        ([string]$outProp.Value).Trim().ToLowerInvariant()
+    } else {
+        'both'
+    }
+    $langProp = $Command.PSObject.Properties['Language']
+    $language = if ($null -ne $langProp -and -not [string]::IsNullOrWhiteSpace([string]$langProp.Value)) {
+        ([string]$langProp.Value).Trim().ToLowerInvariant()
+    } else {
+        'auto'
+    }
+    $styleProp = $Command.PSObject.Properties['Style']
+    $style = if ($null -ne $styleProp -and -not [string]::IsNullOrWhiteSpace([string]$styleProp.Value)) {
+        ([string]$styleProp.Value).Trim().ToLowerInvariant()
+    } else {
+        'plain'
+    }
+    $lenProp = $Command.PSObject.Properties['Length']
+    $length = if ($null -ne $lenProp -and -not [string]::IsNullOrWhiteSpace([string]$lenProp.Value)) {
+        ([string]$lenProp.Value).Trim().ToLowerInvariant()
+    } else {
+        'standard'
+    }
+    $trigProp = $Command.PSObject.Properties['TriggerMode']
+    $triggerMode = if ($null -ne $trigProp -and -not [string]::IsNullOrWhiteSpace([string]$trigProp.Value)) {
+        $tv = ([string]$trigProp.Value).Trim()
+        if ($tv -ieq 'oneClick') { 'oneClick' } else { 'manual' }
+    } else {
+        'manual'
+    }
+    $autoCopyProp = $Command.PSObject.Properties['AutoCopy']
+    $autoCopy = if ($null -ne $autoCopyProp -and $autoCopyProp.Value -is [bool]) { [bool]$autoCopyProp.Value } else { $false }
+    $hideProp = $Command.PSObject.Properties['AutoHideSeconds']
+    $autoHideSeconds = if ($null -ne $hideProp -and ($hideProp.Value -is [int] -or $hideProp.Value -is [long])) { [int]$hideProp.Value } else { 14 }
+    $useNotionProp = $Command.PSObject.Properties['UseNotion']
+    $useNotion = if ($null -ne $useNotionProp -and $useNotionProp.Value -is [bool]) { [bool]$useNotionProp.Value } else { $false }
+    $notionModeProp = $Command.PSObject.Properties['NotionMode']
+    $notionMode = if ($null -ne $notionModeProp -and -not [string]::IsNullOrWhiteSpace([string]$notionModeProp.Value)) { ([string]$notionModeProp.Value).Trim().ToLowerInvariant() } else { 'auto' }
+    if ($notionMode -notin @('auto','decisions','tasks','risks','reply')) { $notionMode = 'auto' }
+    $notionLimitProp = $Command.PSObject.Properties['NotionLimit']
+    $notionLimit = if ($null -ne $notionLimitProp -and ($notionLimitProp.Value -is [int] -or $notionLimitProp.Value -is [long])) { [int]$notionLimitProp.Value } else { 5 }
+    if ($notionLimit -lt 1 -or $notionLimit -gt 8) { $notionLimit = 5 }
+    $roleProp = $Command.PSObject.Properties['Role']
+    if ($null -eq $roleProp) { $roleProp = $Command.PSObject.Properties['role'] }
+    $role = ConvertTo-NormalizedFirefliesRole ([string]$(if ($null -ne $roleProp) { $roleProp.Value } else { '' }))
+    $modelProp = $Command.PSObject.Properties['Model']
+    if ($null -eq $modelProp) { $modelProp = $Command.PSObject.Properties['model'] }
+    $model = ConvertTo-NormalizedFirefliesModel ([string]$(if ($null -ne $modelProp) { $modelProp.Value } else { '' }))
+    $effortProp = $Command.PSObject.Properties['ReasoningEffort']
+    if ($null -eq $effortProp) { $effortProp = $Command.PSObject.Properties['reasoningEffort'] }
+    $reasoningEffort = ConvertTo-NormalizedFirefliesReasoningEffort ([string]$(if ($null -ne $effortProp) { $effortProp.Value } else { '' }))
+    $normShortcut = ConvertTo-NormalizedFirefliesShortcut ([string]$Command.Shortcut)
+    return [pscustomobject]@{
+        Id = $id.Trim()
+        Name = ([string]$Command.Name).Trim()
+        Prompt = ([string]$Command.Prompt).Trim()
+        Shortcut = $normShortcut
+        Enabled = [bool]$Command.Enabled
+        Profile = $profile
+        OutputMode = $outputMode
+        Language = $language
+        Style = $style
+        Length = $length
+        Role = $role
+        Model = $model
+        ReasoningEffort = $reasoningEffort
+        TriggerMode = $triggerMode
+        AutoCopy = $autoCopy
+        AutoHideSeconds = $autoHideSeconds
+        UseNotion = $useNotion
+        NotionMode = $notionMode
+        NotionLimit = $notionLimit
+    }
+}
+function global:Get-FirefliesCommandTemplates {
+    @(
+        [pscustomobject]@{Id='popraw-pl';Name='Popraw PL';Prompt='Zredaguj treść po polsku, zachowując fakty, znaczenie, stopień stanowczości, negacje, liczby, nazwy, skróty i zobowiązania. Usuń błędy ortograficzne, gramatyczne i interpunkcyjne; nie rozbudowuj bez powodu i nie zmieniaj sensu zdań przeczących.';Shortcut='';Enabled=$false;Profile='extended';OutputMode='both';Language='pl';Style='plain';Length='standard';Role='neutral';Model='';ReasoningEffort='auto';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14;UseNotion=$false;NotionMode='auto';NotionLimit=5},
+        [pscustomobject]@{Id='tlumacz-fr';Name='Tłumacz na francuski';Prompt='Przetłumacz źródło na naturalny francuski, dobierając poziom formalności do źródła. Zachowaj wszystkie nazwy produktów i firm, kwoty, daty, parametry techniczne, przeczenia i warunki; nie tłumacz kodów systemowych.';Shortcut='';Enabled=$false;Profile='extended';OutputMode='both';Language='fr';Style='plain';Length='standard';Role='neutral';Model='';ReasoningEffort='auto';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14;UseNotion=$false;NotionMode='auto';NotionLimit=5},
+        [pscustomobject]@{Id='business-en';Name='Business English';Prompt='Przekształć tekst na naturalny business English (neutralny, profesjonalny ton). Zachowaj sens, liczby, terminy i stopień zobowiązań ("we might" to nie "we will", "not approved" pozostaje "not approved").';Shortcut='';Enabled=$false;Profile='extended';OutputMode='both';Language='en';Style='plain';Length='standard';Role='neutral';Model='';ReasoningEffort='auto';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14;UseNotion=$false;NotionMode='auto';NotionLimit=5},
+        [pscustomobject]@{Id='spotkanie';Name='Podsumuj spotkanie';Prompt='Stwórz wierne podsumowanie wyłącznie z udostępnionych wypowiedzi (Podsumowanie, Kluczowe ustalenia, Decyzje, Działania, Następne kroki). Odróżnij propozycję od decyzji; przy braku danych wpisz „Nie podano”.';Shortcut='';Enabled=$false;Profile='extended';OutputMode='both';Language='pl';Style='structured';Length='standard';Role='pm';Model='';ReasoningEffort='auto';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14;UseNotion=$false;NotionMode='auto';NotionLimit=5},
+        [pscustomobject]@{Id='zadania';Name='Wyodrębnij zadania';Prompt='Wyodrębnij wyłącznie zadania jawnie uzgodnione lub zlecone w tabeli Markdown: | Zadanie | Właściciel | Termin | Status dowodu |. Nie wymyślaj właścicieli ani terminów; brakujące pola zapisuj „Nie podano”.';Shortcut='';Enabled=$false;Profile='extended';OutputMode='both';Language='pl';Style='table';Length='standard';Role='pm';Model='';ReasoningEffort='auto';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14;UseNotion=$false;NotionMode='auto';NotionLimit=5},
+        [pscustomobject]@{Id='co-poprawic';Name='Co poprawić?';Prompt='Wskaż najważniejszą, wykonalną poprawkę w komunikacji lub procesie wynikającą wyłącznie z przekazanego materiału oraz krótkie uzasadnienie, bez oceniania rozmówców.';Shortcut='';Enabled=$false;Profile='extended';OutputMode='both';Language='pl';Style='structured';Length='standard';Role='service-manager';Model='';ReasoningEffort='auto';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14;UseNotion=$false;NotionMode='auto';NotionLimit=5},
+        [pscustomobject]@{Id='wnioski';Name='Wnioski i ryzyka';Prompt='Wyciągnij wyłącznie wnioski wspierane materiałem. Odróżnij fakty od hipotez, wskaż ryzyka/niejasności, brakujące dane do potwierdzenia i rekomendowany następny krok.';Shortcut='';Enabled=$false;Profile='extended';OutputMode='both';Language='pl';Style='structured';Length='standard';Role='pm-sm';Model='';ReasoningEffort='auto';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14;UseNotion=$false;NotionMode='auto';NotionLimit=5},
+        [pscustomobject]@{Id='ton';Name='Analiza tonu (Emotion)';Prompt='Analizuj wyłącznie obserwowalne cechy języka i możliwy odbiór wypowiedzi („może brzmieć...”), przytaczając dokładne cytaty ze źródła i podając neutralniejszą alternatywę. Nie stawiaj diagnoz psychologicznych ani ocen osoby.';Shortcut='';Enabled=$false;Profile='extended';OutputMode='both';Language='pl';Style='structured';Length='standard';Role='neutral';Model='';ReasoningEffort='auto';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14;UseNotion=$false;NotionMode='auto';NotionLimit=5},
+        [pscustomobject]@{Id='notion-context';Name='Podpowiedź z Notion (ze źródłami)';Prompt='Odpowiedz krótko na ostatnie pytanie z bieżącej rozmowy, wykorzystując wyłącznie potwierdzone fakty z notatek Notion ([N1], [N2]...). Wyraźnie oznacz status (decyzja/propozycja/zadanie/niepotwierdzone) i wskaż konflikty źródeł; przy braku trafień napisz: Brak danych w Notion.';Shortcut='';Enabled=$false;Profile='extended';OutputMode='both';Language='auto';Style='structured';Length='standard';Role='pm-sm';Model='';ReasoningEffort='auto';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14;UseNotion=$true;NotionMode='reply';NotionLimit=5}
+    )
+}
+function global:Get-DefaultFirefliesCommands {
+    @(
+        [pscustomobject]@{Id='summarize';Name='Podsumuj';Prompt='Podsumuj zwięźle ten fragment rozmowy w 3–5 krótkich punktach (kluczowe ustalenia, otwarte tematy i kolejne kroki). Nie wymyślaj faktów, dat ani decyzji spoza tekstu.';Shortcut='Ctrl+Alt+1';Enabled=$true;Profile='extended';OutputMode='both';Language='auto';Style='structured';Role='auto';Model='';ReasoningEffort='auto';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14},
+        [pscustomobject]@{Id='translate-fr';Name='Przetłumacz na francuski';Prompt='Przetłumacz podany fragment rozmowy na naturalny, profesjonalny język francuski. Zachowaj znaczenie, nazwy własne, daty i liczby. Zwróć wyłącznie gotowe tłumaczenie po francusku.';Shortcut='Ctrl+Alt+2';Enabled=$true;Profile='extended';OutputMode='both';Language='fr';Style='plain';Role='neutral';Model='';ReasoningEffort='auto';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14},
+        [pscustomobject]@{Id='assess-risk';Name='Oszacuj ryzyko';Prompt='Wskaż w krótkiej liście wypunktowanej główne ryzyka, niejasności, zależności i brakujące ustalenia wynikające wyłącznie z tego fragmentu rozmowy oraz 1 konkretne pytanie zabezpieczające. Nie wymyślaj faktów.';Shortcut='Ctrl+Alt+3';Enabled=$true;Profile='extended';OutputMode='both';Language='auto';Style='structured';Role='auto';Model='';ReasoningEffort='auto';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14},
+        [pscustomobject]@{Id='answer-short';Name='Odpowiedz krótko';Prompt='Zaproponuj jedno lub dwa krótkie, naturalne zdania do powiedzenia w odpowiedzi na ostatnie pytanie. Jeśli rozmowa nie zawiera pytania, zaproponuj jedno użyteczne dopytanie.';Shortcut='Ctrl+Alt+7';Enabled=$true;Profile='short';OutputMode='widget';Language='auto';Style='plain';Role='auto';Model='';ReasoningEffort='auto';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14}
+    )
+}
+function global:ConvertTo-NormalizedFirefliesShortcut {
+    param([string]$Shortcut)
+    $raw = ([string]$Shortcut).Trim()
+    if ([string]::IsNullOrWhiteSpace($raw)) { return '' }
+    $parts = @($raw -split '\+' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    if ($parts.Count -lt 3) { return $raw }
+    $hasCtrl = $false; $hasAlt = $false; $hasShift = $false; $key = ''
+    foreach ($p in $parts) {
+        $u = $p.ToUpperInvariant()
+        if ($u -eq 'CTRL' -or $u -eq 'CONTROL') { $hasCtrl = $true }
+        elseif ($u -eq 'ALT') { $hasAlt = $true }
+        elseif ($u -eq 'SHIFT') { $hasShift = $true }
+        elseif (-not $key) { $key = $u }
+        else { return $raw }
+    }
+    if (-not ($hasCtrl -and $hasAlt -and $key)) { return $raw }
+    return ('Ctrl+Alt+' + $(if ($hasShift) { 'Shift+' } else { '' }) + $key)
+}
+function global:Get-FirefliesShortcutWarning {
+    param(
+        [string]$Shortcut,
+        [object[]]$Commands = @(),
+        [string]$ExcludeId = ''
+    )
+    $norm = ConvertTo-NormalizedFirefliesShortcut $Shortcut
+    if ([string]::IsNullOrWhiteSpace($norm)) {
+        return @{ normalized = ''; valid = $true; altGr = $false; conflictName = '' }
+    }
+    $valid = $norm -match '^Ctrl\+Alt\+(Shift\+)?(F([1-9]|1[0-9]|2[0-4])|[A-Z0-9])$'
+    $altGr = $valid -and ($norm -match '^Ctrl\+Alt\+[A-Z]$')
+    $conflictName = ''
+    if ($valid -and $null -ne $Commands) {
+        $targetKey = $norm.ToUpperInvariant()
+        foreach ($c in $Commands) {
+            if ($null -eq $c -or -not [bool]$c.Enabled) { continue }
+            if ($ExcludeId -and [string]$c.Id -ceq $ExcludeId) { continue }
+            $other = (ConvertTo-NormalizedFirefliesShortcut ([string]$c.Shortcut)).ToUpperInvariant()
+            if ($other -and $other -eq $targetKey) {
+                $conflictName = [string]$c.Name
+                break
+            }
+        }
+    }
+    return @{ normalized = $norm; valid = [bool]$valid; altGr = [bool]$altGr; conflictName = $conflictName }
+}
+function global:Assert-FirefliesCommands {
+    param([object[]]$Commands)
+    if ($null -eq $Commands -or $Commands.Count -eq 0 -or $Commands.Count -gt 200) { throw 'Nieprawidłowa liczba poleceń (wymagane 1–200).' }
+    $ids=@{}; $shortcuts=@{}
+    foreach($c in $Commands) {
+        if ([string]$c.Id -notmatch '^[a-zA-Z0-9_-]{1,40}$' -or $ids.ContainsKey(([string]$c.Id).ToLowerInvariant())) { throw 'Identyfikatory poleceń muszą być unikalne.' }
+        $ids[([string]$c.Id).ToLowerInvariant()]=$true
+        if ([string]::IsNullOrWhiteSpace([string]$c.Name) -or ([string]$c.Name).Length -gt 80) { throw 'Nazwa polecenia jest pusta lub zbyt długa (maks. 80 znaków).' }
+        if ([string]::IsNullOrWhiteSpace([string]$c.Prompt) -or ([string]$c.Prompt).Length -gt 12000) { throw 'Instrukcja polecenia jest pusta lub zbyt długa (maks. 12000 znaków).' }
+        if ($c.Enabled -isnot [bool]) { throw 'Nieprawidłowy status polecenia.' }
+        $profileProp = $c.PSObject.Properties['Profile']
+        if ($null -ne $profileProp -and -not [string]::IsNullOrWhiteSpace([string]$profileProp.Value)) {
+            $pVal = ([string]$profileProp.Value).Trim().ToLowerInvariant()
+            if ($pVal -notin @('short','extended')) { throw 'Nieprawidłowy profil odpowiedzi polecenia.' }
+        }
+        $outProp = $c.PSObject.Properties['OutputMode']
+        if ($null -ne $outProp -and -not [string]::IsNullOrWhiteSpace([string]$outProp.Value)) {
+            $oVal = ([string]$outProp.Value).Trim().ToLowerInvariant()
+            if ($oVal -notin @('widget','full','both')) { throw 'Nieprawidłowy tryb wyniku polecenia (widget/full/both).' }
+        }
+        $langProp = $c.PSObject.Properties['Language']
+        if ($null -ne $langProp -and -not [string]::IsNullOrWhiteSpace([string]$langProp.Value)) {
+            $lVal = ([string]$langProp.Value).Trim().ToLowerInvariant()
+            if ($lVal -ne 'auto' -and $lVal -notmatch '^[a-z]{2,8}$') { throw 'Nieprawidłowy kod języka polecenia.' }
+        }
+        $styleProp = $c.PSObject.Properties['Style']
+        if ($null -ne $styleProp -and -not [string]::IsNullOrWhiteSpace([string]$styleProp.Value)) {
+            $sVal = ([string]$styleProp.Value).Trim().ToLowerInvariant()
+            if ($sVal -notin @('plain','structured','table')) { throw 'Nieprawidłowy styl formatowania polecenia.' }
+        }
+        $lenProp = $c.PSObject.Properties['Length']
+        if ($null -ne $lenProp -and -not [string]::IsNullOrWhiteSpace([string]$lenProp.Value)) {
+            $lnVal = ([string]$lenProp.Value).Trim().ToLowerInvariant()
+            if ($lnVal -notin @('brief','standard','detailed')) { throw 'Nieprawidłowa szczegółowość polecenia (brief/standard/detailed).' }
+        }
+        $trigProp = $c.PSObject.Properties['TriggerMode']
+        if ($null -ne $trigProp -and -not [string]::IsNullOrWhiteSpace([string]$trigProp.Value)) {
+            $tVal = ([string]$trigProp.Value).Trim()
+            if ($tVal -notin @('manual','oneClick')) { throw 'Nieprawidłowy tryb uruchamiania polecenia.' }
+        }
+        $autoCopyProp = $c.PSObject.Properties['AutoCopy']
+        if ($null -ne $autoCopyProp -and $null -ne $autoCopyProp.Value -and $autoCopyProp.Value -isnot [bool]) {
+            throw 'Nieprawidłowa wartość AutoCopy.'
+        }
+        $hideProp = $c.PSObject.Properties['AutoHideSeconds']
+        if ($null -ne $hideProp -and $null -ne $hideProp.Value) {
+            if (($hideProp.Value -isnot [int] -and $hideProp.Value -isnot [long]) -or [int]$hideProp.Value -lt 0 -or [int]$hideProp.Value -gt 120) {
+                throw 'Nieprawidłowy czas autoukrywania (0–120 s).'
+            }
+        }
+        $useNotionProp = $c.PSObject.Properties['UseNotion']
+        if ($null -ne $useNotionProp -and $null -ne $useNotionProp.Value -and $useNotionProp.Value -isnot [bool]) {
+            throw 'Nieprawidłowa wartość UseNotion.'
+        }
+        $notionModeProp = $c.PSObject.Properties['NotionMode']
+        if ($null -ne $notionModeProp -and -not [string]::IsNullOrWhiteSpace([string]$notionModeProp.Value)) {
+            $nmVal = ([string]$notionModeProp.Value).Trim().ToLowerInvariant()
+            if ($nmVal -notin @('auto','decisions','tasks','risks','reply')) { throw 'Nieprawidłowy tryb Notion polecenia.' }
+        }
+        $notionLimitProp = $c.PSObject.Properties['NotionLimit']
+        if ($null -ne $notionLimitProp -and $null -ne $notionLimitProp.Value) {
+            if (($notionLimitProp.Value -isnot [int] -and $notionLimitProp.Value -isnot [long]) -or [int]$notionLimitProp.Value -lt 1 -or [int]$notionLimitProp.Value -gt 8) {
+                throw 'Nieprawidłowy limit źródeł Notion (1–8).'
+            }
+        }
+        $roleProp = $c.PSObject.Properties['Role']
+        if ($null -ne $roleProp -and $null -ne $roleProp.Value) {
+            $rStr = [string]$roleProp.Value
+            if ($rStr.Length -gt 120 -or $rStr -match '[\x00-\x1F\x7F]') {
+                throw 'Nieprawidłowa rola polecenia (maks. 120 znaków, bez znaków sterujących).'
+            }
+        }
+        $modelProp = $c.PSObject.Properties['Model']
+        if ($null -eq $modelProp) { $modelProp = $c.PSObject.Properties['model'] }
+        if ($null -ne $modelProp -and -not [string]::IsNullOrWhiteSpace([string]$modelProp.Value)) {
+            $mNorm = ConvertTo-NormalizedFirefliesModel ([string]$modelProp.Value)
+            if ($mNorm -and $mNorm -cnotmatch '^[A-Za-z0-9._-]{3,60}$') {
+                throw 'Nieprawidłowy identyfikator modelu OpenAI (3–60 znaków: litery, cyfry, . _ -).'
+            }
+        }
+        $effortProp = $c.PSObject.Properties['ReasoningEffort']
+        if ($null -eq $effortProp) { $effortProp = $c.PSObject.Properties['reasoningEffort'] }
+        if ($null -ne $effortProp -and -not [string]::IsNullOrWhiteSpace([string]$effortProp.Value)) {
+            $eNorm = ConvertTo-NormalizedFirefliesReasoningEffort ([string]$effortProp.Value)
+            if ($eNorm -notin @('auto','off','none','minimal','low','medium','high','xhigh')) {
+                throw 'Nieprawidłowa moc rozumowania modelu (auto/none/low/medium/high/xhigh).'
+            }
+        }
+        $shortcut = ConvertTo-NormalizedFirefliesShortcut ([string]$c.Shortcut)
+        if ($shortcut -and $shortcut -notmatch '^Ctrl\+Alt\+(Shift\+)?(F([1-9]|1[0-9]|2[0-4])|[A-Z0-9])$') { throw 'Nieprawidłowy format skrótu.' }
+        if ($c.Enabled -and $shortcut) {
+            $key=$shortcut.ToUpperInvariant()
+            if ($shortcuts.ContainsKey($key)) {
+                throw ('Skrót ' + $shortcut + ' jest już przypisany do aktywnego polecenia „' + $shortcuts[$key] + '”. Wybierz inny skrót.')
+            }
+            $shortcuts[$key]=[string]$c.Name
+        }
+    }
+    return $true
+}
+function global:Write-FfAtomicJsonFile {
+    param(
+        [Parameter(Mandatory=$true)][string]$Path,
+        [Parameter(Mandatory=$true)]$InputObject,
+        [string]$BackupPrefix = 'commands-',
+        [int]$Depth = 5
+    )
+    $directory = [IO.Path]::GetDirectoryName($Path)
+    if (![IO.Directory]::Exists($directory)) { [void][IO.Directory]::CreateDirectory($directory) }
+    $json = ConvertTo-Json -InputObject $InputObject -Depth $Depth
+    $tmp = Join-Path $directory ('.' + $BackupPrefix + [guid]::NewGuid().ToString('N') + '.tmp')
+    try {
+        [IO.File]::WriteAllText($tmp, $json, (New-Object Text.UTF8Encoding($true)))
+        if ([IO.File]::Exists($Path)) {
+            $backup = Join-Path $directory ($BackupPrefix + [DateTime]::UtcNow.ToString('yyyyMMddHHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0,8) + '.bak')
+            [IO.File]::Replace($tmp, $Path, $backup)
+        } else {
+            [IO.File]::Move($tmp, $Path)
+        }
+    } finally {
+        if ([IO.File]::Exists($tmp)) { [IO.File]::Delete($tmp) }
+    }
+}
+function global:Save-FirefliesCommands {
+    param([Parameter(Mandatory=$true)][string]$Path,[Parameter(Mandatory=$true)][object[]]$Commands)
+    [void](Assert-FirefliesCommands $Commands)
+    $normalized = @($Commands | ForEach-Object { ConvertTo-NormalizedFirefliesCommand $_ })
+    Write-FfAtomicJsonFile -Path $Path -InputObject @($normalized) -BackupPrefix 'commands-' -Depth 5
+}
+function global:Get-DefaultFirefliesActionShortcuts {
+    [pscustomobject]@{
+        adhocFocus = 'Ctrl+Alt+Q'
+        copyAnswer = 'Ctrl+Alt+K'
+        refreshCapture = 'Ctrl+Alt+R'
+        togglePin = 'Ctrl+Alt+P'
+        openFull = 'Ctrl+Alt+F'
+        clipboardAssist = 'Ctrl+Alt+V'
+        mouseHookEnabled = $false
+        mouseXButton1 = 'none'
+        mouseXButton2 = 'none'
+    }
+}
+function global:Get-FirefliesAllowedMouseActions {
+    @('none', 'default_hint', 'adhoc_focus', 'refresh_capture', 'copy_answer', 'toggle_pin', 'open_full', 'clipboard_assist')
+}
+function global:Get-FirefliesActionShortcutsPath {
+    param([string]$CommandsPath = '')
+    $dir = if (-not [string]::IsNullOrWhiteSpace($CommandsPath)) {
+        [IO.Path]::GetDirectoryName($CommandsPath)
+    } elseif (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+        Join-Path $env:LOCALAPPDATA 'FfAssistant-P0'
+    } else {
+        ''
+    }
+    if ([string]::IsNullOrWhiteSpace($dir)) { return 'action-shortcuts.json' }
+    return (Join-Path $dir 'action-shortcuts.json')
+}
+function global:ConvertTo-NormalizedFirefliesActionShortcuts {
+    param($Config)
+    $defaults = Get-DefaultFirefliesActionShortcuts
+    if ($null -eq $Config) { return $defaults }
+    $allowedMouse = Get-FirefliesAllowedMouseActions
+    $readKeyField = {
+        param([string]$propName, [string]$fallback)
+        $prop = $Config.PSObject.Properties[$propName]
+        if ($null -eq $prop -or $null -eq $prop.Value) { return $fallback }
+        return (ConvertTo-NormalizedFirefliesShortcut ([string]$prop.Value))
+    }
+    $readMouseField = {
+        param([string]$propName)
+        $prop = $Config.PSObject.Properties[$propName]
+        if ($null -eq $prop -or $null -eq $prop.Value) { return 'none' }
+        $v = ([string]$prop.Value).Trim().ToLowerInvariant()
+        if ($v -in $allowedMouse) { return $v }
+        return 'none'
+    }
+    $hookProp = $Config.PSObject.Properties['mouseHookEnabled']
+    $hookEnabled = if ($null -ne $hookProp -and $hookProp.Value -is [bool]) { [bool]$hookProp.Value } else { $false }
+    [pscustomobject]@{
+        adhocFocus = (& $readKeyField 'adhocFocus' $defaults.adhocFocus)
+        copyAnswer = (& $readKeyField 'copyAnswer' $defaults.copyAnswer)
+        refreshCapture = (& $readKeyField 'refreshCapture' $defaults.refreshCapture)
+        togglePin = (& $readKeyField 'togglePin' $defaults.togglePin)
+        openFull = (& $readKeyField 'openFull' $defaults.openFull)
+        clipboardAssist = (& $readKeyField 'clipboardAssist' $defaults.clipboardAssist)
+        mouseHookEnabled = $hookEnabled
+        mouseXButton1 = (& $readMouseField 'mouseXButton1')
+        mouseXButton2 = (& $readMouseField 'mouseXButton2')
+    }
+}
+function global:Assert-FirefliesActionShortcuts {
+    param(
+        [Parameter(Mandatory=$true)]$ActionShortcuts,
+        [object[]]$Commands = @()
+    )
+    $norm = ConvertTo-NormalizedFirefliesActionShortcuts $ActionShortcuts
+    $seen = @{}
+    if ($null -ne $Commands) {
+        foreach ($c in $Commands) {
+            if ($null -eq $c -or -not [bool]$c.Enabled) { continue }
+            $cs = (ConvertTo-NormalizedFirefliesShortcut ([string]$c.Shortcut)).ToUpperInvariant()
+            if ($cs) { $seen[$cs] = [string]$c.Name }
+        }
+    }
+    $labels = [ordered]@{
+        adhocFocus = ('Fokus w' + [char]0x0142 + 'asnego pytania')
+        copyAnswer = ('Kopiuj odpowied' + [char]0x017A)
+        refreshCapture = 'Pobierz aktualny fragment'
+        togglePin = 'Przypnij / odepnij kart' + [char]0x0119
+        openFull = 'Pe' + [char]0x0142 + 'ny wynik'
+        clipboardAssist = 'Zaznaczony tekst / schowek'
+    }
+    foreach ($k in $labels.Keys) {
+        $sc = [string]$norm.$k
+        if ($sc) {
+            if ($sc -notmatch '^Ctrl\+Alt\+(Shift\+)?(F([1-9]|1[0-9]|2[0-4])|[A-Z0-9])$') {
+                throw ('Nieprawid' + [char]0x0142 + 'owy format skr' + [char]0x00F3 + 'tu akcji (' + $labels[$k] + '): ' + $sc)
+            }
+            $u = $sc.ToUpperInvariant()
+            if ($seen.ContainsKey($u)) {
+                throw ('Skr' + [char]0x00F3 + 't ' + $sc + ' jest ju' + [char]0x017C + ' przypisany do: ' + $seen[$u])
+            }
+            $seen[$u] = $labels[$k]
+        }
+    }
+    return $true
+}
+function global:Read-FirefliesActionShortcuts {
+    param([Parameter(Mandatory=$true)][string]$Path)
+    if ([string]::IsNullOrWhiteSpace($Path) -or ![IO.File]::Exists($Path)) {
+        return (Get-DefaultFirefliesActionShortcuts)
+    }
+    $raw = [IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8)
+    if ([string]::IsNullOrWhiteSpace($raw)) {
+        return (Get-DefaultFirefliesActionShortcuts)
+    }
+    $parsed = ConvertFrom-Json -InputObject $raw
+    $norm = ConvertTo-NormalizedFirefliesActionShortcuts $parsed
+    [void](Assert-FirefliesActionShortcuts -ActionShortcuts $norm)
+    return $norm
+}
+function global:Save-FirefliesActionShortcuts {
+    param(
+        [Parameter(Mandatory=$true)][string]$Path,
+        [Parameter(Mandatory=$true)]$ActionShortcuts,
+        [object[]]$Commands = @()
+    )
+    $norm = ConvertTo-NormalizedFirefliesActionShortcuts $ActionShortcuts
+    [void](Assert-FirefliesActionShortcuts -ActionShortcuts $norm -Commands $Commands)
+    Write-FfAtomicJsonFile -Path $Path -InputObject $norm -BackupPrefix 'action-shortcuts-' -Depth 4
+}
+function global:Read-FirefliesCommands {
+    param([Parameter(Mandatory=$true)][string]$Path)
+    if (![IO.File]::Exists($Path)) { return @(Get-DefaultFirefliesCommands) }
+    $raw = [IO.File]::ReadAllText($Path,[Text.Encoding]::UTF8)
+    $parsed=ConvertFrom-Json -InputObject $raw
+    $listSource = if ($null -ne $parsed -and $null -ne $parsed.PSObject.Properties['commands']) { $parsed.commands } else { $parsed }
+    $rawList = @($listSource | ForEach-Object { $_ })
+    [void](Assert-FirefliesCommands $rawList)
+    $migrated = @($rawList | ForEach-Object { ConvertTo-NormalizedFirefliesCommand $_ })
+    return $migrated
+}
+function global:Export-FirefliesCommands {
+    param([Parameter(Mandatory=$true)][string]$Path,[Parameter(Mandatory=$true)][object[]]$Commands)
+    [void](Assert-FirefliesCommands $Commands)
+    $normalized = @($Commands | ForEach-Object { ConvertTo-NormalizedFirefliesCommand $_ })
+    $directory=[IO.Path]::GetDirectoryName($Path)
+    if (![IO.Directory]::Exists($directory)) { [void][IO.Directory]::CreateDirectory($directory) }
+    $json=ConvertTo-Json -InputObject @($normalized) -Depth 5
+    [IO.File]::WriteAllText($Path,$json,(New-Object Text.UTF8Encoding($true)))
+}
+function global:Import-FirefliesCommands {
+    param([Parameter(Mandatory=$true)][string]$SourcePath,[Parameter(Mandatory=$true)][string]$TargetPath)
+    if (![IO.File]::Exists($SourcePath)) { throw 'Wybrany plik importu nie istnieje.' }
+    $imported = @(Read-FirefliesCommands -Path $SourcePath)
+    Save-FirefliesCommands -Path $TargetPath -Commands $imported
+    return $imported
+}
+function global:Restore-FirefliesCommandsBackup {
+    param([Parameter(Mandatory=$true)][string]$Path)
+    $directory=[IO.Path]::GetDirectoryName($Path)
+    if (![IO.Directory]::Exists($directory)) { throw 'Brak katalogu kopii zapasowych.' }
+    $latest = Get-ChildItem -LiteralPath $directory -Filter 'commands-*.bak' -File | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+    if ($null -eq $latest) { throw 'Nie znaleziono żadnej kopii zapasowej .bak.' }
+    $restored = @(Read-FirefliesCommands -Path $latest.FullName)
+    Save-FirefliesCommands -Path $Path -Commands $restored
+    return $restored
+}
+function global:Update-FfBudgetPricingValidity {
+    param(
+        [Parameter(Mandatory=$true)][string]$Path,
+        [int]$ValidDays = 29,
+        [datetime]$ReferenceUtc = [DateTime]::UtcNow
+    )
+    if (-not [IO.File]::Exists($Path)) { throw ('Brak pliku konfiguracji budżetu: ' + $Path) }
+    $raw = [IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8)
+    $cfg = ConvertFrom-Json -InputObject $raw -ErrorAction Stop
+    if ($null -eq $cfg -or $null -eq $cfg.pricing -or $null -eq $cfg.limits) {
+        throw 'Niepoprawna struktura pliku konfiguracji budżetu.'
+    }
+    $daysClamped = [Math]::Max(1, [Math]::Min(30, $ValidDays))
+    $todayStr = $ReferenceUtc.ToUniversalTime().ToString('yyyy-MM-dd')
+    $untilStr = $ReferenceUtc.ToUniversalTime().Date.AddDays($daysClamped).ToString('yyyy-MM-dd')
+    $cfg.pricing.updatedAt = $todayStr
+    $cfg.pricing.validUntil = $untilStr
+    if ($null -ne $cfg.PSObject.Properties['additionalPricing'] -and $null -ne $cfg.additionalPricing) {
+        foreach ($item in @($cfg.additionalPricing)) {
+            if ($null -ne $item) {
+                $item.updatedAt = $todayStr
+                $item.validUntil = $untilStr
+            }
+        }
+    }
+    Write-FfAtomicJsonFile -Path $Path -InputObject $cfg -BackupPrefix 'budget-pricing-' -Depth 6
+    return [pscustomobject]@{ UpdatedAt = $todayStr; ValidUntil = $untilStr; Path = $Path }
+}

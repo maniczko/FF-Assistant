@@ -1,0 +1,767 @@
+#requires -Version 5.1
+# Shared UI Automation helpers for FirefliesCaptureWorker.ps1 and Restore-FirefliesState.ps1.
+# ASCII-only source. Never writes transcript or clipboard text to disk, logs or stderr.
+# Never moves the physical cursor, never clicks by screen coordinates, and never injects
+# global synthetic input. Panel expand uses Notes TogglePattern; tabs use Invoke/SelectionItem;
+# collapse uses window-targeted hover wake plus UIA Minimize InvokePattern (FF-011 fix
+# verified 6/6 on Fireflies Desktop 2.0.10) with margin hover-exit, foreground restore,
+# and safe Notes Toggle fallback.
+
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+
+if (-not ('FfUiaCollapseWin32' -as [type])) {
+Add-Type @"
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+public static class FfUiaCollapseWin32 {
+    public delegate bool EnumProc(IntPtr h, IntPtr l);
+    [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
+    [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+    [DllImport("user32.dll")] public static extern IntPtr MonitorFromRect(ref RECT rect, uint flags);
+    [DllImport("user32.dll")] public static extern bool ScreenToClient(IntPtr h, ref POINT p);
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr l);
+    [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr p, EnumProc cb, IntPtr l);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr h);
+    [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+    [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
+    [DllImport("user32.dll")] public static extern uint GetClipboardSequenceNumber();
+    [DllImport("user32.dll")] public static extern IntPtr GetClipboardOwner();
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] private static extern int GetWindowLong32(IntPtr h, int nIndex);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] private static extern IntPtr GetWindowLongPtr64(IntPtr h, int nIndex);
+    public static long GetExStyle(IntPtr h) {
+        return IntPtr.Size == 8 ? GetWindowLongPtr64(h, -20).ToInt64() : (long)GetWindowLong32(h, -20);
+    }
+    public static bool RestoreFg(IntPtr targetHwnd) {
+        if (targetHwnd == IntPtr.Zero || !IsWindow(targetHwnd)) return false;
+        IntPtr curFg = GetForegroundWindow();
+        if (curFg == targetHwnd) return true;
+        if (SetForegroundWindow(targetHwnd) && GetForegroundWindow() == targetHwnd) return true;
+        uint dummy;
+        uint fgTid = curFg != IntPtr.Zero ? GetWindowThreadProcessId(curFg, out dummy) : 0;
+        uint myTid = GetCurrentThreadId();
+        uint tgtTid = GetWindowThreadProcessId(targetHwnd, out dummy);
+        bool a1 = false, a2 = false;
+        try {
+            if (fgTid != 0 && fgTid != myTid) a1 = AttachThreadInput(myTid, fgTid, true);
+            if (tgtTid != 0 && tgtTid != myTid && tgtTid != fgTid) a2 = AttachThreadInput(myTid, tgtTid, true);
+            SetForegroundWindow(targetHwnd);
+            BringWindowToTop(targetHwnd);
+            return GetForegroundWindow() == targetHwnd;
+        } finally {
+            if (a2) AttachThreadInput(myTid, tgtTid, false);
+            if (a1) AttachThreadInput(myTid, fgTid, false);
+        }
+    }
+    public static void ScanCollapseTargets(IntPtr pillHwnd, int[] pids, bool skipRenderChild, out IntPtr underlay, out RECT uRect, out RECT dockRect, out bool hasDockRect, out int underlayCount, out IntPtr renderChild) {
+        IntPtr u = IntPtr.Zero;
+        RECT ur = new RECT();
+        RECT dr = new RECT();
+        bool hasDr = false;
+        int count = 0;
+        IntPtr rc = IntPtr.Zero;
+        var sb = new StringBuilder(128);
+        EnumWindows((h, l) => {
+            uint pid = 0;
+            GetWindowThreadProcessId(h, out pid);
+            int ipid = (int)pid;
+            bool matchPid = false;
+            if (pids != null) {
+                for (int i = 0; i < pids.Length; i++) {
+                    if (pids[i] == ipid) { matchPid = true; break; }
+                }
+            }
+            if (!matchPid || !IsWindowVisible(h)) return true;
+            sb.Length = 0;
+            if (GetClassName(h, sb, 128) > 0 && sb.ToString() == "FirefliesDockGlassUnderlay") {
+                count++;
+                RECT r;
+                if (GetWindowRect(h, out r)) {
+                    if (u == IntPtr.Zero) { u = h; ur = r; }
+                    int height = r.B - r.T;
+                    if (!hasDr && height > 10 && height <= 110) { dr = r; hasDr = true; }
+                }
+            }
+            return true;
+        }, IntPtr.Zero);
+        if (!skipRenderChild && pillHwnd != IntPtr.Zero) {
+            EnumChildWindows(pillHwnd, (ch, l) => {
+                sb.Length = 0;
+                if (GetClassName(ch, sb, 128) > 0 && sb.ToString() == "Chrome_RenderWidgetHostHWND" && rc == IntPtr.Zero) {
+                    rc = ch;
+                    return false;
+                }
+                return true;
+            }, IntPtr.Zero);
+        }
+        underlay = u; uRect = ur; dockRect = dr; hasDockRect = hasDr; underlayCount = count; renderChild = rc;
+    }
+}
+"@
+}
+
+$script:FfAE = [System.Windows.Automation.AutomationElement]
+$script:FfScope = [System.Windows.Automation.TreeScope]
+$script:FfCT = [System.Windows.Automation.ControlType]
+$script:FfSurfaceCond = [System.Windows.Automation.OrCondition]::new(
+    [System.Windows.Automation.PropertyCondition]::new($script:FfAE::NameProperty, 'Stop recording'),
+    [System.Windows.Automation.PropertyCondition]::new($script:FfAE::NameProperty, 'Transcript'),
+    [System.Windows.Automation.PropertyCondition]::new($script:FfAE::NameProperty, 'Notes'),
+    [System.Windows.Automation.PropertyCondition]::new($script:FfAE::NameProperty, 'Search'),
+    [System.Windows.Automation.PropertyCondition]::new($script:FfAE::NameProperty, 'Copy')
+)
+$script:FfLiveAssistCond = [System.Windows.Automation.PropertyCondition]::new($script:FfAE::NameProperty, 'Live Assist')
+$script:FfStopBtnCond = [System.Windows.Automation.AndCondition]::new(
+    [System.Windows.Automation.PropertyCondition]::new($script:FfAE::NameProperty, 'Stop recording'),
+    [System.Windows.Automation.PropertyCondition]::new($script:FfAE::ControlTypeProperty, $script:FfCT::Button)
+)
+$script:FfMinVisCond = [System.Windows.Automation.AndCondition]::new([System.Windows.Automation.Condition[]]@(
+    [System.Windows.Automation.PropertyCondition]::new($script:FfAE::NameProperty, 'Minimize'),
+    [System.Windows.Automation.PropertyCondition]::new($script:FfAE::IsOffscreenProperty, $false),
+    [System.Windows.Automation.PropertyCondition]::new($script:FfAE::IsEnabledProperty, $true)
+))
+$script:FfStopCacheReq = [System.Windows.Automation.CacheRequest]::new()
+$script:FfStopCacheReq.Add($script:FfAE::IsEnabledProperty)
+$script:FfStopCacheReq.TreeScope = $script:FfScope::Element
+$script:FfStopCacheReq.TreeFilter = [System.Windows.Automation.Automation]::RawViewCondition
+$script:FfHoverCond = [System.Windows.Automation.OrCondition]::new(
+    [System.Windows.Automation.PropertyCondition]::new($script:FfAE::NameProperty, 'Stop recording'),
+    [System.Windows.Automation.PropertyCondition]::new($script:FfAE::NameProperty, 'Minimize')
+)
+$script:FfStopAndMinCond = [System.Windows.Automation.OrCondition]::new($script:FfStopBtnCond, $script:FfMinVisCond)
+$script:FfWindowCacheReq = [System.Windows.Automation.CacheRequest]::new()
+$script:FfWindowCacheReq.Add($script:FfAE::ProcessIdProperty)
+$script:FfWindowCacheReq.Add($script:FfAE::IsOffscreenProperty)
+$script:FfWindowCacheReq.Add($script:FfAE::NativeWindowHandleProperty)
+$script:FfWindowCacheReq.TreeScope = $script:FfScope::Element
+$script:FfWindowCacheReq.TreeFilter = [System.Windows.Automation.Automation]::RawViewCondition
+$script:FfMeetingIdHintCache = @{}
+$script:FfSurfaceCacheRequest = [System.Windows.Automation.CacheRequest]::new()
+$script:FfSurfaceCacheRequest.Add($script:FfAE::NameProperty)
+$script:FfSurfaceCacheRequest.Add($script:FfAE::ControlTypeProperty)
+$script:FfSurfaceCacheRequest.Add($script:FfAE::IsEnabledProperty)
+$script:FfSurfaceCacheRequest.Add($script:FfAE::IsOffscreenProperty)
+$script:FfSurfaceCacheRequest.TreeScope = $script:FfScope::Element
+$script:FfSurfaceCacheRequest.TreeFilter = [System.Windows.Automation.Automation]::RawViewCondition
+
+$script:FfTabBtnCond = [System.Windows.Automation.AndCondition]::new(
+    [System.Windows.Automation.OrCondition]::new(
+        [System.Windows.Automation.PropertyCondition]::new($script:FfAE::ControlTypeProperty, $script:FfCT::TabItem),
+        [System.Windows.Automation.PropertyCondition]::new($script:FfAE::ControlTypeProperty, $script:FfCT::Button)
+    ),
+    [System.Windows.Automation.PropertyCondition]::new($script:FfAE::IsOffscreenProperty, $false)
+)
+
+function Find-FfSurfaceBucketed {
+    param($Window)
+    $buttonType = $script:FfCT::Button
+    $tabType = $script:FfCT::TabItem
+    $stops = [Collections.Generic.List[object]]::new()
+    $transcript = [Collections.Generic.List[object]]::new()
+    $notes = [Collections.Generic.List[object]]::new()
+    $search = [Collections.Generic.List[object]]::new()
+    $copy = [Collections.Generic.List[object]]::new()
+    $found = $null
+    $activation = $script:FfSurfaceCacheRequest.Activate()
+    try { $found = $Window.FindAll($script:FfScope::Descendants, $script:FfSurfaceCond) } finally { $activation.Dispose() }
+    foreach ($el in $found) {
+        $name = [string]$el.Cached.Name
+        $ct = $el.Cached.ControlType
+        $vis = ([bool]$el.Cached.IsEnabled -and -not [bool]$el.Cached.IsOffscreen)
+        switch ($name) {
+            'Stop recording' { if ($ct -eq $buttonType) { [void]$stops.Add($el) } }
+            'Transcript' { if (($ct -eq $buttonType -or $ct -eq $tabType) -and $vis) { [void]$transcript.Add($el) } }
+            'Notes' { if ([bool]$el.Cached.IsEnabled -and $null -ne (Get-FfToggle $el)) { [void]$notes.Add($el) } }
+            'Search' { if ($ct -eq $buttonType -and $vis) { [void]$search.Add($el) } }
+            'Copy' { if ($ct -eq $buttonType -and $vis) { [void]$copy.Add($el) } }
+        }
+    }
+    return @{
+        stops = @($stops.ToArray())
+        transcript = @($transcript.ToArray())
+        notes = @($notes.ToArray())
+        search = @($search.ToArray())
+        copy = @($copy.ToArray())
+    }
+}
+
+function Test-FfActiveRecording {
+    param([int[]]$ProcessIds, [string]$ExpectedRecordingId = '', [string]$WindowId = '')
+    if (!$ProcessIds.Count) { return @{ ok = $false; code = 'fireflies_not_running' } }
+    $windows = @(Get-FfLiveAssistWindows -ProcessIds $ProcessIds -WindowId $WindowId)
+    if ($WindowId -and !$windows.Count) { return @{ ok = $false; code = 'target_gone' } }
+    if (!$windows.Count) { return @{ ok = $false; code = 'no_active_recording' } }
+    if ($windows.Count -gt 1) { return @{ ok = $false; code = 'multiple_windows' } }
+    $stops = $null
+    $stopAct = $script:FfStopCacheReq.Activate()
+    try { $stops = @($windows[0].FindAll($script:FfScope::Descendants, $script:FfStopBtnCond)) } finally { $stopAct.Dispose() }
+    if (!$stops.Count) { return @{ ok = $false; code = 'no_active_recording' } }
+    if ($stops.Count -gt 1) { return @{ ok = $false; code = 'multiple_controls' } }
+    if (-not [bool]$stops[0].Cached.IsEnabled) { return @{ ok = $false; code = 'no_active_recording' } }
+    $rid = Get-FfRuntimeId $stops[0]
+    if ($ExpectedRecordingId -and $rid -ne $ExpectedRecordingId) {
+        return @{ ok = $false; code = 'source_changed' }
+    }
+    return @{ ok = $true; code = $null; windowId = (Get-FfRuntimeId $windows[0]); recordingId = $rid }
+}
+
+function Get-FfProcessIds {
+    @(Get-Process -Name Fireflies -ErrorAction SilentlyContinue | ForEach-Object { [int]$_.Id })
+}
+
+function Get-FfRuntimeId {
+    param($Element)
+    return ($Element.GetRuntimeId() -join '.')
+}
+
+# FF-060: Read-only probe for any explicit Fireflies URL/UUID exposed on non-speech window/hyperlink elements.
+# Never reads or emits raw speech text. Returns empty string if UIA exposes no cloud meeting identifier.
+function Get-FfExplicitMeetingIdHint {
+    param($Window, [string]$CacheKey = '')
+    if ($null -eq $Window) { return '' }
+    if ($CacheKey -and $script:FfMeetingIdHintCache.ContainsKey($CacheKey)) {
+        $entry = $script:FfMeetingIdHintCache[$CacheKey]
+        if ($entry.hint -or ([DateTime]::UtcNow -lt $entry.until)) { return [string]$entry.hint }
+    }
+    $foundHint = ''
+    try {
+        $autoId = [string]$Window.Current.AutomationId
+        if ($autoId -match '([A-Za-z0-9_-]{12,48})' -and $autoId -notmatch '^(?:Chrome|Root|LiveAssist|Electron)') {
+            if ($autoId -match '^[0-9A-Za-z]{20,36}$' -or $autoId -match '^[a-fA-F0-9-]{36}$') {
+                $foundHint = $Matches[0]
+            }
+        }
+        if (-not $foundHint) {
+            $hlCond = [System.Windows.Automation.PropertyCondition]::new($script:FfAE::ControlTypeProperty, $script:FfCT::Hyperlink)
+            $links = @($Window.FindAll($script:FfScope::Descendants, $hlCond))
+            foreach ($lnk in $links) {
+                $cand = [string]$lnk.Current.Name
+                if ($cand -match 'fireflies\.ai/(?:view|live)/([A-Za-z0-9_-]{8,64})') { $foundHint = $Matches[1]; break }
+                $vp = $null
+                if ($lnk.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$vp)) {
+                    $val = [string]$vp.Current.Value
+                    if ($val -match 'fireflies\.ai/(?:view|live)/([A-Za-z0-9_-]{8,64})') { $foundHint = $Matches[1]; break }
+                }
+            }
+        }
+    } catch { }
+    if ($CacheKey) {
+        if ($script:FfMeetingIdHintCache.Count -gt 32) { $script:FfMeetingIdHintCache.Clear() }
+        $script:FfMeetingIdHintCache[$CacheKey] = @{ hint = $foundHint; until = [DateTime]::UtcNow.AddSeconds(15) }
+    }
+    return $foundHint
+}
+
+function Test-FfVisible {
+    param($Element)
+    try { return ([bool]$Element.Current.IsEnabled -and -not [bool]$Element.Current.IsOffscreen) } catch { return $false }
+}
+
+function Find-FfNamed {
+    param($Root, [string]$Name)
+    $condition = [System.Windows.Automation.PropertyCondition]::new($script:FfAE::NameProperty, $Name)
+    return @($Root.FindAll($script:FfScope::Descendants, $condition))
+}
+
+function Get-FfToggle {
+    param($Element)
+    $pattern = $null
+    if ($Element.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$pattern)) { return $pattern }
+    return $null
+}
+
+function Test-FfSelected {
+    param($Element)
+    $pattern = $null
+    if ($Element.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pattern)) {
+        return [bool]$pattern.Current.IsSelected
+    }
+    return $false
+}
+
+function Invoke-FfElement {
+    param($Element)
+    $pattern = $null
+    if ($Element.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) { $pattern.Invoke(); return $true }
+    if ($Element.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pattern)) { $pattern.Select(); return $true }
+    return $false
+}
+
+function Get-FfLiveAssistWindows {
+    param([int[]]$ProcessIds, [string]$WindowId = '')
+    $foundWins = $null
+    $winAct = $script:FfWindowCacheReq.Activate()
+    try { $foundWins = $script:FfAE::RootElement.FindAll($script:FfScope::Children, $script:FfLiveAssistCond) } finally { $winAct.Dispose() }
+    $all = @($foundWins | Where-Object {
+        $_.Cached.ProcessId -in $ProcessIds
+    })
+    if ($WindowId) {
+        $all = @($all | Where-Object { (Get-FfRuntimeId $_) -eq $WindowId })
+    }
+    $visible = @($all | Where-Object { -not $_.Cached.IsOffscreen })
+    if ($visible.Count -gt 0 -or $all.Count -eq 0) { return $visible }
+    # Collapsed Fireflies 2.x overlay can sit at Top=-12 with WS_EX_TRANSPARENT; if UIA marks
+    # it IsOffscreen, confirm via Win32 visibility and physical bounds instead of failing closed.
+    $prevDpi = [IntPtr]::Zero
+    try {
+        try { $prevDpi = [FfUiaCollapseWin32]::SetThreadDpiAwarenessContext([IntPtr]::new(-4)) } catch { $prevDpi = [IntPtr]::Zero }
+        $win32Visible = @()
+        foreach ($w in $all) {
+            try {
+                $h = [IntPtr]::new([int]$w.Cached.NativeWindowHandle)
+                if ($h -eq [IntPtr]::Zero -or -not [FfUiaCollapseWin32]::IsWindowVisible($h)) { continue }
+                $r = New-Object FfUiaCollapseWin32+RECT
+                if ([FfUiaCollapseWin32]::GetWindowRect($h, [ref]$r) -and
+                    ($r.R - $r.L) -ge 100 -and ($r.B - $r.T) -ge 40 -and
+                    [FfUiaCollapseWin32]::MonitorFromRect([ref]$r, 0) -ne [IntPtr]::Zero) {
+                    $win32Visible += $w
+                }
+            } catch { }
+        }
+        return $win32Visible
+    } finally {
+        if ($prevDpi -ne [IntPtr]::Zero) { try { [void][FfUiaCollapseWin32]::SetThreadDpiAwarenessContext($prevDpi) } catch { } }
+    }
+}
+
+# Why no visible Live Assist window was found. Returns a short code only (never a window title):
+# no_window, window_offscreen, no_assist_window,windows=N or probe_failed.
+function Get-FfNoWindowDetail {
+    param([int[]]$ProcessIds)
+    try {
+        $all = @($script:FfAE::RootElement.FindAll($script:FfScope::Children, [System.Windows.Automation.Condition]::TrueCondition) | Where-Object {
+            $_.Current.ProcessId -in $ProcessIds
+        })
+        if (!$all.Count) { return 'no_window' }
+        if (@($all | Where-Object { [string]$_.Current.Name -eq 'Live Assist' }).Count) { return 'window_offscreen' }
+        return ('no_assist_window,windows=' + $all.Count)
+    } catch { return 'probe_failed' }
+}
+
+function Find-FfSurfaceNamedFallback {
+    param($Window)
+    $buttonType = $script:FfCT::Button
+    $tabType = $script:FfCT::TabItem
+    $stops = @(Find-FfNamed $Window 'Stop recording' | Where-Object { $_.Current.ControlType -eq $buttonType })
+    $transcript = @(Find-FfNamed $Window 'Transcript' | Where-Object {
+        ($_.Current.ControlType -eq $buttonType -or $_.Current.ControlType -eq $tabType) -and (Test-FfVisible $_)
+    })
+    $notes = @(Find-FfNamed $Window 'Notes' | Where-Object { $_.Current.IsEnabled -and $null -ne (Get-FfToggle $_) })
+    $search = @(Find-FfNamed $Window 'Search' | Where-Object { $_.Current.ControlType -eq $buttonType -and (Test-FfVisible $_) })
+    $copy = @(Find-FfNamed $Window 'Copy' | Where-Object { $_.Current.ControlType -eq $buttonType -and (Test-FfVisible $_) })
+    return @{ stops = $stops; transcript = $transcript; notes = $notes; search = $search; copy = $copy }
+}
+
+function Get-FfStopMissingProbe {
+    param($Window, [int[]]$ProcessIds)
+    try {
+        $prevDpi = [IntPtr]::Zero
+        $sz = '0x0'
+        try {
+            $prevDpi = [FfUiaCollapseWin32]::SetThreadDpiAwarenessContext([IntPtr]::new(-4))
+            $hw = [IntPtr]::new([int]$Window.Current.NativeWindowHandle)
+            $rc = New-Object FfUiaCollapseWin32+RECT
+            if ($hw -ne [IntPtr]::Zero -and [FfUiaCollapseWin32]::GetWindowRect($hw, [ref]$rc)) {
+                $sz = ([string]($rc.R - $rc.L)) + 'x' + ([string]($rc.B - $rc.T))
+            }
+        } catch { } finally {
+            if ($prevDpi -ne [IntPtr]::Zero) { try { [void][FfUiaCollapseWin32]::SetThreadDpiAwarenessContext($prevDpi) } catch { } }
+        }
+        $btCond = [System.Windows.Automation.PropertyCondition]::new($script:FfAE::ControlTypeProperty, $script:FfCT::Button)
+        $btnCnt = @($Window.FindAll($script:FfScope::Descendants, $btCond)).Count
+        $srCnt = @(Find-FfNamed $Window 'Stop recording').Count
+        $nCnt = @(Find-FfNamed $Window 'Notes').Count
+        $trCnt = @(Find-FfNamed $Window 'Transcript').Count
+        $laAll = @($script:FfAE::RootElement.FindAll($script:FfScope::Children, $script:FfLiveAssistCond) | Where-Object {
+            $_.Current.ProcessId -in $ProcessIds
+        }).Count
+        return ('sz=' + $sz + ',w=' + $laAll + ',b=' + $btnCnt + ',sr=' + $srCnt + ',n=' + $nCnt + ',t=' + $trCnt)
+    } catch { return 'probe=err' }
+}
+
+function Invoke-FfHoverWake {
+    param([int[]]$ProcessIds, [switch]$Leave, [switch]$Alt)
+    try {
+        $wins = @(Get-FfLiveAssistWindows -ProcessIds $ProcessIds)
+        if ($wins.Count -ne 1) { return $false }
+        $h = [IntPtr]::new([int]$wins[0].Current.NativeWindowHandle)
+        if ($h -eq [IntPtr]::Zero) { return $false }
+        $t = Get-FfCollapseTargets -PillHwnd $h -ProcessIds $ProcessIds
+        if ($t.renderChild -eq [IntPtr]::Zero) { return $false }
+        if ($Alt) {
+            $pr = New-Object FfUiaCollapseWin32+RECT
+            if (-not [FfUiaCollapseWin32]::GetWindowRect($h, [ref]$pr) -or ($pr.R - $pr.L) -le 40) { return $false }
+            return (Send-FfWindowHoverMessage -Hwnd $t.renderChild -ScreenX ($pr.L + [int](($pr.R - $pr.L) / 2)) -ScreenY ($pr.T + 28) -Leave:$Leave)
+        }
+        $anchor = Get-FfCollapsedPillAnchor -Window $wins[0] -ProcessIds $ProcessIds
+        if ($null -eq $anchor) { return $false }
+        return (Send-FfWindowHoverMessage -Hwnd $t.renderChild -ScreenX $anchor.x -ScreenY $anchor.y -Leave:$Leave)
+    } catch { return $false }
+}
+
+# Observe the Live Assist window without changing it.
+# Returns @{ok; code; detail; probe; window; target; state; stop; notes; transcript}
+function Get-FfObservation {
+    param([int[]]$ProcessIds, [string]$WindowId = '', [switch]$SkipTabName, [switch]$SkipMissingProbe)
+    if (!$ProcessIds.Count) { return @{ok = $false; code = 'fireflies_not_running' } }
+    $windows = @(Get-FfLiveAssistWindows -ProcessIds $ProcessIds -WindowId $WindowId)
+    if ($WindowId -and !$windows.Count) { return @{ok = $false; code = 'target_gone' } }
+    if (!$windows.Count) { return @{ok = $false; code = 'no_active_recording'; detail = (Get-FfNoWindowDetail $ProcessIds) } }
+    if ($windows.Count -gt 1) { return @{ok = $false; code = 'multiple_windows' } }
+    $window = $windows[0]
+    $buttonType = $script:FfCT::Button
+    $tabType = $script:FfCT::TabItem
+    $buckets = Find-FfSurfaceBucketed -Window $window
+    if (!$buckets.stops.Count) {
+        $fallback = Find-FfSurfaceNamedFallback -Window $window
+        if ($fallback.stops.Count) { $buckets = $fallback }
+    }
+    $stops = $buckets.stops
+    if (!$stops.Count) { return @{ok = $false; code = 'no_active_recording'; detail = 'no_stop_button'; probe = $(if ($SkipMissingProbe) { '' } else { (Get-FfStopMissingProbe -Window $window -ProcessIds $ProcessIds) }) } }
+    if ($stops.Count -gt 1) { return @{ok = $false; code = 'multiple_controls' } }
+    if (!$stops[0].Current.IsEnabled) { return @{ok = $false; code = 'no_active_recording'; detail = 'stop_disabled' } }
+    $transcript = $buckets.transcript
+    $notes = $buckets.notes
+    $search = $buckets.search
+    $copy = $buckets.copy
+    if ($transcript.Count -gt 1 -or $notes.Count -gt 1 -or $search.Count -gt 1 -or $copy.Count -gt 1) {
+        return @{ok = $false; code = 'multiple_controls'; detail = ('t=' + $transcript.Count + ',n=' + $notes.Count + ',search=' + $search.Count + ',copy=' + $copy.Count) }
+    }
+    $panel = $null; $tab = 'none'; $tabName = $null
+    if ($transcript.Count -eq 1) {
+        $panel = 'expanded'
+        if ($search.Count -eq 1 -and $copy.Count -eq 1) {
+            $tab = 'transcript'
+        } else {
+            $tab = 'other'
+            if (-not $SkipTabName) {
+                # Identify the visible selected tab only when it is unambiguous.
+                $tabBtns = $null
+                $tabAct = $script:FfSurfaceCacheRequest.Activate()
+                try { $tabBtns = $window.FindAll($script:FfScope::Descendants, $script:FfTabBtnCond) } finally { $tabAct.Dispose() }
+                $selected = @($tabBtns | Where-Object {
+                    [bool]$_.Cached.IsEnabled -and -not [bool]$_.Cached.IsOffscreen -and
+                    (Test-FfSelected $_) -and $_.Cached.Name -ne 'Transcript' -and
+                    $_.Cached.Name.Length -gt 0 -and $_.Cached.Name.Length -le 40
+                })
+                if ($selected.Count -eq 1) { $tabName = [string]$selected[0].Cached.Name }
+            }
+        }
+    } elseif ($notes.Count -eq 1 -and !$search.Count -and !$copy.Count) {
+        $panel = 'collapsed'
+    } else {
+        return @{ok = $false; code = 'panel_state_unknown' }
+    }
+    return @{
+        ok = $true
+        window = $window
+        buckets = $buckets
+        searchCount = $search.Count
+        copyCount = $copy.Count
+        stop = $stops[0]
+        notes = $(if ($notes.Count) { $notes[0] } else { $null })
+        transcript = $(if ($transcript.Count) { $transcript[0] } else { $null })
+        target = [ordered]@{ pid = [int]$window.Current.ProcessId; windowId = (Get-FfRuntimeId $window); recordingId = (Get-FfRuntimeId $stops[0]) }
+        state = [ordered]@{ panel = $panel; tab = $tab; tabName = $tabName }
+    }
+}
+
+function Test-FfSameState {
+    param($A, $B)
+    if ($null -eq $A -or $null -eq $B) { return $false }
+    if ([string]$A.panel -ne [string]$B.panel -or [string]$A.tab -ne [string]$B.tab) { return $false }
+    if ($A.tabName -and $B.tabName -and [string]$A.tabName -ne [string]$B.tabName) { return $false }
+    return $true
+}
+
+function Test-FfSameTarget {
+    param($A, $B)
+    return ($null -ne $A -and $null -ne $B -and [int]$A.pid -eq [int]$B.pid -and
+        [string]$A.windowId -eq [string]$B.windowId -and [string]$A.recordingId -eq [string]$B.recordingId)
+}
+
+# Poll until the observed state matches $Want or the time limit passes.
+function Wait-FfState {
+    param([int[]]$ProcessIds, [string]$WindowId, $Want, [int]$TimeoutMs = 4000)
+    $end = [DateTime]::UtcNow.AddMilliseconds([Math]::Max(200, $TimeoutMs))
+    do {
+        Start-Sleep -Milliseconds 150
+        $now = Get-FfObservation -ProcessIds $ProcessIds -WindowId $WindowId
+        if ($now.ok -and (Test-FfSameState $now.state $Want)) { return $now }
+    } while ([DateTime]::UtcNow -lt $end)
+    return $null
+}
+
+function Get-FfCollapseTargets {
+    param([IntPtr]$PillHwnd, [int[]]$ProcessIds, [switch]$SkipRenderChild)
+    $u = [IntPtr]::Zero
+    $ur = New-Object FfUiaCollapseWin32+RECT
+    $dr = New-Object FfUiaCollapseWin32+RECT
+    $hasDr = $false
+    $cnt = 0
+    $rc = [IntPtr]::Zero
+    [FfUiaCollapseWin32]::ScanCollapseTargets($PillHwnd, $ProcessIds, [bool]$SkipRenderChild, [ref]$u, [ref]$ur, [ref]$dr, [ref]$hasDr, [ref]$cnt, [ref]$rc)
+    return @{
+        underlay = $u
+        uRect = $(if ($u -ne [IntPtr]::Zero) { $ur } else { $null })
+        dockRect = $(if ($hasDr) { $dr } else { $null })
+        underlayCount = $cnt
+        renderChild = $rc
+    }
+}
+
+function Get-FfCollapsedPillAnchor {
+    param($Window, [int[]]$ProcessIds)
+    $prevDpi = [IntPtr]::Zero
+    try {
+        try { $prevDpi = [FfUiaCollapseWin32]::SetThreadDpiAwarenessContext([IntPtr]::new(-4)) } catch { $prevDpi = [IntPtr]::Zero }
+        $pillHwnd = [IntPtr]::Zero
+        try { $pillHwnd = [IntPtr]::new([int]$Window.Current.NativeWindowHandle) } catch { $pillHwnd = [IntPtr]::Zero }
+        if ($pillHwnd -eq [IntPtr]::Zero) { return $null }
+        $t = Get-FfCollapseTargets -PillHwnd $pillHwnd -ProcessIds $ProcessIds
+        $rect = if ($null -ne $t.dockRect) { $t.dockRect } else { $t.uRect }
+        if ($null -ne $rect) {
+            return @{ x = $rect.L + [int](($rect.R - $rect.L) / 2); y = $rect.T + [int](($rect.B - $rect.T) / 2) }
+        }
+        $pr = New-Object FfUiaCollapseWin32+RECT
+        if ([FfUiaCollapseWin32]::GetWindowRect($pillHwnd, [ref]$pr) -and ($pr.R - $pr.L) -gt 40) {
+            return @{ x = $pr.L + [int](($pr.R - $pr.L) / 2); y = $pr.T + 36 }
+        }
+        return $null
+    } catch {
+        return $null
+    } finally {
+        if ($prevDpi -ne [IntPtr]::Zero) { try { [void][FfUiaCollapseWin32]::SetThreadDpiAwarenessContext($prevDpi) } catch { } }
+    }
+}
+
+function Send-FfWindowHoverMessage {
+    param([IntPtr]$Hwnd, [int]$ScreenX, [int]$ScreenY, [switch]$Leave, [int]$DelayMs = 20)
+    if ($Hwnd -eq [IntPtr]::Zero -or -not [FfUiaCollapseWin32]::IsWindow($Hwnd)) { return $false }
+    $pt = New-Object FfUiaCollapseWin32+POINT
+    $pt.X = $ScreenX; $pt.Y = $ScreenY
+    if (-not [FfUiaCollapseWin32]::ScreenToClient($Hwnd, [ref]$pt)) { return $false }
+    $lp1 = [IntPtr]::new((($pt.Y -band 0xFFFF) * 65536) + ($pt.X -band 0xFFFF))
+    $lp2 = [IntPtr]::new((($pt.Y -band 0xFFFF) * 65536) + (($pt.X + 2) -band 0xFFFF))
+    [void][FfUiaCollapseWin32]::PostMessage($Hwnd, [uint32]0x0200, [IntPtr]::Zero, $lp1)
+    if ($DelayMs -gt 0) { Start-Sleep -Milliseconds $DelayMs }
+    [void][FfUiaCollapseWin32]::PostMessage($Hwnd, [uint32]0x0200, [IntPtr]::Zero, $lp2)
+    if ($Leave) {
+        Start-Sleep -Milliseconds 25
+        [void][FfUiaCollapseWin32]::PostMessage($Hwnd, [uint32]0x02A3, [IntPtr]::Zero, [IntPtr]::Zero)
+    }
+    return $true
+}
+
+# FF-011 collapse path verified 6/6 on Fireflies Desktop 2.0.10:
+# wake top bar via window-targeted WM_MOUSEMOVE on Chrome_RenderWidgetHostHWND,
+# collapse directly via UIA Minimize InvokePattern (with SetFocus + VK_SPACE fallback),
+# send margin hover-exit, restore foreground window, and wait for WS_EX_TRANSPARENT.
+$script:FfLastRestoreDiag = ''
+
+function Invoke-FfDirectMinimizeCollapse {
+    param($Now, $Target, [int[]]$ProcessIds, $HoverAnchor = $null, [IntPtr]$RestoreForeground = [IntPtr]::Zero, [int]$TimeoutMs = 4000)
+    $script:FfLastRestoreDiag = ''
+    $pillHwnd = [IntPtr]::Zero
+    try { $pillHwnd = [IntPtr]::new([int]$Now.window.Current.NativeWindowHandle) } catch { $pillHwnd = [IntPtr]::Zero }
+    if ($pillHwnd -eq [IntPtr]::Zero -or -not [FfUiaCollapseWin32]::IsWindow($pillHwnd)) { $script:FfLastRestoreDiag = 'dir:no_hwnd'; return $false }
+    $prevDpi = [IntPtr]::Zero
+    try {
+        try { $prevDpi = [FfUiaCollapseWin32]::SetThreadDpiAwarenessContext([IntPtr]::new(-4)) } catch { $prevDpi = [IntPtr]::Zero }
+        $targets = Get-FfCollapseTargets -PillHwnd $pillHwnd -ProcessIds $ProcessIds
+        if ($targets.renderChild -eq [IntPtr]::Zero) { $script:FfLastRestoreDiag = 'dir:no_render'; return $false }
+        $pr = New-Object FfUiaCollapseWin32+RECT
+        if (-not [FfUiaCollapseWin32]::GetWindowRect($pillHwnd, [ref]$pr)) { $script:FfLastRestoreDiag = 'dir:no_rect'; return $false }
+        $ux = 0; $uy = 0
+        if ($null -ne $HoverAnchor -and $null -ne $HoverAnchor.x -and $null -ne $HoverAnchor.y) {
+            $ux = [int]$HoverAnchor.x; $uy = [int]$HoverAnchor.y
+        } elseif ($null -ne $targets.dockRect) {
+            $ux = $targets.dockRect.L + [int](($targets.dockRect.R - $targets.dockRect.L) / 2)
+            $uy = $targets.dockRect.T + [int](($targets.dockRect.B - $targets.dockRect.T) / 2)
+        } else {
+            $ux = $pr.L + [int](($pr.R - $pr.L) / 2)
+            $uy = $pr.T + 36
+        }
+
+        # Step 1: Wake hover bar on Chrome_RenderWidgetHostHWND so Minimize is onscreen.
+        [void](Send-FfWindowHoverMessage -Hwnd $targets.renderChild -ScreenX $ux -ScreenY $uy)
+        $minBtn = $null
+        $wakeEnd = [DateTime]::UtcNow.AddMilliseconds([Math]::Min(2000, [Math]::Max(800, [int]($TimeoutMs / 2))))
+        $wakeTry = 0
+        do {
+            Start-Sleep -Milliseconds 45
+            $wakeTry++
+            if ($wakeTry -eq 6) {
+                $altX = $pr.L + [int](($pr.R - $pr.L) / 2)
+                $altY = $pr.T + 28
+                [void](Send-FfWindowHoverMessage -Hwnd $targets.renderChild -ScreenX $altX -ScreenY $altY)
+            }
+            $wWins = @(Get-FfLiveAssistWindows -ProcessIds $ProcessIds -WindowId ([string]$Target.windowId))
+            if ($wWins.Count -ne 1) { continue }
+            $smFound = $null
+            $smAct = $script:FfSurfaceCacheRequest.Activate()
+            try { $smFound = @($wWins[0].FindAll($script:FfScope::Descendants, $script:FfStopAndMinCond)) } finally { $smAct.Dispose() }
+            $hStops = [Collections.Generic.List[object]]::new()
+            $hMins = [Collections.Generic.List[object]]::new()
+            $bt = $script:FfCT::Button
+            foreach ($el in $smFound) {
+                $nm = [string]$el.Cached.Name
+                if ($nm -eq 'Stop recording' -and $el.Cached.ControlType -eq $bt) {
+                    [void]$hStops.Add($el)
+                } elseif ($nm -eq 'Minimize' -and -not [bool]$el.Cached.IsOffscreen -and [bool]$el.Cached.IsEnabled) {
+                    [void]$hMins.Add($el)
+                }
+            }
+            if ($hStops.Count -ne 1 -or -not [bool]$hStops[0].Cached.IsEnabled -or (Get-FfRuntimeId $hStops[0]) -ne ([string]$Target.recordingId)) { continue }
+            if ($hMins.Count -eq 1) {
+                $minBtn = $hMins[0]
+                break
+            }
+        } while ([DateTime]::UtcNow -lt $wakeEnd)
+        if ($null -eq $minBtn) { $script:FfLastRestoreDiag = 'dir:no_min'; return $false }
+
+        # Step 2: Collapse directly via UIA InvokePattern (fallback: SetFocus + VK_SPACE).
+        $invoked = Invoke-FfElement $minBtn
+        if (-not $invoked) {
+            try {
+                $minBtn.SetFocus()
+                Start-Sleep -Milliseconds 50
+                [void][FfUiaCollapseWin32]::PostMessage($targets.renderChild, [uint32]0x0100, [IntPtr]::new(0x20), [IntPtr]::Zero)
+                Start-Sleep -Milliseconds 25
+                [void][FfUiaCollapseWin32]::PostMessage($targets.renderChild, [uint32]0x0101, [IntPtr]::new(0x20), [IntPtr]::Zero)
+                $invoked = $true
+            } catch { $invoked = $false }
+        }
+        if (-not $invoked) { $script:FfLastRestoreDiag = 'dir:no_inv'; return $false }
+
+        # Wait until UIA reports collapsed and at most 1 visible dock underlay remains.
+        $colEnd = [DateTime]::UtcNow.AddMilliseconds([Math]::Min(2800, [Math]::Max(1200, $TimeoutMs)))
+        $collapsed = $false
+        $triedSpace = $false
+        $ulPost = -1
+        $tPost = $null
+        do {
+            Start-Sleep -Milliseconds 50
+            $cObs = Get-FfObservation -ProcessIds $ProcessIds -WindowId ([string]$Target.windowId) -SkipTabName
+            if ($cObs.ok -and (Test-FfSameTarget $cObs.target $Target) -and [string]$cObs.state.panel -eq 'collapsed') {
+                $uNow = Get-FfCollapseTargets -PillHwnd $pillHwnd -ProcessIds $ProcessIds -SkipRenderChild
+                $ulPost = [int]$uNow.underlayCount
+                if ($ulPost -le 1) {
+                    $tPost = $uNow
+                    $tPost.renderChild = $targets.renderChild
+                    $collapsed = $true
+                    break
+                }
+            }
+            if (-not $triedSpace -and ([DateTime]::UtcNow.AddMilliseconds(1200) -ge $colEnd)) {
+                $triedSpace = $true
+                try {
+                    $minBtn.SetFocus()
+                    Start-Sleep -Milliseconds 50
+                    [void][FfUiaCollapseWin32]::PostMessage($targets.renderChild, [uint32]0x0100, [IntPtr]::new(0x20), [IntPtr]::Zero)
+                    Start-Sleep -Milliseconds 25
+                    [void][FfUiaCollapseWin32]::PostMessage($targets.renderChild, [uint32]0x0101, [IntPtr]::new(0x20), [IntPtr]::Zero)
+                } catch { }
+            }
+        } while ([DateTime]::UtcNow -lt $colEnd)
+        if (-not $collapsed) { $script:FfLastRestoreDiag = 'dir:col_to,ul=' + $ulPost; return $false }
+
+        # Step 3: Margin hover-exit + restore foreground window + wait for WS_EX_TRANSPARENT.
+        if ($null -eq $tPost) { $tPost = Get-FfCollapseTargets -PillHwnd $pillHwnd -ProcessIds $ProcessIds }
+        $prPost = New-Object FfUiaCollapseWin32+RECT
+        if ([FfUiaCollapseWin32]::GetWindowRect($pillHwnd, [ref]$prPost)) {
+            $mx = $prPost.L + 24
+            $my = $prPost.B - 12
+            if ($null -ne $tPost.uRect -and $mx -ge $tPost.uRect.L -and $mx -le $tPost.uRect.R) {
+                $mx = $prPost.R - 24
+            }
+            if ($tPost.renderChild -ne [IntPtr]::Zero) {
+                [void](Send-FfWindowHoverMessage -Hwnd $tPost.renderChild -ScreenX $mx -ScreenY $my -DelayMs 15)
+                [void](Send-FfWindowHoverMessage -Hwnd $tPost.renderChild -ScreenX ($mx + 2) -ScreenY ($my + 2) -Leave -DelayMs 15)
+            }
+            [void](Send-FfWindowHoverMessage -Hwnd $pillHwnd -ScreenX $mx -ScreenY $my -Leave -DelayMs 15)
+        }
+        Start-Sleep -Milliseconds 60
+        if ($RestoreForeground -ne [IntPtr]::Zero) {
+            [uint32]$fgPid = 0
+            $curFg = [FfUiaCollapseWin32]::GetForegroundWindow()
+            if ($curFg -ne [IntPtr]::Zero) { [void][FfUiaCollapseWin32]::GetWindowThreadProcessId($curFg, [ref]$fgPid) }
+            if ($curFg -ne $RestoreForeground -and (([int]$fgPid -in $ProcessIds) -or ($fgPid -eq 0))) {
+                [void][FfUiaCollapseWin32]::RestoreFg($RestoreForeground)
+            }
+        }
+        $hasEx = 0
+        $exEnd = [DateTime]::UtcNow.AddMilliseconds(1500)
+        while ($true) {
+            if (([FfUiaCollapseWin32]::GetExStyle($pillHwnd) -band 0x20L) -ne 0) { $hasEx = 1; break }
+            if ([DateTime]::UtcNow -ge $exEnd) { break }
+            Start-Sleep -Milliseconds 40
+        }
+        $script:FfLastRestoreDiag = 'dir:ok,ex=' + $hasEx + ',ul=' + $ulPost
+        return $true
+    } catch {
+        $script:FfLastRestoreDiag = 'dir:err'
+        return $false
+    } finally {
+        if ($prevDpi -ne [IntPtr]::Zero) { try { [void][FfUiaCollapseWin32]::SetThreadDpiAwarenessContext($prevDpi) } catch { } }
+    }
+}
+
+# Undo only the changes FF Assistant made, and only if the user has not changed Fireflies since.
+# $Before: state before the operation. $Left: state FF Assistant last put Fireflies into.
+# Returns one of: not_needed, restored, user_changed, target_gone, unconfirmed.
+function Restore-FfState {
+    param($Target, $Before, $Left, [int]$TimeoutMs = 5000, [int]$SettleMs = 0, $HoverAnchor = $null, [IntPtr]$RestoreForeground = [IntPtr]::Zero)
+    try {
+        # FF-011: a panel opened moments ago is not closed at once; the wait comes BEFORE the state
+        # checks, so a change the user makes meanwhile is still detected and never reverted.
+        if ($SettleMs -gt 0 -and [string]$Before.panel -eq 'collapsed') { Start-Sleep -Milliseconds ([Math]::Min(3000, $SettleMs)) }
+        $ids = @(Get-FfProcessIds)
+        if ([int]$Target.pid -notin $ids) { return 'target_gone' }
+        $now = Get-FfObservation -ProcessIds $ids -WindowId ([string]$Target.windowId)
+        if (!$now.ok) { if ($now.code -eq 'target_gone') { return 'target_gone' } else { return 'unconfirmed' } }
+        if (-not (Test-FfSameTarget $now.target $Target)) { return 'user_changed' }
+        if (Test-FfSameState $now.state $Before) { return 'not_needed' }
+        if (-not (Test-FfSameState $now.state $Left)) { return 'user_changed' }
+        if ([string]$Before.panel -eq 'expanded' -and [string]$Before.tab -eq 'other') {
+            if (-not $Before.tabName) { return 'unconfirmed' }
+            $tabs = @(Find-FfNamed $now.window ([string]$Before.tabName) | Where-Object { Test-FfVisible $_ })
+            if ($tabs.Count -ne 1 -or -not (Invoke-FfElement $tabs[0])) { return 'unconfirmed' }
+        } elseif ([string]$Before.panel -eq 'collapsed') {
+            $script:FfLastRestoreDiag = ''
+            $directOk = Invoke-FfDirectMinimizeCollapse -Now $now -Target $Target -ProcessIds $ids -HoverAnchor $HoverAnchor -RestoreForeground $RestoreForeground -TimeoutMs $TimeoutMs
+            if ($directOk) { return 'restored' }
+            $failDiag = $script:FfLastRestoreDiag
+            $afterDirect = Get-FfObservation -ProcessIds $ids -WindowId ([string]$Target.windowId)
+            if ($afterDirect.ok -and (Test-FfSameTarget $afterDirect.target $Target) -and (Test-FfSameState $afterDirect.state $Before)) {
+                $script:FfLastRestoreDiag = $(if ($failDiag) { $failDiag + ';dir:late_ok' } else { 'dir:late_ok' })
+                return 'restored'
+            }
+            if ($null -eq $now.notes) { return 'unconfirmed' }
+            $toggle = Get-FfToggle $now.notes
+            if ($null -eq $toggle) { return 'unconfirmed' }
+            $toggle.Toggle()
+        } else {
+            return 'unconfirmed'
+        }
+        $final = Wait-FfState -ProcessIds $ids -WindowId ([string]$Target.windowId) -Want $Before -TimeoutMs $TimeoutMs
+        if ($null -eq $final -or -not (Test-FfSameTarget $final.target $Target)) {
+            $script:FfLastRestoreDiag = $(if ($failDiag) { $failDiag + ';tgl:to' } else { 'tgl:to' })
+            return 'unconfirmed'
+        }
+        $script:FfLastRestoreDiag = $(if ($failDiag) { $failDiag + ';tgl:ok' } else { 'tgl:ok' })
+        return 'restored'
+    } catch {
+        return 'unconfirmed'
+    }
+}
