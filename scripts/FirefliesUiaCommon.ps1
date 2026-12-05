@@ -347,7 +347,7 @@ function Invoke-FfHoverWake {
 # Observe the Live Assist window without changing it.
 # Returns @{ok; code; detail; probe; window; target; state; stop; notes; transcript}
 function Get-FfObservation {
-    param([int[]]$ProcessIds, [string]$WindowId = '', [switch]$SkipTabName)
+    param([int[]]$ProcessIds, [string]$WindowId = '', [switch]$SkipTabName, [switch]$SkipMissingProbe)
     if (!$ProcessIds.Count) { return @{ok = $false; code = 'fireflies_not_running' } }
     $windows = @(Get-FfLiveAssistWindows -ProcessIds $ProcessIds -WindowId $WindowId)
     if ($WindowId -and !$windows.Count) { return @{ok = $false; code = 'target_gone' } }
@@ -362,7 +362,7 @@ function Get-FfObservation {
         if ($fallback.stops.Count) { $buckets = $fallback }
     }
     $stops = $buckets.stops
-    if (!$stops.Count) { return @{ok = $false; code = 'no_active_recording'; detail = 'no_stop_button'; probe = (Get-FfStopMissingProbe -Window $window -ProcessIds $ProcessIds) } }
+    if (!$stops.Count) { return @{ok = $false; code = 'no_active_recording'; detail = 'no_stop_button'; probe = $(if ($SkipMissingProbe) { '' } else { (Get-FfStopMissingProbe -Window $window -ProcessIds $ProcessIds) }) } }
     if ($stops.Count -gt 1) { return @{ok = $false; code = 'multiple_controls' } }
     if (!$stops[0].Current.IsEnabled) { return @{ok = $false; code = 'no_active_recording'; detail = 'stop_disabled' } }
     $transcript = $buckets.transcript
@@ -400,6 +400,7 @@ function Get-FfObservation {
     return @{
         ok = $true
         window = $window
+        buckets = $buckets
         searchCount = $search.Count
         copyCount = $copy.Count
         stop = $stops[0]

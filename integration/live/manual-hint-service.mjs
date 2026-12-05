@@ -4,6 +4,7 @@
  * Windows GUI and any local transcript storage.
  */
 import { getCommand } from './commands.mjs';
+import { extractSpeakersFromText, mergeSpeakerLists } from './meeting-memory.mjs';
 import {createHash,randomUUID} from 'node:crypto';
 
 const ERROR_CODES = new Set([
@@ -91,7 +92,7 @@ export class ManualHintService {
     this.#closed = true;
     this.cancel();
   }
-  async request({ commandId = 'answer-short', commandOverride = null, onAccepted, onDelta, latency, signal, isRerun = false, precomputedNotionContext = null, allowEmptyTranscript = false, memoryContext = null, followUpContext = null, wrapUpMode = false } = {}) {
+  async request({ commandId = 'answer-short', commandOverride = null, onAccepted, onDelta, latency, signal, isRerun = false, precomputedNotionContext = null, allowEmptyTranscript = false, memoryContext = null, followUpContext = null, wrapUpMode = false, meetingTitle = '', attendees = null } = {}) {
     const command = commandOverride ?? getCommand(commandId, this.#commandRegistry);
     if (onAccepted !== undefined && typeof onAccepted !== 'function') throw TypeError('invalid_acceptance_callback');
     if (onDelta !== undefined && typeof onDelta !== 'function') throw TypeError('invalid_delta_callback');
@@ -139,10 +140,17 @@ export class ManualHintService {
     let notionCtx = null;
     if (command.useNotion && this.#notionService) {
       const queryText = command.id === 'adhoc' ? command.instruction : '';
+      const cleanMeetingTitle = typeof meetingTitle === 'string'
+        ? meetingTitle.replace(/[\x00-\x1f\x7f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120)
+        : '';
+      const transcriptSpeakers = hasTranscript ? extractSpeakersFromText(snapshot.text, 25) : [];
+      const effectiveAttendees = mergeSpeakerLists([attendees, transcriptSpeakers], 25);
       notionCtx = precomputedNotionContext || await this.#notionService.resolveContextForPrompt({
         transcriptText: hasTranscript ? snapshot.text : '',
         queryText,
         sessionId: hasTranscript ? (snapshot.meetingId || '') : '',
+        meetingTitle: cleanMeetingTitle,
+        attendees: effectiveAttendees,
         notionOnly: isNotionOnly,
         command
       });
@@ -152,7 +160,9 @@ export class ManualHintService {
       if (!notionCtx || notionCtx.ok === false) {
         return error(notionCtx?.code || 'notion_unavailable');
       }
-      if (notionCtx.status === 'ambiguous') {
+      const needsPick = notionCtx.status === 'ambiguous' ||
+        (notionCtx.status === 'unmatched' && notionCtx.needsClientPick === true && Array.isArray(notionCtx.candidates) && notionCtx.candidates.length > 0 && !(notionCtx.snippets?.length));
+      if (needsPick) {
         return error('notion_ambiguous_client', null, { candidates: notionCtx.candidates || [] });
       }
     }

@@ -25,10 +25,10 @@ function Test-FfInChain {
 
 # Check the same scoped anchors used by the token reader, without reading any text.
 function Get-FfTranscriptSurface {
-    param($Window, $ExpectedPanel = $null)
+    param($Window, $ExpectedPanel = $null, $Buckets = $null)
     try {
         if ($null -eq $Window) { return @{ ok = $false; code = 'source_unconfirmed'; diag = 'v2:window' } }
-        $buckets = Find-FfSurfaceBucketed -Window $Window
+        $buckets = if ($null -ne $Buckets -and $null -eq $ExpectedPanel) { $Buckets } else { Find-FfSurfaceBucketed -Window $Window }
         $stops = $buckets.stops
         if ($stops.Count -ne 1 -or !$stops[0].Current.IsEnabled) { return @{ ok = $false; code = 'source_unconfirmed'; diag = 'v2:stop' } }
         $search = $buckets.search
@@ -80,10 +80,10 @@ $script:FfTokCacheReq.TreeFilter = [System.Windows.Automation.Automation]::RawVi
 
 # Returns @{ok; code; diag; sourceId; tokens}
 function Get-FfTranscriptTokens {
-    param($Window, [string]$ExpectedRecordingId = '', [int]$MaxTokens = 600, [int]$MaxChars = 36000)
+    param($Window, [string]$ExpectedRecordingId = '', [int]$MaxTokens = 600, [int]$MaxChars = 36000, $SurfaceBuckets = $null)
     $scope = $script:FfTokScope
     try {
-        $surface = Get-FfTranscriptSurface -Window $Window
+        $surface = Get-FfTranscriptSurface -Window $Window -Buckets $SurfaceBuckets
         if (!$surface.ok) { return $surface }
         $sourceId = Get-FfRuntimeId $surface.stop
         if ($ExpectedRecordingId -and $sourceId -ne $ExpectedRecordingId) {

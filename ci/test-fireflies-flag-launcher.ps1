@@ -22,8 +22,10 @@ try {
     $exe11 = [IO.Path]::Combine($v11Dir, 'Fireflies.exe')
     $exeOther = [IO.Path]::Combine($otherDir, 'Fireflies.exe')
 
+    $script:signedCalls = 0
     # Mock Authenticode verifier: v11 is valid Fireflies.ai Corp., other has untrusted publisher.
     function Get-FfSignedImage($p) {
+        $script:signedCalls++
         if ($p -eq $exeOther) { return @{ publisher = 'Untrusted Corp'; version = '9.9.9.0'; hash = 'BAD' } }
         if ($p -eq $exe9) { return @{ publisher = 'Fireflies.ai Corp.'; version = '2.0.9.0'; hash = 'H9' } }
         if ($p -eq $exe10) { return @{ publisher = 'Fireflies.ai Corp.'; version = '2.0.10.0'; hash = 'H10' } }
@@ -54,18 +56,22 @@ try {
         if ($mainId -gt 0) { return @($script:mockRows | Where-Object { [int]$_.ProcessId -eq $mainId }) }
         return @($script:mockRows)
     }
+    $script:signedCalls = 0
     $rFlagged = Invoke-FfEnsureWithFlag -RestartIfIdle
     if ($rFlagged.status -ne 'already_flagged') { throw ('Expected already_flagged, got: ' + $rFlagged.status) }
+    if ($script:signedCalls -ne 0) { throw ('already_flagged must skip heavy Get-FfSignedImage, got calls: ' + $script:signedCalls) }
 
     $script:mockRows = @(
         @{ ProcessId = 101; ParentProcessId = 1; ExecutablePath = $exe11; CreationDate = [datetime]'2026-11-28T05:00:00Z'; CommandLine = "`"$exe11`"" }
     )
     $rUnflagged = Invoke-FfEnsureWithFlag -EnsureOnly
     if ($rUnflagged.status -ne 'already_unflagged') { throw ('Expected already_unflagged, got: ' + $rUnflagged.status) }
+    if ($script:signedCalls -ne 0) { throw ('already_unflagged must skip heavy Get-FfSignedImage, got calls: ' + $script:signedCalls) }
 
     function Get-FfLiveAssistWindows { param([int[]]$ProcessIds, [string]$WindowId = '') return @('active_window_stub') }
     $rActive = Invoke-FfEnsureWithFlag -RestartIfIdle
     if ($rActive.ok -or $rActive.status -ne 'active_recording') { throw ('Expected active_recording refusal, got: ' + $rActive.status) }
+    if ($script:signedCalls -ne 0) { throw ('active_recording must skip heavy Get-FfSignedImage, got calls: ' + $script:signedCalls) }
 
     $env:FF_DESKTOP_AX_TRIAL = '1'
     function Start-FfProcessWithFlag($Picked, $Mode) {
@@ -76,6 +82,7 @@ try {
     $trialLine = '"' + $exe11 + '" ' + $flag + ' ' + $accessibilityFlag
     $script:mockRows[0].CommandLine = $trialLine
     if ((Invoke-FfEnsureWithFlag -EnsureOnly).status -ne 'accessibility_confirmed') { throw 'Expected verified accessibility launch' }
+    if ($script:signedCalls -ne 0) { throw ('accessibility trial running path must skip Get-FfSignedImage, got calls: ' + $script:signedCalls) }
     if (Test-FfMainArguments $trialLine $exe11 'candidate') { throw 'Trial mixed with FF-011 candidate' }
     if (Test-FfMainArguments ($trialLine + ' --extra') $exe11 'accessibility') { throw 'Unexpected argument accepted' }
     $script:mockRows = @()

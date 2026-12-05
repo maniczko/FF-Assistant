@@ -182,5 +182,36 @@ test('Krok 1 + Krok 2 card follow-up, clipboard assist, meeting memory, wrap-up 
   assert.match(cmds, /Update-FfBudgetPricingValidity/);
   assert.doesNotMatch(roClient, /notion-writer/);
   const lm = read('integration/live-manual.mjs');
+  const nSvc = read('integration/notion/notion-service.mjs');
+  const mem = read('integration/live/meeting-memory.mjs');
   assert.match(lm, /!line\.startsWith\('notion-write'\)/);
+  assert.match(lm, /action === 'window-context'/);
+  assert.match(manual, /syncActiveWindowContextToWorker/);
+  assert.match(manual, /ActiveMeetingWindowTitle/);
+  assert.match(manual, /-FollowUp:\(\[bool\]\$spec\.FollowUp\)/);
+  assert.match(nSvc, /needsClientPick/);
+  assert.match(mem, /export function extractSpeakersFromText/);
+});
+
+test('Live Desktop UI auto-restarts idle unflagged Fireflies safely once per session and clears stale fix cards on success', () => {
+  assert.match(manual, /AutoFirefliesFixAttempted = \$false/);
+  assert.match(manual, /\$argMode = '-RestartIfIdle'/);
+  assert.match(manual, /\$maybeAutoEnsureFireflies = \{/);
+  assert.match(manual, /FF_SKIP_FIREFLIES_FLAG_LAUNCH -eq '1'/);
+  assert.match(manual, /if \(\$isDesktop -and \$DesktopMode -eq 'Live'\) \{[\s\S]{1,120}\$maybeAutoEnsureFireflies[\s\S]{1,80}& \$start/);
+  assert.match(manual, /if \(\$isDesktop -and \$DesktopMode -eq 'Live'\) \{\s*try \{ \[void\]\(& \$maybeAutoEnsureFireflies\) \} catch \{\}/);
+  assert.match(manual, /fireflies_not_running','panel_state_unknown'[\s\S]*?'no_active_recording'/);
+  assert.match(manual, /\$hadFfFixCard -and \$null -ne \$wpfNotice/);
+  assert.match(manual, /\$code -eq 'cancelled' -or \$code -eq 'busy'/);
+  const flagLauncher = read('scripts/Start-FirefliesWithFlag.ps1');
+  assert.match(flagLauncher, /Get-FfLightweightVersion/);
+  assert.match(flagLauncher, /if \(\$rows\.Count -gt 0\) \{[\s\S]*?Find-FfImage \$rows \$roots[\s\S]*?already_flagged/);
+  const wpf = read('apps/desktop-windows-test/WpfNotification.ps1');
+  assert.match(wpf, /\$alreadyStreaming = \(\$ctx\.IsBusy/);
+  assert.match(manual, /SessionUnlock/);
+  assert.match(manual, /add_PowerModeChanged/);
+  assert.match(manual, /remove_PowerModeChanged/);
+  assert.match(manual, /SimulateSessionUnlock/);
+  assert.match(manual, /ResumeOnUnlock/);
+  assert.match(read('integration/live-manual.mjs'), /action === 'prewarm'/);
 });

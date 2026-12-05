@@ -154,6 +154,17 @@ function Get-FfVersionStateNotice {
     return $out
 }
 
+function Get-FfLightweightVersion {
+    param([string]$FolderName, [string]$ExePath)
+    try {
+        $v = [Diagnostics.FileVersionInfo]::GetVersionInfo($ExePath)
+        if ($v -and ($v.FileMajorPart -gt 0 -or $v.FileMinorPart -gt 0 -or $v.FileBuildPart -gt 0)) {
+            return ('{0}.{1}.{2}.{3}' -f $v.FileMajorPart, $v.FileMinorPart, $v.FileBuildPart, $v.FilePrivatePart)
+        }
+    } catch { }
+    return (Get-FfVersionTuple -FolderName $FolderName -ExePath $ExePath).ToString()
+}
+
 function Invoke-FfEnsureWithFlag {
     param([switch]$EnsureOnly, [switch]$RestartIfIdle)
     Assert-FfUserSession
@@ -162,25 +173,27 @@ function Invoke-FfEnsureWithFlag {
     $accessibilityTrial = $EnsureOnly -and -not $RestartIfIdle -and $env:FF_DESKTOP_AX_TRIAL -eq '1'
     $restartMode = if ($env:FF_DESKTOP_AX_TRIAL -eq '1') { 'accessibility' } else { 'candidate' }
     if ($rows.Count -gt 0) {
-        $picked = Resolve-FfLatestTrustedImage -Rows $rows -Roots $roots
-        $verNotice = Get-FfVersionStateNotice -CurrentVersion ([string]$picked.version)
+        $runningPath = Find-FfImage $rows $roots
+        $fastVer = Get-FfLightweightVersion -FolderName ([IO.Path]::GetFileName([IO.Path]::GetDirectoryName($runningPath))) -ExePath $runningPath
         $main = Get-FfRootProcessRow -Rows $rows
         if ($accessibilityTrial) {
-            $confirmed = $null -ne $main -and (Test-FfMainArguments $main.CommandLine $picked.path 'accessibility')
+            $confirmed = $null -ne $main -and (Test-FfMainArguments $main.CommandLine $runningPath 'accessibility')
             $status = if ($confirmed) { 'accessibility_confirmed' } else { 'accessibility_pending' }
-            return @{ ok = $true; status = $status; version = $picked.version }
+            return @{ ok = $true; status = $status; version = $fastVer }
         }
-        if ($null -ne $main -and (Test-FfMainArguments $main.CommandLine $picked.path $restartMode)) {
-            return @{ ok = $true; status = 'already_flagged'; version = $picked.version; publisher = $picked.publisher; versionChanged = $verNotice.versionChanged; previousVersion = $verNotice.previousVersion }
+        $verNotice = Get-FfVersionStateNotice -CurrentVersion $fastVer
+        if ($null -ne $main -and (Test-FfMainArguments $main.CommandLine $runningPath $restartMode)) {
+            return @{ ok = $true; status = 'already_flagged'; version = $fastVer; versionChanged = $verNotice.versionChanged; previousVersion = $verNotice.previousVersion }
         }
         if ($EnsureOnly -and -not $RestartIfIdle) {
-            return @{ ok = $true; status = 'already_unflagged'; version = $picked.version; publisher = $picked.publisher; versionChanged = $verNotice.versionChanged; previousVersion = $verNotice.previousVersion }
+            return @{ ok = $true; status = 'already_unflagged'; version = $fastVer; versionChanged = $verNotice.versionChanged; previousVersion = $verNotice.previousVersion }
         }
         $procIds = @($rows | ForEach-Object { [int]$_.ProcessId })
         $liveWins = @(Get-FfLiveAssistWindows -ProcessIds $procIds)
         if ($liveWins.Count -gt 0) {
             return @{ ok = $false; status = 'active_recording' }
         }
+        $picked = Resolve-FfLatestTrustedImage -Rows $rows -Roots $roots
         # Re-check active UIA state before closing idle tray processes.
         foreach ($p in @(Get-Process -Id $procIds -ErrorAction SilentlyContinue)) {
             try { if ($p.MainWindowHandle -ne [IntPtr]::Zero) { [void]$p.CloseMainWindow() } } catch {}

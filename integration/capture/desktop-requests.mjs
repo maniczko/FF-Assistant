@@ -4,10 +4,22 @@ import {getCommand, createAdHocCommand, normalizeCommandRole} from '../live/comm
 import {createDeltaEmitter} from '../live/manual-hint-service.mjs';
 import {selectTranscriptContext} from '../live/transcript-context.mjs';
 import {isNearlyIdenticalAutoContext} from '../live/auto-context-similarity.mjs';
+import {extractSpeakersFromText, mergeSpeakerLists} from '../live/meeting-memory.mjs';
 import {createMeetingIdentityResolver} from './meeting-identity.mjs';
 
 const NOTICES = new Set(['clipboard_not_restored', 'focus_not_restored', 'previous_state_recovered']);
 const safeDiag = value => (typeof value === 'string' && /^[A-Za-z0-9_:=;,.-]{1,300}$/.test(value) ? value : null);
+const sanitizeTitle = (value, maxLen = 120) => (
+  typeof value === 'string'
+    ? value.replace(/[\x00-\x1f\x7f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, maxLen)
+    : ''
+);
+const needsClientPicker = ctx => Boolean(
+  ctx && (
+    ctx.status === 'ambiguous' ||
+    (ctx.status === 'unmatched' && ctx.needsClientPick === true && Array.isArray(ctx.candidates) && ctx.candidates.length > 0 && !(ctx.snippets?.length))
+  )
+);
 
 const TIMING_FIELDS = ['worker_spawn_ms','observe_ms','expand_ms','tab_switch_ms','read_ms','settle_ms','restore_ms','obs_count','reader','retrieval_ms'];
 function mergeTiming(latency, timing) {
@@ -36,7 +48,109 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
   let lastCaptured = null;
   let lastAutoContext = null;
   let lastExchange = null;
+  let activeWindowTitle = '';
+  let silentCaptureInFlight = false;
+  let silentCaptureJob = null;
   const usedIds = new Set();
+
+  async function abortSilentRefresh(callerSignal = null) {
+    const current = silentCaptureJob;
+    if (!current) return;
+    try { current.controller.abort(); } catch {}
+    if (!callerSignal) {
+      await current.promise.catch(() => {});
+      return;
+    }
+    if (callerSignal.aborted) return;
+    await Promise.race([
+      current.promise.catch(() => {}),
+      new Promise(resolve => {
+        callerSignal.addEventListener('abort', resolve, { once: true });
+      })
+    ]);
+  }
+
+  function tryAcquireOperation(operationId) {
+    if (!/^[a-f0-9]{32}$/.test(operationId ?? '') || usedIds.has(operationId)) {
+      return null;
+    }
+    if (usedIds.size >= 4096) {
+      emit({ type: 'desktop.error', operationId, code: 'quota_exceeded' });
+      return null;
+    }
+    if (active) {
+      usedIds.add(operationId);
+      emit({
+        type: 'desktop.error',
+        operationId,
+        code: 'busy',
+        ...(lastCaptured ? { reusableContext: true } : {})
+      });
+      return null;
+    }
+    usedIds.add(operationId);
+    const job = { controller: new AbortController(), decision: null };
+    active = job;
+    return job;
+  }
+
+  function buildNotionHints({ text = '', windowTitle = '', frameMeetingTitle = '' } = {}) {
+    const memSpeakers = meetingMemory?.getStats?.().speakers || [];
+    const textSpeakers = text ? extractSpeakersFromText(text, 25) : [];
+    const attendees = mergeSpeakerLists([memSpeakers, textSpeakers], 25);
+    const meetingTitle = sanitizeTitle(
+      frameMeetingTitle || windowTitle || activeWindowTitle || lastCaptured?.meetingTitle || lastCaptured?.windowTitle || '',
+      120
+    );
+    return { meetingTitle, attendees };
+  }
+
+  async function resolvePrecomputedNotion({
+    operationId,
+    transcriptText = '',
+    queryText = '',
+    sessionId = '',
+    meetingTitle = '',
+    attendees = [],
+    notionOnly = false,
+    command,
+    errorFn,
+    silent = false
+  }) {
+    const ctx = await notionService.resolveContextForPrompt({
+      transcriptText,
+      queryText,
+      sessionId,
+      meetingTitle,
+      attendees,
+      allowExternalEmbedding: false,
+      notionOnly,
+      command
+    });
+    if (!ctx?.ok) {
+      const code = ctx?.code || 'notion_unavailable';
+      if (!silent) errorFn(code);
+      return { ok: false, code };
+    }
+    if (needsClientPicker(ctx)) {
+      const candidates = ctx.candidates || [];
+      if (!silent) {
+        emit({ type: 'notion.ambiguous', operationId, candidates });
+        errorFn('notion_ambiguous_client');
+      }
+      return { ok: false, code: 'notion_ambiguous_client', ambiguous: true, candidates };
+    }
+    const meta = {
+      status: ctx.status,
+      client: ctx.resolvedClient || null,
+      indexVersion: ctx.indexVersion ?? 0,
+      conflictsCount: (ctx.conflicts || []).length,
+      sources: (ctx.snippets || []).map(s => ({
+        title: s.title, url: s.url, meetingDate: s.meetingDate, evidenceKind: s.evidenceKind, excerpt: s.excerpt
+      }))
+    };
+    return { ok: true, precomputedNotionContext: ctx, notionPreviewMeta: meta };
+  }
 
   function emitMemoryStatus() {
     if (meetingMemory && typeof meetingMemory.getStats === 'function') {
@@ -112,19 +226,12 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     return gate({ context: String(previewText ?? '').replaceAll('\r\n', '\n'), commandId, signal });
   }
 
-  async function run(commandId, operationId, { fast = false, adHocInstruction = null, automatic = false, roleOverride = null, useNotion = null } = {}) {
-    if (active || usedIds.has(operationId) || !/^[a-f0-9]{32}$/.test(operationId ?? '')) return;
-    // IDs are retained for the lifetime of the desktop session to reject replays.
-    if (usedIds.size >= 4096) {
-      emit({type:'desktop.error',operationId,code:'quota_exceeded'});
-      return;
-    }
-    usedIds.add(operationId);
+  async function run(commandId, operationId, { fast = false, adHocInstruction = null, automatic = false, roleOverride = null, useNotion = null, windowTitle = '' } = {}) {
+    const job = tryAcquireOperation(operationId);
+    if (!job) return;
     const previousCapture = automatic ? lastCaptured : null;
     lastCaptured = null; // A fresh capture supersedes the previous widget result, including on denial.
-    const job = {controller:new AbortController(),decision:null};
     const {signal} = job.controller;
-    active = job;
     const started = performance.now();
     const latency = {started,api_attempts:0};
     const error = (code, jobId, diag) => {
@@ -141,9 +248,12 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
       const rawChars = Math.min(400000, Math.max(36000, fullContextCap * 3));
       const rawTokens = Math.min(1500, Math.max(600, Math.ceil(rawChars / 24)));
       if (!demo && typeof prewarmAi === 'function') prewarmAi();
+      await abortSilentRefresh(signal);
+      if (signal.aborted) return error('cancelled');
 
       let early = null;
       let previewPromise = null;
+      let fastNotionPromise = null;
 
       const onCaptured = frame => {
         if (!frame?.ok || early || signal.aborted) return;
@@ -165,11 +275,29 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
           fullContext,
           sourceId: frame.sourceId ?? null,
           meetingHint: frame.meetingHint ?? '',
+          meetingTitle: sanitizeTitle(frame.meetingTitle || '', 120),
           meetingMeta: idInfo,
           capturedAt: capAt
         };
         if (!fast && (!cmd.useNotion || !notionService)) {
           previewPromise = openPreviewGate(context, frame.notices);
+        } else if (fast && cmd.useNotion && notionService && !demo) {
+          const earlyHints = buildNotionHints({
+            text: fullContext || context,
+            windowTitle,
+            frameMeetingTitle: early.meetingTitle
+          });
+          fastNotionPromise = resolvePrecomputedNotion({
+            operationId,
+            transcriptText: context,
+            queryText: cmd.id === 'adhoc' ? cmd.instruction : '',
+            sessionId: idInfo.meetingId || early.sourceId || '',
+            meetingTitle: earlyHints.meetingTitle,
+            attendees: earlyHints.attendees,
+            command: cmd,
+            errorFn: error,
+            silent: true
+          }).catch(err => ({ ok: false, code: err?.message || 'notion_unavailable' }));
         }
       };
 
@@ -217,33 +345,40 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         return;
       }
 
+      const frameTitle = sanitizeTitle(captured.meetingTitle || early?.meetingTitle || '', 120);
+      const notionHints = buildNotionHints({
+        text: fullContext || context,
+        windowTitle,
+        frameMeetingTitle: frameTitle
+      });
       let contextToSend = context;
       let precomputedNotionContext = null;
       let notionPreviewMeta = null;
-      if (!fast && cmd.useNotion && notionService) {
-        precomputedNotionContext = await notionService.resolveContextForPrompt({
+      if (fast && cmd.useNotion && notionService && fastNotionPromise) {
+        const preRes = await fastNotionPromise;
+        if (signal.aborted) return error('cancelled');
+        if (!preRes?.ok) {
+          if (preRes?.ambiguous) {
+            emit({ type: 'notion.ambiguous', operationId, candidates: preRes.candidates || [] });
+            return error('notion_ambiguous_client');
+          }
+          return error(preRes?.code || 'notion_unavailable');
+        }
+        precomputedNotionContext = preRes.precomputedNotionContext;
+      } else if (!fast && cmd.useNotion && notionService) {
+        const preRes = await resolvePrecomputedNotion({
+          operationId,
           transcriptText: context,
           queryText: cmd.id === 'adhoc' ? cmd.instruction : '',
-          allowExternalEmbedding: false,
           sessionId: idInfo.meetingId || captured.sourceId || early?.sourceId || '',
-          command: cmd
+          meetingTitle: notionHints.meetingTitle,
+          attendees: notionHints.attendees,
+          command: cmd,
+          errorFn: error
         });
-        if (!precomputedNotionContext?.ok) {
-          return error(precomputedNotionContext?.code || 'notion_unavailable');
-        }
-        if (precomputedNotionContext.status === 'ambiguous') {
-          emit({ type: 'notion.ambiguous', operationId, candidates: precomputedNotionContext.candidates || [] });
-          return error('notion_ambiguous_client');
-        }
-        notionPreviewMeta = {
-          status: precomputedNotionContext.status,
-          client: precomputedNotionContext.resolvedClient || null,
-          indexVersion: precomputedNotionContext.indexVersion ?? 0,
-          conflictsCount: (precomputedNotionContext.conflicts || []).length,
-          sources: (precomputedNotionContext.snippets || []).map(s => ({
-            title: s.title, url: s.url, meetingDate: s.meetingDate, evidenceKind: s.evidenceKind, excerpt: s.excerpt
-          }))
-        };
+        if (!preRes.ok) return;
+        precomputedNotionContext = preRes.precomputedNotionContext;
+        notionPreviewMeta = preRes.notionPreviewMeta;
       }
       if (!fast) {
         const approval = await (previewPromise ?? openPreviewGate(context, captured.notices, notionPreviewMeta));
@@ -251,20 +386,18 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         if (!approval.approved) return error('privacy_denied');
         contextToSend = approval.context;
         if (approval.sliced && cmd.useNotion && notionService) {
-          precomputedNotionContext = await notionService.resolveContextForPrompt({
+          const sliceRes = await resolvePrecomputedNotion({
+            operationId,
             transcriptText: contextToSend,
             queryText: cmd.id === 'adhoc' ? cmd.instruction : '',
-            allowExternalEmbedding: false,
             sessionId: idInfo.meetingId || captured.sourceId || early?.sourceId || '',
-            command: cmd
+            meetingTitle: notionHints.meetingTitle,
+            attendees: notionHints.attendees,
+            command: cmd,
+            errorFn: error
           });
-          if (!precomputedNotionContext?.ok) {
-            return error(precomputedNotionContext?.code || 'notion_unavailable');
-          }
-          if (precomputedNotionContext.status === 'ambiguous') {
-            emit({ type: 'notion.ambiguous', operationId, candidates: precomputedNotionContext.candidates || [] });
-            return error('notion_ambiguous_client');
-          }
+          if (!sliceRes.ok) return;
+          precomputedNotionContext = sliceRes.precomputedNotionContext;
         }
         if (!demo) {
           if (typeof reader.verify === 'function') {
@@ -301,6 +434,8 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
           commandId,
           ...(commandId === 'adhoc' || roleOverride || useNotion !== null ? {commandOverride: cmd} : {}),
           precomputedNotionContext,
+          meetingTitle: notionHints.meetingTitle,
+          attendees: notionHints.attendees,
           ...(memoryContext ? { memoryContext } : {}),
           latency,
           signal,
@@ -321,7 +456,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         return error(result.code,result.jobId);
       }
       if (automatic) lastAutoContext = {meetingId:idInfo.meetingId, text:context};
-      lastCaptured = { text: fast ? fullContext : contextToSend, sourceKind: 'fireflies', sourceId: captured.sourceId ?? early?.sourceId ?? null, meetingMeta: idInfo, capturedAt: capTimestamp };
+      lastCaptured = { text: fast ? fullContext : contextToSend, sourceKind: 'fireflies', sourceId: captured.sourceId ?? early?.sourceId ?? null, ...(notionHints.meetingTitle ? { meetingTitle: notionHints.meetingTitle } : {}), meetingMeta: idInfo, capturedAt: capTimestamp };
       if (!automatic) {
         recordExchange({ commandId, instruction: adHocInstruction || cmd.title, hint: result.hint, sourceKind: 'fireflies', meetingId: idInfo.meetingId });
       }
@@ -335,16 +470,10 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     }
   }
 
-  async function rerun(commandId, operationId, { adHocInstruction = null, roleOverride = null, useNotion = null } = {}) {
-    if (active || usedIds.has(operationId) || !/^[a-f0-9]{32}$/.test(operationId ?? '')) return;
-    if (usedIds.size >= 4096) {
-      emit({type:'desktop.error',operationId,code:'quota_exceeded'});
-      return;
-    }
-    usedIds.add(operationId);
-    const job = {controller:new AbortController(),decision:null};
+  async function rerun(commandId, operationId, { adHocInstruction = null, roleOverride = null, useNotion = null, windowTitle = '' } = {}) {
+    const job = tryAcquireOperation(operationId);
+    if (!job) return;
     const {signal} = job.controller;
-    active = job;
     const started = performance.now();
     const latency = {started,api_attempts:0,capture_ms:0};
     const error = (code, jobId, diag) => {
@@ -362,6 +491,8 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
       }
       if (!demo && typeof prewarmAi === 'function') prewarmAi();
       if (!demo && !isClipboardSource) {
+        await abortSilentRefresh(signal);
+        if (signal.aborted) return error('cancelled');
         const verify = reader.verify ?? reader.verifyForReuse;
         if (typeof verify !== 'function' || !lastCaptured.sourceId) {
           lastCaptured = null;
@@ -378,12 +509,15 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
       const rerunMeta = lastCaptured.meetingMeta;
       if (!session.update(context, rerunMeta ? { meetingId: rerunMeta.meetingId, epoch: rerunMeta.epoch } : {})) return error('empty_context');
       const memoryContext = isClipboardSource ? null : buildMemoryForPrompt(context, cmd);
+      const notionHints = buildNotionHints({ text: context, windowTitle });
       const deltaEmitter = createDeltaEmitter({ emit, operationId, commandId });
       let result;
       try {
         result = await service.request({
           commandId,
           commandOverride: cmd,
+          meetingTitle: notionHints.meetingTitle,
+          attendees: notionHints.attendees,
           ...(memoryContext ? { memoryContext } : {}),
           latency,
           isRerun: true,
@@ -414,16 +548,10 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     }
   }
 
-  async function runNotionOnly(commandId, operationId, { adHocInstruction = null, roleOverride = null } = {}) {
-    if (active || usedIds.has(operationId) || !/^[a-f0-9]{32}$/.test(operationId ?? '')) return;
-    if (usedIds.size >= 4096) {
-      emit({type:'desktop.error',operationId,code:'quota_exceeded'});
-      return;
-    }
-    usedIds.add(operationId);
-    const job = {controller:new AbortController(),decision:null};
+  async function runNotionOnly(commandId, operationId, { adHocInstruction = null, roleOverride = null, windowTitle = '' } = {}) {
+    const job = tryAcquireOperation(operationId);
+    if (!job) return;
     const {signal} = job.controller;
-    active = job;
     const started = performance.now();
     const latency = {started,api_attempts:0,capture_ms:0};
     const error = (code, jobId, diag) => {
@@ -434,22 +562,21 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
       const cmd = resolveDesktopCommand(commandId, commandRegistry, { adHocInstruction, roleOverride, useNotion: true });
       if (!notionService) return error('notion_unavailable');
       if (!demo && typeof prewarmAi === 'function') prewarmAi();
-      const precomputedNotionContext = await notionService.resolveContextForPrompt({
+      const notionHints = buildNotionHints({ windowTitle });
+      const preRes = await resolvePrecomputedNotion({
+        operationId,
         transcriptText: '',
         queryText: cmd.id === 'adhoc' ? cmd.instruction : '',
         sessionId: '',
-        allowExternalEmbedding: false,
+        meetingTitle: notionHints.meetingTitle,
+        attendees: notionHints.attendees,
         notionOnly: true,
-        command: cmd
+        command: cmd,
+        errorFn: error
       });
       if (signal.aborted) return error('cancelled');
-      if (!precomputedNotionContext?.ok) {
-        return error(precomputedNotionContext?.code || 'notion_unavailable');
-      }
-      if (precomputedNotionContext.status === 'ambiguous') {
-        emit({ type: 'notion.ambiguous', operationId, candidates: precomputedNotionContext.candidates || [] });
-        return error('notion_ambiguous_client');
-      }
+      if (!preRes.ok) return;
+      const precomputedNotionContext = preRes.precomputedNotionContext;
       const deltaEmitter = createDeltaEmitter({ emit, operationId, commandId });
       let result;
       try {
@@ -457,6 +584,8 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
           commandId,
           commandOverride: cmd,
           precomputedNotionContext,
+          meetingTitle: notionHints.meetingTitle,
+          attendees: notionHints.attendees,
           allowEmptyTranscript: true,
           latency,
           signal,
@@ -486,16 +615,10 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     }
   }
 
-  async function followup(operationId, { adHocInstruction = null, roleOverride = null, useNotion = false } = {}) {
-    if (active || usedIds.has(operationId) || !/^[a-f0-9]{32}$/.test(operationId ?? '')) return;
-    if (usedIds.size >= 4096) {
-      emit({type:'desktop.error',operationId,code:'quota_exceeded'});
-      return;
-    }
-    usedIds.add(operationId);
-    const job = {controller:new AbortController(),decision:null};
+  async function followup(operationId, { adHocInstruction = null, roleOverride = null, useNotion = false, windowTitle = '' } = {}) {
+    const job = tryAcquireOperation(operationId);
+    if (!job) return;
     const {signal} = job.controller;
-    active = job;
     const started = performance.now();
     const latency = {started,api_attempts:0,capture_ms:0};
     const error = (code, jobId, diag) => {
@@ -518,6 +641,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         hasTranscript: Boolean(contextText),
         meetingId: lastExchange.meetingId || 'followup'
       };
+      const notionHints = buildNotionHints({ text: contextText || lastCaptured?.text || '', windowTitle });
       const deltaEmitter = createDeltaEmitter({ emit, operationId, commandId: 'adhoc' });
       let result;
       try {
@@ -525,6 +649,8 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
           commandId: 'adhoc',
           commandOverride: cmd,
           followUpContext,
+          meetingTitle: notionHints.meetingTitle,
+          attendees: notionHints.attendees,
           allowEmptyTranscript: true,
           latency,
           isRerun: true,
@@ -567,15 +693,9 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
   }
 
   async function runExternalText(commandId, operationId, { text = '', fast = false, adHocInstruction = null, roleOverride = null, useNotion = null, sourceKind = 'clipboard', windowTitle = '' } = {}) {
-    if (active || usedIds.has(operationId) || !/^[a-f0-9]{32}$/.test(operationId ?? '')) return;
-    if (usedIds.size >= 4096) {
-      emit({type:'desktop.error',operationId,code:'quota_exceeded'});
-      return;
-    }
-    usedIds.add(operationId);
-    const job = {controller:new AbortController(),decision:null};
+    const job = tryAcquireOperation(operationId);
+    if (!job) return;
     const {signal} = job.controller;
-    active = job;
     const started = performance.now();
     const latency = {started,api_attempts:0,capture_ms:0};
     const error = (code, jobId, diag) => {
@@ -597,29 +717,22 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
       let notionPreviewMeta = null;
       const hashId = createHash('sha256').update(boundedFull).digest('hex').slice(0, 12);
       const extMeetingMeta = Object.freeze({ id: `clipboard-${hashId}`, epoch: 0, stability: 'clipboard', changed: false });
+      const notionHints = buildNotionHints({ text: context, windowTitle: cleanWindowTitle });
 
       if (!fast && cmd.useNotion && notionService) {
-        precomputedNotionContext = await notionService.resolveContextForPrompt({
+        const preRes = await resolvePrecomputedNotion({
+          operationId,
           transcriptText: context,
           queryText: cmd.id === 'adhoc' ? cmd.instruction : '',
-          allowExternalEmbedding: false,
           sessionId: extMeetingMeta.id,
-          command: cmd
+          meetingTitle: notionHints.meetingTitle,
+          attendees: notionHints.attendees,
+          command: cmd,
+          errorFn: error
         });
-        if (!precomputedNotionContext?.ok) return error(precomputedNotionContext?.code || 'notion_unavailable');
-        if (precomputedNotionContext.status === 'ambiguous') {
-          emit({ type: 'notion.ambiguous', operationId, candidates: precomputedNotionContext.candidates || [] });
-          return error('notion_ambiguous_client');
-        }
-        notionPreviewMeta = {
-          status: precomputedNotionContext.status,
-          client: precomputedNotionContext.resolvedClient || null,
-          indexVersion: precomputedNotionContext.indexVersion ?? 0,
-          conflictsCount: (precomputedNotionContext.conflicts || []).length,
-          sources: (precomputedNotionContext.snippets || []).map(s => ({
-            title: s.title, url: s.url, meetingDate: s.meetingDate, evidenceKind: s.evidenceKind, excerpt: s.excerpt
-          }))
-        };
+        if (!preRes.ok) return;
+        precomputedNotionContext = preRes.precomputedNotionContext;
+        notionPreviewMeta = preRes.notionPreviewMeta;
       }
       if (!fast) {
         const approval = await requestPrivacyApproval({ job, signal, operationId, commandId, previewText: context, notices: [], notionMeta: notionPreviewMeta });
@@ -635,6 +748,8 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
           commandId,
           ...(commandId === 'adhoc' || roleOverride || useNotion !== null ? {commandOverride: cmd} : {}),
           precomputedNotionContext,
+          meetingTitle: notionHints.meetingTitle,
+          attendees: notionHints.attendees,
           latency,
           signal,
           onAccepted: data => {
@@ -665,16 +780,10 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     }
   }
 
-  async function runWrapUp(operationId, { roleOverride = null, useNotion = false, modelOverride = null, refineInstruction = null } = {}) {
-    if (active || usedIds.has(operationId) || !/^[a-f0-9]{32}$/.test(operationId ?? '')) return;
-    if (usedIds.size >= 4096) {
-      emit({type:'desktop.error',operationId,code:'quota_exceeded'});
-      return;
-    }
-    usedIds.add(operationId);
-    const job = {controller:new AbortController(),decision:null};
+  async function runWrapUp(operationId, { roleOverride = null, useNotion = false, modelOverride = null, refineInstruction = null, windowTitle = '' } = {}) {
+    const job = tryAcquireOperation(operationId);
+    if (!job) return;
     const {signal} = job.controller;
-    active = job;
     const started = performance.now();
     const latency = {started,api_attempts:0,capture_ms:0};
     const error = (code, jobId, diag) => {
@@ -698,6 +807,8 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
       }
       const prevWrapUp = lastExchange?.fullText ? String(lastExchange.fullText) : '';
       if (!sourceText && !(cleanRefine && prevWrapUp)) {
+        await abortSilentRefresh(signal);
+        if (signal.aborted) return error('cancelled');
         const cap = await reader.capture({ signal, maxTokens: 1200, maxChars: 24000 });
         if (signal.aborted) return error('cancelled');
         if (!cap?.ok || !cap.text?.trim()) return error(cap?.code || 'empty_context', undefined, cap?.diag);
@@ -746,11 +857,14 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
             meetingId: metaId
           }
         : null;
+      const wuNotionHints = buildNotionHints({ text: sourceText, windowTitle });
       const result = await service.request({
         commandId: 'wrapup',
         commandOverride: wrapCmdFull,
         wrapUpMode: true,
         followUpContext: followUpCtx,
+        meetingTitle: wuNotionHints.meetingTitle,
+        attendees: wuNotionHints.attendees,
         allowEmptyTranscript: Boolean(cleanRefine && prevWrapUp),
         latency,
         isRerun: true,
@@ -795,7 +909,6 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     }
   }
 
-  let silentCaptureInFlight = false;
   async function refreshMemorySilently() {
     if (!meetingMemory || !meetingMemory.isEnabled?.()) {
       emitMemoryStatus();
@@ -806,30 +919,41 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     }
     silentCaptureInFlight = true;
     const jobController = new AbortController();
-    try {
-      const cap = await reader.capture({ signal: jobController.signal, maxTokens: 900, maxChars: 14000 });
-      if (!cap?.ok || !cap.text?.trim()) {
-        return { ok: false, skipped: cap?.code || 'capture_unavailable' };
+    const task = (async () => {
+      try {
+        const cap = await reader.capture({ signal: jobController.signal, maxTokens: 900, maxChars: 14000 });
+        if (jobController.signal.aborted) {
+          return { ok: false, skipped: 'cancelled' };
+        }
+        if (!cap?.ok || !cap.text?.trim()) {
+          return { ok: false, skipped: cap?.code || 'capture_unavailable' };
+        }
+        const idInfo = meetingIdentity.resolve({
+          sourceId: cap.sourceId ?? '',
+          text: cap.text,
+          externalMeetingId: cap.meetingHint ?? '',
+          nowMs: Number.isFinite(cap.capturedAt) ? cap.capturedAt : now()
+        });
+        if (jobController.signal.aborted) {
+          return { ok: false, skipped: 'cancelled' };
+        }
+        const nextStats = meetingMemory.ingestCapture({
+          meetingId: idInfo.meetingId,
+          epoch: idInfo.epoch,
+          text: cap.text,
+          capturedAt: Number.isFinite(cap.capturedAt) ? cap.capturedAt : now()
+        });
+        emit({ type: 'memory.status', ...nextStats, silentCapture: true });
+        return { ok: true, stats: nextStats };
+      } catch {
+        return { ok: false, skipped: jobController.signal.aborted ? 'cancelled' : 'capture_failed' };
+      } finally {
+        silentCaptureInFlight = false;
+        if (silentCaptureJob?.controller === jobController) silentCaptureJob = null;
       }
-      const idInfo = meetingIdentity.resolve({
-        sourceId: cap.sourceId ?? '',
-        text: cap.text,
-        externalMeetingId: cap.meetingHint ?? '',
-        nowMs: Number.isFinite(cap.capturedAt) ? cap.capturedAt : now()
-      });
-      const nextStats = meetingMemory.ingestCapture({
-        meetingId: idInfo.meetingId,
-        epoch: idInfo.epoch,
-        text: cap.text,
-        capturedAt: Number.isFinite(cap.capturedAt) ? cap.capturedAt : now()
-      });
-      emit({ type: 'memory.status', ...nextStats, silentCapture: true });
-      return { ok: true, stats: nextStats };
-    } catch {
-      return { ok: false, skipped: 'capture_failed' };
-    } finally {
-      silentCaptureInFlight = false;
-    }
+    })();
+    silentCaptureJob = { controller: jobController, promise: task };
+    return await task;
   }
 
   return {
@@ -866,6 +990,10 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     setCommandRegistry(nextRegistry = null) {
       commandRegistry = nextRegistry;
     },
+    setWindowTitle(title = '') {
+      activeWindowTitle = sanitizeTitle(title, 120);
+      return activeWindowTitle;
+    },
     decide(id, action, slice = null) {
       const decision = active?.decision;
       if (decision?.id === id && ['approve','deny'].includes(action)) {
@@ -877,8 +1005,10 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
       lastCaptured = null;
       lastAutoContext = null;
       lastExchange = null;
+      activeWindowTitle = '';
       meetingMemory?.reset?.();
       meetingIdentity?.reset?.();
+      try { silentCaptureJob?.controller?.abort(); } catch {}
       cancel();
       return reader.stop();
     }

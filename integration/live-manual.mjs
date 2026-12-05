@@ -533,10 +533,21 @@ rl.on('line',async line=>{
       else await desktop.run('adhoc', match[1], {fast:match[2] === 'fast', adHocInstruction:instruction, roleOverride, useNotion});
       return;
     }
-    if (line.length > 400) return;
+    if (line.length > 520) return;
     const [action, first, second, third, fourth, ...rest] = line.trim().split(/\s+/);
     if (rest.length) return;
-    if (action === 'memory-status' && !first) {
+    if (action === 'window-context' && first && !second) {
+      if (desktop && typeof desktop.setWindowTitle === 'function') {
+        if (first === 'clear') {
+          desktop.setWindowTitle('');
+        } else if (/^[A-Za-z0-9+/=]{1,360}$/.test(first)) {
+          try {
+            const winT = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(first, 'base64'));
+            desktop.setWindowTitle(winT);
+          } catch {}
+        }
+      }
+    } else if (action === 'memory-status' && !first) {
       if (meetingMemory) emit({ type: 'memory.status', ...meetingMemory.getStats() });
     } else if (action === 'memory-reset' && !first) {
       desktop.resetMemory();
@@ -581,6 +592,7 @@ rl.on('line',async line=>{
       emit({ type: 'session.action', action: 'reload-commands', accepted: true, count: Object.keys(commandRegistry).length });
     }
     else if (action === 'cancel' && !first) desktop.cancel();
+    else if (action === 'prewarm' && !first) { generate?.prewarm?.(); }
     else if (action === 'stop' && !first) stop();
     return;
   }

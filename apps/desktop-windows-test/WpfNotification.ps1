@@ -1301,6 +1301,7 @@ function global:New-FfWpfNotification {
         Hovered = $false
         IsBusy = $false
         PlainText = ''
+        LastStreamSource = ''
         AutoHideSeconds = $AutoHideSeconds
         Timer = $null
         Commands = @()
@@ -1992,9 +1993,30 @@ function global:New-FfWpfNotification {
                 [string]$Source = '',
                 [string]$ActiveCommandId = ''
             )
+            $alreadyStreaming = ($ctx.IsBusy -and $bodyPanel.Children.Count -eq 1 -and
+                $bodyPanel.Children[0] -is [System.Windows.Controls.TextBlock] -and
+                [string]$bodyPanel.Children[0].Tag -ceq 'stream')
             $ctx.IsBusy = $true
             $ctx.PlainText = $Body
+            if ($alreadyStreaming) {
+                $existingStream = [System.Windows.Controls.TextBlock]$bodyPanel.Children[0]
+                if ($existingStream.Text -cne $Body) {
+                    $existingStream.Text = $Body
+                    $bodyScroll.ScrollToEnd()
+                }
+                if ($titleText.Text -cne $Title) { $titleText.Text = $Title }
+                if ($ctx.LastStreamSource -cne $Source) {
+                    $ctx.LastStreamSource = $Source
+                    & $setCardSource $Source
+                }
+                if ($ActiveCommandId) { $ctx.ActiveCommandId = $ActiveCommandId }
+                if ($ctx.LastPillAllowClick -ne $false -or $ctx.LastPillActiveId -cne $ctx.ActiveCommandId) {
+                    & $rebuildPills $ctx.Commands $ctx.ActiveCommandId $false
+                }
+                return
+            }
             $ctx.ErrorActionId = ''
+            $ctx.LastStreamSource = $Source
             & $endAdHocFocus
             $freshBtn.IsEnabled = $false
             $adHocInputBox.IsEnabled = $false

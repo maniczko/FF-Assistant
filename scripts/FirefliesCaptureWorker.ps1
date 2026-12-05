@@ -59,7 +59,7 @@ function Wait-FfPanel {
         Start-Sleep -Milliseconds $delays[[Math]::Min($step, 2)]
         $step++
         if ($ObsCount -is [ref]) { $ObsCount.Value++ }
-        $now = Get-FfObservation -ProcessIds $ProcessIds -WindowId ([string]$Target.windowId) -SkipTabName
+        $now = Get-FfObservation -ProcessIds $ProcessIds -WindowId ([string]$Target.windowId) -SkipTabName -SkipMissingProbe
         $same = $now.ok -and (Test-FfSameTarget $now.target $Target)
         if ($LastCheck -is [ref]) {
             $LastCheck.Value = if (!$now.ok -and $now.detail) { [string]$now.code + ',' + [string]$now.detail }
@@ -80,7 +80,7 @@ function Get-FfLockedTranscriptObservation {
     param($Target, $ObsCount = $null, [int[]]$ProcessIds = $null)
     $idsToUse = $(if ($null -ne $ProcessIds -and $ProcessIds.Count) { $ProcessIds } else { @(Get-FfProcessIds) })
     if ($ObsCount -is [ref]) { $ObsCount.Value++ }
-    $now = Get-FfObservation -ProcessIds $idsToUse -WindowId ([string]$Target.windowId)
+    $now = Get-FfObservation -ProcessIds $idsToUse -WindowId ([string]$Target.windowId) -SkipTabName -SkipMissingProbe
     if (!$now.ok) {
         if ($now.code -in @('multiple_windows', 'multiple_controls', 'panel_state_unknown')) { Stop-FfStep $now.code }
         Stop-FfStep 'source_changed'
@@ -173,7 +173,7 @@ function Invoke-FfCapture {
         $swObs = [Diagnostics.Stopwatch]::StartNew()
         $ids = @(Get-FfProcessIds)
         $obsCount++
-        $observed = Get-FfObservation -ProcessIds $ids
+        $observed = Get-FfObservation -ProcessIds $ids -SkipMissingProbe
         if (!$observed.ok -and $observed.code -eq 'no_active_recording' -and
             [string]$observed.detail -in @('no_window', 'window_offscreen', 'no_stop_button')) {
             # Chromium/Electron initializes renderer UIA trees lazily; retry briefly and wake hover bar once if needed.
@@ -185,7 +185,7 @@ function Invoke-FfCapture {
                 Start-Sleep -Milliseconds 180
                 $ids = @(Get-FfProcessIds)
                 $obsCount++
-                $observed = Get-FfObservation -ProcessIds $ids
+                $observed = Get-FfObservation -ProcessIds $ids -SkipMissingProbe:($obsTry -lt 2)
                 if ($observed.ok -or $observed.code -ne 'no_active_recording') { break }
             }
             if ($wokeHover -and !$observed.ok) {
@@ -265,7 +265,7 @@ function Invoke-FfCapture {
         if (-not (Wait-FfHostReply $op)) { Stop-FfStep 'cancelled' }
         # V2-first on the locked Live Assist Transcript surface; fall back to legacy V1 only if V2 cannot confirm/read.
         $current = Get-FfLockedTranscriptObservation -Target $target -ObsCount ([ref]$obsCount) -ProcessIds $ids
-        $read = Get-FfTranscriptTokens -Window $current.window -ExpectedRecordingId $target.recordingId -MaxTokens $reqMaxTokens -MaxChars $reqMaxChars
+        $read = Get-FfTranscriptTokens -Window $current.window -ExpectedRecordingId $target.recordingId -MaxTokens $reqMaxTokens -MaxChars $reqMaxChars -SurfaceBuckets $current.buckets
         $diag = [string]$read.diag
         $v1Code = ''
         if (!$read.ok -and [string]$read.code -in @('source_unconfirmed', 'capture_unavailable')) {

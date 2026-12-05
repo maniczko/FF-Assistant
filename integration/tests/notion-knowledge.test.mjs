@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import { performance } from 'node:perf_hooks';
 import { spawn } from 'node:child_process';
 import { resolve } from 'node:path';
+import { createInterface } from 'node:readline';
 
 import { normalizeNotionId, normalizeNotionSourcesConfig } from '../notion/notion-config.mjs';
 import { normalizeNotionPageToNote, parseDateToIso } from '../notion/fireflies-note-parser.mjs';
@@ -325,6 +326,7 @@ import { createOpenAIHintGenerator } from '../live/openai-hint-client.mjs';
 import { ManualHintService } from '../live/manual-hint-service.mjs';
 import { createDesktopRequests } from '../capture/desktop-requests.mjs';
 import { DesktopSession } from '../live/desktop-session.mjs';
+import { createMeetingMemory } from '../live/meeting-memory.mjs';
 
 test('FF-172 / REQ-N01: normalizes Notion allowlist URLs/IDs, rejects non-read-only HTTP verbs, and parses Fireflies child page format', async () => {
   const cfg = normalizeNotionSourcesConfig({
@@ -929,4 +931,291 @@ test('question-aware Notion retrieval prioritizes adhoc instruction keywords and
   });
   assert.equal(allowed.ok, true);
   assert.match(allowed.hint.shortAnswer, /^OK \(/);
+});
+
+test('Workspace unmatched behavior tries untagged pages first and falls back to client picker when tagged clients exist', async () => {
+  const pGeneral = '77777777-7777-4777-8777-777777777701';
+  const pAlfa = '77777777-7777-4777-8777-777777777702';
+  const pBeta = '77777777-7777-4777-8777-777777777703';
+  let includeUntagged = true;
+
+  const mockFetch = async (url) => {
+    if (url.endsWith('/users/me')) return { ok: true, status: 200, async text() { return JSON.stringify({ type: 'bot' }); } };
+    if (url.endsWith('/search')) {
+      const results = [
+        ...(includeUntagged ? [{
+          object: 'page', id: pGeneral, archived: false,
+          url: `https://www.notion.so/${pGeneral.replace(/-/g, '')}`,
+          last_edited_time: '2026-12-01T08:00:00.000Z',
+          properties: { title: { type: 'title', title: [{ plain_text: 'Roadmapa wewnetrzna Q1' }] } }
+        }] : []),
+        {
+          object: 'page', id: pAlfa, archived: false,
+          url: `https://www.notion.so/${pAlfa.replace(/-/g, '')}`,
+          last_edited_time: '2026-12-01T09:00:00.000Z',
+          properties: {
+            Name: { type: 'title', title: [{ plain_text: 'Oferta Klient Alfa' }] },
+            Client: { type: 'select', select: { name: 'Klient Alfa' } }
+          }
+        },
+        {
+          object: 'page', id: pBeta, archived: false,
+          url: `https://www.notion.so/${pBeta.replace(/-/g, '')}`,
+          last_edited_time: '2026-12-01T09:05:00.000Z',
+          properties: {
+            Name: { type: 'title', title: [{ plain_text: 'Budzet Klient Beta' }] },
+            Client: { type: 'select', select: { name: 'Klient Beta' } }
+          }
+        }
+      ];
+      return { ok: true, status: 200, async text() { return JSON.stringify({ has_more: false, results }); } };
+    }
+    if (url.includes(`/blocks/${pGeneral}/children`)) {
+      return { ok: true, status: 200, async text() { return JSON.stringify({ has_more: false, results: [{ type: 'paragraph', has_children: false, paragraph: { rich_text: [{ plain_text: 'Roadmapa wewnetrzna skupia sie na stabilnosci SDK.' }] } }] }); } };
+    }
+    if (url.includes(`/blocks/${pAlfa}/children`)) {
+      return { ok: true, status: 200, async text() { return JSON.stringify({ has_more: false, results: [{ type: 'paragraph', has_children: false, paragraph: { rich_text: [{ plain_text: 'Budzet Klient Alfa wynosi 120000 PLN.' }] } }] }); } };
+    }
+    if (url.includes(`/blocks/${pBeta}/children`)) {
+      return { ok: true, status: 200, async text() { return JSON.stringify({ has_more: false, results: [{ type: 'paragraph', has_children: false, paragraph: { rich_text: [{ plain_text: 'Budzet Klient Beta wynosi 85000 EUR.' }] } }] }); } };
+    }
+    return { ok: true, status: 200, async text() { return '{}'; } };
+  };
+
+  const svc = createNotionService({
+    token: 'ntn_test_workspace_picker_123',
+    config: { accessScope: 'workspace', sources: [] },
+    fetchImpl: mockFetch
+  });
+  await svc.sync();
+
+  // 1) Query matching untagged page resolves cleanly without touching tagged client notes
+  const untaggedHit = await svc.resolveContextForPrompt({
+    transcriptText: 'Co mamy na temat SDK w roadmapie wewnetrznej?',
+    command: { useNotion: true, notionMode: 'auto', notionLimit: 5 }
+  });
+  assert.equal(untaggedHit.status, 'ready');
+  assert.equal(untaggedHit.needsClientPick, false);
+  assert.equal(untaggedHit.snippets.length, 1);
+  assert.match(untaggedHit.snippets[0].excerpt, /SDK/);
+
+  // 2) Query missing untagged hits returns needsClientPick=true with known candidates
+  const fallbackPick = await svc.resolveContextForPrompt({
+    transcriptText: 'Porozmawiajmy o kwestiach zupełnie niezwiązanych z bieżącym tematem.',
+    queryText: 'Jakie byly ustalenia kosmiczne?',
+    command: { id: 'adhoc', useNotion: true, notionMode: 'auto', notionLimit: 5 }
+  });
+  assert.equal(fallbackPick.status, 'unmatched');
+  assert.equal(fallbackPick.needsClientPick, true);
+  assert.deepEqual(fallbackPick.candidates, ['Klient Alfa', 'Klient Beta']);
+
+  // 3) End-to-end through desktop-requests emits notion.ambiguous + picker error, then pinning resolves
+  const events = [];
+  const session = new DesktopSession();
+  const svcHint = new ManualHintService({
+    session, enabled: true, cooldownMs: 0, notionService: svc,
+    generate: async ({ notionContext }) => ({
+      text: `Wynik (${notionContext.resolvedClient}): ${notionContext.snippets.length}`,
+      fullText: notionContext.promptContextText
+    })
+  });
+  const desktop = createDesktopRequests({
+    reader: { capture: async () => ({ ok: true, sourceId: 'ff-ws', capturedAt: Date.now(), text: 'Jakie sa ustalenia kosmiczne bez nazwy klienta?' }), stop() {} },
+    session,
+    service: svcHint,
+    notionService: svc,
+    emit: ev => events.push(ev),
+    demo: true
+  });
+  await desktop.run('answer-short', '1'.repeat(32), { fast: true, useNotion: true });
+  assert.equal(events.some(e => e.type === 'notion.ambiguous' && e.candidates.includes('Klient Alfa') && e.candidates.includes('Klient Beta')), true);
+  assert.equal(events.at(-1).code, 'notion_ambiguous_client');
+
+  // After manual pin, query runs against Klient Beta cleanly
+  svc.setPinnedClient('Klient Beta');
+  await desktop.runNotionOnly('adhoc', '2'.repeat(32), { adHocInstruction: 'Jaki budzet?' });
+  const readyEv = events.findLast(e => e.type === 'hint.ready');
+  assert.equal(readyEv.notionClient, 'Klient Beta');
+  assert.match(readyEv.fullResultMarkdown, /85000 EUR/);
+
+  // 4) Workspace with ZERO untagged notes also asks user to pick client instead of silent no_matches
+  includeUntagged = false;
+  await svc.sync({ force: true });
+  svc.setPinnedClient('');
+  const allTaggedCtx = await svc.resolveContextForPrompt({
+    transcriptText: 'Ogolne pytanie bez klienta.',
+    command: { useNotion: true, notionMode: 'auto', notionLimit: 5 }
+  });
+  assert.equal(allTaggedCtx.status, 'unmatched');
+  assert.equal(allTaggedCtx.needsClientPick, true);
+  assert.deepEqual(allTaggedCtx.candidates, ['Klient Alfa', 'Klient Beta']);
+});
+
+test('meetingTitle, windowTitle, and transcript speakers (attendees) propagate to Notion client resolution across desktop flows', async () => {
+  const svc = createNotionService({ demo: true });
+  const memory = createMeetingMemory();
+  const session = new DesktopSession();
+  const events = [];
+
+  const svcHint = new ManualHintService({
+    session, enabled: true, cooldownMs: 0, notionService: svc,
+    generate: async ({ notionContext }) => ({
+      text: `Klient: ${notionContext?.resolvedClient || 'none'}`,
+      fullText: notionContext?.promptContextText || ''
+    })
+  });
+  const desktop = createDesktopRequests({
+    reader: {
+      capture: async () => ({
+        ok: true,
+        sourceId: 'ff-meta-1',
+        capturedAt: Date.now(),
+        text: 'Rozmawiamy o bieżącym statusie prac i terminach bez padnięcia nazwy firmy w mowie.'
+      }),
+      stop() {}
+    },
+    session,
+    service: svcHint,
+    notionService: svc,
+    meetingMemory: memory,
+    emit: ev => events.push(ev),
+    demo: true
+  });
+
+  // 1) Desktop run (fast=true) picks Klient Beta via setWindowTitle (meetingTitle)
+  desktop.setWindowTitle('Sync tygodniowy — Klient Beta | Microsoft Teams');
+  await desktop.run('summarize', '3'.repeat(32), { fast: true, useNotion: true });
+  assert.equal(events.findLast(e => e.type === 'hint.ready')?.notionClient, 'Klient Beta');
+
+  // 2) External clipboard assist passes windowTitle -> picks Klient Alfa
+  desktop.setWindowTitle('');
+  await desktop.runExternalText('summarize', '4'.repeat(32), {
+    fast: true,
+    useNotion: true,
+    sourceKind: 'clipboard',
+    windowTitle: 'Outlook - Re: Harmonogram Klient Alfa',
+    text: 'Prosimy o potwierdzenie czy mamy już zgodę na przejście do następnego etapu.'
+  });
+  assert.equal(events.findLast(e => e.type === 'hint.ready')?.notionClient, 'Klient Alfa');
+
+  // 3) Attendees extracted from transcript speaker lines ("Krzysiek · ..." & "Ania · ...") via desktop-requests + meetingMemory
+  const spSession = new DesktopSession();
+  const spMemory = createMeetingMemory();
+  const desktopSpeaker = createDesktopRequests({
+    reader: {
+      capture: async () => ({
+        ok: true,
+        sourceId: 'ff-meta-2',
+        capturedAt: Date.now(),
+        text: 'Krzysiek · 00:12 Czy mamy już zaktualizowany termin odbioru etapów?\nAnia · 00:20 Zaraz potwierdzimy w systemie.'
+      }),
+      stop() {}
+    },
+    session: spSession,
+    service: new ManualHintService({
+      session: spSession,
+      enabled: true,
+      cooldownMs: 0,
+      notionService: svc,
+      generate: async ({ notionContext }) => ({ text: `Match: ${notionContext?.resolvedClient}`, fullText: notionContext?.promptContextText || '' })
+    }),
+    notionService: svc,
+    meetingMemory: spMemory,
+    emit: ev => events.push(ev),
+    demo: true
+  });
+  await desktopSpeaker.run('summarize', '5'.repeat(32), { fast: true, useNotion: true });
+  assert.equal(events.findLast(e => e.type === 'hint.ready')?.notionClient, 'Klient Alfa');
+
+  // 4) ManualHintService forwards explicit attendees even when transcript speech has zero names/clues
+  const directSess = new DesktopSession();
+  directSess.update('Czy mamy już potwierdzony termin odbioru?', { meetingId: 'sp-direct', epoch: 0 });
+  const directHintSvc = new ManualHintService({
+    session: directSess,
+    enabled: true,
+    cooldownMs: 0,
+    notionService: svc,
+    generate: async ({ notionContext }) => ({ text: `Direct: ${notionContext?.resolvedClient}`, fullText: notionContext?.promptContextText || '' })
+  });
+  const cmdReg = createCommandRegistry([{ id: 'sp-cmd', name: 'Notion', prompt: 'Sprawdz', useNotion: true }]);
+  directHintSvc.setCommandRegistry(cmdReg);
+  const spRes = await directHintSvc.request({ commandId: 'sp-cmd', attendees: ['Krzysiek', 'Ania'] });
+  assert.equal(spRes.ok, true);
+  assert.equal(spRes.hint.notionClient, 'Klient Alfa');
+});
+
+test('E2E desktop-demo worker: window-context stdin propagates to adhoc notion client resolution', { timeout: 12000 }, async () => {
+  const child = spawn(process.execPath, [resolve('integration/live-manual.mjs'), '--desktop-demo'], {
+    env: { ...process.env, NODE_OPTIONS: '', OPENAI_API_KEY: '' },
+    stdio: ['pipe', 'pipe', 'pipe']
+  });
+  const lines = createInterface({ input: child.stdout });
+  const opId = 'c'.repeat(32);
+  let readyEv = null;
+  let sent = false;
+
+  try {
+    for await (const raw of lines) {
+      const ev = JSON.parse(raw);
+      if (ev.type === 'session.status' && ev.status === 'connected' && !sent) {
+        sent = true;
+        const winB64 = Buffer.from('Spotkanie Klient Beta | Google Meet', 'utf8').toString('base64');
+        const qB64 = Buffer.from('Jaki jest status projektu?', 'utf8').toString('base64');
+        child.stdin.write(`window-context ${winB64}\n`);
+        child.stdin.write(`adhoc ${opId} notion ${qB64}\n`);
+      } else if (ev.type === 'hint.ready' && ev.operationId === opId) {
+        readyEv = ev;
+        break;
+      }
+    }
+    assert.ok(readyEv, 'Expected hint.ready for window-context + adhoc notion');
+    assert.equal(readyEv.notionClient, 'Klient Beta');
+  } finally {
+    child.kill();
+    lines.close();
+  }
+});
+
+test('Notion client retries transient 5xx/network errors within budget while failing closed immediately on 401/404', async () => {
+  let transientCalls = 0;
+  const okAfterTransient = createNotionClient({
+    token: 'fixture-token-value',
+    minRequestIntervalMs: 0,
+    sleep: async () => {},
+    fetchImpl: async () => {
+      transientCalls++;
+      if (transientCalls === 1) throw Error('ECONNRESET');
+      if (transientCalls === 2) return fakeJson({}, 502);
+      return fakeJson({ id: 'bot-1', type: 'bot' });
+    }
+  });
+  const me = await okAfterTransient.requestJson('/users/me');
+  assert.equal(me.id, 'bot-1');
+  assert.equal(transientCalls, 3);
+
+  let authCalls = 0;
+  const authClient = createNotionClient({
+    token: 'fixture-token-value',
+    minRequestIntervalMs: 0,
+    sleep: async () => {},
+    fetchImpl: async () => {
+      authCalls++;
+      return fakeJson({}, 401);
+    }
+  });
+  await assert.rejects(() => authClient.requestJson('/users/me'), /notion_unauthorized/);
+  assert.equal(authCalls, 1);
+
+  let nfCalls = 0;
+  const nfClient = createNotionClient({
+    token: 'fixture-token-value',
+    minRequestIntervalMs: 0,
+    sleep: async () => {},
+    fetchImpl: async () => {
+      nfCalls++;
+      return fakeJson({}, 404);
+    }
+  });
+  await assert.rejects(() => nfClient.requestJson('/pages/missing'), /notion_not_found/);
+  assert.equal(nfCalls, 1);
 });

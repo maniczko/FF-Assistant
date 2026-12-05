@@ -301,3 +301,189 @@ test('FF-166/FF-168 desktop fast stream emits hint.delta before hint.ready, supp
   assert.equal(eventsAbort.at(-1).type, 'desktop.error');
   assert.equal(eventsAbort.at(-1).code, 'restore_unconfirmed');
 });
+
+test('Stage 1 reliability: emits explicit busy error for new operationId while active, and aborts silent refresh before manual capture', async () => {
+  const { createMeetingMemory } = await import('../live/meeting-memory.mjs');
+  const session = new DesktopSession();
+  const events = [];
+  const memory = createMeetingMemory();
+  memory.setEnabled(true);
+
+  let releaseCapture = null;
+  let silentCaptureAborted = false;
+  let captureCount = 0;
+  let activeInCapture = false;
+
+  const reader = {
+    capture: ({ signal }) => new Promise(resolve => {
+      captureCount++;
+      const callNum = captureCount;
+      if (activeInCapture) {
+        resolve({ ok: false, code: 'busy' });
+        return;
+      }
+      activeInCapture = true;
+      if (callNum === 1) {
+        // First capture is silent background refresh: holds reader until aborted.
+        const finishSilent = () => {
+          silentCaptureAborted = true;
+          activeInCapture = false;
+          resolve({ ok: false, code: 'cancelled' });
+        };
+        if (signal?.aborted) finishSilent();
+        else signal?.addEventListener('abort', finishSilent, { once: true });
+        return;
+      }
+      releaseCapture = () => {
+        activeInCapture = false;
+        resolve({ ok: true, sourceId: 'rec-stage1', capturedAt: Date.now(), text: 'Klient pyta o status.', notices: [] });
+      };
+    }),
+    verify: async () => ({ ok: true }),
+    stop() {}
+  };
+
+  const service = new ManualHintService({
+    session,
+    enabled: true,
+    cooldownMs: 0,
+    generate: async ({ context }) => `OK: ${context.slice(0, 20)}`
+  });
+
+  const desktop = createDesktopRequests({
+    reader,
+    session,
+    service,
+    meetingMemory: memory,
+    emit: e => events.push(e)
+  });
+
+  // 1) Start background silent memory refresh; manual run arrives while silent refresh holds capture.
+  const silentPromise = desktop.refreshMemorySilently();
+  await new Promise(r => setTimeout(r, 10));
+  const op1 = '1'.repeat(32);
+  const op2 = '2'.repeat(32);
+  const runPromise = desktop.run('answer-short', op1, { fast: true });
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(silentCaptureAborted, true, 'manual run must abort ongoing silent memory refresh');
+
+  const silentResult = await silentPromise;
+  assert.equal(silentResult.ok, false);
+  assert.equal(typeof releaseCapture, 'function', 'manual run should acquire capture cleanly after silent abort');
+
+  // 2) While manual op1 is still active, a new distinct operationId receives explicit busy error (not silent hang).
+  await desktop.rerun('summarize', op2);
+  const busyEvt = events.find(e => e.type === 'desktop.error' && e.operationId === op2);
+  assert.ok(busyEvt, 'distinct operationId must receive explicit desktop.error when active is occupied');
+  assert.equal(busyEvt.code, 'busy');
+
+  releaseCapture();
+  await runPromise;
+  const readyEvt = events.find(e => e.type === 'hint.ready' && e.operationId === op1);
+  assert.ok(readyEvt, 'manual run must complete cleanly after aborting silent refresh');
+});
+
+test('Stage 2 latency: Fast +notion resolves Notion in parallel during restore and suppresses ambiguous emits on restore failure', async () => {
+  const session = new DesktopSession();
+  const events = [];
+  let resolveNotionStartedBeforeRestore = false;
+  let restoreFinished = false;
+  let generateCount = 0;
+  let resolveCalls = 0;
+
+  const mockNotionService = {
+    resolveContextForPrompt: async () => {
+      resolveCalls++;
+      resolveNotionStartedBeforeRestore = !restoreFinished;
+      return {
+        ok: true,
+        status: 'ready',
+        needsClientPick: false,
+        indexVersion: 1,
+        resolvedClient: 'Klient Alfa',
+        candidates: ['Klient Alfa'],
+        snippets: [{ title: 'Umowa', url: 'https://www.notion.so/p1', meetingDate: '2026-12-01', evidenceKind: 'decision', excerpt: 'Budżet 50k.' }],
+        conflicts: [],
+        retrievalMs: 2,
+        promptContextText: '[N1] Umowa: Budżet 50k.'
+      };
+    },
+    getIndexVersion: () => 1,
+    status: () => ({ state: 'ready', indexVersion: 1 })
+  };
+
+  const desktopOk = createDesktopRequests({
+    reader: {
+      capture: async ({ onCaptured }) => {
+        onCaptured?.({
+          ok: true,
+          sourceId: 'rec-fast-notion',
+          capturedAt: Date.now(),
+          meetingTitle: 'Klient Alfa sync',
+          text: 'Marek: Sprawdźmy ustalenia budżetowe dla Klient Alfa.',
+          notices: []
+        });
+        await new Promise(r => setTimeout(r, 35));
+        restoreFinished = true;
+        return {
+          ok: true,
+          sourceId: 'rec-fast-notion',
+          capturedAt: Date.now(),
+          text: 'Marek: Sprawdźmy ustalenia budżetowe dla Klient Alfa.',
+          notices: []
+        };
+      },
+      stop() {}
+    },
+    session,
+    service: new ManualHintService({
+      session,
+      enabled: true,
+      cooldownMs: 0,
+      notionService: mockNotionService,
+      generate: async ({ notionContext }) => {
+        generateCount++;
+        assert.equal(notionContext?.resolvedClient, 'Klient Alfa');
+        return 'OK z Notion';
+      }
+    }),
+    notionService: mockNotionService,
+    emit: e => events.push(e)
+  });
+
+  await desktopOk.run('answer-short', 'd'.repeat(32), { fast: true, useNotion: true });
+  assert.equal(resolveNotionStartedBeforeRestore, true, 'Fast +notion must start Notion resolution concurrently before restore ends');
+  assert.equal(resolveCalls, 1, 'Precomputed Notion context must not trigger duplicate resolve call');
+  assert.equal(generateCount, 1);
+  assert.equal(events.at(-1)?.type, 'hint.ready');
+
+  // If restore fails after onCaptured, ambiguous picker must NOT be emitted; restore_unconfirmed wins.
+  const failEvents = [];
+  const desktopFail = createDesktopRequests({
+    reader: {
+      capture: async ({ onCaptured }) => {
+        onCaptured?.({ ok: true, sourceId: 'rec-fail-notion', capturedAt: Date.now(), text: 'Nieznany temat.', notices: [] });
+        await new Promise(r => setTimeout(r, 15));
+        return { ok: false, code: 'restore_unconfirmed' };
+      },
+      stop() {}
+    },
+    session: new DesktopSession(),
+    service: new ManualHintService({ session: new DesktopSession(), enabled: true, cooldownMs: 0, generate: async () => 'unexpected' }),
+    notionService: {
+      resolveContextForPrompt: async () => ({
+        ok: true,
+        status: 'ambiguous',
+        needsClientPick: true,
+        candidates: ['Klient A', 'Klient B'],
+        snippets: [],
+        conflicts: [],
+        promptContextText: ''
+      })
+    },
+    emit: e => failEvents.push(e)
+  });
+  await desktopFail.run('answer-short', 'e'.repeat(32), { fast: true, useNotion: true });
+  assert.equal(failEvents.some(e => e.type === 'notion.ambiguous'), false, 'restore failure must suppress early ambiguous emit');
+  assert.equal(failEvents.at(-1)?.code, 'restore_unconfirmed');
+});

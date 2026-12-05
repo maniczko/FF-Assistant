@@ -355,9 +355,12 @@ export function createNotionService({
       resolution.status === 'unmatched' && index.hasUntaggedNotes();
 
     if (resolution.status === 'ambiguous' || (resolution.status === 'unmatched' && !allowWorkspaceUntagged)) {
+      const needsPick = resolution.status === 'ambiguous' ||
+        (resolution.status === 'unmatched' && Array.isArray(resolution.candidates) && resolution.candidates.length > 0);
       return {
         ok: true,
         status: resolution.status,
+        needsClientPick: needsPick,
         notionOnly: Boolean(notionOnly),
         indexVersion: index.status().indexVersion,
         resolvedClient: null,
@@ -393,9 +396,27 @@ export function createNotionService({
         score: it.score
       }));
 
+    if (allowWorkspaceUntagged && sanitizedSnippets.length === 0 && Array.isArray(resolution.candidates) && resolution.candidates.length > 0) {
+      return {
+        ok: true,
+        status: 'unmatched',
+        needsClientPick: true,
+        resolutionReason: 'workspace_untagged_no_matches',
+        notionOnly: Boolean(notionOnly),
+        indexVersion: searchRes.indexVersion,
+        resolvedClient: null,
+        candidates: resolution.candidates,
+        snippets: [],
+        conflicts: [],
+        retrievalMs: searchRes.retrievalMs,
+        promptContextText: ''
+      };
+    }
+
     return {
       ok: true,
       status: sanitizedSnippets.length > 0 ? 'ready' : 'no_matches',
+      needsClientPick: false,
       notionOnly: Boolean(notionOnly),
       indexVersion: searchRes.indexVersion,
       resolvedClient: resolution.client,

@@ -53,6 +53,7 @@ export function createNotionClient({
   timeoutMs = 12000,
   sleep = defaultSleep,
   maxRetries429 = 4,
+  maxRetriesTransient = 2,
   minRequestIntervalMs = fetchImpl === globalThis.fetch ? 350 : 0
 } = {}) {
   const trimmedToken = typeof token === 'string' ? token.trim() : '';
@@ -80,10 +81,15 @@ export function createNotionClient({
     }
   }
 
+  const TRANSIENT_HTTP_STATUSES = new Set([500, 502, 503, 504]);
+
   async function requestJson(path, { method = 'GET', body = null, signal, notionVersion = NOTION_VERSION } = {}) {
     assertReadOnlyRequest(method, path);
     const url = `${NOTION_BASE}${path}`;
-    for (let attempt = 0; attempt <= maxRetries429; attempt++) {
+    let rateLimitAttempt = 0;
+    let transientAttempt = 0;
+    const maxLoop = Math.max(1, maxRetries429 + maxRetriesTransient + 1);
+    for (let iter = 0; iter < maxLoop; iter++) {
       await waitForSlot(signal);
       const timeoutSig = AbortSignal.timeout(timeoutMs);
       const effSig = signal ? AbortSignal.any([signal, timeoutSig]) : timeoutSig;
@@ -100,9 +106,16 @@ export function createNotionClient({
           ...(body ? { body: JSON.stringify(body) } : {})
         });
       } catch (err) {
-        if (timeoutSig.aborted && !signal?.aborted) throw Error('notion_timeout');
         if (signal?.aborted) throw Error('cancelled');
-        throw Error('notion_unavailable');
+        const errCode = timeoutSig.aborted ? 'notion_timeout' : 'notion_unavailable';
+        if (transientAttempt < maxRetriesTransient) {
+          transientAttempt++;
+          const waitMs = fetchImpl === globalThis.fetch ? 250 * (2 ** (transientAttempt - 1)) : 1;
+          await sleep(waitMs, signal);
+          if (signal?.aborted) throw Error('cancelled');
+          continue;
+        }
+        throw Error(errCode);
       }
 
       if (res.status === 401 || res.status === 403) {
@@ -112,9 +125,10 @@ export function createNotionClient({
         throw Error('notion_not_found');
       }
       if (res.status === 429) {
-        if (attempt >= maxRetries429) throw Error('notion_rate_limited');
+        if (rateLimitAttempt >= maxRetries429) throw Error('notion_rate_limited');
+        rateLimitAttempt++;
         const retrySec = Number.parseFloat(res.headers?.get?.('retry-after') || '1');
-        const waitMs = Number.isFinite(retrySec) && retrySec > 0 ? Math.ceil(retrySec * 1000) : 1000 * (2 ** attempt);
+        const waitMs = Number.isFinite(retrySec) && retrySec > 0 ? Math.ceil(retrySec * 1000) : 1000 * (2 ** (rateLimitAttempt - 1));
         if (waitMs > 60000) throw Error('notion_rate_limited');
         sharedCooldownUntil = Math.max(sharedCooldownUntil, Date.now() + waitMs);
         await sleep(waitMs, signal);
@@ -122,6 +136,13 @@ export function createNotionClient({
         continue;
       }
       if (!res.ok) {
+        if (TRANSIENT_HTTP_STATUSES.has(res.status) && transientAttempt < maxRetriesTransient && !signal?.aborted) {
+          transientAttempt++;
+          const waitMs = fetchImpl === globalThis.fetch ? 250 * (2 ** (transientAttempt - 1)) : 1;
+          await sleep(waitMs, signal);
+          if (signal?.aborted) throw Error('cancelled');
+          continue;
+        }
         throw Error('notion_request_failed');
       }
       const rawText = await res.text();

@@ -24,6 +24,50 @@ const SIGNAL_PATTERNS = Object.freeze({
 });
 
 const SPEAKER_PREFIX_RE = /^([\p{L}\p{N}][\p{L}\p{N}._' -]{1,36})\s*(?:·|\||:)\s+(?:\d{1,2}:\d{2}\s+)?\S/u;
+const NON_SPEAKER_LABEL_RE = /^(?:transcript|copy|search|notes|summary|unassigned|tytuł|klient|projekt|źródło|data|status|uwaga|pytanie|odpowiedź|błąd|cel|zakres|decyzja|zadanie|ryzyko)$/i;
+
+export function extractSpeakerFromLine(line) {
+  const m = SPEAKER_PREFIX_RE.exec(normalizeLine(line));
+  if (!m) return '';
+  const candidate = m[1].trim();
+  if (candidate.length < 2 || candidate.length > 36 || NON_SPEAKER_LABEL_RE.test(candidate)) return '';
+  return candidate;
+}
+
+export function mergeSpeakerLists(lists = [], maxCount = 25) {
+  const cap = Number.isInteger(maxCount) && maxCount > 0 ? Math.min(maxCount, 50) : 25;
+  const out = [];
+  const seen = new Set();
+  for (const list of lists) {
+    if (!Array.isArray(list)) continue;
+    for (const raw of list) {
+      const clean = typeof raw === 'string' ? normalizeLine(raw).slice(0, 48) : '';
+      if (!clean) continue;
+      const key = clean.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(clean);
+      if (out.length >= cap) return out;
+    }
+  }
+  return out;
+}
+
+export function extractSpeakersFromText(text, maxCount = 25) {
+  const cap = Number.isInteger(maxCount) && maxCount > 0 ? Math.min(maxCount, 50) : 25;
+  const found = [];
+  const seen = new Set();
+  for (const line of splitNonEmptyLines(text)) {
+    const sp = extractSpeakerFromLine(line);
+    if (!sp) continue;
+    const key = sp.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    found.push(sp);
+    if (found.length >= cap) break;
+  }
+  return found;
+}
 
 export function createMeetingMemory({ maxLines = 2500, maxChars = 180000 } = {}) {
   let enabled = true;
@@ -66,12 +110,8 @@ export function createMeetingMemory({ maxLines = 2500, maxChars = 180000 } = {})
 
   function recordSpeaker(line) {
     if (speakers.size >= 25) return;
-    const m = SPEAKER_PREFIX_RE.exec(line);
-    if (!m) return;
-    const candidate = m[1].trim();
-    if (candidate.length >= 2 && candidate.length <= 36 && !/^(transcript|copy|search|notes|summary)$/i.test(candidate)) {
-      speakers.add(candidate);
-    }
+    const candidate = extractSpeakerFromLine(line);
+    if (candidate) speakers.add(candidate);
   }
 
   function appendLine(rawLine, normLine) {

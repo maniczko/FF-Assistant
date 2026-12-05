@@ -290,7 +290,11 @@ test('latency stage 1+2 invariants preserve safety while bounding UIA and prewar
   assert.match(worker, /Invoke-FfHoverWake -ProcessIds \$ids/);
   assert.match(tokens, /\[int\]\$MaxTokens = 600, \[int\]\$MaxChars = 36000/);
   assert.match(tokens, /Get-FfTranscriptSurface -Window \$Window -ExpectedPanel \$panel/);
-  assert.match(worker, /Get-FfTranscriptTokens -Window \$current\.window -ExpectedRecordingId \$target\.recordingId -MaxTokens \$reqMaxTokens -MaxChars \$reqMaxChars/);
+  assert.match(tokens, /-Buckets \$SurfaceBuckets/);
+  assert.match(common, /\[switch\]\$SkipMissingProbe/);
+  assert.match(common, /buckets = \$buckets/);
+  assert.match(worker, /Get-FfLockedTranscriptObservation[\s\S]*?-SkipTabName -SkipMissingProbe/);
+  assert.match(worker, /Get-FfTranscriptTokens -Window \$current\.window -ExpectedRecordingId \$target\.recordingId -MaxTokens \$reqMaxTokens -MaxChars \$reqMaxChars -SurfaceBuckets \$current\.buckets/);
   assert.match(worker, /\$script:FfLastVerifyWindowId/);
   const hintClient = readFileSync(new URL('../live/openai-hint-client.mjs', import.meta.url), 'utf8');
   const liveManual = readFileSync(new URL('../live-manual.mjs', import.meta.url), 'utf8');

@@ -440,6 +440,12 @@ try {
         throw 'ResolveErrorActionFn must offer fireflies_launch on no_active_recording when Fireflies UIA is warn.'
     }
     $form.Tag.Remove('TestComponentHealthOverride')
+    if ($null -eq $form.Tag.MaybeAutoEnsureFireflies -or (& $form.Tag.MaybeAutoEnsureFireflies)) {
+        throw 'MaybeAutoEnsureFireflies must be exposed and return false in Demo mode.'
+    }
+    if ($sessState.AutoFirefliesFixAttempted -or $null -ne $sessState.FirefliesFixProcess) {
+        throw 'MaybeAutoEnsureFireflies must not mutate attempt flag or spawn fix process in Demo mode.'
+    }
     & $sessState.SyncWpfMainFn
 
     if ($null -eq $wpf.Context.Controls.AdHocPanel -or $wpf.Context.Controls.AdHocPanel.Visibility -ne [System.Windows.Visibility]::Visible) {
@@ -729,6 +735,18 @@ try {
 
     & $form.Tag.SimulateSessionLock
     Wait-ForUi { $sessState.AnswerHistory.Count -eq 0 -and $sessState.HistoryIndex -eq -1 -and $wpf.Context.Controls.HistoryNavPanel.Visibility -eq [System.Windows.Visibility]::Collapsed -and $wpf.Context.UseNotionForAdHoc -eq $false -and $sessState.LastAdHocUseNotion -eq $false -and $null -eq $sessState.LastWrapUpData -and ($null -eq $sessState.LastMemoryStats -or [int]$sessState.LastMemoryStats.utteranceCount -eq 0) -and $sessState.AutoMemoryEnabled -eq $false } 'lock-wipes-ram-history'
+    if (-not $sessState.SessionLocked -or -not $sessState.ResumeOnUnlock) {
+        throw 'SimulateSessionLock must set SessionLocked and ResumeOnUnlock flags while active.'
+    }
+    $sessState.LastHeartbeatUtc = [DateTime]::UtcNow.AddSeconds(-30)
+    & $form.Tag.SimulateSessionUnlock
+    if ($sessState.SessionLocked) { throw 'SimulateSessionUnlock must clear SessionLocked.' }
+    if (([DateTime]::UtcNow - $sessState.LastHeartbeatUtc).TotalSeconds -ge 5) {
+        throw 'SimulateSessionUnlock must refresh LastHeartbeatUtc to avoid false wake watchdog stop.'
+    }
+    if ($sessState.AnswerHistory.Count -ne 0 -or $sessState.AutoMemoryEnabled -or $sessState.AutoQuestionsEnabled -or $sessState.EmotionOptInConsented -or $sessState.LastAnswer) {
+        throw 'SimulateSessionUnlock must preserve FF-087 lock wipe guarantees.'
+    }
 
     'PASS: Desktop WPF Fireflies main window, preview/slice, fast mode, rerun pill, DPI layout, WPF card, G09 copy guard, FF-087 lock wipe, FF-061 ConversationState, FF-021 debounce, FF-029 DPAPI, FF-038 edit, tray minimize/restore, preview auto-restore, readiness diodes/fix actions, card ad-hoc prompt, card +Notion ambiguous picker, action hotkeys Q/K/R/P/F/V, RAM history nav, rich Markdown formatting, FF-056 Emotion, Krok 1 Follow-up + Clipboard Assist + Window Context, and Krok 2 Running Context Timeline + Silent Auto-Buffer + WrapUp Refine + Budget Renew verified.'
 } finally { $form.Close(); $form.Dispose() }
