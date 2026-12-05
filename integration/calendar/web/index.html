@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="pl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Kalendarz spotkań · FF Assistant</title><link rel="stylesheet" href="/calendar.css"></head>
+<body><header><div class="brand"><span class="logo" aria-hidden="true">ff</span><strong>FF Assistant</strong><i></i><span>Spotkania</span></div><div class="tools"><button id="theme" title="Zmień motyw" aria-label="Zmień motyw">◐</button><button id="refresh">↻ Odśwież</button></div></header>
+<main><div class="heading"><div><h1>Kalendarz spotkań</h1><p id="status" role="status">Otwieranie katalogu Notion…</p></div><button id="ask" class="accent">✧ Zapytaj AI</button></div>
+<section class="bar" aria-label="Wyszukiwanie i filtrowanie"><input id="query" type="search" aria-label="Szukaj w archiwum" placeholder="Szukaj w spotkaniach i transkrypcjach"><select id="client" aria-label="Klient"></select><select id="project" aria-label="Projekt"></select><button id="filters" aria-expanded="false">Filtry</button></section>
+<section class="more" id="more" hidden aria-label="Filtry szczegółowe"></section>
+<div class="rangebar"><div class="navigation"><button id="prev" aria-label="Poprzedni okres">‹</button><button id="next" aria-label="Następny okres">›</button><h2 id="period"></h2><button id="today">Dzisiaj</button></div><nav id="views" aria-label="Widok kalendarza"><button data-mode="month">Miesiąc</button><button data-mode="week">Tydzień</button><button data-mode="list">Lista</button></nav></div>
+<div class="workspace"><section id="canvas" aria-label="Spotkania"></section><aside id="panel" hidden><div class="asidehead"><span id="panelType"></span><button id="close" aria-label="Zamknij panel">×</button></div><div id="detail"></div></aside></div>
+<footer><span id="count"></span><span id="coverage"></span></footer></main>
+<dialog id="dialog"><form method="dialog"><button class="dismiss" aria-label="Zamknij">×</button></form><div id="dialogBody"></div></dialog>
+<div id="toast" role="status" hidden></div><script type="module" src="/ui.mjs"></script></body></html>

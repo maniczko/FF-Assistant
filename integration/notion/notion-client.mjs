@@ -241,7 +241,7 @@ export function createNotionClient({
     return { parentBlocks: blocks, childRefs, complete: tracker.complete };
   }
 
-  async function queryDatabasePages(dbId, { signal, maxPages = 150, kind = 'database' } = {}) {
+  async function queryDatabasePages(dbId, { signal, maxPages = 150, kind = 'database', editedSince = '' } = {}) {
     const id = normalizeNotionId(dbId);
     const pages = [];
     let cursor = undefined;
@@ -257,6 +257,7 @@ export function createNotionClient({
         body: {
           page_size: Math.min(100, Math.max(1, maxPages - pages.length)),
           sorts: [{ timestamp: 'last_edited_time', direction: 'descending' }],
+          ...(editedSince ? { filter: { timestamp: 'last_edited_time', last_edited_time: { on_or_after: editedSince } } } : {}),
           ...(cursor ? { start_cursor: cursor } : {})
         }
       });
@@ -620,6 +621,8 @@ export function createNotionClient({
 
   return {
     requestJson,
+    queryDatabasePages,
+    listBlockChildren,
     discoverSharedSources,
     testConnection,
     syncAllowlistedNotes

@@ -951,7 +951,8 @@ function global:New-FfWpfNotification {
         [scriptblock]$OnErrorAction,
         [scriptblock]$OnSubmitAdHoc,
         [scriptblock]$OnHistoryStep,
-        [scriptblock]$OnSelectAmbiguousClient
+        [scriptblock]$OnSelectAmbiguousClient,
+        [scriptblock]$OnCalendar
     )
     Initialize-FfWpfRuntime
     $xaml = @'
@@ -1233,6 +1234,14 @@ function global:New-FfWpfNotification {
     Set-FfWpfWindowDarkChrome -Window $win
 
     $cardRoot = $win.FindName('CardRoot')
+    if ($OnCalendar) {
+        $calendarMenu = New-Object Windows.Controls.ContextMenu
+        $calendarItem = New-Object Windows.Controls.MenuItem
+        $calendarItem.Header = 'Kalendarz spotka' + [char]0x0144
+        $calendarItem.Add_Click({ & $OnCalendar }.GetNewClosure())
+        [void]$calendarMenu.Items.Add($calendarItem)
+        $cardRoot.ContextMenu = $calendarMenu
+    }
     $headerBrandBadge = $win.FindName('HeaderBrandBadge')
     $headerDrag = $win.FindName('HeaderDrag')
     $titleText = $win.FindName('TitleText')
@@ -2221,6 +2230,7 @@ function global:New-FfWpfMainSurface {
         [scriptblock]$OnCommands,
         [scriptblock]$OnApiKey,
         [scriptblock]$OnEmotion,
+        [scriptblock]$OnCalendar,
         [scriptblock]$OnKnowledge,
         [scriptblock]$OnToggleFast,
         [scriptblock]$OnSlice,
@@ -2498,6 +2508,7 @@ function global:New-FfWpfMainSurface {
               </StackPanel>
             </Button>
             <Button x:Name="BtnEmotion" Style="{StaticResource FfSecondaryBtn}" Content="Ton" Padding="9,4" FontSize="11.5" Margin="0,0,6,0"/>
+            <Button x:Name="BtnCalendar" Style="{StaticResource FfSecondaryBtn}" Content="Kalendarz" Padding="9,4" FontSize="11.5" Margin="0,0,6,0"/>
             <Button x:Name="BtnKnowledge" Style="{StaticResource FfSecondaryBtn}" Content="Wiedza" Padding="9,4" FontSize="11.5" Margin="0,0,6,0"/>
             <Button x:Name="BtnMinimizeTray" Style="{StaticResource FfSecondaryBtn}" Content="Do traya" Padding="9,4" FontSize="11.5"/>
           </WrapPanel>
@@ -2720,6 +2731,9 @@ function global:New-FfWpfMainSurface {
     $btnApiKeyInner = $root.FindName('BtnApiKeyInner')
     $apiKeyDot = $root.FindName('ApiKeyDot')
     $btnEmotion = $root.FindName('BtnEmotion')
+    $calendarButton = $root.FindName('BtnCalendar')
+    if ($OnCalendar) { $calendarButton.Add_Click({ & $OnCalendar }.GetNewClosure()) }
+    else { $calendarButton.Visibility = [Windows.Visibility]::Collapsed }
     $btnKnowledge = $root.FindName('BtnKnowledge')
     $btnMinimizeTray = $root.FindName('BtnMinimizeTray')
     $btnDiagFireflies = $root.FindName('BtnDiagFireflies')

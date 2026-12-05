@@ -354,6 +354,7 @@ function global:Save-FirefliesCommands {
 }
 function global:Get-DefaultFirefliesActionShortcuts {
     [pscustomobject]@{
+        openCalendar = 'Ctrl+Alt+Shift+9'
         adhocFocus = 'Ctrl+Alt+Q'
         copyAnswer = 'Ctrl+Alt+K'
         refreshCapture = 'Ctrl+Alt+R'
@@ -401,7 +402,13 @@ function global:ConvertTo-NormalizedFirefliesActionShortcuts {
     }
     $hookProp = $Config.PSObject.Properties['mouseHookEnabled']
     $hookEnabled = if ($null -ne $hookProp -and $hookProp.Value -is [bool]) { [bool]$hookProp.Value } else { $false }
+    $calendarDefault = $defaults.openCalendar
+    if (-not $Config.PSObject.Properties['openCalendar']) {
+        $taken = @($Config.PSObject.Properties | Where-Object { $_.Value -ieq $calendarDefault })
+        if ($taken.Count -gt 0) { $calendarDefault = '' }
+    }
     [pscustomobject]@{
+        openCalendar = (& $readKeyField 'openCalendar' $calendarDefault)
         adhocFocus = (& $readKeyField 'adhocFocus' $defaults.adhocFocus)
         copyAnswer = (& $readKeyField 'copyAnswer' $defaults.copyAnswer)
         refreshCapture = (& $readKeyField 'refreshCapture' $defaults.refreshCapture)
@@ -428,6 +435,7 @@ function global:Assert-FirefliesActionShortcuts {
         }
     }
     $labels = [ordered]@{
+        openCalendar = 'Kalendarz spotkan'
         adhocFocus = ('Fokus w' + [char]0x0142 + 'asnego pytania')
         copyAnswer = ('Kopiuj odpowied' + [char]0x017A)
         refreshCapture = 'Pobierz aktualny fragment'

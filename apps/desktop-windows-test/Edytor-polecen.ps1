@@ -496,6 +496,15 @@ $xaml = @'
               <Button Grid.Column="2" x:Name="FfEdActClipRec" Style="{StaticResource FfEdSecBtn}" Content="Nagraj" Margin="0,0,6,0"/>
               <Button Grid.Column="3" x:Name="FfEdActClipClr" Style="{StaticResource FfEdSecBtn}" Content="Wyczy&#x015B;&#x0107;"/>
             </Grid>
+            <Grid Margin="0,4,0,6">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="260"/><ColumnDefinition Width="190"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <TextBlock Grid.Column="0" Text="Kalendarz spotka&#x0144;:" Foreground="#D6D9EE" FontSize="12.5" VerticalAlignment="Center"/>
+              <TextBox Grid.Column="1" x:Name="FfEdActCalendar" Style="{StaticResource FfEdTextBox}" Margin="0,0,8,0"/>
+              <Button Grid.Column="2" x:Name="FfEdActCalendarRec" Style="{StaticResource FfEdSecBtn}" Content="Nagraj" Margin="0,0,6,0"/>
+              <Button Grid.Column="3" x:Name="FfEdActCalendarClr" Style="{StaticResource FfEdSecBtn}" Content="Wyczy&#x015B;&#x0107;"/>
+            </Grid>
 
             <TextBlock x:Name="FfEdActWarn" Text="" Foreground="#9FA4C6" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0"/>
           </StackPanel>
@@ -616,18 +625,21 @@ $actRefreshBox = $wpfRoot.FindName('FfEdActRefresh')
 $actPinBox = $wpfRoot.FindName('FfEdActPin')
 $actFullBox = $wpfRoot.FindName('FfEdActFull')
 $actClipBox = $wpfRoot.FindName('FfEdActClip')
+$actCalendarBox = $wpfRoot.FindName('FfEdActCalendar')
 $actAdHocRec = $wpfRoot.FindName('FfEdActAdHocRec')
 $actCopyRec = $wpfRoot.FindName('FfEdActCopyRec')
 $actRefreshRec = $wpfRoot.FindName('FfEdActRefreshRec')
 $actPinRec = $wpfRoot.FindName('FfEdActPinRec')
 $actFullRec = $wpfRoot.FindName('FfEdActFullRec')
 $actClipRec = $wpfRoot.FindName('FfEdActClipRec')
+$actCalendarRec = $wpfRoot.FindName('FfEdActCalendarRec')
 $actAdHocClr = $wpfRoot.FindName('FfEdActAdHocClr')
 $actCopyClr = $wpfRoot.FindName('FfEdActCopyClr')
 $actRefreshClr = $wpfRoot.FindName('FfEdActRefreshClr')
 $actPinClr = $wpfRoot.FindName('FfEdActPinClr')
 $actFullClr = $wpfRoot.FindName('FfEdActFullClr')
 $actClipClr = $wpfRoot.FindName('FfEdActClipClr')
+$actCalendarClr = $wpfRoot.FindName('FfEdActCalendarClr')
 $mouseHookChk = $wpfRoot.FindName('FfEdMouseHookChk')
 $mouseX1Box = $wpfRoot.FindName('FfEdMouseX1')
 $mouseX2Box = $wpfRoot.FindName('FfEdMouseX2')
@@ -644,7 +656,7 @@ Set-FfWpfBtnIconText -Button $recordBtn -IconName 'wave' -Text 'Nagraj skrót' -
 Set-FfWpfBtnIconText -Button $clearShortcutBtn -IconName 'close' -Text 'Wyczyść' -IconHex '#C8CCE6' -IconSize 11
 Set-FfWpfBtnIconText -Button $discardBtn -IconName 'undo' -Text 'Odrzuć zmiany' -IconHex '#C8CCE6' -IconSize 11.5
 Set-FfWpfBtnIconText -Button $save -IconName 'check' -Text 'Zapisz' -IconHex '#FFFFFF' -IconSize 12.5
-foreach ($rb in @($actAdHocRec, $actCopyRec, $actRefreshRec, $actPinRec, $actFullRec, $actClipRec)) {
+foreach ($rb in @($actAdHocRec, $actCopyRec, $actRefreshRec, $actPinRec, $actFullRec, $actClipRec, $actCalendarRec)) {
     Set-FfWpfBtnIconText -Button $rb -IconName 'wave' -Text 'Nagraj' -IconHex '#C4B5FD' -IconSize 11
 }
 
@@ -680,6 +692,7 @@ $actionFieldMap = @(
     @{ prop = 'togglePin';       label = ('Przypnij / odepnij kart' + [char]0x0119);   box = $actPinBox;      rec = $actPinRec;      clr = $actPinClr }
     @{ prop = 'openFull';        label = ('Pe' + [char]0x0142 + 'ny wynik');            box = $actFullBox;     rec = $actFullRec;     clr = $actFullClr }
     @{ prop = 'clipboardAssist'; label = 'Zaznaczony tekst / schowek';                  box = $actClipBox;     rec = $actClipRec;     clr = $actClipClr }
+    @{ prop = 'openCalendar'; label = 'Kalendarz spotkan'; box = $actCalendarBox; rec = $actCalendarRec; clr = $actCalendarClr }
 )
 
 $setStatusMsg = {
@@ -719,6 +732,7 @@ $getActionShortcutsDraft = {
         refreshCapture = [string]$actRefreshBox.Text
         togglePin = [string]$actPinBox.Text
         openFull = [string]$actFullBox.Text
+        openCalendar = [string]$actCalendarBox.Text
         clipboardAssist = [string]$actClipBox.Text
         mouseHookEnabled = [bool]$mouseHookChk.IsChecked
         mouseXButton1 = [string]$mouseActionOrder[$x1Idx]

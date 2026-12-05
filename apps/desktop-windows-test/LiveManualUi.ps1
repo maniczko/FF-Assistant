@@ -234,6 +234,13 @@ public sealed class FfLiveHotkeyFilter : IMessageFilter, IDisposable {
     static extern bool UnregisterHotKey(IntPtr hWnd, int id);
     private readonly IntPtr hwnd;
     private bool registered;
+    private const int CALENDAR_ID = 0x4ff8;
+    private bool calendarRegistered;
+    public bool SetCalendar(uint mods, uint vk) {
+        if (calendarRegistered) UnregisterHotKey(hwnd, CALENDAR_ID);
+        calendarRegistered = vk != 0 && RegisterHotKey(hwnd, CALENDAR_ID, mods | MOD_NOREPEAT, vk);
+        return vk == 0 || calendarRegistered;
+    }
     private int nextId = 0x5000;
     private readonly Dictionary<int, string> commandMap = new Dictionary<int, string>();
     public string LastCommandId { get; private set; }
@@ -267,6 +274,12 @@ public sealed class FfLiveHotkeyFilter : IMessageFilter, IDisposable {
                 if (h != null) h(this, EventArgs.Empty);
                 return true;
             }
+            if (calendarRegistered && wp == CALENDAR_ID) {
+                LastCommandId = "__ff_action:open_calendar";
+                EventHandler h = Pressed;
+                if (h != null) h(this, EventArgs.Empty);
+                return true;
+            }
             string cmdId;
             if (commandMap.TryGetValue(wp, out cmdId)) {
                 LastCommandId = cmdId;
@@ -277,7 +290,7 @@ public sealed class FfLiveHotkeyFilter : IMessageFilter, IDisposable {
         }
         return false;
     }
-    public void Dispose() { Unregister(); }
+    public void Dispose() { SetCalendar(0, 0); Unregister(); }
 }
 public sealed class FfMouseButtonHook : IDisposable {
     const int WH_MOUSE_LL = 14;
@@ -713,7 +726,13 @@ public static class FfStdoutWakeup {
         }
     }.GetNewClosure()
 
-    $wpfNotice = New-FfWpfNotification -Desktop:$isDesktop -AutoHideSeconds 14 -OnCopy ({
+    $openCalendar = {
+        $file = Join-Path $Root 'scripts\Start-MeetingCalendar.ps1'
+        $argsText = '-NoProfile -STA -ExecutionPolicy Bypass -File "' + $file + '"'
+        if ($DesktopMode -ne 'Live') { $argsText += ' -Offline' }
+        Start-Process -FilePath 'powershell.exe' -ArgumentList $argsText -WindowStyle Hidden
+    }.GetNewClosure()
+    $wpfNotice = New-FfWpfNotification -OnCalendar $openCalendar -Desktop:$isDesktop -AutoHideSeconds 14 -OnCopy ({
         if ($state.OnCopyBridge) { & $state.OnCopyBridge }
     }.GetNewClosure()) -OnFullResult ({
         if ($state.OnFullBridge) { & $state.OnFullBridge }
@@ -950,6 +969,16 @@ public static class FfStdoutWakeup {
 
     $hotkey = New-Object -TypeName FfLiveHotkeyFilter -ArgumentList @($Form.Handle)
     [Windows.Forms.Application]::AddMessageFilter($hotkey)
+    $setCalendarShortcut = {
+        $spec = & $parseShortcut ([string]$state.ActionShortcuts.openCalendar)
+        if ($spec -and @($state.CommandDefs | Where-Object { $_.Shortcut -ieq $state.ActionShortcuts.openCalendar }).Count -gt 0) {
+            [void]$hotkey.SetCalendar(0,0)
+            $Status.Text = 'Skrót kalendarza jest przypisany do polecenia. Zmień go w edytorze.'
+        } elseif ($spec) {
+            if (-not $hotkey.SetCalendar([uint32]$spec.mods, [uint32]$spec.vk)) { $Status.Text = 'Skrot kalendarza jest zajety.' }
+        } else { [void]$hotkey.SetCalendar(0,0) }
+    }.GetNewClosure()
+    & $setCalendarShortcut
     $mouseHook = New-Object -TypeName FfMouseButtonHook -ArgumentList @($Form)
     $state.MouseHook = $mouseHook
     $poll = New-Object Windows.Forms.Timer
@@ -2612,6 +2641,7 @@ public static class FfStdoutWakeup {
             $cleanId = $cleanId.Substring(12)
         }
         switch ($cleanId) {
+            'open_calendar'    { & $openCalendar; return $true }
             'default_hint'     { & $ask; return $true }
             'adhoc_focus'      { & $focusCardAdHoc; return $true }
             'copy_answer'      { & $triggerCopyShortcut; return $true }
@@ -2643,6 +2673,7 @@ public static class FfStdoutWakeup {
             $ep = Start-Process -FilePath 'powershell.exe' -ArgumentList $epArgs -PassThru -Wait
             $null = $ep
             & $loadCommandDefs
+            & $setCalendarShortcut
             & $refreshCommandSelector
             & $updateHotkeyHint
             $activeSelId = if ($selector.SelectedIndex -ge 0 -and $selector.SelectedIndex -lt $state.CommandDefs.Count) { [string]$state.CommandDefs[$selector.SelectedIndex].Id } else { [string]$state.CommandDefs[0].Id }
@@ -3813,6 +3844,7 @@ public static class FfStdoutWakeup {
     $Form.Tag.TriggerMouseAction = $dispatchMouseButton
     $Form.Tag.ReloadActionShortcuts = {
         & $loadCommandDefs
+        & $setCalendarShortcut
         & $wpfNotice.SetActionShortcuts $state.ActionShortcuts
         if ($state.Connected -and -not $state.Stopping) {
             return (& $registerConfiguredHotkeys)
@@ -3912,6 +3944,8 @@ public static class FfStdoutWakeup {
         $miPin = New-Object Windows.Forms.ToolStripMenuItem 'Przypnij / odepnij kartę (Ctrl+Alt+P)'
         $miAuto = New-Object Windows.Forms.ToolStripMenuItem 'Auto pytania'
         $miWrapUp = New-Object Windows.Forms.ToolStripMenuItem 'Podsumuj spotkanie (MoM + Mail)'
+        $miCalendar = New-Object Windows.Forms.ToolStripMenuItem 'Kalendarz spotkań'
+        $miCalendar.Add_Click({ & $openCalendar }.GetNewClosure())
         $miSep = New-Object Windows.Forms.ToolStripSeparator
         $miExit = New-Object Windows.Forms.ToolStripMenuItem 'Zakończ FF Assistant'
 
@@ -3937,7 +3971,7 @@ public static class FfStdoutWakeup {
         }.GetNewClosure())
         $miWrapUp.Add_Click({ & $requestWrapUp }.GetNewClosure())
         $miExit.Add_Click({ if (-not $Form.IsDisposed) { $Form.Close() } }.GetNewClosure())
-        [void]$trayMenu.Items.AddRange(@($miToggle, $miHint, $miAdHoc, $miClipboard, $miRefresh, $miCopy, $miFull, $miPin, $miAuto, $miWrapUp, $miSep, $miExit))
+        [void]$trayMenu.Items.AddRange(@($miToggle, $miHint, $miAdHoc, $miClipboard, $miRefresh, $miCopy, $miFull, $miPin, $miAuto, $miWrapUp, $miCalendar, $miSep, $miExit))
 
         $trayMenu.Add_Opening({
             $isHiddenOrMin = (-not $Form.Visible) -or $state.MinimizedToTray -or ($Form.WindowState -eq [Windows.Forms.FormWindowState]::Minimized)
@@ -4505,7 +4539,7 @@ public static class FfStdoutWakeup {
             }
 
             $badgeLbl = if ($fDesktopMode -eq 'Live') { 'Desktop Live' } elseif ($fDesktopMode -eq 'Demo') { 'Desktop Demo' } elseif ($fIsLive) { 'Live API' } elseif ($fIsOpenAI) { 'Test OpenAI' } else { 'Tryb Demo' }
-            $surface = New-FfWpfMainSurface -ModeBadgeText $badgeLbl -IsDesktop $fIsDesktop -HasExport ($null -ne $fExport) -StartLabel ([string]$fStart.Text) -ApproveLabel ([string]$fApprove.Text) -OnStart ({
+            $surface = New-FfWpfMainSurface -OnCalendar $openCalendar -ModeBadgeText $badgeLbl -IsDesktop $fIsDesktop -HasExport ($null -ne $fExport) -StartLabel ([string]$fStart.Text) -ApproveLabel ([string]$fApprove.Text) -OnStart ({
                 $fStart.PerformClick()
             }.GetNewClosure()) -OnStop ({
                 $fStop.PerformClick()
