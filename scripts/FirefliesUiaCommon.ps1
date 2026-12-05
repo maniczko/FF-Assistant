@@ -63,6 +63,49 @@ public static class FfUiaCollapseWin32 {
             if (a1) AttachThreadInput(myTid, fgTid, false);
         }
     }
+    public static void ScanCollapseTargets(IntPtr pillHwnd, int[] pids, bool skipRenderChild, out IntPtr underlay, out RECT uRect, out RECT dockRect, out bool hasDockRect, out int underlayCount, out IntPtr renderChild) {
+        IntPtr u = IntPtr.Zero;
+        RECT ur = new RECT();
+        RECT dr = new RECT();
+        bool hasDr = false;
+        int count = 0;
+        IntPtr rc = IntPtr.Zero;
+        var sb = new StringBuilder(128);
+        EnumWindows((h, l) => {
+            uint pid = 0;
+            GetWindowThreadProcessId(h, out pid);
+            int ipid = (int)pid;
+            bool matchPid = false;
+            if (pids != null) {
+                for (int i = 0; i < pids.Length; i++) {
+                    if (pids[i] == ipid) { matchPid = true; break; }
+                }
+            }
+            if (!matchPid || !IsWindowVisible(h)) return true;
+            sb.Length = 0;
+            if (GetClassName(h, sb, 128) > 0 && sb.ToString() == "FirefliesDockGlassUnderlay") {
+                count++;
+                RECT r;
+                if (GetWindowRect(h, out r)) {
+                    if (u == IntPtr.Zero) { u = h; ur = r; }
+                    int height = r.B - r.T;
+                    if (!hasDr && height > 10 && height <= 110) { dr = r; hasDr = true; }
+                }
+            }
+            return true;
+        }, IntPtr.Zero);
+        if (!skipRenderChild && pillHwnd != IntPtr.Zero) {
+            EnumChildWindows(pillHwnd, (ch, l) => {
+                sb.Length = 0;
+                if (GetClassName(ch, sb, 128) > 0 && sb.ToString() == "Chrome_RenderWidgetHostHWND" && rc == IntPtr.Zero) {
+                    rc = ch;
+                    return false;
+                }
+                return true;
+            }, IntPtr.Zero);
+        }
+        underlay = u; uRect = ur; dockRect = dr; hasDockRect = hasDr; underlayCount = count; renderChild = rc;
+    }
 }
 "@
 }
@@ -95,6 +138,14 @@ $script:FfHoverCond = [System.Windows.Automation.OrCondition]::new(
     [System.Windows.Automation.PropertyCondition]::new($script:FfAE::NameProperty, 'Stop recording'),
     [System.Windows.Automation.PropertyCondition]::new($script:FfAE::NameProperty, 'Minimize')
 )
+$script:FfStopAndMinCond = [System.Windows.Automation.OrCondition]::new($script:FfStopBtnCond, $script:FfMinVisCond)
+$script:FfWindowCacheReq = [System.Windows.Automation.CacheRequest]::new()
+$script:FfWindowCacheReq.Add($script:FfAE::ProcessIdProperty)
+$script:FfWindowCacheReq.Add($script:FfAE::IsOffscreenProperty)
+$script:FfWindowCacheReq.Add($script:FfAE::NativeWindowHandleProperty)
+$script:FfWindowCacheReq.TreeScope = $script:FfScope::Element
+$script:FfWindowCacheReq.TreeFilter = [System.Windows.Automation.Automation]::RawViewCondition
+$script:FfMeetingIdHintCache = @{}
 $script:FfSurfaceCacheRequest = [System.Windows.Automation.CacheRequest]::new()
 $script:FfSurfaceCacheRequest.Add($script:FfAE::NameProperty)
 $script:FfSurfaceCacheRequest.Add($script:FfAE::ControlTypeProperty)
@@ -176,28 +227,39 @@ function Get-FfRuntimeId {
 # FF-060: Read-only probe for any explicit Fireflies URL/UUID exposed on non-speech window/hyperlink elements.
 # Never reads or emits raw speech text. Returns empty string if UIA exposes no cloud meeting identifier.
 function Get-FfExplicitMeetingIdHint {
-    param($Window)
+    param($Window, [string]$CacheKey = '')
     if ($null -eq $Window) { return '' }
+    if ($CacheKey -and $script:FfMeetingIdHintCache.ContainsKey($CacheKey)) {
+        $entry = $script:FfMeetingIdHintCache[$CacheKey]
+        if ($entry.hint -or ([DateTime]::UtcNow -lt $entry.until)) { return [string]$entry.hint }
+    }
+    $foundHint = ''
     try {
         $autoId = [string]$Window.Current.AutomationId
         if ($autoId -match '([A-Za-z0-9_-]{12,48})' -and $autoId -notmatch '^(?:Chrome|Root|LiveAssist|Electron)') {
             if ($autoId -match '^[0-9A-Za-z]{20,36}$' -or $autoId -match '^[a-fA-F0-9-]{36}$') {
-                return $Matches[0]
+                $foundHint = $Matches[0]
             }
         }
-        $hlCond = [System.Windows.Automation.PropertyCondition]::new($script:FfAE::ControlTypeProperty, $script:FfCT::Hyperlink)
-        $links = @($Window.FindAll($script:FfScope::Descendants, $hlCond))
-        foreach ($lnk in $links) {
-            $cand = [string]$lnk.Current.Name
-            if ($cand -match 'fireflies\.ai/(?:view|live)/([A-Za-z0-9_-]{8,64})') { return $Matches[1] }
-            $vp = $null
-            if ($lnk.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$vp)) {
-                $val = [string]$vp.Current.Value
-                if ($val -match 'fireflies\.ai/(?:view|live)/([A-Za-z0-9_-]{8,64})') { return $Matches[1] }
+        if (-not $foundHint) {
+            $hlCond = [System.Windows.Automation.PropertyCondition]::new($script:FfAE::ControlTypeProperty, $script:FfCT::Hyperlink)
+            $links = @($Window.FindAll($script:FfScope::Descendants, $hlCond))
+            foreach ($lnk in $links) {
+                $cand = [string]$lnk.Current.Name
+                if ($cand -match 'fireflies\.ai/(?:view|live)/([A-Za-z0-9_-]{8,64})') { $foundHint = $Matches[1]; break }
+                $vp = $null
+                if ($lnk.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$vp)) {
+                    $val = [string]$vp.Current.Value
+                    if ($val -match 'fireflies\.ai/(?:view|live)/([A-Za-z0-9_-]{8,64})') { $foundHint = $Matches[1]; break }
+                }
             }
         }
     } catch { }
-    return ''
+    if ($CacheKey) {
+        if ($script:FfMeetingIdHintCache.Count -gt 32) { $script:FfMeetingIdHintCache.Clear() }
+        $script:FfMeetingIdHintCache[$CacheKey] = @{ hint = $foundHint; until = [DateTime]::UtcNow.AddSeconds(15) }
+    }
+    return $foundHint
 }
 
 function Test-FfVisible {
@@ -237,13 +299,16 @@ function Invoke-FfElement {
 
 function Get-FfLiveAssistWindows {
     param([int[]]$ProcessIds, [string]$WindowId = '')
-    $all = @($script:FfAE::RootElement.FindAll($script:FfScope::Children, $script:FfLiveAssistCond) | Where-Object {
-        $_.Current.ProcessId -in $ProcessIds
+    $foundWins = $null
+    $winAct = $script:FfWindowCacheReq.Activate()
+    try { $foundWins = $script:FfAE::RootElement.FindAll($script:FfScope::Children, $script:FfLiveAssistCond) } finally { $winAct.Dispose() }
+    $all = @($foundWins | Where-Object {
+        $_.Cached.ProcessId -in $ProcessIds
     })
     if ($WindowId) {
         $all = @($all | Where-Object { (Get-FfRuntimeId $_) -eq $WindowId })
     }
-    $visible = @($all | Where-Object { -not $_.Current.IsOffscreen })
+    $visible = @($all | Where-Object { -not $_.Cached.IsOffscreen })
     if ($visible.Count -gt 0 -or $all.Count -eq 0) { return $visible }
     # Collapsed Fireflies 2.x overlay can sit at Top=-12 with WS_EX_TRANSPARENT; if UIA marks
     # it IsOffscreen, confirm via Win32 visibility and physical bounds instead of failing closed.
@@ -253,7 +318,7 @@ function Get-FfLiveAssistWindows {
         $win32Visible = @()
         foreach ($w in $all) {
             try {
-                $h = [IntPtr]::new([int]$w.Current.NativeWindowHandle)
+                $h = [IntPtr]::new([int]$w.Cached.NativeWindowHandle)
                 if ($h -eq [IntPtr]::Zero -or -not [FfUiaCollapseWin32]::IsWindowVisible($h)) { continue }
                 $r = New-Object FfUiaCollapseWin32+RECT
                 if ([FfUiaCollapseWin32]::GetWindowRect($h, [ref]$r) -and
@@ -438,36 +503,21 @@ function Wait-FfState {
 }
 
 function Get-FfCollapseTargets {
-    param([IntPtr]$PillHwnd, [int[]]$ProcessIds)
-    $found = @{ underlay = [IntPtr]::Zero; uRect = $null; dockRect = $null; underlayCount = 0; renderChild = [IntPtr]::Zero }
-    $cbTop = [FfUiaCollapseWin32+EnumProc]{
-        param($h, $l)
-        [uint32]$p = 0; [void][FfUiaCollapseWin32]::GetWindowThreadProcessId($h, [ref]$p)
-        if ([int]$p -notin $ProcessIds -or -not [FfUiaCollapseWin32]::IsWindowVisible($h)) { return $true }
-        $cls = [Text.StringBuilder]::new(128); [void][FfUiaCollapseWin32]::GetClassName($h, $cls, 128)
-        if ($cls.ToString() -eq 'FirefliesDockGlassUnderlay') {
-            $found.underlayCount++
-            $r = New-Object FfUiaCollapseWin32+RECT
-            if ([FfUiaCollapseWin32]::GetWindowRect($h, [ref]$r)) {
-                if ($found.underlay -eq [IntPtr]::Zero) { $found.underlay = $h; $found.uRect = $r }
-                if ($null -eq $found.dockRect -and ($r.B - $r.T) -gt 10 -and ($r.B - $r.T) -le 110) { $found.dockRect = $r }
-            }
-        }
-        return $true
+    param([IntPtr]$PillHwnd, [int[]]$ProcessIds, [switch]$SkipRenderChild)
+    $u = [IntPtr]::Zero
+    $ur = New-Object FfUiaCollapseWin32+RECT
+    $dr = New-Object FfUiaCollapseWin32+RECT
+    $hasDr = $false
+    $cnt = 0
+    $rc = [IntPtr]::Zero
+    [FfUiaCollapseWin32]::ScanCollapseTargets($PillHwnd, $ProcessIds, [bool]$SkipRenderChild, [ref]$u, [ref]$ur, [ref]$dr, [ref]$hasDr, [ref]$cnt, [ref]$rc)
+    return @{
+        underlay = $u
+        uRect = $(if ($u -ne [IntPtr]::Zero) { $ur } else { $null })
+        dockRect = $(if ($hasDr) { $dr } else { $null })
+        underlayCount = $cnt
+        renderChild = $rc
     }
-    [void][FfUiaCollapseWin32]::EnumWindows($cbTop, [IntPtr]::Zero)
-    [GC]::KeepAlive($cbTop)
-    if ($PillHwnd -ne [IntPtr]::Zero) {
-        $cbChild = [FfUiaCollapseWin32+EnumProc]{
-            param($ch, $l)
-            $cls = [Text.StringBuilder]::new(128); [void][FfUiaCollapseWin32]::GetClassName($ch, $cls, 128)
-            if ($cls.ToString() -eq 'Chrome_RenderWidgetHostHWND' -and $found.renderChild -eq [IntPtr]::Zero) { $found.renderChild = $ch }
-            return $true
-        }
-        [void][FfUiaCollapseWin32]::EnumChildWindows($PillHwnd, $cbChild, [IntPtr]::Zero)
-        [GC]::KeepAlive($cbChild)
-    }
-    return $found
 }
 
 function Get-FfCollapsedPillAnchor {
@@ -558,11 +608,21 @@ function Invoke-FfDirectMinimizeCollapse {
             }
             $wWins = @(Get-FfLiveAssistWindows -ProcessIds $ProcessIds -WindowId ([string]$Target.windowId))
             if ($wWins.Count -ne 1) { continue }
-            $hStops = $null
-            $stopAct = $script:FfStopCacheReq.Activate()
-            try { $hStops = @($wWins[0].FindAll($script:FfScope::Descendants, $script:FfStopBtnCond)) } finally { $stopAct.Dispose() }
+            $smFound = $null
+            $smAct = $script:FfSurfaceCacheRequest.Activate()
+            try { $smFound = @($wWins[0].FindAll($script:FfScope::Descendants, $script:FfStopAndMinCond)) } finally { $smAct.Dispose() }
+            $hStops = [Collections.Generic.List[object]]::new()
+            $hMins = [Collections.Generic.List[object]]::new()
+            $bt = $script:FfCT::Button
+            foreach ($el in $smFound) {
+                $nm = [string]$el.Cached.Name
+                if ($nm -eq 'Stop recording' -and $el.Cached.ControlType -eq $bt) {
+                    [void]$hStops.Add($el)
+                } elseif ($nm -eq 'Minimize' -and -not [bool]$el.Cached.IsOffscreen -and [bool]$el.Cached.IsEnabled) {
+                    [void]$hMins.Add($el)
+                }
+            }
             if ($hStops.Count -ne 1 -or -not [bool]$hStops[0].Cached.IsEnabled -or (Get-FfRuntimeId $hStops[0]) -ne ([string]$Target.recordingId)) { continue }
-            $hMins = @($wWins[0].FindAll($script:FfScope::Descendants, $script:FfMinVisCond))
             if ($hMins.Count -eq 1) {
                 $minBtn = $hMins[0]
                 break
@@ -594,10 +654,11 @@ function Invoke-FfDirectMinimizeCollapse {
             Start-Sleep -Milliseconds 50
             $cObs = Get-FfObservation -ProcessIds $ProcessIds -WindowId ([string]$Target.windowId) -SkipTabName
             if ($cObs.ok -and (Test-FfSameTarget $cObs.target $Target) -and [string]$cObs.state.panel -eq 'collapsed') {
-                $uNow = Get-FfCollapseTargets -PillHwnd $pillHwnd -ProcessIds $ProcessIds
+                $uNow = Get-FfCollapseTargets -PillHwnd $pillHwnd -ProcessIds $ProcessIds -SkipRenderChild
                 $ulPost = [int]$uNow.underlayCount
                 if ($ulPost -le 1) {
                     $tPost = $uNow
+                    $tPost.renderChild = $targets.renderChild
                     $collapsed = $true
                     break
                 }

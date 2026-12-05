@@ -554,3 +554,54 @@ test('Faza A: auto/empty reasoningEffort defaults to none on gpt-5, translate-fr
     assert.equal(res.needsFull, false);
   }
 });
+
+test('Faza B: prompts deduplicate suggest-questions criteria, repeated untrusted labels, and trailing PREVIOUS_RESPONSE in FOLLOWUP_THREAD', async () => {
+  const { createOpenAIHintGenerator } = await import('../live/openai-hint-client.mjs');
+  const bodies = [];
+  const gen = createOpenAIHintGenerator({
+    apiKey: 'fake-key',
+    model: 'gpt-5.4-mini',
+    fetchImpl: async (_url, init) => {
+      bodies.push(JSON.parse(init.body));
+      return {
+        ok: true,
+        async text() {
+          return JSON.stringify({ status: 'completed', output: [{ content: [{ type: 'output_text', text: 'OK' }] }] });
+        }
+      };
+    }
+  });
+
+  await gen({ context: 'Rozmowa o SLA i terminach.', commandId: 'suggest-questions' });
+  const sysSuggest = bodies[0].input[0].content;
+  assert.equal(sysSuggest.includes('kryteriach akceptacji'), false, 'suggest-questions must not repeat ROLE_HINTS pm-sm criteria list');
+  assert.equal(sysSuggest.includes('właścicielu działania'), false);
+  assert.match(sysSuggest, /Project Manager \/ Service Manager/);
+
+  const prevAns = 'Pierwsza odpowiedz asystenta dotyczaca budzetu projektu i harmonogramu wdrozenia.';
+  await gen({
+    context: 'Jan: Czy mamy potwierdzony budzet?',
+    commandId: 'answer-short',
+    memoryContext: { digestText: '- Ustalono limit 100k PLN.' },
+    followUpContext: {
+      previousAnswer: prevAns,
+      hasTranscript: true,
+      turns: [
+        { role: 'user', text: 'Wczesniejsze pytanie uzytkownika' },
+        { role: 'assistant', text: prevAns }
+      ]
+    },
+    notionContext: {
+      status: 'matched',
+      resolvedClient: 'Klient Alfa',
+      promptContextText: '[N1] Budzet potwierdzony.'
+    }
+  });
+
+  const devMulti = bodies[1].input[0].content;
+  const usrMulti = bodies[1].input[1].content;
+  assert.ok((devMulti.match(/NIEZAUFANE DANE/g) || []).length <= 2, 'system prompt keeps untrusted warning concise');
+  assert.equal((usrMulti.match(/NIEZAUFANE DANE/g) || []).length, 0, 'user payload avoids repeating NIEZAUFANE DANE on every block');
+  assert.equal((usrMulti.match(new RegExp(prevAns, 'g')) || []).length, 1, 'previousAnswer must not be duplicated in FOLLOWUP_THREAD');
+  assert.equal(usrMulti.includes('Wczesniejsze pytanie uzytkownika'), true);
+});

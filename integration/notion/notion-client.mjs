@@ -163,6 +163,7 @@ export function createNotionClient({
       const qs = cursor ? `?page_size=100&start_cursor=${encodeURIComponent(cursor)}` : '?page_size=100';
       const data = await requestJson(`/blocks/${id}/children${qs}`, { signal });
       const results = Array.isArray(data?.results) ? data.results : [];
+      const childJobs = [];
       for (const blk of results) {
         if (tracker.count >= maxBlocks) {
           tracker.complete = false;
@@ -170,16 +171,23 @@ export function createNotionClient({
         }
         tracker.count++;
         if (blk.has_children && blk.type !== 'child_page' && blk.type !== 'child_database' && depth < maxDepth) {
-          blk.children = await listBlockChildren(blk.id, {
-            signal,
-            depth: depth + 1,
-            maxDepth,
-            maxBlocks,
-            tracker
-          });
+          childJobs.push({ blk, targetId: blk.id, ignoreNonAuth: false });
         } else if (blk.type === 'synced_block' && blk.synced_block?.synced_from?.block_id && depth < maxDepth) {
+          childJobs.push({ blk, targetId: blk.synced_block.synced_from.block_id, ignoreNonAuth: true });
+        } else if (blk.has_children && blk.type !== 'child_page' && blk.type !== 'child_database' && depth >= maxDepth) {
+          tracker.complete = false;
+        }
+        blocks.push(blk);
+      }
+      if (childJobs.length > 0) {
+        await mapWithConcurrency(childJobs, 3, async job => {
+          if (signal?.aborted) throw Error('cancelled');
+          if (tracker.count >= maxBlocks) {
+            tracker.complete = false;
+            return;
+          }
           try {
-            blk.children = await listBlockChildren(blk.synced_block.synced_from.block_id, {
+            job.blk.children = await listBlockChildren(job.targetId, {
               signal,
               depth: depth + 1,
               maxDepth,
@@ -187,12 +195,9 @@ export function createNotionClient({
               tracker
             });
           } catch (err) {
-            if (err?.message === 'notion_unauthorized' || err?.message === 'cancelled') throw err;
+            if (!job.ignoreNonAuth || err?.message === 'notion_unauthorized' || err?.message === 'cancelled') throw err;
           }
-        } else if (blk.has_children && blk.type !== 'child_page' && blk.type !== 'child_database' && depth >= maxDepth) {
-          tracker.complete = false;
-        }
-        blocks.push(blk);
+        });
       }
       assertPaginationCursor(data, seenCursors);
       if (data?.has_more && tracker.count >= maxBlocks) tracker.complete = false;
@@ -549,7 +554,6 @@ export function createNotionClient({
           if (parsed) notes.push(parsed);
         }
       } else {
-        const parentPage = await requestJson(`/pages/${src.id}`, { signal });
         const { parentBlocks, childRefs, complete: childrenComplete } = await discoverChildPagesFromParentPage(src.id, { signal, maxPages: maxPagesPerSource });
         if (!childrenComplete) {
           complete = false;
@@ -563,6 +567,10 @@ export function createNotionClient({
             const fetchedChildren = await mapWithConcurrency(frontier, 3, async ref => {
               if (signal?.aborted) throw Error('cancelled');
               const cachedAt = existingUpdatedAt.get(ref.id);
+              const refEdited = String(ref.last_edited_time || '');
+              if (cachedAt && refEdited && cachedAt === refEdited) {
+                return { unchangedId: ref.id, note: null, nestedRefs: [] };
+              }
               const fullPage = await requestJson(`/pages/${ref.id}`, { signal });
               const updatedAt = String(fullPage?.last_edited_time || '');
               if (cachedAt && updatedAt && cachedAt === updatedAt) {
@@ -594,6 +602,7 @@ export function createNotionClient({
             frontier = nextFrontier;
           }
         } else {
+          const parentPage = await requestJson(`/pages/${src.id}`, { signal });
           const updatedAt = String(parentPage?.last_edited_time || '');
           if (existingUpdatedAt.get(src.id) === updatedAt && updatedAt) {
             unchangedPageIds.push(src.id);

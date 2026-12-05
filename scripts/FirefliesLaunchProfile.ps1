@@ -77,8 +77,141 @@ function Invoke-FfStorage($action, [guid]$id) {
     }
 }
 
+if (-not ('FfWin32ProcInfo' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class FfWin32ProcInfo {
+    [StructLayout(LayoutKind.Sequential)]
+    struct PROCESS_BASIC_INFORMATION {
+        public IntPtr Reserved1;
+        public IntPtr PebBaseAddress;
+        public IntPtr Reserved2_0;
+        public IntPtr Reserved2_1;
+        public IntPtr UniqueProcessId;
+        public IntPtr InheritedFromUniqueProcessId;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    struct UNICODE_STRING {
+        public ushort Length;
+        public ushort MaximumLength;
+        public IntPtr Buffer;
+    }
+    [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool CloseHandle(IntPtr h);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool QueryFullProcessImageNameW(IntPtr hProcess, int flags, StringBuilder text, ref int size);
+    [DllImport("ntdll.dll")] static extern int NtQueryInformationProcess(IntPtr hProcess, int cls, IntPtr buf, int len, out int retLen);
+    public static int GetParentPid(int pid) {
+        IntPtr h = OpenProcess(0x1000, false, pid);
+        if (h == IntPtr.Zero) return 0;
+        try {
+            int sz = Marshal.SizeOf(typeof(PROCESS_BASIC_INFORMATION));
+            IntPtr mem = Marshal.AllocHGlobal(sz);
+            try {
+                int ret = 0;
+                if (NtQueryInformationProcess(h, 0, mem, sz, out ret) != 0) return 0;
+                var pbi = (PROCESS_BASIC_INFORMATION)Marshal.PtrToStructure(mem, typeof(PROCESS_BASIC_INFORMATION));
+                return pbi.InheritedFromUniqueProcessId.ToInt32();
+            } finally { Marshal.FreeHGlobal(mem); }
+        } finally { CloseHandle(h); }
+    }
+    public static string GetImagePath(int pid) {
+        IntPtr h = OpenProcess(0x1000, false, pid);
+        if (h == IntPtr.Zero) return "";
+        try {
+            var sb = new StringBuilder(1024);
+            int cap = sb.Capacity;
+            if (QueryFullProcessImageNameW(h, 0, sb, ref cap)) return sb.ToString(0, cap);
+            return "";
+        } finally { CloseHandle(h); }
+    }
+    public static string GetCommandLine(int pid) {
+        IntPtr h = OpenProcess(0x1000, false, pid);
+        if (h == IntPtr.Zero) return null;
+        try {
+            int ret = 0;
+            NtQueryInformationProcess(h, 60, IntPtr.Zero, 0, out ret);
+            if (ret <= 0 || ret > 131072) return null;
+            IntPtr mem = Marshal.AllocHGlobal(ret);
+            try {
+                int ret2 = 0;
+                if (NtQueryInformationProcess(h, 60, mem, ret, out ret2) != 0) return null;
+                var us = (UNICODE_STRING)Marshal.PtrToStructure(mem, typeof(UNICODE_STRING));
+                if (us.Buffer == IntPtr.Zero || us.Length == 0) return "";
+                return Marshal.PtrToStringUni(us.Buffer, us.Length / 2);
+            } finally { Marshal.FreeHGlobal(mem); }
+        } finally { CloseHandle(h); }
+    }
+}
+'@
+}
+
 function Get-FfSessionProcesses([int]$mainId = 0) {
     $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
+    $needCimFallback = $false
+    $out = New-Object 'System.Collections.Generic.List[object]'
+    $procs = @()
+    try {
+        if ($mainId -gt 0) {
+            try {
+                $single = [Diagnostics.Process]::GetProcessById($mainId)
+                if ($null -ne $single -and $single.ProcessName -eq 'Fireflies' -and $single.SessionId -eq $session) {
+                    $procs = @($single)
+                } elseif ($null -ne $single) {
+                    $single.Dispose()
+                }
+            } catch {
+                $procs = @()
+            }
+        } else {
+            $procs = @([Diagnostics.Process]::GetProcessesByName('Fireflies') | Where-Object { $_.SessionId -eq $session })
+        }
+        foreach ($p in $procs) {
+            try {
+                $pidInt = [int]$p.Id
+                $exe = [FfWin32ProcInfo]::GetImagePath($pidInt)
+                if ([string]::IsNullOrWhiteSpace($exe)) {
+                    $needCimFallback = $true
+                    break
+                }
+                $ppid = [FfWin32ProcInfo]::GetParentPid($pidInt)
+                $created = [DateTime]::MinValue
+                try { $created = $p.StartTime } catch {}
+                if ($mainId -gt 0) {
+                    $cmdLine = [FfWin32ProcInfo]::GetCommandLine($pidInt)
+                    if ($null -eq $cmdLine) {
+                        $needCimFallback = $true
+                        break
+                    }
+                    [void]$out.Add([pscustomobject]@{
+                        Name = 'Fireflies.exe'
+                        ProcessId = $pidInt
+                        ParentProcessId = $ppid
+                        ExecutablePath = $exe
+                        CreationDate = $created
+                        CommandLine = $cmdLine
+                    })
+                } else {
+                    [void]$out.Add([pscustomobject]@{
+                        Name = 'Fireflies.exe'
+                        ProcessId = $pidInt
+                        ParentProcessId = $ppid
+                        ExecutablePath = $exe
+                        CreationDate = $created
+                    })
+                }
+            } catch {
+                $needCimFallback = $true
+                break
+            }
+        }
+    } finally {
+        foreach ($p in $procs) { try { $p.Dispose() } catch {} }
+    }
+    if (-not $needCimFallback) {
+        return $out.ToArray()
+    }
     $filter = "Name = 'Fireflies.exe' AND SessionId = $session"
     $fields = @('Name','ProcessId','ParentProcessId','ExecutablePath','CreationDate')
     if ($mainId -gt 0) { $filter += " AND ProcessId = $mainId"; $fields += 'CommandLine' }

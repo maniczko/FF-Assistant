@@ -152,8 +152,10 @@ export class ManualHintService {
         meetingTitle: cleanMeetingTitle,
         attendees: effectiveAttendees,
         notionOnly: isNotionOnly,
-        command
+        command,
+        signal
       });
+      if (signal?.aborted) return error('cancelled');
       if (latency && typeof notionCtx?.retrievalMs === 'number') {
         latency.retrieval_ms = notionCtx.retrievalMs;
       }

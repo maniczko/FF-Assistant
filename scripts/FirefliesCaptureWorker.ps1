@@ -296,7 +296,7 @@ function Invoke-FfCapture {
                 $frame.rows = $read.rows
             }
             $frame.ok = $true; $frame.sourceId = [string]$read.sourceId
-            $meetingHint = Get-FfExplicitMeetingIdHint -Window $current.window
+            $meetingHint = Get-FfExplicitMeetingIdHint -Window $current.window -CacheKey ($target.windowId + '|' + $target.recordingId)
             if ($meetingHint) { $frame.meetingHint = $meetingHint }
         } elseif ([string]$Request.clipboard -eq 'text-only' -and $v1Code -ne 'no_active_recording' -and
             [string]$read.diag -like 'v2:empty,*') {
@@ -313,7 +313,7 @@ function Invoke-FfCapture {
             [void](Get-FfLockedTranscriptObservation -Target $target -ObsCount ([ref]$obsCount))
             $readerUsed = 'clip'
             $frame.ok = $true; $frame.sourceId = [string]$target.recordingId; $frame.clipboardText = $clip.clipboardText
-            $meetingHint = Get-FfExplicitMeetingIdHint -Window $current.window
+            $meetingHint = Get-FfExplicitMeetingIdHint -Window $current.window -CacheKey ($target.windowId + '|' + $target.recordingId)
             if ($meetingHint) { $frame.meetingHint = $meetingHint }
         } else {
             Stop-FfStep $read.code

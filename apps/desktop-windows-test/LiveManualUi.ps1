@@ -167,6 +167,7 @@ function global:Register-FfLiveManualUi {
         CachedBudgetDiagUtc = [DateTime]::MinValue
         FirefliesFixProcess = $null
         FirefliesFixTimer = $null
+        ClipboardAssistTimer = $null
         AutoFirefliesFixAttempted = $false
         SessionLocked = $false
         ResumeOnUnlock = $false
@@ -376,6 +377,32 @@ public sealed class FfLiveHintPopup : Form {
     [DllImport("user32.dll")] static extern int GetWindowTextLength(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vKey);
     [DllImport("user32.dll")] static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+    [StructLayout(LayoutKind.Sequential)]
+    struct UNICODE_STRING {
+        public ushort Length;
+        public ushort MaximumLength;
+        public IntPtr Buffer;
+    }
+    [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool CloseHandle(IntPtr h);
+    [DllImport("ntdll.dll")] static extern int NtQueryInformationProcess(IntPtr hProcess, int cls, IntPtr buf, int len, out int retLen);
+    public static string GetProcessCommandLine(int pid) {
+        IntPtr h = OpenProcess(0x1000, false, pid);
+        if (h == IntPtr.Zero) return null;
+        try {
+            int ret = 0;
+            NtQueryInformationProcess(h, 60, IntPtr.Zero, 0, out ret);
+            if (ret <= 0 || ret > 131072) return null;
+            IntPtr mem = System.Runtime.InteropServices.Marshal.AllocHGlobal(ret);
+            try {
+                int ret2 = 0;
+                if (NtQueryInformationProcess(h, 60, mem, ret, out ret2) != 0) return null;
+                var us = (UNICODE_STRING)System.Runtime.InteropServices.Marshal.PtrToStructure(mem, typeof(UNICODE_STRING));
+                if (us.Buffer == IntPtr.Zero || us.Length == 0) return "";
+                return System.Runtime.InteropServices.Marshal.PtrToStringUni(us.Buffer, us.Length / 2);
+            } finally { System.Runtime.InteropServices.Marshal.FreeHGlobal(mem); }
+        } catch { return null; } finally { CloseHandle(h); }
+    }
     public static string GetForegroundWindowTitle() {
         try {
             IntPtr h = GetForegroundWindow();
@@ -387,14 +414,15 @@ public sealed class FfLiveHintPopup : Form {
             return sb.ToString();
         } catch { return ""; }
     }
+    public static bool AreModifiersDown() {
+        return ((GetAsyncKeyState(0x12) & 0x8000) != 0) || ((GetAsyncKeyState(0x10) & 0x8000) != 0);
+    }
     public static bool WaitModifierKeysReleased(int maxWaitMs) {
         int waited = 0;
         while (waited < maxWaitMs) {
-            bool altDown = (GetAsyncKeyState(0x12) & 0x8000) != 0;
-            bool shiftDown = (GetAsyncKeyState(0x10) & 0x8000) != 0;
-            if (!altDown && !shiftDown) return true;
-            System.Threading.Thread.Sleep(20);
-            waited += 20;
+            if (!AreModifiersDown()) return true;
+            System.Threading.Thread.Sleep(12);
+            waited += 12;
         }
         return false;
     }
@@ -1106,6 +1134,10 @@ public static class FfStdoutWakeup {
         $state.AutoQuestionsEnabled = $false
         $state.AutoQuestionsOperation = ''
         if ($state.AutoQuestionsTimer) { $state.AutoQuestionsTimer.Stop() }
+        if ($state.ClipboardAssistTimer) {
+            try { $state.ClipboardAssistTimer.Stop(); $state.ClipboardAssistTimer.Dispose() } catch {}
+            $state.ClipboardAssistTimer = $null
+        }
         if ($state.AutoScheduleUpdate) { & $state.AutoScheduleUpdate }
         if ($state.WpfMainSurface) { $state.WpfMainSurface.Controls.BtnAutoQuestions.Content = 'Auto pytania: wyl.' }
         if ($isDesktop) {
@@ -1951,7 +1983,7 @@ public static class FfStdoutWakeup {
     }.GetNewClosure()
 
     $readExternalSelectionOrClipboard = {
-        param([bool]$FromHotkey = $false)
+        param([bool]$FromHotkey = $false, [switch]$DeferHotkeyCopy)
         $overrideWinTitle = if ($Form.Tag -and $Form.Tag.ContainsKey('TestWindowTitleOverride')) { [string]$Form.Tag['TestWindowTitleOverride'] } else { '' }
         $myPid = [Diagnostics.Process]::GetCurrentProcess().Id
         $fgWinTitle = ''
@@ -2014,12 +2046,18 @@ public static class FfStdoutWakeup {
         } catch {}
 
         if ($FromHotkey -and (-not $hasRichClip) -and ($fgPid -ne $myPid)) {
+            if ($DeferHotkeyCopy) {
+                return [pscustomobject]@{
+                    pendingCopy = $true
+                    windowTitle = $fgWinTitle
+                }
+            }
             try {
-                [void][FfLiveHintPopup]::WaitModifierKeysReleased(450)
+                [void][FfLiveHintPopup]::WaitModifierKeysReleased(150)
                 $seqBefore = [FfLiveHintPopup]::GetClipboardSequenceNumber()
                 [FfLiveHintPopup]::SendCtrlC()
-                for ($wi = 0; $wi -lt 8; $wi++) {
-                    Start-Sleep -Milliseconds 30
+                for ($wi = 0; $wi -lt 10; $wi++) {
+                    Start-Sleep -Milliseconds 15
                     if ([FfLiveHintPopup]::GetClipboardSequenceNumber() -ne $seqBefore) { break }
                 }
                 if ([FfLiveHintPopup]::GetClipboardSequenceNumber() -ne $seqBefore -and [Windows.Forms.Clipboard]::ContainsText()) {
@@ -2155,6 +2193,26 @@ public static class FfStdoutWakeup {
         }
     }.GetNewClosure()
 
+    $finishClipboardAssist = {
+        param(
+            $ext,
+            [bool]$FromHotkeyFlag,
+            [string]$ExplicitCommandId,
+            [string]$AdHocInstruction,
+            [string]$AdHocRole,
+            [bool]$UseNotionFlag
+        )
+        if ($null -eq $ext -or [string]::IsNullOrWhiteSpace([string]$ext.text)) {
+            $Status.Text = 'Schowek jest pusty. Skopiuj lub zaznacz tekst przed użyciem „Ze schowka”.'
+            if ($FromHotkeyFlag) {
+                & $presentNotice 'FF Assistant — Schowek' 'Schowek i zaznaczenie są puste. Skopiuj fragment tekstu (Ctrl+C) i naciśnij Ctrl+Alt+V lub kliknij „Ze schowka”.' 'Schowek systemowy' $false $false $false '' $false
+            }
+            return
+        }
+        $winT = if ($ext.PSObject.Properties['windowTitle']) { [string]$ext.windowTitle } else { '' }
+        & $sendExternalTextRequest -Text ([string]$ext.text) -CommandId $ExplicitCommandId -AdHocInstruction $AdHocInstruction -AdHocRole $AdHocRole -UseNotion:$UseNotionFlag -SourceKind ([string]$ext.sourceKind) -WindowTitle $winT
+    }.GetNewClosure()
+
     $askClipboardAssist = {
         param(
             [switch]$FromHotkey,
@@ -2180,16 +2238,70 @@ public static class FfStdoutWakeup {
             $state.SuppressedTriggers++
             return
         }
-        $ext = & $readExternalSelectionOrClipboard ([bool]$FromHotkey)
-        if ($null -eq $ext -or [string]::IsNullOrWhiteSpace([string]$ext.text)) {
-            $Status.Text = 'Schowek jest pusty. Skopiuj lub zaznacz tekst przed użyciem „Ze schowka”.'
-            if ($FromHotkey) {
-                & $presentNotice 'FF Assistant — Schowek' 'Schowek i zaznaczenie są puste. Skopiuj fragment tekstu (Ctrl+C) i naciśnij Ctrl+Alt+V lub kliknij „Ze schowka”.' 'Schowek systemowy' $false $false $false '' $false
+        if ($null -ne $state.ClipboardAssistTimer) {
+            try { $state.ClipboardAssistTimer.Stop(); $state.ClipboardAssistTimer.Dispose() } catch {}
+            $state.ClipboardAssistTimer = $null
+        }
+        $ext = & $readExternalSelectionOrClipboard ([bool]$FromHotkey) -DeferHotkeyCopy
+        if ($null -ne $ext -and $ext.PSObject.Properties['pendingCopy'] -and [bool]$ext.pendingCopy) {
+            $state.LastAskUtc = [DateTime]::UtcNow
+            $ctxObj = [pscustomobject]@{
+                Phase = 'waitMods'
+                ModTicks = 0
+                CopyTicks = 0
+                SeqBefore = [uint32]0
+                WinTitle = [string]$ext.windowTitle
+                ExplicitCommandId = $ExplicitCommandId
+                AdHocInstruction = $AdHocInstruction
+                AdHocRole = $AdHocRole
+                UseNotion = [bool]$UseNotion
             }
+            $cbTimer = New-Object Windows.Forms.Timer
+            $cbTimer.Interval = 15
+            $stRef = $state
+            $frmRef = $Form
+            $fnFinish = $finishClipboardAssist
+            $cbTimer.Add_Tick({
+                if ($frmRef.IsDisposed -or $stRef.Closing -or -not $stRef.Connected -or $stRef.Stopping -or $stRef.SessionLocked -or $stRef.DesktopRequest -or $stRef.ActiveHint) {
+                    try { $cbTimer.Stop(); $cbTimer.Dispose() } catch {}
+                    if ($stRef.ClipboardAssistTimer -eq $cbTimer) { $stRef.ClipboardAssistTimer = $null }
+                    return
+                }
+                if ($ctxObj.Phase -eq 'waitMods') {
+                    $ctxObj.ModTicks++
+                    if (-not [FfLiveHintPopup]::AreModifiersDown() -or $ctxObj.ModTicks -ge 10) {
+                        $ctxObj.SeqBefore = [FfLiveHintPopup]::GetClipboardSequenceNumber()
+                        try { [FfLiveHintPopup]::SendCtrlC() } catch {}
+                        $ctxObj.Phase = 'waitCopy'
+                    }
+                    return
+                }
+                $ctxObj.CopyTicks++
+                $changed = ([FfLiveHintPopup]::GetClipboardSequenceNumber() -ne $ctxObj.SeqBefore)
+                if (-not $changed -and $ctxObj.CopyTicks -lt 8) { return }
+                try { $cbTimer.Stop(); $cbTimer.Dispose() } catch {}
+                if ($stRef.ClipboardAssistTimer -eq $cbTimer) { $stRef.ClipboardAssistTimer = $null }
+                $resolved = $null
+                try {
+                    if ([Windows.Forms.Clipboard]::ContainsText()) {
+                        $txt = ([string][Windows.Forms.Clipboard]::GetText()).Trim()
+                        if ($txt) {
+                            $resolved = [pscustomobject]@{
+                                text = $txt
+                                sourceKind = $(if ($changed) { 'selection' } else { 'clipboard' })
+                                windowTitle = $ctxObj.WinTitle
+                                capturedSelection = [bool]$changed
+                            }
+                        }
+                    }
+                } catch {}
+                & $fnFinish $resolved $true $ctxObj.ExplicitCommandId $ctxObj.AdHocInstruction $ctxObj.AdHocRole $ctxObj.UseNotion
+            }.GetNewClosure())
+            $state.ClipboardAssistTimer = $cbTimer
+            $cbTimer.Start()
             return
         }
-        $winT = if ($ext.PSObject.Properties['windowTitle']) { [string]$ext.windowTitle } else { '' }
-        & $sendExternalTextRequest -Text ([string]$ext.text) -CommandId $ExplicitCommandId -AdHocInstruction $AdHocInstruction -AdHocRole $AdHocRole -UseNotion:([bool]$UseNotion) -SourceKind ([string]$ext.sourceKind) -WindowTitle $winT
+        & $finishClipboardAssist $ext ([bool]$FromHotkey) $ExplicitCommandId $AdHocInstruction $AdHocRole ([bool]$UseNotion)
     }.GetNewClosure()
 
     $openClipboardChooser = {
@@ -3579,6 +3691,10 @@ public static class FfStdoutWakeup {
         $state.AutoQuestionsEnabled = $false
         $state.AutoQuestionsOperation = ''
         if ($state.AutoQuestionsTimer) { $state.AutoQuestionsTimer.Stop() }
+        if ($state.ClipboardAssistTimer) {
+            try { $state.ClipboardAssistTimer.Stop(); $state.ClipboardAssistTimer.Dispose() } catch {}
+            $state.ClipboardAssistTimer = $null
+        }
         if ($state.AutoScheduleUpdate) { & $state.AutoScheduleUpdate }
         if ($state.WpfMainSurface) { $state.WpfMainSurface.Controls.BtnAutoQuestions.Content = 'Auto pytania: wyl.' }
         & $resetStream
@@ -4015,14 +4131,38 @@ public static class FfStdoutWakeup {
         $res = $null
         $procs = @()
         try {
-            $procs = @([Diagnostics.Process]::GetProcessesByName('Fireflies'))
+            $sid = [Diagnostics.Process]::GetCurrentProcess().SessionId
+            $procs = @([Diagnostics.Process]::GetProcessesByName('Fireflies') | Where-Object { $_.SessionId -eq $sid })
             if ($procs.Count -eq 0) {
                 $res = [pscustomobject]@{ Level = 'err'; Label = 'Fireflies UIA: wył.'; Detail = 'Fireflies Desktop nie działa. Kliknij, aby uruchomić Fireflies z obsługą odczytu.'; ActionId = 'fireflies_launch' }
             } else {
-                $sid = [Diagnostics.Process]::GetCurrentProcess().SessionId
-                $cimRows = @(Get-CimInstance -ClassName Win32_Process -Filter ("Name = 'Fireflies.exe' AND SessionId = " + $sid) -Property @('ProcessId','CommandLine') -OperationTimeoutSec 2 -ErrorAction Stop)
-                $rootRow = $cimRows | Where-Object { $_.CommandLine -and $_.CommandLine -notmatch '--type=' } | Select-Object -First 1
-                if ($null -eq $rootRow) { $rootRow = $cimRows | Select-Object -First 1 }
+                if (-not ($state.PSObject.Properties['CachedFfCmdByPid']) -or $null -eq $state.CachedFfCmdByPid) {
+                    $state | Add-Member -NotePropertyName CachedFfCmdByPid -NotePropertyValue @{} -Force
+                }
+                $cmdCache = $state.CachedFfCmdByPid
+                if ($cmdCache.Count -gt 64) { $cmdCache.Clear() }
+                $rows = New-Object 'System.Collections.Generic.List[object]'
+                foreach ($p in $procs) {
+                    $pidKey = [string]$p.Id
+                    $ticks = 0L
+                    try { $ticks = $p.StartTime.ToUniversalTime().Ticks } catch {}
+                    $fullKey = $pidKey + '|' + [string]$ticks
+                    $cLine = $null
+                    if ($cmdCache.ContainsKey($fullKey)) {
+                        $cLine = $cmdCache[$fullKey]
+                    } else {
+                        $cLine = [FfLiveHintPopup]::GetProcessCommandLine([int]$p.Id)
+                        if ($null -ne $cLine) { $cmdCache[$fullKey] = $cLine }
+                    }
+                    if ($null -ne $cLine) {
+                        [void]$rows.Add([pscustomobject]@{ ProcessId = [int]$p.Id; CommandLine = $cLine })
+                    }
+                }
+                if ($rows.Count -eq 0) {
+                    $rows = @(Get-CimInstance -ClassName Win32_Process -Filter ("Name = 'Fireflies.exe' AND SessionId = " + $sid) -Property @('ProcessId','CommandLine') -OperationTimeoutSec 2 -ErrorAction Stop)
+                }
+                $rootRow = $rows | Where-Object { $_.CommandLine -and $_.CommandLine -notmatch '--type=' } | Select-Object -First 1
+                if ($null -eq $rootRow) { $rootRow = $rows | Select-Object -First 1 }
                 $cmdLine = if ($null -ne $rootRow) { [string]$rootRow.CommandLine } else { '' }
                 $hasOcclusion = $cmdLine -match '--disable-features=CalculateNativeWinOcclusion'
                 $needAx = ([string]$env:FF_DESKTOP_AX_TRIAL -eq '1')
@@ -4689,6 +4829,10 @@ public static class FfStdoutWakeup {
         if ($state.FirefliesFixTimer) {
             try { $state.FirefliesFixTimer.Stop(); $state.FirefliesFixTimer.Dispose() } catch {}
             $state.FirefliesFixTimer = $null
+        }
+        if ($state.ClipboardAssistTimer) {
+            try { $state.ClipboardAssistTimer.Stop(); $state.ClipboardAssistTimer.Dispose() } catch {}
+            $state.ClipboardAssistTimer = $null
         }
         if ($state.FirefliesFixProcess) {
             try { if (-not $state.FirefliesFixProcess.HasExited) { $state.FirefliesFixProcess.Kill() } } catch {}

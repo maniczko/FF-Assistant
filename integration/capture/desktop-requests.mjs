@@ -115,7 +115,8 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     notionOnly = false,
     command,
     errorFn,
-    silent = false
+    silent = false,
+    signal = undefined
   }) {
     const ctx = await notionService.resolveContextForPrompt({
       transcriptText,
@@ -125,7 +126,8 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
       attendees,
       allowExternalEmbedding: false,
       notionOnly,
-      command
+      command,
+      signal
     });
     if (!ctx?.ok) {
       const code = ctx?.code || 'notion_unavailable';
@@ -296,7 +298,8 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
             attendees: earlyHints.attendees,
             command: cmd,
             errorFn: error,
-            silent: true
+            silent: true,
+            signal
           }).catch(err => ({ ok: false, code: err?.message || 'notion_unavailable' }));
         }
       };
@@ -374,8 +377,10 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
           meetingTitle: notionHints.meetingTitle,
           attendees: notionHints.attendees,
           command: cmd,
-          errorFn: error
+          errorFn: error,
+          signal
         });
+        if (signal.aborted && !preRes.ok) return error('cancelled');
         if (!preRes.ok) return;
         precomputedNotionContext = preRes.precomputedNotionContext;
         notionPreviewMeta = preRes.notionPreviewMeta;
@@ -394,8 +399,10 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
             meetingTitle: notionHints.meetingTitle,
             attendees: notionHints.attendees,
             command: cmd,
-            errorFn: error
+            errorFn: error,
+            signal
           });
+          if (signal.aborted && !sliceRes.ok) return error('cancelled');
           if (!sliceRes.ok) return;
           precomputedNotionContext = sliceRes.precomputedNotionContext;
         }
@@ -572,7 +579,8 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         attendees: notionHints.attendees,
         notionOnly: true,
         command: cmd,
-        errorFn: error
+        errorFn: error,
+        signal
       });
       if (signal.aborted) return error('cancelled');
       if (!preRes.ok) return;
@@ -728,8 +736,10 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
           meetingTitle: notionHints.meetingTitle,
           attendees: notionHints.attendees,
           command: cmd,
-          errorFn: error
+          errorFn: error,
+          signal
         });
+        if (signal.aborted && !preRes.ok) return error('cancelled');
         if (!preRes.ok) return;
         precomputedNotionContext = preRes.precomputedNotionContext;
         notionPreviewMeta = preRes.notionPreviewMeta;

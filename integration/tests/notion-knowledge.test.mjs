@@ -1219,3 +1219,58 @@ test('Notion client retries transient 5xx/network errors within budget while fai
   await assert.rejects(() => nfClient.requestJson('/pages/missing'), /notion_not_found/);
   assert.equal(nfCalls, 1);
 });
+
+test('Faza B: parent-page incremental sync skips GET /pages/:id for unchanged child_page blocks and resolveContextForPrompt propagates AbortSignal', async () => {
+  const parentId = '88888888-8888-4888-8888-888888888801';
+  const childId = '88888888-8888-4888-8888-888888888802';
+  const calls = [];
+  const svc = createNotionService({
+    token: 'fixture-token-value',
+    config: { accessScope: 'allowlist', sources: [{ id: parentId, kind: 'page', label: 'Wiki', clientHint: 'Klient Beta', enabled: true }] },
+    fetchImpl: async url => {
+      calls.push(url);
+      if (url.includes(`/blocks/${parentId}/children`)) {
+        return fakeJson({
+          has_more: false,
+          results: [{ id: childId, type: 'child_page', has_children: false, last_edited_time: '2026-12-02T10:00:00Z', child_page: { title: 'Spotkanie Beta' } }]
+        });
+      }
+      if (url.endsWith(`/pages/${childId}`)) {
+        return fakeJson({ id: childId, object: 'page', last_edited_time: '2026-12-02T10:00:00Z', properties: { Name: { type: 'title', title: [{ plain_text: 'Spotkanie Beta' }] } } });
+      }
+      if (url.includes(`/blocks/${childId}/children`)) {
+        return fakeJson({ has_more: false, results: [{ id: '88888888-8888-4888-8888-888888888803', type: 'paragraph', has_children: false, paragraph: { rich_text: [{ plain_text: 'Budzet Klient Beta: 50000 PLN.' }] } }] });
+      }
+      return fakeJson({ has_more: false, results: [] });
+    }
+  });
+
+  const s1 = await svc.sync();
+  assert.equal(s1.ok, true);
+  assert.equal(s1.noteCount, 1);
+  assert.equal(calls.some(u => u.endsWith(`/pages/${parentId}`)), false, 'parentPage GET skipped when childRefs present');
+  assert.equal(calls.some(u => u.endsWith(`/pages/${childId}`)), true);
+
+  calls.length = 0;
+  const s2 = await svc.sync();
+  assert.equal(s2.ok, true);
+  assert.equal(s2.noteCount, 1);
+  assert.equal(calls.some(u => u.endsWith(`/pages/${childId}`)), false, 'unchanged child_page skips GET /pages/:id');
+  assert.equal(calls.some(u => u.includes(`/blocks/${childId}/children`)), false);
+
+  const ctl = new AbortController();
+  const slowSvc = createNotionService({
+    token: 'fixture-token-value',
+    config: { accessScope: 'allowlist', sources: [{ id: parentId, kind: 'page', label: 'Wiki', enabled: true }] },
+    fetchImpl: (_url, init) => new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => {
+        const err = Error('aborted');
+        err.name = 'AbortError';
+        reject(err);
+      }, { once: true });
+    })
+  });
+  setTimeout(() => ctl.abort(), 15);
+  const res = await slowSvc.resolveContextForPrompt({ transcriptText: 'Klient Beta', signal: ctl.signal });
+  assert.deepEqual(res, { ok: false, code: 'cancelled' });
+});

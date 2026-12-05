@@ -283,7 +283,9 @@ export function createNotionService({
       return { ok: true, ...status(), syncMs: Number((performance.now() - t0).toFixed(3)) };
     } catch (err) {
       const code = err?.message || 'notion_unavailable';
-      if (startGeneration !== generation) return { ok: false, code: 'cancelled', ...status() };
+      if (startGeneration !== generation || code === 'cancelled' || signal?.aborted) {
+        return { ok: false, code: 'cancelled', ...status() };
+      }
       lastSyncIncomplete = true;
       lastErrorCode = code;
       if (code === 'notion_unauthorized') {
@@ -303,8 +305,10 @@ export function createNotionService({
     attendees = [],
     allowExternalEmbedding = true,
     notionOnly = false,
-    command = {}
+    command = {},
+    signal = undefined
   } = {}) {
+    if (signal?.aborted) return { ok: false, code: 'cancelled' };
     if (demo) ensureDemoLoaded();
     if (lastErrorCode === 'notion_unauthorized' || index.status().state === 'invalidated') {
       return { ok: false, code: 'notion_unauthorized' };
@@ -316,7 +320,19 @@ export function createNotionService({
         return { ok: false, code: 'notion_no_sources' };
       }
       // Lazily perform an initial sync only when Notion is explicitly enabled for this command.
-      const syncRes = await sync();
+      let onAbort = null;
+      const syncRes = await (signal
+        ? Promise.race([
+            sync({ signal }),
+            new Promise(resolve => {
+              onAbort = () => resolve({ ok: false, code: 'cancelled' });
+              signal.addEventListener('abort', onAbort, { once: true });
+            })
+          ]).finally(() => {
+            if (onAbort) signal.removeEventListener('abort', onAbort);
+          })
+        : sync());
+      if (signal?.aborted) return { ok: false, code: 'cancelled' };
       if (!syncRes.ok) return { ok: false, code: syncRes.code || 'notion_unavailable' };
     }
 
