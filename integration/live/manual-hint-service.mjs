@@ -85,7 +85,7 @@ export class ManualHintService {
     if (!this.#active) return false;
     this.#active.cancelled = true;
     this.#active.controller.abort();
-    // Keep job locked until the underlying generator settles (bounded by its timeout).
+    // A chargeable generation stays locked until it settles; preparation releases on abort.
     return true;
   }
   stop() {
@@ -145,17 +145,44 @@ export class ManualHintService {
         : '';
       const transcriptSpeakers = hasTranscript ? extractSpeakersFromText(snapshot.text, 25) : [];
       const effectiveAttendees = mergeSpeakerLists([attendees, transcriptSpeakers], 25);
-      notionCtx = precomputedNotionContext || await this.#notionService.resolveContextForPrompt({
-        transcriptText: hasTranscript ? snapshot.text : '',
-        queryText,
-        sessionId: hasTranscript ? (snapshot.meetingId || '') : '',
-        meetingTitle: cleanMeetingTitle,
-        attendees: effectiveAttendees,
-        notionOnly: isNotionOnly,
-        command,
-        signal
-      });
-      if (signal?.aborted) return error('cancelled');
+      notionCtx = precomputedNotionContext;
+      let lookupSignal = signal;
+      if (!notionCtx) {
+        const controller = new AbortController();
+        lookupSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+        // Preparation is not chargeable. Cancelling it must not wait for a cooperative resolver.
+        const preparation = { cancelled: false, controller };
+        this.#active = preparation;
+        let onLookupAbort;
+        try {
+          if (lookupSignal.aborted) return error('cancelled');
+          const aborted = new Promise(resolve => {
+            onLookupAbort = () => {
+              if (this.#active === preparation) this.#active = null;
+              resolve(null);
+            };
+            lookupSignal.addEventListener('abort', onLookupAbort, { once: true });
+          });
+          const lookup = this.#notionService.resolveContextForPrompt({
+            transcriptText: hasTranscript ? snapshot.text : '',
+            queryText,
+            sessionId: hasTranscript ? (snapshot.meetingId || '') : '',
+            meetingTitle: cleanMeetingTitle,
+            attendees: effectiveAttendees,
+            notionOnly: isNotionOnly,
+            command,
+            signal: lookupSignal
+          });
+          notionCtx = await Promise.race([lookup, aborted]);
+        } catch (cause) {
+          if (lookupSignal.aborted) return error('cancelled');
+          throw cause;
+        } finally {
+          if (onLookupAbort) lookupSignal.removeEventListener('abort', onLookupAbort);
+          if (this.#active === preparation) this.#active = null;
+        }
+      }
+      if (lookupSignal?.aborted) return error('cancelled');
       if (latency && typeof notionCtx?.retrievalMs === 'number') {
         latency.retrieval_ms = notionCtx.retrievalMs;
       }
@@ -247,7 +274,7 @@ export class ManualHintService {
       if (job.cancelled || this.#closed) return error('cancelled', jobId);
       if (!isNotionOnly && !isFollowUpEmpty) {
         const current = this.#session.safeSnapshot({ windowSeconds: this.#windowSeconds, maxChars: effectiveMaxChars });
-        if (!current.ok || current.snapshot.meetingId !== snapshot.meetingId ||
+        if (!current.ok || !current.snapshot?.chunks?.length || current.snapshot.meetingId !== snapshot.meetingId ||
             current.snapshot.epoch !== snapshot.epoch ||
             current.snapshot.changeSequence !== snapshot.changeSequence) return error('stale_context', jobId);
       }
