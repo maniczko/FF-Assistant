@@ -4544,7 +4544,7 @@ public static class FfStdoutWakeup {
         }
 
         try {
-            Set-FfWindowDarkChrome -Form $fForm
+            Set-FfWindowDarkChrome -Form $fForm -Light
             $fForm.Text = 'FF Assistant'
             $dpiScale = 1.0
             try {
@@ -4552,13 +4552,20 @@ public static class FfStdoutWakeup {
                 try { $dpiScale = [Math]::Max(1.0, [double]$g.DpiX / 96.0) } finally { $g.Dispose() }
             } catch {}
             $wa = [Windows.Forms.Screen]::FromControl($fForm).WorkingArea
-            $targetW = [int][Math]::Min(($wa.Width - 40), [Math]::Round(920 * $dpiScale))
-            $targetH = [int][Math]::Min(($wa.Height - 48), [Math]::Round(620 * $dpiScale))
+            $preferredW = if ($fIsDesktop) { 1060 } else { 920 }
+            $preferredH = if ($fIsDesktop) { 690 } else { 620 }
+            $targetW = [int][Math]::Min(($wa.Width - 40), [Math]::Round($preferredW * $dpiScale))
+            $targetH = [int][Math]::Min(($wa.Height - 48), [Math]::Round($preferredH * $dpiScale))
             $minW = [int][Math]::Min($targetW, [Math]::Round(780 * $dpiScale))
             $minH = [int][Math]::Min($targetH, [Math]::Round(520 * $dpiScale))
             $fForm.MinimumSize = New-Object Drawing.Size($minW, $minH)
             if ($fForm.ClientSize.Width -lt $targetW -or $fForm.ClientSize.Height -lt $targetH) {
                 $fForm.ClientSize = New-Object Drawing.Size($targetW, $targetH)
+            }
+            if ($fIsDesktop) {
+                $left = [Math]::Max($wa.Left, [Math]::Min($fForm.Left, $wa.Right - $fForm.Width))
+                $top = [Math]::Max($wa.Top, [Math]::Min($fForm.Top, $wa.Bottom - $fForm.Height))
+                $fForm.Location = New-Object Drawing.Point($left, $top)
             }
 
             $badgeLbl = if ($fDesktopMode -eq 'Live') { 'Desktop Live' } elseif ($fDesktopMode -eq 'Demo') { 'Desktop Demo' } elseif ($fIsLive) { 'Live API' } elseif ($fIsOpenAI) { 'Test OpenAI' } else { 'Tryb Demo' }
@@ -4692,7 +4699,7 @@ public static class FfStdoutWakeup {
             $eh = New-Object System.Windows.Forms.Integration.ElementHost
             $eh.Name = 'FfWpfMainElementHost'
             $eh.Dock = [Windows.Forms.DockStyle]::Fill
-            $eh.BackColor = [Drawing.Color]::FromArgb(15, 16, 30)
+            $eh.BackColor = [Drawing.Color]::FromArgb(247, 247, 250)
             $eh.Child = $surface.Root
             $legacyHost = New-Object Windows.Forms.Panel
             $legacyHost.Name = 'FfLegacyControlHost'
