@@ -39,3 +39,9 @@ export function filterRows(rows,f={},matches=null) {
       && (!f.tasks || r.hasOpenTasks);
   }).sort((a,b)=>dayOf(a.start).localeCompare(dayOf(b.start)) || timeOf(a.start).localeCompare(timeOf(b.start)) || a.title.localeCompare(b.title,'pl'));
 }
+
+export function meetingAssignment({client, project}) {
+  const known = [client, project].map(label => typeof label === 'string' ? label.trim() : '')
+    .filter(label => label && !/^nie ustalono$/i.test(label));
+  return [...new Set(known)].join(' · ') || 'Do przypisania';
+}

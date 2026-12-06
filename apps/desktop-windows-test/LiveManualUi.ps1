@@ -152,6 +152,7 @@ function global:Register-FfLiveManualUi {
         TrayIcon = $null
         TrayMenu = $null
         TrayOwnedIcon = $null
+        TrayUsesBrandIcon = $false
         TrayLastFormIconHandle = [IntPtr]::Zero
         MinimizedToTray = $false
         TrayBalloonShown = $false
@@ -1525,14 +1526,31 @@ public static class FfStdoutWakeup {
     $updateAutoSchedule = {
         if (-not $state.WpfMainSurface) { return }
         $display = $state.WpfMainSurface.Controls.AutoSchedule
-        if (-not $state.AutoQuestionsEnabled) { $display.Text = 'Automatyczne pytania wyłączone'; return }
-        $seconds = [int][Math]::Ceiling(($state.AutoQuestionsDueUtc - [DateTime]::UtcNow).TotalSeconds)
-        if ($seconds -le 0 -and ($state.DesktopRequest -or $state.ActiveHint)) {
-            $display.Text = 'Następna próba: oczekuje na zakończenie zadania'
-        } else {
-            $seconds = [Math]::Max(0, $seconds)
-            $display.Text = 'Następna próba za: ' + ('{0:00}:{1:00}' -f [int][Math]::Floor($seconds / 60), ($seconds % 60))
+        if (-not $state.AutoQuestionsEnabled) {
+            $display.Text = 'Automatyczne pytania wyłączone'
+            $display.Visibility = [Windows.Visibility]::Collapsed
+            return
         }
+        $notice = if ($DesktopMode -eq 'Demo') {
+            'Pytania automatyczne: symulacja bez wysyłki do OpenAI.'
+        } else {
+            'Pytania automatyczne: wysyłka fragmentów transkrypcji do OpenAI bez podglądu.'
+        }
+        $seconds = [int][Math]::Ceiling(($state.AutoQuestionsDueUtc - [DateTime]::UtcNow).TotalSeconds)
+        $timing = if ($state.Stopping) {
+            'Zatrzymywanie sesji.'
+        } elseif (-not $state.Connected) {
+            'Oczekiwanie na aktywną sesję.'
+        } elseif ($seconds -le 0 -and ($state.DesktopRequest -or $state.ActiveHint)) {
+            'Następna próba: oczekuje na zakończenie zadania.'
+        } elseif ($seconds -le 0) {
+            'Następna próba: oczekuje na gotowość.'
+        } else {
+            'Następna próba za: ' + ('{0:00}:{1:00}' -f [int][Math]::Floor($seconds / 60), ($seconds % 60))
+        }
+        $text = $notice + ' ' + $timing
+        if ($display.Text -cne $text) { $display.Text = $text }
+        $display.Visibility = [Windows.Visibility]::Visible
     }.GetNewClosure()
     $state.AutoScheduleUpdate = $updateAutoSchedule
     $autoQuestionsTick = {
@@ -3878,7 +3896,7 @@ public static class FfStdoutWakeup {
     $syncTrayState = {
         if ($null -eq $state.TrayIcon -or $Form.IsDisposed -or $state.Closing) { return }
         try {
-            if ($null -ne $Form.Icon -and $Form.Icon.Handle -ne $state.TrayLastFormIconHandle) {
+            if (-not $state.TrayUsesBrandIcon -and $null -ne $Form.Icon -and $Form.Icon.Handle -ne $state.TrayLastFormIconHandle) {
                 $nextIcon = $Form.Icon.Clone()
                 $prevOwned = $state.TrayOwnedIcon
                 $state.TrayIcon.Icon = $nextIcon
@@ -3934,7 +3952,7 @@ public static class FfStdoutWakeup {
         $trayMenu.ShowImageMargin = $false
         $trayMenu.BackColor = [Drawing.Color]::FromArgb(20, 21, 40)
         $trayMenu.ForeColor = [Drawing.Color]::FromArgb(244, 245, 250)
-        $miToggle = New-Object Windows.Forms.ToolStripMenuItem 'Schowaj do traya'
+        $miToggle = New-Object Windows.Forms.ToolStripMenuItem 'Schowaj do zasobnika'
         $miHint = New-Object Windows.Forms.ToolStripMenuItem 'Wyślij podpowiedź (Ctrl+Alt+7)'
         $miAdHoc = New-Object Windows.Forms.ToolStripMenuItem 'Własne pytanie na karcie (Ctrl+Alt+Q)'
         $miClipboard = New-Object Windows.Forms.ToolStripMenuItem 'Ze schowka / zaznaczenia (Ctrl+Alt+V)'
@@ -3975,7 +3993,7 @@ public static class FfStdoutWakeup {
 
         $trayMenu.Add_Opening({
             $isHiddenOrMin = (-not $Form.Visible) -or $state.MinimizedToTray -or ($Form.WindowState -eq [Windows.Forms.FormWindowState]::Minimized)
-            $miToggle.Text = if ($isHiddenOrMin) { 'Pokaż okno FF Assistant' } else { 'Schowaj do traya' }
+            $miToggle.Text = if ($isHiddenOrMin) { 'Pokaż okno FF Assistant' } else { 'Schowaj do zasobnika' }
             $canCmd = $state.Connected -and (-not $state.Stopping)
             $sc = if ($null -ne $state.ActionShortcuts) { $state.ActionShortcuts } else { Get-DefaultFirefliesActionShortcuts }
             $fmtSc = { param([string]$lbl, [string]$scVal) if ($scVal) { "$lbl ($scVal)" } else { $lbl } }
@@ -4001,7 +4019,12 @@ public static class FfStdoutWakeup {
         $trayIcon = New-Object Windows.Forms.NotifyIcon
         $trayIcon.ContextMenuStrip = $trayMenu
         $trayIcon.Text = 'FF Assistant — gotowy'
-        if ($null -ne $Form.Icon) {
+        $owned = New-FfBrandDrawingIcon -Kind tray
+        $state.TrayUsesBrandIcon = $null -ne $owned
+        if ($state.TrayUsesBrandIcon) {
+            $state.TrayOwnedIcon = $owned
+            $trayIcon.Icon = $owned
+        } elseif ($null -ne $Form.Icon) {
             $owned = $Form.Icon.Clone()
             $state.TrayOwnedIcon = $owned
             $state.TrayLastFormIconHandle = $Form.Icon.Handle
@@ -4521,7 +4544,7 @@ public static class FfStdoutWakeup {
         }
 
         try {
-            Set-FfWindowDarkChrome -Form $fForm
+            Set-FfWindowDarkChrome -Form $fForm -Light
             $fForm.Text = 'FF Assistant'
             $dpiScale = 1.0
             try {
@@ -4529,13 +4552,20 @@ public static class FfStdoutWakeup {
                 try { $dpiScale = [Math]::Max(1.0, [double]$g.DpiX / 96.0) } finally { $g.Dispose() }
             } catch {}
             $wa = [Windows.Forms.Screen]::FromControl($fForm).WorkingArea
-            $targetW = [int][Math]::Min(($wa.Width - 40), [Math]::Round(920 * $dpiScale))
-            $targetH = [int][Math]::Min(($wa.Height - 48), [Math]::Round(620 * $dpiScale))
+            $preferredW = if ($fIsDesktop) { 1060 } else { 920 }
+            $preferredH = if ($fIsDesktop) { 690 } else { 620 }
+            $targetW = [int][Math]::Min(($wa.Width - 40), [Math]::Round($preferredW * $dpiScale))
+            $targetH = [int][Math]::Min(($wa.Height - 48), [Math]::Round($preferredH * $dpiScale))
             $minW = [int][Math]::Min($targetW, [Math]::Round(780 * $dpiScale))
             $minH = [int][Math]::Min($targetH, [Math]::Round(520 * $dpiScale))
             $fForm.MinimumSize = New-Object Drawing.Size($minW, $minH)
             if ($fForm.ClientSize.Width -lt $targetW -or $fForm.ClientSize.Height -lt $targetH) {
                 $fForm.ClientSize = New-Object Drawing.Size($targetW, $targetH)
+            }
+            if ($fIsDesktop) {
+                $left = [Math]::Max($wa.Left, [Math]::Min($fForm.Left, $wa.Right - $fForm.Width))
+                $top = [Math]::Max($wa.Top, [Math]::Min($fForm.Top, $wa.Bottom - $fForm.Height))
+                $fForm.Location = New-Object Drawing.Point($left, $top)
             }
 
             $badgeLbl = if ($fDesktopMode -eq 'Live') { 'Desktop Live' } elseif ($fDesktopMode -eq 'Demo') { 'Desktop Demo' } elseif ($fIsLive) { 'Live API' } elseif ($fIsOpenAI) { 'Test OpenAI' } else { 'Tryb Demo' }
@@ -4669,7 +4699,7 @@ public static class FfStdoutWakeup {
             $eh = New-Object System.Windows.Forms.Integration.ElementHost
             $eh.Name = 'FfWpfMainElementHost'
             $eh.Dock = [Windows.Forms.DockStyle]::Fill
-            $eh.BackColor = [Drawing.Color]::FromArgb(15, 16, 30)
+            $eh.BackColor = [Drawing.Color]::FromArgb(247, 247, 250)
             $eh.Child = $surface.Root
             $legacyHost = New-Object Windows.Forms.Panel
             $legacyHost.Name = 'FfLegacyControlHost'

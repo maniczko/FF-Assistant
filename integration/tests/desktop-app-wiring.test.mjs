@@ -143,10 +143,62 @@ test('1-click Fireflies FF-011 flag launcher uses CRLF ASCII batch, safe startup
   assert.match(launcher, /if \(\$DesktopMode -eq 'Live'\)[\s\S]+Start-FirefliesWithFlag\.ps1[\s\S]+-EnsureOnly/);
 });
 
+function xamlControlPath(source, controlName) {
+  // Track actual ancestors and grid definitions inside each XAML here-string.
+  for (const [,xaml] of source.matchAll(/^\s*\$xaml = @'\r?\n([\s\S]*?)\r?\n'@/gm)) {
+    const stack = [];
+    let path;
+    for (const [tag,closing,type,attributes] of xaml.matchAll(/<!--[\s\S]*?-->|<(\/?)([\w:.]+)((?:[^<>"']|"[^"]*"|'[^']*')*)>/g)) {
+      if (!type) continue;
+      if (closing) {
+        assert.equal(stack.pop()?.type,type);
+        continue;
+      }
+      const props = Object.fromEntries([...attributes.matchAll(/([\w:.]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)]
+        .map(([,key,doubleQuoted,singleQuoted])=>[key,doubleQuoted ?? singleQuoted]));
+      const node = {type,props,children:[]};
+      stack.at(-1)?.children.push(node);
+      if (props['x:Name'] === controlName) path = [...stack,node];
+      if (!tag.endsWith('/>')) stack.push(node);
+    }
+    if (path) return path;
+  }
+  assert.fail(`Missing XAML control: ${controlName}`);
+}
+
 test('no_active_recording suppresses fireflies_launch when Fireflies UIA is ok and keeps footer/card diagnostics untruncated', () => {
   const wpf = read('apps/desktop-windows-test/WpfNotification.ps1');
   assert.doesNotMatch(wpf.replace(/^\uFEFF/, ''), /[^\x00-\x7F]/);
-  assert.match(wpf, /<Grid Grid\.Column="0" VerticalAlignment="Center">[\s\S]*?<TextBlock x:Name="FooterStatusText" Grid\.Column="1"[\s\S]*?TextWrapping="Wrap"/);
+  const footerPath = xamlControlPath(wpf,'FooterStatusText');
+  const [statusGrid,status] = footerPath.slice(-2);
+  assert.equal(status.type,'TextBlock');
+  assert.equal(status.props['Grid.Column'],'1');
+  assert.equal(status.props.TextWrapping,'Wrap','Footer status must wrap');
+  assert.equal(status.props.TextTrimming ?? 'None','None','Footer status must not trim text');
+  assert.equal(statusGrid.type,'Grid');
+  assert.equal(statusGrid.props['Grid.Column'],'0');
+  assert.equal(statusGrid.props.VerticalAlignment,'Center');
+  for (const [i,element] of footerPath.entries()) {
+    assert.notEqual(element.type,'StackPanel','Footer status needs a bounded width');
+    assert.equal(element.props.Height ?? 'Auto','Auto',`${element.type} must not fix the footer height`);
+    assert.equal(element.props.MaxHeight ?? 'Infinity','Infinity',`${element.type} must not cap the footer height`);
+    if (element.type !== 'Grid') continue;
+    const child = footerPath[i+1];
+    const columns = element.children.find(node=>node.type === 'Grid.ColumnDefinitions');
+    if (columns) {
+      const column = columns.children[Number(child.props['Grid.Column'] ?? 0)];
+      assert.ok(column,'Missing footer column definition');
+      const width = column.props.Width ?? '*';
+      assert.ok(width === '*' || (width.endsWith('*') && Number(width.slice(0,-1)) > 0),
+        'Footer status must receive the remaining width');
+    }
+    const rows = element.children.find(node=>node.type === 'Grid.RowDefinitions');
+    if (rows || child.props['Grid.Row'] !== undefined) {
+      const row = rows?.children[Number(child.props['Grid.Row'] ?? 0)];
+      assert.equal(row?.props.Height,'Auto','Footer status row must grow to fit wrapped text');
+      assert.equal(row.props.MaxHeight ?? 'Infinity','Infinity','Footer status row height must not be capped');
+    }
+  }
   assert.doesNotMatch(wpf, /<StackPanel[^>]*>[\s\S]{0,220}<TextBlock x:Name="FooterStatusText"/);
   assert.match(wpf, /<TextBlock x:Name="SourceText" Grid\.Row="1"[\s\S]*?TextWrapping="Wrap"/);
   assert.doesNotMatch(wpf, /<TextBlock x:Name="SourceText"[^>]*CharacterEllipsis/);

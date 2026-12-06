@@ -94,6 +94,7 @@ function global:Get-FfWpfIconSpec {
         'sparkles' { return @{ data = 'M7.5 1L9 5L13 6.5L9 8L7.5 12L6 8L2 6.5L6 5Z M12.5 9.5L13.1 11.1L14.7 11.7L13.1 12.3L12.5 13.9L11.9 12.3L10.3 11.7L11.9 11.1Z'; fill = $true } }
         'play'     { return @{ data = 'M4 2.5L12.5 7.5L4 12.5Z'; fill = $true } }
         'stop'     { return @{ data = 'M3.5 3.5H11.5V11.5H3.5Z'; fill = $true } }
+        'calendar' { return @{ data = 'M2.5 4.5H12.5V13H2.5Z M2.5 7H12.5 M5 2.5V5.5 M10 2.5V5.5'; fill = $false } }
         'sliders'  { return @{ data = 'M2 4H6 M9 4H13 M7.5 2.5V5.5 M2 8H8 M11 8H13 M9.5 6.5V9.5 M2 12H4 M7 12H13 M5.5 10.5V13.5'; fill = $false } }
         'key'      { return @{ data = 'M5 10.5A3 3 0 1 1 5 4.5A3 3 0 0 1 7.8 6.5H13.5V9H11.5V7.5H9.5V9H7.8A3 3 0 0 1 5 10.5Z'; fill = $false } }
         'wave'     { return @{ data = 'M2 8V6 M5 11.5V2.5 M8 9.5V4.5 M11 12.5V1.5 M13.5 8.5V5.5'; fill = $false } }
@@ -118,6 +119,61 @@ function global:Get-FfWpfIconSpec {
         'prev'     { return @{ data = 'M9.5 3L4.5 7.5L9.5 12'; fill = $false } }
         'next'     { return @{ data = 'M5.5 3L10.5 7.5L5.5 12'; fill = $false } }
         default    { return $null }
+    }
+}
+
+function global:Get-FfBrandIconBytes {
+    param([ValidateSet('window','tray')][string]$Kind = 'window')
+    $name = if ($Kind -eq 'tray') { 'tray.ico.b64' } else { 'ff-assistant.ico.b64' }
+    $expected = if ($Kind -eq 'tray') { '8a1ae75ea50b8d1b5cb94f34c05855a37991c56da6034cadd0e106ac163d3081' } else { 'b8a4d852bc4491248023418f459be7c3a5534cafe7992c92e63af3b035065523' }
+    try {
+        $path = Join-Path $PSScriptRoot ('brand\' + $name)
+        if (-not [IO.File]::Exists($path) -or (Get-Item -LiteralPath $path).Length -gt 150000) { return }
+        $bytes = [Convert]::FromBase64String([IO.File]::ReadAllText($path))
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try { $digest = [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-', '') } finally { $sha.Dispose() }
+        if ($digest -ieq $expected) { return ,$bytes }
+    } catch {}
+}
+
+function global:New-FfBrandDrawingIcon {
+    param([ValidateSet('window','tray')][string]$Kind = 'window')
+    $bytes = Get-FfBrandIconBytes -Kind $Kind
+    if ($null -eq $bytes) { return }
+    try {
+        $stream = [IO.MemoryStream]::new($bytes, $false)
+        try {
+            $icon = [Drawing.Icon]::new($stream)
+            try { return $icon.Clone() } finally { $icon.Dispose() }
+        } finally { $stream.Dispose() }
+    } catch {}
+}
+
+function global:Get-FfBrandWpfImage {
+    param([int]$Size = 32)
+    $bytes = Get-FfBrandIconBytes
+    if ($null -eq $bytes) { return }
+    try {
+        $stream = [IO.MemoryStream]::new($bytes, $false)
+        try {
+            $decoder = [Windows.Media.Imaging.IconBitmapDecoder]::new($stream, [Windows.Media.Imaging.BitmapCreateOptions]::None, [Windows.Media.Imaging.BitmapCacheOption]::OnLoad)
+            $frame = $decoder.Frames | Sort-Object { [Math]::Abs($_.PixelWidth - $Size) } | Select-Object -First 1
+            if ($frame) { $frame.Freeze(); return $frame }
+        } finally { $stream.Dispose() }
+    } catch {}
+}
+
+function global:Set-FfBrandBadge {
+    param([Windows.Controls.Border]$Badge)
+    if ($null -eq $Badge) { return }
+    $bitmap = Get-FfBrandWpfImage -Size 48
+    if ($bitmap) {
+        $image = New-Object Windows.Controls.Image
+        $image.Source = $bitmap
+        $image.IsHitTestVisible = $false
+        $Badge.Child = $image
+    } else {
+        $Badge.Child = New-FfWpfIconPath -Name 'sparkles' -Size ($Badge.Width * 0.5) -BrushHex '#FFFFFF'
     }
 }
 
@@ -169,12 +225,19 @@ function global:Set-FfWpfBtnIconText {
         [double]$Gap = 6,
         [string]$ShortcutTag = '',
         [string]$ShortcutBg = '#22FFFFFF',
-        [string]$ShortcutFg = '#DFD6FF'
+        [string]$ShortcutFg = '#DFD6FF',
+        [switch]$UseButtonForeground
     )
     $icon = if ($IconName) { New-FfWpfIconPath -Name $IconName -Size $IconSize -BrushHex $IconHex } else { $null }
     if ($null -eq $icon -and -not $ShortcutTag) {
         $Button.Content = $Text
         return
+    }
+    if ($null -ne $icon -and $UseButtonForeground) {
+        $binding = [Windows.Data.Binding]::new('Foreground')
+        $binding.Source = $Button
+        $property = if ($null -ne $icon.Fill) { [Windows.Shapes.Shape]::FillProperty } else { [Windows.Shapes.Shape]::StrokeProperty }
+        [void]$icon.SetBinding($property, $binding)
     }
     $sp = New-Object System.Windows.Controls.StackPanel
     $sp.Orientation = [System.Windows.Controls.Orientation]::Horizontal
@@ -2138,8 +2201,14 @@ function global:Set-FfWindowDarkChrome {
         [Parameter(Mandatory=$true)][System.Windows.Forms.Form]$Form,
         [int]$CaptionColorRef = 0x001E100F,
         [int]$TextColorRef = 0x00FAF5F4,
-        [int]$BorderColorRef = 0x004F2E2B
+        [int]$BorderColorRef = 0x004F2E2B,
+        [switch]$Light
     )
+    if ($Light) {
+        $CaptionColorRef = 0x00FFFFFF
+        $TextColorRef = 0x001C1414
+        $BorderColorRef = 0x00ECE4E4
+    }
     if (-not ('FfDwmChromeWin32' -as [type])) {
         Add-Type -TypeDefinition @'
 using System;
@@ -2150,7 +2219,11 @@ public static class FfDwmChromeWin32 {
 }
 '@ -ErrorAction SilentlyContinue
     }
-    try {
+    $brandIcon = New-FfBrandDrawingIcon
+    if ($brandIcon) {
+        $Form.Icon = $brandIcon
+        $Form.Add_Disposed({ $brandIcon.Dispose() }.GetNewClosure())
+    } else { try {
         $bmp = New-Object System.Drawing.Bitmap(32, 32)
         $g = [System.Drawing.Graphics]::FromImage($bmp)
         try {
@@ -2189,13 +2262,13 @@ public static class FfDwmChromeWin32 {
             [void][FfDwmChromeWin32]::DestroyIcon($hIcon)
             $bmp.Dispose()
         }
-    } catch {}
+    } catch {} }
 
     $applyDwm = {
         try {
             $h = $Form.Handle
             if ($h -eq [IntPtr]::Zero) { return }
-            [int]$dark = 1
+            [int]$dark = -not $Light
             [void][FfDwmChromeWin32]::DwmSetWindowAttribute($h, 20, [ref]$dark, 4)
             [void][FfDwmChromeWin32]::DwmSetWindowAttribute($h, 19, [ref]$dark, 4)
             [int]$cap = $CaptionColorRef
@@ -2252,89 +2325,67 @@ function global:New-FfWpfMainSurface {
     $xaml = @'
 <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-      TextElement.FontFamily="Segoe UI"
-      SnapsToDevicePixels="True"
-      UseLayoutRounding="True"
-      TextOptions.TextFormattingMode="Display">
-  <Grid.Background>
-    <LinearGradientBrush StartPoint="0,0" EndPoint="0.3,1">
-      <GradientStop Color="#0F101E" Offset="0"/>
-      <GradientStop Color="#141528" Offset="0.6"/>
-      <GradientStop Color="#111223" Offset="1"/>
-    </LinearGradientBrush>
-  </Grid.Background>
+      Background="#F7F7FA" TextElement.FontFamily="Segoe UI" TextElement.Foreground="#14141C"
+      SnapsToDevicePixels="True" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
   <Grid.Resources>
-    __FF_MAIN_DARK_STYLES__
+    <SolidColorBrush x:Key="FfMainInk" Color="#14141C"/>
+    <SolidColorBrush x:Key="FfMainMuted" Color="#55556A"/>
+    <SolidColorBrush x:Key="FfMainAccent" Color="#6A3DE8"/>
+    <SolidColorBrush x:Key="FfMainTint" Color="#F4F1FF"/>
+    <SolidColorBrush x:Key="FfMainFocus" Color="#47289E"/>
+    <SolidColorBrush x:Key="FfMainLine" Color="#E4E4EC"/>
 
-    <Style x:Key="FfPrimaryBtn" TargetType="Button">
-      <Setter Property="Foreground" Value="#FFFFFF"/>
-      <Setter Property="BorderBrush" Value="#A58BFF"/>
+    <Style x:Key="FfMainCard" TargetType="Border">
+      <Setter Property="Background" Value="White"/>
+      <Setter Property="BorderBrush" Value="{StaticResource FfMainLine}"/>
       <Setter Property="BorderThickness" Value="1"/>
-      <Setter Property="Padding" Value="16,8"/>
-      <Setter Property="FontSize" Value="13"/>
-      <Setter Property="FontWeight" Value="SemiBold"/>
-      <Setter Property="Cursor" Value="Hand"/>
-      <Setter Property="Background">
-        <Setter.Value>
-          <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-            <GradientStop Color="#8E6BFF" Offset="0"/>
-            <GradientStop Color="#6A45E6" Offset="1"/>
-          </LinearGradientBrush>
-        </Setter.Value>
-      </Setter>
-      <Setter Property="Template">
-        <Setter.Value>
-          <ControlTemplate TargetType="Button">
-            <Border x:Name="bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="9" Padding="{TemplateBinding Padding}">
-              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-            </Border>
-            <ControlTemplate.Triggers>
-              <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="bd" Property="BorderBrush" Value="#C4B2FF"/>
-                <Setter TargetName="bd" Property="Opacity" Value="0.94"/>
-              </Trigger>
-              <Trigger Property="IsPressed" Value="True">
-                <Setter TargetName="bd" Property="Opacity" Value="0.85"/>
-              </Trigger>
-              <Trigger Property="IsEnabled" Value="False">
-                <Setter TargetName="bd" Property="Background" Value="#1C1E33"/>
-                <Setter TargetName="bd" Property="BorderBrush" Value="#2A2D4A"/>
-                <Setter Property="Foreground" Value="#5E6282"/>
-                <Setter Property="Cursor" Value="Arrow"/>
-              </Trigger>
-            </ControlTemplate.Triggers>
-          </ControlTemplate>
-        </Setter.Value>
-      </Setter>
+      <Setter Property="CornerRadius" Value="12"/>
+      <Setter Property="Padding" Value="14"/>
     </Style>
-
+    <Style x:Key="FfMainHeading" TargetType="TextBlock">
+      <Setter Property="Foreground" Value="{StaticResource FfMainInk}"/>
+      <Setter Property="FontSize" Value="15"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="TextWrapping" Value="Wrap"/>
+    </Style>
+    <Style x:Key="FfMainBody" TargetType="TextBlock">
+      <Setter Property="Foreground" Value="{StaticResource FfMainMuted}"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="TextWrapping" Value="Wrap"/>
+    </Style>
     <Style x:Key="FfSecondaryBtn" TargetType="Button">
-      <Setter Property="Foreground" Value="#E6E8F7"/>
-      <Setter Property="Background" Value="#1E2038"/>
-      <Setter Property="BorderBrush" Value="#34375C"/>
+      <Setter Property="Foreground" Value="#3C3C4C"/>
+      <Setter Property="Background" Value="White"/>
+      <Setter Property="BorderBrush" Value="#D2D2DD"/>
       <Setter Property="BorderThickness" Value="1"/>
-      <Setter Property="Padding" Value="13,7"/>
+      <Setter Property="Padding" Value="10,6"/>
+      <Setter Property="MinHeight" Value="32"/>
+      <Setter Property="HorizontalContentAlignment" Value="Center"/>
       <Setter Property="FontSize" Value="12.5"/>
       <Setter Property="FontWeight" Value="SemiBold"/>
       <Setter Property="Cursor" Value="Hand"/>
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="Button">
-            <Border x:Name="bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="9" Padding="{TemplateBinding Padding}">
-              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            <Border x:Name="bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}" CornerRadius="8">
+              <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="bd" Property="Background" Value="#2A2D4F"/>
-                <Setter TargetName="bd" Property="BorderBrush" Value="#8E6BFF"/>
+                <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource FfMainAccent}"/>
               </Trigger>
               <Trigger Property="IsPressed" Value="True">
-                <Setter TargetName="bd" Property="Background" Value="#242744"/>
+                <Setter TargetName="bd" Property="Opacity" Value="0.84"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource FfMainFocus}"/>
+                <Setter TargetName="bd" Property="BorderThickness" Value="2"/>
               </Trigger>
               <Trigger Property="IsEnabled" Value="False">
-                <Setter TargetName="bd" Property="Background" Value="#17182B"/>
-                <Setter TargetName="bd" Property="BorderBrush" Value="#242740"/>
-                <Setter Property="Foreground" Value="#555978"/>
+                <Setter TargetName="bd" Property="Background" Value="#EFEFF4"/>
+                <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource FfMainLine}"/>
+                <Setter Property="Foreground" Value="#6B6B80"/>
                 <Setter Property="Cursor" Value="Arrow"/>
               </Trigger>
             </ControlTemplate.Triggers>
@@ -2342,107 +2393,81 @@ function global:New-FfWpfMainSurface {
         </Setter.Value>
       </Setter>
     </Style>
-
+    <Style x:Key="FfPrimaryBtn" TargetType="Button" BasedOn="{StaticResource FfSecondaryBtn}">
+      <Setter Property="Foreground" Value="White"/>
+      <Setter Property="Background" Value="{StaticResource FfMainAccent}"/>
+      <Setter Property="BorderBrush" Value="{StaticResource FfMainAccent}"/>
+    </Style>
     <Style x:Key="FfDangerBtn" TargetType="Button" BasedOn="{StaticResource FfSecondaryBtn}">
-      <Setter Property="Foreground" Value="#FCA5A5"/>
-      <Setter Property="Background" Value="#2E1926"/>
-      <Setter Property="BorderBrush" Value="#7A3248"/>
-      <Setter Property="Template">
+      <Setter Property="Foreground" Value="#B4232A"/>
+      <Setter Property="Background" Value="#FDEEEE"/>
+      <Setter Property="BorderBrush" Value="#F4C4C4"/>
+    </Style>
+    <Style x:Key="FfMainNavBtn" TargetType="Button" BasedOn="{StaticResource FfSecondaryBtn}">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderBrush" Value="Transparent"/>
+      <Setter Property="MinHeight" Value="36"/>
+      <Setter Property="HorizontalContentAlignment" Value="Left"/>
+    </Style>
+    <Style x:Key="FfMainTile" TargetType="Button" BasedOn="{StaticResource FfSecondaryBtn}">
+      <Setter Property="MinHeight" Value="74"/>
+      <Setter Property="Padding" Value="10,6"/>
+      <Setter Property="Margin" Value="0,0,8,8"/>
+      <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+    </Style>
+    <Style x:Key="FfDiagPillBtn" TargetType="Button" BasedOn="{StaticResource FfSecondaryBtn}">
+      <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+      <Setter Property="MinHeight" Value="28"/>
+      <Setter Property="Padding" Value="8,4"/>
+      <Setter Property="FontSize" Value="12"/>
+    </Style>
+    <Style x:Key="FfAutoQBtn" TargetType="Button" BasedOn="{StaticResource FfSecondaryBtn}">
+      <Setter Property="ContentTemplate">
         <Setter.Value>
-          <ControlTemplate TargetType="Button">
-            <Border x:Name="bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="9" Padding="{TemplateBinding Padding}">
-              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-            </Border>
-            <ControlTemplate.Triggers>
-              <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="bd" Property="Background" Value="#3E2031"/>
-                <Setter TargetName="bd" Property="BorderBrush" Value="#F87171"/>
-              </Trigger>
-              <Trigger Property="IsEnabled" Value="False">
-                <Setter TargetName="bd" Property="Background" Value="#17182B"/>
-                <Setter TargetName="bd" Property="BorderBrush" Value="#242740"/>
-                <Setter Property="Foreground" Value="#555978"/>
-              </Trigger>
-            </ControlTemplate.Triggers>
-          </ControlTemplate>
+          <DataTemplate>
+            <StackPanel Orientation="Horizontal">
+              <Path Data="M2 8V6 M5 11.5V2.5 M8 9.5V4.5 M11 12.5V1.5 M13.5 8.5V5.5" Width="13" Height="13" Stretch="Uniform"
+                    Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.65" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Margin="0,0,7,0"/>
+              <TextBlock Text="{Binding}" VerticalAlignment="Center"/>
+            </StackPanel>
+          </DataTemplate>
         </Setter.Value>
       </Setter>
     </Style>
-
     <Style x:Key="FfToggleSwitch" TargetType="CheckBox">
-      <Setter Property="Cursor" Value="Hand"/>
-      <Setter Property="Foreground" Value="#E6E8F7"/>
       <Setter Property="FontSize" Value="12.5"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="MinHeight" Value="26"/>
+      <Setter Property="Foreground" Value="{StaticResource FfMainInk}"/>
+      <Setter Property="Cursor" Value="Hand"/>
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="CheckBox">
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-              <Border x:Name="track" Width="38" Height="21" CornerRadius="10.5" Background="#262947" BorderBrush="#3E426D" BorderThickness="1" Margin="0,0,9,0">
-                <Ellipse x:Name="knob" Width="15" Height="15" Fill="#B4B8D4" HorizontalAlignment="Left" Margin="2,0,2,0"/>
+            <Grid Background="Transparent">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+              <Border x:Name="track" Width="36" Height="20" CornerRadius="10" Background="#EFEFF4" BorderBrush="#6B6B80"
+                      BorderThickness="1" Margin="0,0,8,0" VerticalAlignment="Center">
+                <Ellipse x:Name="knob" Width="14" Height="14" Fill="#55556A" HorizontalAlignment="Left" Margin="2,0"/>
               </Border>
-              <ContentPresenter VerticalAlignment="Center"/>
-            </StackPanel>
+              <TextBlock Grid.Column="1" Text="{Binding Content, RelativeSource={RelativeSource TemplatedParent}}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+            </Grid>
             <ControlTemplate.Triggers>
               <Trigger Property="IsChecked" Value="True">
-                <Setter TargetName="track" Property="Background" Value="#7C5CFF"/>
-                <Setter TargetName="track" Property="BorderBrush" Value="#A78BFA"/>
-                <Setter TargetName="knob" Property="Fill" Value="#FFFFFF"/>
+                <Setter TargetName="track" Property="Background" Value="{StaticResource FfMainAccent}"/>
+                <Setter TargetName="track" Property="BorderBrush" Value="{StaticResource FfMainAccent}"/>
+                <Setter TargetName="knob" Property="Fill" Value="White"/>
                 <Setter TargetName="knob" Property="HorizontalAlignment" Value="Right"/>
               </Trigger>
               <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="track" Property="BorderBrush" Value="#B8A3FF"/>
+                <Setter TargetName="track" Property="BorderBrush" Value="{StaticResource FfMainAccent}"/>
               </Trigger>
-            </ControlTemplate.Triggers>
-          </ControlTemplate>
-        </Setter.Value>
-      </Setter>
-    </Style>
-
-    <Style x:Key="FfAutoQBtn" TargetType="Button" BasedOn="{StaticResource FfSecondaryBtn}">
-      <Setter Property="Template">
-        <Setter.Value>
-          <ControlTemplate TargetType="Button">
-            <Border x:Name="bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="9" Padding="{TemplateBinding Padding}">
-              <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
-                <Path Data="M2 8V6 M5 11.5V2.5 M8 9.5V4.5 M11 12.5V1.5 M13.5 8.5V5.5" Width="13" Height="13" Stretch="Uniform" Stroke="#B5A6FF" StrokeThickness="1.65" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Margin="0,0,7,0" VerticalAlignment="Center"/>
-                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-              </StackPanel>
-            </Border>
-            <ControlTemplate.Triggers>
-              <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="bd" Property="Background" Value="#2A2D4F"/>
-                <Setter TargetName="bd" Property="BorderBrush" Value="#8E6BFF"/>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="track" Property="BorderBrush" Value="{StaticResource FfMainFocus}"/>
+                <Setter TargetName="track" Property="BorderThickness" Value="2"/>
               </Trigger>
               <Trigger Property="IsEnabled" Value="False">
-                <Setter TargetName="bd" Property="Background" Value="#17182B"/>
-                <Setter TargetName="bd" Property="BorderBrush" Value="#242740"/>
-                <Setter Property="Foreground" Value="#555978"/>
+                <Setter Property="Opacity" Value="0.6"/>
                 <Setter Property="Cursor" Value="Arrow"/>
-              </Trigger>
-            </ControlTemplate.Triggers>
-          </ControlTemplate>
-        </Setter.Value>
-      </Setter>
-    </Style>
-
-    <Style x:Key="FfDiagPillBtn" TargetType="Button">
-      <Setter Property="Background" Value="#141628"/>
-      <Setter Property="BorderBrush" Value="#2D3154"/>
-      <Setter Property="BorderThickness" Value="1"/>
-      <Setter Property="Foreground" Value="#D4D8F0"/>
-      <Setter Property="Padding" Value="9,3"/>
-      <Setter Property="FontSize" Value="11"/>
-      <Setter Property="FontWeight" Value="SemiBold"/>
-      <Setter Property="Cursor" Value="Hand"/>
-      <Setter Property="Template">
-        <Setter.Value>
-          <ControlTemplate TargetType="Button">
-            <Border x:Name="bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="9" Padding="{TemplateBinding Padding}">
-              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-            </Border>
-            <ControlTemplate.Triggers>
-              <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="bd" Property="BorderBrush" Value="#7C5CFF"/>
               </Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
@@ -2451,272 +2476,227 @@ function global:New-FfWpfMainSurface {
     </Style>
   </Grid.Resources>
 
-  <Grid Margin="22,14,22,12">
+  <Grid>
     <Grid.RowDefinitions>
-      <RowDefinition Height="Auto"/>
-      <RowDefinition Height="Auto"/>
       <RowDefinition Height="*"/>
       <RowDefinition Height="Auto"/>
     </Grid.RowDefinitions>
-
-    <!-- Header -->
-    <StackPanel Grid.Row="0" Margin="0,0,0,10">
-      <Grid>
+    <ScrollViewer x:Name="MainScroll" Grid.Row="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+      <Grid x:Name="MainShell" MinHeight="{Binding ViewportHeight, ElementName=MainScroll}">
         <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="0"/>
           <ColumnDefinition Width="*"/>
-          <ColumnDefinition Width="Auto"/>
         </Grid.ColumnDefinitions>
-        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
-          <Border x:Name="MainBrandBadge" Width="36" Height="36" CornerRadius="10" Margin="0,0,11,0">
-            <Border.Background>
-              <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                <GradientStop Color="#9B7BFF" Offset="0"/>
-                <GradientStop Color="#6843E6" Offset="1"/>
-              </LinearGradientBrush>
-            </Border.Background>
-          </Border>
-          <StackPanel VerticalAlignment="Center">
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-              <TextBlock Text="FF Assistant" Foreground="#F8F9FC" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center"/>
-              <Border x:Name="ModeBadge" Background="#251F46" BorderBrush="#4C3E8F" BorderThickness="1" CornerRadius="10" Padding="8,2" Margin="9,0,0,0" VerticalAlignment="Center">
-                <TextBlock x:Name="ModeBadgeText" Text="Desktop Live" Foreground="#D4C4FF" FontSize="11" FontWeight="SemiBold"/>
-              </Border>
-              <Border x:Name="ConnBadge" Background="#1D2036" BorderBrush="#33375A" BorderThickness="1" CornerRadius="10" Padding="8,2" Margin="7,0,0,0" VerticalAlignment="Center">
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                  <Ellipse x:Name="ConnDot" Width="7" Height="7" Fill="#8B90B5" Margin="0,0,6,0" VerticalAlignment="Center"/>
-                  <TextBlock x:Name="ConnText" Text="Gotowy" Foreground="#C8CCE6" FontSize="11" FontWeight="SemiBold"/>
-                </StackPanel>
-              </Border>
-            </StackPanel>
-            <TextBlock x:Name="HeaderSubtitle" Text="Fireflies Desktop + OpenAI" Foreground="#8C91B4" FontSize="11.5" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
-          </StackPanel>
-        </StackPanel>
-        <Button Grid.Column="1" x:Name="BtnSessionToggle" Style="{StaticResource FfPrimaryBtn}" Content="Uruchom Desktop" VerticalAlignment="Center"/>
-      </Grid>
-      <Border Background="#141628" BorderBrush="#242742" BorderThickness="1" CornerRadius="11" Padding="8,5" Margin="0,9,0,0">
-        <Grid>
-          <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="*"/>
-            <ColumnDefinition Width="Auto"/>
-          </Grid.ColumnDefinitions>
-          <WrapPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0">
-            <Button x:Name="BtnCommands" Style="{StaticResource FfSecondaryBtn}" Content="Polecenia" Padding="9,4" FontSize="11.5" Margin="0,0,6,0"/>
-            <Button x:Name="BtnApiKey" Style="{StaticResource FfSecondaryBtn}" Visibility="Collapsed" Padding="9,4" FontSize="11.5" Margin="0,0,6,0">
-              <StackPanel x:Name="BtnApiKeyInner" Orientation="Horizontal" VerticalAlignment="Center">
-                <Ellipse x:Name="ApiKeyDot" Width="7" Height="7" Fill="#FBBF24" Margin="0,0,6,0" VerticalAlignment="Center"/>
-                <TextBlock Text="Klucz API" VerticalAlignment="Center"/>
-              </StackPanel>
-            </Button>
-            <Button x:Name="BtnEmotion" Style="{StaticResource FfSecondaryBtn}" Content="Ton" Padding="9,4" FontSize="11.5" Margin="0,0,6,0"/>
-            <Button x:Name="BtnCalendar" Style="{StaticResource FfSecondaryBtn}" Content="Kalendarz" Padding="9,4" FontSize="11.5" Margin="0,0,6,0"/>
-            <Button x:Name="BtnKnowledge" Style="{StaticResource FfSecondaryBtn}" Content="Wiedza" Padding="9,4" FontSize="11.5" Margin="0,0,6,0"/>
-            <Button x:Name="BtnMinimizeTray" Style="{StaticResource FfSecondaryBtn}" Content="Do traya" Padding="9,4" FontSize="11.5"/>
-          </WrapPanel>
-          <WrapPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right">
-            <Button x:Name="BtnDiagFireflies" Style="{StaticResource FfDiagPillBtn}" Padding="8,3.5" FontSize="11" Margin="0,0,6,0">
-              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <Ellipse x:Name="DiagFirefliesDot" Width="6.5" Height="6.5" Fill="#8B90B5" Margin="0,0,5,0" VerticalAlignment="Center"/>
-                <TextBlock x:Name="DiagFirefliesText" Text="Fireflies UIA: ..." VerticalAlignment="Center"/>
-              </StackPanel>
-            </Button>
-            <Button x:Name="BtnDiagOpenAi" Style="{StaticResource FfDiagPillBtn}" Padding="8,3.5" FontSize="11" Margin="0,0,6,0">
-              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <Ellipse x:Name="DiagOpenAiDot" Width="6.5" Height="6.5" Fill="#8B90B5" Margin="0,0,5,0" VerticalAlignment="Center"/>
-                <TextBlock x:Name="DiagOpenAiText" Text="OpenAI: ..." VerticalAlignment="Center"/>
-              </StackPanel>
-            </Button>
-            <Button x:Name="BtnDiagBudgetNotion" Style="{StaticResource FfDiagPillBtn}" Padding="8,3.5" FontSize="11" Margin="0">
-              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <Ellipse x:Name="DiagBudgetDot" Width="6.5" Height="6.5" Fill="#8B90B5" Margin="0,0,5,0" VerticalAlignment="Center"/>
-                <TextBlock x:Name="DiagBudgetText" Text="Budzet/Notion: ..." VerticalAlignment="Center"/>
-              </StackPanel>
-            </Button>
-          </WrapPanel>
-        </Grid>
-      </Border>
-    </StackPanel>
-
-    <!-- Command & Trigger Dock -->
-    <Border Grid.Row="1" Background="#17192D" BorderBrush="#2A2D4D" BorderThickness="1" CornerRadius="14" Padding="15,12" Margin="0,0,0,10">
-      <Grid>
         <Grid.RowDefinitions>
           <RowDefinition Height="Auto"/>
           <RowDefinition Height="Auto"/>
-          <RowDefinition Height="Auto"/>
-          <RowDefinition Height="Auto"/>
-          <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
-        <Grid Grid.Row="0" Margin="0,0,0,10">
-          <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="*"/>
-            <ColumnDefinition Width="Auto"/>
-          </Grid.ColumnDefinitions>
-          <TextBlock Grid.Column="0" x:Name="CmdSectionLabel" Text="POLECENIA" Foreground="#8F94BA" FontSize="11" FontWeight="Bold" VerticalAlignment="Center"/>
-          <CheckBox Grid.Column="1" x:Name="ToggleFastMode" Style="{StaticResource FfToggleSwitch}" Content="Tryb szybki (1 skrot)" VerticalAlignment="Center"/>
-        </Grid>
 
-        <WrapPanel Grid.Row="1" x:Name="CommandPillsPanel" Orientation="Horizontal" Margin="0,0,0,12"/>
-
-        <Grid Grid.Row="2">
-          <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="*"/>
-            <ColumnDefinition Width="Auto"/>
-          </Grid.ColumnDefinitions>
-          <WrapPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-            <Button x:Name="BtnHint" Style="{StaticResource FfPrimaryBtn}" Content="Podpowiedz" Margin="0,0,8,4" IsEnabled="False"/>
-            <Button x:Name="BtnAdHoc" Style="{StaticResource FfSecondaryBtn}" Content="Wlasne polecenie" Margin="0,0,8,4" IsEnabled="False"/>
-            <Button x:Name="BtnClipboardAssist" Style="{StaticResource FfSecondaryBtn}" Content="Ze schowka" Margin="0,0,4,4" IsEnabled="False" Visibility="Collapsed"/>
-            <Button x:Name="BtnClipboardPick" Style="{StaticResource FfSecondaryBtn}" Content="..." Padding="10,7" Margin="0,0,8,4" IsEnabled="False" Visibility="Collapsed"/>
-            <Button x:Name="BtnWrapUp" Style="{StaticResource FfSecondaryBtn}" Content="Podsumuj spotkanie" Margin="0,0,8,4" IsEnabled="False" Visibility="Collapsed"/>
-            <Button x:Name="BtnAutoQuestions" Style="{StaticResource FfAutoQBtn}" Content="Auto pytania: wyl." Margin="0,0,8,4" IsEnabled="False"/>
-            <Button x:Name="BtnCancel" Style="{StaticResource FfSecondaryBtn}" Content="Anuluj" Margin="0,0,8,4" IsEnabled="False"/>
-          </WrapPanel>
-          <TextBlock Grid.Column="1" x:Name="ActiveCmdHint" Text="" Foreground="#9FA4C6" FontSize="12" HorizontalAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="14,0,0,4"/>
-        </Grid>
-        <WrapPanel Grid.Row="3" Orientation="Horizontal" Margin="0,6,0,0" VerticalAlignment="Center">
-          <TextBlock Text="Auto pytania co:" Foreground="#C8CCE6" VerticalAlignment="Center" Margin="0,0,8,0"/>
-          <ComboBox x:Name="AutoInterval" Width="82" SelectedIndex="1" Margin="0,0,12,0">
-            <ComboBoxItem Content="1 min"/><ComboBoxItem Content="2 min"/><ComboBoxItem Content="5 min"/>
-          </ComboBox>
-          <TextBlock Text="Rola:" Foreground="#C8CCE6" VerticalAlignment="Center" Margin="0,0,6,0"/>
-          <ComboBox x:Name="AutoRole" Width="154" SelectedIndex="0" Margin="0,0,12,0">
-            <ComboBoxItem Content="PM / Service Mgr"/>
-            <ComboBoxItem Content="Project Manager"/>
-            <ComboBoxItem Content="Service Manager"/>
-            <ComboBoxItem Content="Tech Lead"/>
-            <ComboBoxItem Content="Ogolna (brak roli)"/>
-          </ComboBox>
-          <TextBlock x:Name="AutoSchedule" Text="Automatyczne pytania wylaczone" Foreground="#A2A7C8" VerticalAlignment="Center"/>
-        </WrapPanel>
-        <WrapPanel x:Name="MemoryBar" Grid.Row="4" Orientation="Horizontal" Margin="0,8,0,0" VerticalAlignment="Center" Visibility="Collapsed">
-          <CheckBox x:Name="ToggleMemory" Style="{StaticResource FfToggleSwitch}" Content="Pamiec spotkania" IsChecked="True" VerticalAlignment="Center" Margin="0,0,12,0"/>
-          <CheckBox x:Name="ToggleAutoMemory" Style="{StaticResource FfToggleSwitch}" Content="Auto bufor (0 API)" IsChecked="False" VerticalAlignment="Center" Margin="0,0,12,0"/>
-          <TextBlock x:Name="MemoryStatusText" Text="0 wypowiedzi (RAM)" Foreground="#9FA4C6" FontSize="11.5" VerticalAlignment="Center" Margin="0,0,10,0"/>
-          <Button x:Name="BtnViewMemory" Style="{StaticResource FfSecondaryBtn}" Content="Podglad osi czasu" Padding="9,3" FontSize="11" Margin="0,0,6,0" IsEnabled="False" VerticalAlignment="Center"/>
-          <Button x:Name="BtnResetMemory" Style="{StaticResource FfSecondaryBtn}" Content="Resetuj pamiec" Padding="9,3" FontSize="11" IsEnabled="False" VerticalAlignment="Center"/>
-        </WrapPanel>
-      </Grid>
-    </Border>
-
-    <!-- Center Workspace: Ready Overview OR Preview & Slice -->
-    <Grid Grid.Row="2">
-      <!-- Ready / Session Configuration Overview -->
-      <Border x:Name="ReadyCard" Background="#16182B" BorderBrush="#262948" BorderThickness="1" CornerRadius="14" Padding="16,12">
-        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <Border x:Name="MainNavigation" Grid.Column="1" Background="White" BorderBrush="{StaticResource FfMainLine}" BorderThickness="0,0,0,1" Padding="12">
           <StackPanel>
-            <TextBlock x:Name="ReadyHeadline" Text="Gotowy do pracy w tle" Foreground="#F4F5FA" FontSize="14.5" FontWeight="SemiBold"/>
-            <TextBlock x:Name="ReadyDesc" Text="" Foreground="#A2A7C8" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,10"/>
-            <Grid>
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="*"/>
-              </Grid.ColumnDefinitions>
-              <Border Grid.Column="0" Background="#1A1C34" BorderBrush="#2F335C" BorderThickness="1" CornerRadius="10" Padding="11,8" Margin="0,0,6,0">
-                <StackPanel>
-                  <TextBlock x:Name="SummaryCmdHdr" Text="AKTYWNE POLECENIE" Foreground="#8F94BA" FontSize="10.5" FontWeight="Bold"/>
-                  <TextBlock x:Name="SummaryCmdTitle" Text="-" Foreground="#F4F5FA" FontSize="12.5" FontWeight="SemiBold" Margin="0,3,0,2" TextTrimming="CharacterEllipsis"/>
-                  <TextBlock x:Name="SummaryModelInfo" Text="" Foreground="#B6A8FF" FontSize="11.5" TextWrapping="Wrap"/>
+            <Grid Margin="0,0,0,10">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+              <Border x:Name="MainBrandBadge" Width="36" Height="36" CornerRadius="9" Margin="0,0,9,0">
+                <Border.Background>
+                  <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                    <GradientStop Color="#9B7BFF" Offset="0"/>
+                    <GradientStop Color="#6843E6" Offset="1"/>
+                  </LinearGradientBrush>
+                </Border.Background>
+              </Border>
+              <TextBlock Grid.Column="1" Style="{StaticResource FfMainHeading}" Text="FF Assistant" VerticalAlignment="Center"/>
+            </Grid>
+            <WrapPanel x:Name="MainNavItems">
+              <Border CornerRadius="8" Background="{StaticResource FfMainTint}" Padding="10,8" Margin="0,0,0,3" AutomationProperties.Name="Asystent, bie&#x017C;&#x0105;cy widok">
+                <StackPanel Orientation="Horizontal">
+                  <Path Data="M7.5 1L9 5L13 6.5L9 8L7.5 12L6 8L2 6.5L6 5Z" Fill="{StaticResource FfMainAccent}" Width="14" Height="14" Stretch="Uniform" Margin="0,0,7,0"/>
+                  <TextBlock Text="Asystent" Foreground="#5830C7" FontWeight="SemiBold" FontSize="12.5"/>
                 </StackPanel>
               </Border>
-              <Border Grid.Column="1" Background="#1A1C34" BorderBrush="#2F335C" BorderThickness="1" CornerRadius="10" Padding="11,8" Margin="3,0,3,0">
+              <Button x:Name="BtnCommands" Style="{StaticResource FfMainNavBtn}" Content="Polecenia" AutomationProperties.Name="Polecenia"/>
+              <Button x:Name="BtnCalendar" Style="{StaticResource FfMainNavBtn}" Content="Kalendarz"/>
+              <Button x:Name="BtnKnowledge" Style="{StaticResource FfMainNavBtn}" Content="Wiedza" AutomationProperties.Name="Wiedza"/>
+              <Button x:Name="BtnEmotion" Style="{StaticResource FfMainNavBtn}" Content="Ton" AutomationProperties.Name="Ton wypowiedzi"/>
+              <Button x:Name="BtnApiKey" Style="{StaticResource FfMainNavBtn}" Visibility="Collapsed" AutomationProperties.Name="Klucz API">
+                <StackPanel x:Name="BtnApiKeyInner" Orientation="Horizontal" VerticalAlignment="Center">
+                  <Ellipse x:Name="ApiKeyDot" Width="7" Height="7" Fill="#8A5000" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                  <TextBlock Text="Klucz API" VerticalAlignment="Center"/>
+                </StackPanel>
+              </Button>
+            </WrapPanel>
+          </StackPanel>
+        </Border>
+
+        <StackPanel x:Name="MainWorkspace" Grid.Row="1" Grid.Column="1" Margin="16,12,16,16">
+          <Grid Margin="0,0,0,14">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <StackPanel Margin="0,0,10,0">
+              <TextBlock x:Name="HeaderSubtitle" Style="{StaticResource FfMainHeading}" Text="Asystent spotka&#x0144;" FontSize="24"/>
+              <WrapPanel Margin="0,6,0,0">
+                <Border x:Name="ModeBadge" Background="{StaticResource FfMainTint}" CornerRadius="8" Padding="8,3" Margin="0,0,6,3">
+                  <TextBlock x:Name="ModeBadgeText" Text="Desktop Live" Foreground="#5830C7" FontSize="11.5" FontWeight="SemiBold"/>
+                </Border>
+                <Border x:Name="ConnBadge" Background="#EFEFF4" BorderBrush="{StaticResource FfMainLine}" BorderThickness="1" CornerRadius="8" Padding="8,2" Margin="0,0,0,3">
+                  <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Ellipse x:Name="ConnDot" Width="7" Height="7" Fill="#6B6B80" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="ConnText" Text="Sesja nieaktywna" Foreground="#55556A" FontSize="11.5" FontWeight="SemiBold"/>
+                  </StackPanel>
+                </Border>
+              </WrapPanel>
+            </StackPanel>
+            <Button Grid.Column="1" x:Name="BtnSessionToggle" Style="{StaticResource FfPrimaryBtn}" Content="Uruchom Desktop" MinHeight="36" VerticalAlignment="Center"/>
+          </Grid>
+
+          <Grid x:Name="WorkspaceLayout">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="0"/><ColumnDefinition Width="0"/></Grid.ColumnDefinitions>
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <StackPanel>
+              <Border x:Name="ManualModeCard" Style="{StaticResource FfMainCard}" Background="{StaticResource FfMainTint}" BorderBrush="#D9CCFF" Padding="12,8" Margin="0,0,0,12">
                 <StackPanel>
-                  <TextBlock x:Name="SummaryCapHdr" Text="TRYB PRACY" Foreground="#8F94BA" FontSize="10.5" FontWeight="Bold"/>
-                  <TextBlock x:Name="SummaryCapTitle" Text="-" Foreground="#F4F5FA" FontSize="12.5" FontWeight="SemiBold" Margin="0,3,0,2" TextTrimming="CharacterEllipsis"/>
-                  <TextBlock x:Name="SummaryCapSub" Text="" Foreground="#9BA0C4" FontSize="11.5" TextWrapping="Wrap"/>
+                  <CheckBox x:Name="ToggleFastMode" AutomationProperties.HelpText="Tryb dotyczy r&#x0119;cznych podpowiedzi. Tryb szybki pomija podgl&#x0105;d przed wys&#x0142;aniem do OpenAI." Style="{StaticResource FfToggleSwitch}" Content="Tryb szybki"/>
+                  <TextBlock x:Name="PrivacyModeText" AutomationProperties.LiveSetting="Polite" Style="{StaticResource FfMainBody}" TextWrapping="Wrap" Margin="0,3,0,2"/>
                 </StackPanel>
               </Border>
-              <Border Grid.Column="2" Background="#1A1C34" BorderBrush="#2F335C" BorderThickness="1" CornerRadius="10" Padding="11,8" Margin="6,0,0,0">
+
+              <Border Style="{StaticResource FfMainCard}" Margin="0,0,0,12" Padding="14,12,6,6">
                 <StackPanel>
-                  <TextBlock x:Name="SummaryAutoHdr" Text="AUTO PYTANIA" Foreground="#8F94BA" FontSize="10.5" FontWeight="Bold"/>
-                  <TextBlock x:Name="SummaryAutoTitle" Text="-" Foreground="#F4F5FA" FontSize="12.5" FontWeight="SemiBold" Margin="0,3,0,2" TextTrimming="CharacterEllipsis"/>
-                  <TextBlock x:Name="SummaryAutoSub" Text="" Foreground="#9BA0C4" FontSize="11.5" TextWrapping="Wrap"/>
+                  <TextBlock x:Name="CmdSectionLabel" Style="{StaticResource FfMainHeading}" Text="Szybkie polecenia" Margin="0,0,8,0"/>
+                  <TextBlock x:Name="ActiveCmdHint" AutomationProperties.LiveSetting="Polite" Foreground="{StaticResource FfMainMuted}" FontSize="12" TextTrimming="CharacterEllipsis" Margin="0,3,8,8"/>
+                  <UniformGrid x:Name="CommandPillsPanel" Columns="2"/>
+                </StackPanel>
+              </Border>
+
+              <Border Style="{StaticResource FfMainCard}" Margin="0,0,0,12" Padding="14,12,6,8">
+                <StackPanel>
+                  <TextBlock Style="{StaticResource FfMainHeading}" Text="Akcje na &#x017C;ywo" Margin="0,0,8,8"/>
+                  <WrapPanel>
+                    <Button x:Name="BtnHint" Style="{StaticResource FfSecondaryBtn}" Content="Podpowiedz" AutomationProperties.Name="Podpowied&#x017A;" Margin="0,0,8,6" IsEnabled="False"/>
+                    <Button x:Name="BtnAdHoc" Style="{StaticResource FfSecondaryBtn}" Content="Wlasne polecenie" AutomationProperties.Name="W&#x0142;asne polecenie" Margin="0,0,8,6" IsEnabled="False"/>
+                    <Button x:Name="BtnCancel" Style="{StaticResource FfSecondaryBtn}" Content="Anuluj" AutomationProperties.Name="Anuluj" Margin="0,0,8,6" IsEnabled="False"/>
+                    <Button x:Name="BtnWrapUp" Style="{StaticResource FfSecondaryBtn}" Content="Podsumuj spotkanie" Margin="0,0,8,6" IsEnabled="False" Visibility="Collapsed"/>
+                    <Button x:Name="BtnClipboardAssist" Style="{StaticResource FfSecondaryBtn}" Content="Ze schowka" Margin="0,0,8,6" IsEnabled="False" Visibility="Collapsed"/>
+                    <Button x:Name="BtnClipboardPick" AutomationProperties.Name="Wybierz akcj&#x0119; dla schowka" Style="{StaticResource FfSecondaryBtn}" Content="..." Margin="0,0,8,6" IsEnabled="False" Visibility="Collapsed"/>
+                  </WrapPanel>
+                </StackPanel>
+              </Border>
+            </StackPanel>
+
+            <Grid Grid.Row="1">
+              <Border x:Name="ReadyCard" Style="{StaticResource FfMainCard}" Margin="0,0,0,12">
+                <StackPanel>
+                  <TextBlock x:Name="ReadyHeadline" Style="{StaticResource FfMainHeading}" Text="Gotowy do pracy w tle"/>
+                  <TextBlock x:Name="ReadyDesc" Style="{StaticResource FfMainBody}" Margin="0,4,0,4"/>
+                  <TextBlock x:Name="ResultsLocation" Style="{StaticResource FfMainBody}"/>
+                </StackPanel>
+              </Border>
+              <Border x:Name="PreviewCard" Visibility="Collapsed" Style="{StaticResource FfMainCard}" BorderBrush="#B9A1FF" Margin="0,0,0,12">
+                <StackPanel>
+                  <WrapPanel Margin="0,0,0,4">
+                    <TextBlock x:Name="PreviewHeader" Style="{StaticResource FfMainHeading}" Text="Podglad pobranej transkrypcji" Margin="0,0,8,3"/>
+                    <Border Background="{StaticResource FfMainTint}" CornerRadius="6" Padding="8,2" Margin="0,0,0,3">
+                      <TextBlock x:Name="PreviewCharCount" Text="0 zn." Foreground="#5830C7" FontSize="11" FontWeight="SemiBold"/>
+                    </Border>
+                  </WrapPanel>
+                  <TextBlock x:Name="PreviewTip" Style="{StaticResource FfMainBody}" Text="Zaznacz tekst, aby przyciac zakres" Margin="0,0,0,8"/>
+                  <TextBox x:Name="PreviewTextBox" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" Height="160"
+                           VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                           Foreground="{StaticResource FfMainInk}" Background="#F7F7FA" BorderBrush="{StaticResource FfMainLine}"
+                           SelectionBrush="#6A3DE8" Padding="8" FontSize="13.5"/>
+                  <WrapPanel Margin="0,10,-6,-6">
+                    <Button x:Name="BtnSlice" Style="{StaticResource FfSecondaryBtn}" Content="Wyslij zaznaczenie" Margin="0,0,6,6" IsEnabled="False"/>
+                    <Button x:Name="BtnRestoreSlice" Style="{StaticResource FfSecondaryBtn}" Content="Calosc" Margin="0,0,6,6" IsEnabled="False"/>
+                    <Button x:Name="BtnApprove" Style="{StaticResource FfPrimaryBtn}" Content="Wyslij do OpenAI" Margin="0,0,6,6" IsEnabled="False"/>
+                  </WrapPanel>
                 </StackPanel>
               </Border>
             </Grid>
-          </StackPanel>
-        </ScrollViewer>
-      </Border>
 
-      <!-- Transcript Preview & Slice -->
-      <Border x:Name="PreviewCard" Visibility="Collapsed" Background="#17192D" BorderBrush="#524496" BorderThickness="1" CornerRadius="14" Padding="16">
-        <Grid>
-          <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="*"/>
-            <RowDefinition Height="Auto"/>
-          </Grid.RowDefinitions>
-          <Grid Grid.Row="0" Margin="0,0,0,10">
-            <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="*"/>
-              <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
-            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-              <TextBlock x:Name="PreviewHeader" Text="Podglad pobranej transkrypcji" Foreground="#F4F5FA" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/>
-              <Border Background="#242744" BorderBrush="#393D66" BorderThickness="1" CornerRadius="8" Padding="8,2" Margin="10,0,0,0" VerticalAlignment="Center">
-                <TextBlock x:Name="PreviewCharCount" Text="0 zn." Foreground="#C4B5FD" FontSize="11" FontWeight="SemiBold"/>
+            <StackPanel x:Name="SessionRail" Grid.Row="2" VerticalAlignment="Top">
+              <Border Style="{StaticResource FfMainCard}" Margin="0,0,0,12">
+                <StackPanel>
+                  <TextBlock Style="{StaticResource FfMainHeading}" Text="Sterowanie sesj&#x0105;" Margin="0,0,0,8"/>
+                  <Button x:Name="BtnAutoQuestions" Style="{StaticResource FfAutoQBtn}" Content="Auto pytania: wyl." IsEnabled="False" HorizontalAlignment="Left"/>
+                  <TextBlock x:Name="AutoSchedule" Visibility="Collapsed" Style="{StaticResource FfMainBody}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                  <StackPanel x:Name="MemoryBar" Margin="0,8,0,0" Visibility="Collapsed">
+                    <CheckBox x:Name="ToggleMemory" Style="{StaticResource FfToggleSwitch}" Content="Pamiec spotkania" IsChecked="True"/>
+                    <CheckBox x:Name="ToggleAutoMemory" Style="{StaticResource FfToggleSwitch}" Content="Bufor lokalny (bez OpenAI)" IsChecked="False"/>
+                    <TextBlock x:Name="MemoryStatusText" Style="{StaticResource FfMainBody}" Text="0 wypowiedzi (RAM)" Margin="0,2,0,6"/>
+                    <WrapPanel>
+                      <Button x:Name="BtnViewMemory" Style="{StaticResource FfSecondaryBtn}" Content="Podglad osi czasu" Padding="8,3" MinHeight="28" Margin="0,0,6,6" IsEnabled="False"/>
+                      <Button x:Name="BtnResetMemory" Style="{StaticResource FfSecondaryBtn}" Content="Resetuj pamiec" Padding="8,3" MinHeight="28" Margin="0,0,0,6" IsEnabled="False"/>
+                    </WrapPanel>
+                  </StackPanel>
+                  <Expander x:Name="SessionSettings" Foreground="{StaticResource FfMainInk}" Margin="0,5,0,0" AutomationProperties.Name="Ustawienia sesji">
+                    <Expander.Header><TextBlock FontWeight="SemiBold" Text="Ustawienia sesji"/></Expander.Header>
+                    <StackPanel Margin="0,8,0,0">
+                      <StackPanel x:Name="AutoQuestionSettings">
+                        <TextBlock Style="{StaticResource FfMainBody}" Text="Cz&#x0119;stotliwo&#x015B;&#x0107; pyta&#x0144;" Margin="0,0,0,3"/>
+                        <ComboBox x:Name="AutoInterval" AutomationProperties.Name="Cz&#x0119;stotliwo&#x015B;&#x0107; pyta&#x0144; automatycznych" SelectedIndex="1" Width="82" MinHeight="26" HorizontalAlignment="Left" Margin="0,0,0,8">
+                          <ComboBoxItem Content="1 min"/><ComboBoxItem Content="2 min"/><ComboBoxItem Content="5 min"/>
+                        </ComboBox>
+                        <TextBlock Style="{StaticResource FfMainBody}" Text="Rola" Margin="0,0,0,3"/>
+                        <ComboBox x:Name="AutoRole" AutomationProperties.Name="Rola pyta&#x0144; automatycznych" SelectedIndex="0" Width="174" MinHeight="26" HorizontalAlignment="Left">
+                          <ComboBoxItem Content="PM / Service Mgr"/>
+                          <ComboBoxItem Content="Project Manager"/>
+                          <ComboBoxItem Content="Service Manager"/>
+                          <ComboBoxItem Content="Tech Lead"/>
+                          <ComboBoxItem Content="Ogolna (brak roli)"/>
+                        </ComboBox>
+                      </StackPanel>
+                      <Button x:Name="BtnExport" Style="{StaticResource FfSecondaryBtn}" Content="Eksportuj pomiary" Visibility="Collapsed" HorizontalAlignment="Left" Margin="0,8,0,0"/>
+                    </StackPanel>
+                  </Expander>
+                </StackPanel>
+              </Border>
+
+              <Border Style="{StaticResource FfMainCard}">
+                <StackPanel>
+                  <TextBlock Style="{StaticResource FfMainHeading}" Text="Diagnostyka" Margin="0,0,0,8"/>
+                  <Button x:Name="BtnDiagFireflies" Style="{StaticResource FfDiagPillBtn}" Margin="0,0,0,5">
+                    <DockPanel>
+                      <Ellipse x:Name="DiagFirefliesDot" Width="7" Height="7" Fill="#6B6B80" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                      <TextBlock x:Name="DiagFirefliesText" Text="Fireflies UIA: ..." TextWrapping="Wrap" VerticalAlignment="Center"/>
+                    </DockPanel>
+                  </Button>
+                  <Button x:Name="BtnDiagOpenAi" Style="{StaticResource FfDiagPillBtn}" Margin="0,0,0,5">
+                    <DockPanel>
+                      <Ellipse x:Name="DiagOpenAiDot" Width="7" Height="7" Fill="#6B6B80" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                      <TextBlock x:Name="DiagOpenAiText" Text="OpenAI: ..." TextWrapping="Wrap" VerticalAlignment="Center"/>
+                    </DockPanel>
+                  </Button>
+                  <Button x:Name="BtnDiagBudgetNotion" Style="{StaticResource FfDiagPillBtn}">
+                    <DockPanel>
+                      <Ellipse x:Name="DiagBudgetDot" Width="7" Height="7" Fill="#6B6B80" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                      <TextBlock x:Name="DiagBudgetText" Text="Budzet/Notion: ..." TextWrapping="Wrap" VerticalAlignment="Center"/>
+                    </DockPanel>
+                  </Button>
+                </StackPanel>
               </Border>
             </StackPanel>
-            <TextBlock Grid.Column="1" x:Name="PreviewTip" Text="Zaznacz tekst, aby przyciac zakres" Foreground="#8F94BA" FontSize="11.5" VerticalAlignment="Center"/>
           </Grid>
+        </StackPanel>
+      </Grid>
+    </ScrollViewer>
 
-          <Border Grid.Row="1" Background="#101222" BorderBrush="#2C2F52" BorderThickness="1" CornerRadius="10" Padding="4">
-            <TextBox x:Name="PreviewTextBox"
-                     IsReadOnly="True"
-                     AcceptsReturn="True"
-                     TextWrapping="Wrap"
-                     VerticalScrollBarVisibility="Auto"
-                     HorizontalScrollBarVisibility="Disabled"
-                     Background="Transparent"
-                     Foreground="#F4F5FA"
-                     CaretBrush="#9B7BFF"
-                     SelectionBrush="#6D4AD8"
-                     BorderThickness="0"
-                     Padding="10,8"
-                     FontSize="13.5"/>
-          </Border>
-
-          <Grid Grid.Row="2" Margin="0,12,0,0">
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
-              <Button x:Name="BtnSlice" Style="{StaticResource FfSecondaryBtn}" Content="Wyslij zaznaczenie" Margin="0,0,8,0" IsEnabled="False"/>
-              <Button x:Name="BtnRestoreSlice" Style="{StaticResource FfSecondaryBtn}" Content="Calosc" IsEnabled="False"/>
-            </StackPanel>
-            <Button x:Name="BtnApprove" Style="{StaticResource FfPrimaryBtn}" HorizontalAlignment="Right" Content="Wyslij do OpenAI" IsEnabled="False"/>
-          </Grid>
-        </Grid>
-      </Border>
-    </Grid>
-
-    <!-- Footer Status Bar -->
-    <Grid Grid.Row="3" Margin="0,12,0,0">
-      <Grid.ColumnDefinitions>
-        <ColumnDefinition Width="*"/>
-        <ColumnDefinition Width="Auto"/>
-      </Grid.ColumnDefinitions>
-      <Border Grid.Column="0" Background="#141628" BorderBrush="#242742" BorderThickness="1" CornerRadius="10" Padding="12,8" Margin="0,0,10,0">
-        <Grid>
-          <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="*"/>
-            <ColumnDefinition Width="Auto"/>
-          </Grid.ColumnDefinitions>
+    <Border Grid.Row="1" Background="White" BorderBrush="{StaticResource FfMainLine}" BorderThickness="0,1,0,0" Padding="12,6">
+      <Grid>
+        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <Grid Grid.Column="0" Margin="0,0,10,0">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
           <Grid Grid.Column="0" VerticalAlignment="Center">
-            <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="Auto"/>
-              <ColumnDefinition Width="*"/>
-            </Grid.ColumnDefinitions>
-            <Ellipse x:Name="FooterDot" Grid.Column="0" Width="8" Height="8" Fill="#8E6BFF" Margin="0,0,9,0" VerticalAlignment="Center"/>
-            <TextBlock x:Name="FooterStatusText" Grid.Column="1" Text="Gotowy." Foreground="#D2D6EE" FontSize="12.5" TextWrapping="Wrap" VerticalAlignment="Center" ToolTip="Gotowy."/>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+            <Ellipse x:Name="FooterDot" Grid.Column="0" Width="8" Height="8" Fill="#6A3DE8" Margin="0,0,8,0" VerticalAlignment="Center"/>
+            <TextBlock x:Name="FooterStatusText" AutomationProperties.LiveSetting="Polite" Grid.Column="1" Text="Gotowy." Foreground="#3C3C4C" FontSize="12.5" TextWrapping="Wrap" VerticalAlignment="Center" ToolTip="Gotowy."/>
           </Grid>
-          <Button Grid.Column="1" x:Name="BtnFooterFix" Style="{StaticResource FfSecondaryBtn}" Background="#4A2736" BorderBrush="#F87171" Foreground="#FFE4E6" Content="" Padding="10,4" FontSize="11.5" Margin="10,0,0,0" Visibility="Collapsed" VerticalAlignment="Center"/>
+          <Button Grid.Column="1" x:Name="BtnFooterFix" Style="{StaticResource FfDangerBtn}" Content="" Padding="8,3" Margin="8,0,0,0" Visibility="Collapsed" VerticalAlignment="Center"/>
         </Grid>
-      </Border>
-      <Button Grid.Column="1" x:Name="BtnExport" Style="{StaticResource FfSecondaryBtn}" Content="Eksportuj pomiary" Visibility="Collapsed" VerticalAlignment="Center"/>
-    </Grid>
+        <Button Grid.Column="1" x:Name="BtnMinimizeTray" Style="{StaticResource FfSecondaryBtn}" Content="Do zasobnika" VerticalAlignment="Center"/>
+      </Grid>
+    </Border>
   </Grid>
 </Grid>
 '@
 
-    $xaml = $xaml.Replace('__FF_MAIN_DARK_STYLES__', (Get-FfWpfDarkControlStylesXaml))
     $reader = New-Object System.Xml.XmlNodeReader ([xml]$xaml)
     $root = [Windows.Markup.XamlReader]::Load($reader)
 
@@ -2747,8 +2727,40 @@ function global:New-FfWpfMainSurface {
     $diagBudgetText = $root.FindName('DiagBudgetText')
     $btnSession = $root.FindName('BtnSessionToggle')
     $cmdSectionLabel = $root.FindName('CmdSectionLabel')
+    $activeCmdHint = $root.FindName('ActiveCmdHint')
+    $privacyModeText = $root.FindName('PrivacyModeText')
+    $settings = $root.FindName('SessionSettings')
     $toggleFast = $root.FindName('ToggleFastMode')
     $pillsPanel = $root.FindName('CommandPillsPanel')
+    $mainShell = $root.FindName('MainShell')
+    $navigation = $root.FindName('MainNavigation')
+    $navItems = $root.FindName('MainNavItems')
+    $workspace = $root.FindName('MainWorkspace')
+    $workspaceLayout = $root.FindName('WorkspaceLayout')
+    $sessionRail = $root.FindName('SessionRail')
+    # Move the existing controls in DIP-based breakpoints without reparenting or resetting focus.
+    $root.Add_SizeChanged({
+        param($sender, $eventArgs)
+        if (-not $eventArgs.WidthChanged) { return }
+        $width = $eventArgs.NewSize.Width
+        $hasSidebar = $width -ge 720
+        $hasRail = $width -ge 960
+        $navWidth = if ($hasSidebar) { 174 } else { 0 }
+        $mainShell.ColumnDefinitions[0].Width = [Windows.GridLength]::new($navWidth)
+        $navItems.ItemWidth = if ($hasSidebar) { 149 } else { [double]::NaN }
+        $navigation.BorderThickness = if ($hasSidebar) { [Windows.Thickness]::new(0,0,1,0) } else { [Windows.Thickness]::new(0,0,0,1) }
+        [Windows.Controls.Grid]::SetColumn($navigation, $(if ($hasSidebar) { 0 } else { 1 }))
+        [Windows.Controls.Grid]::SetRow($workspace, $(if ($hasSidebar) { 0 } else { 1 }))
+        $railWidth = if ($hasRail) { 246 } else { 0 }
+        $railGap = if ($hasRail) { 14 } else { 0 }
+        $workspaceLayout.ColumnDefinitions[1].Width = [Windows.GridLength]::new($railGap)
+        $workspaceLayout.ColumnDefinitions[2].Width = [Windows.GridLength]::new($railWidth)
+        [Windows.Controls.Grid]::SetColumn($sessionRail, $(if ($hasRail) { 2 } else { 0 }))
+        [Windows.Controls.Grid]::SetRow($sessionRail, $(if ($hasRail) { 0 } else { 2 }))
+        [Windows.Controls.Grid]::SetRowSpan($sessionRail, $(if ($hasRail) { 2 } else { 1 }))
+        $tilesWidth = $width - $navWidth - $railGap - $railWidth - 82
+        $pillsPanel.Columns = if ($tilesWidth -ge 540) { 3 } elseif ($tilesWidth -ge 320) { 2 } else { 1 }
+    }.GetNewClosure())
     $btnHint = $root.FindName('BtnHint')
     $btnAdHoc = $root.FindName('BtnAdHoc')
     $btnClipboardAssist = $root.FindName('BtnClipboardAssist')
@@ -2765,16 +2777,10 @@ function global:New-FfWpfMainSurface {
     $btnViewMemory = $root.FindName('BtnViewMemory')
     $btnResetMemory = $root.FindName('BtnResetMemory')
     $btnCancel = $root.FindName('BtnCancel')
-    $activeCmdHint = $root.FindName('ActiveCmdHint')
     $readyCard = $root.FindName('ReadyCard')
     $readyHeadline = $root.FindName('ReadyHeadline')
     $readyDesc = $root.FindName('ReadyDesc')
-    $summaryCmdTitle = $root.FindName('SummaryCmdTitle')
-    $summaryModelInfo = $root.FindName('SummaryModelInfo')
-    $summaryCapTitle = $root.FindName('SummaryCapTitle')
-    $summaryCapSub = $root.FindName('SummaryCapSub')
-    $summaryAutoTitle = $root.FindName('SummaryAutoTitle')
-    $summaryAutoSub = $root.FindName('SummaryAutoSub')
+    $resultsLocation = $root.FindName('ResultsLocation')
     $previewCard = $root.FindName('PreviewCard')
     $previewHeader = $root.FindName('PreviewHeader')
     $previewCharCount = $root.FindName('PreviewCharCount')
@@ -2788,11 +2794,9 @@ function global:New-FfWpfMainSurface {
     $btnFooterFix = $root.FindName('BtnFooterFix')
     $btnExport = $root.FindName('BtnExport')
 
-    if ($null -ne $mainBrandBadge) {
-        $mainBrandBadge.Child = New-FfWpfIconPath -Name 'sparkles' -Size 19 -BrushHex '#FFFFFF'
-    }
+    Set-FfBrandBadge -Badge $mainBrandBadge
     if ($null -ne $btnApiKeyInner) {
-        $keyIco = New-FfWpfIconPath -Name 'key' -Size 12 -BrushHex '#DFD6FF'
+        $keyIco = New-FfWpfIconPath -Name 'key' -Size 12 -BrushHex '#5830C7'
         if ($null -ne $keyIco) {
             $keyIco.Margin = New-Object System.Windows.Thickness(0, 0, 6, 0)
             [void]$btnApiKeyInner.Children.Insert(1, $keyIco)
@@ -2800,60 +2804,78 @@ function global:New-FfWpfMainSurface {
     }
 
     # Set crisp Polish Unicode text and Fireflies icons cleanly from ASCII source
-    $modeBadgeTb.Text = $ModeBadgeText
-    $headerSubtitle.Text = 'Asystent spotka' + [char]0x0144 + ' na ' + [char]0x017C + 'ywo ' + [char]0x2022 + ' Fireflies Desktop + OpenAI'
-    $cmdSectionLabel.Text = 'POLECENIA I SKR' + [char]0x00D3 + 'TY'
-    $toggleFast.Content = 'Tryb szybki (1 skr' + [char]0x00F3 + 't ' + [char]0x2192 + ' OpenAI)'
-    $toggleFast.Visibility = if ($IsDesktop) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
-    Set-FfWpfBtnIconText -Button $btnCommands -IconName 'sliders' -Text 'Polecenia' -IconHex '#C4B5FD' -IconSize 11
-    Set-FfWpfBtnIconText -Button $btnEmotion -IconName 'wave' -Text 'Ton' -IconHex '#C4B5FD' -IconSize 11
-    Set-FfWpfBtnIconText -Button $btnKnowledge -IconName 'book' -Text 'Wiedza' -IconHex '#C4B5FD' -IconSize 11
-    Set-FfWpfBtnIconText -Button $btnMinimizeTray -IconName 'tray' -Text 'Do traya' -IconHex '#C4B5FD' -IconSize 11
+    $modeBadgeTb.Text = switch ($ModeBadgeText) {
+        'Desktop Live' { 'Na ' + [char]0x017C + 'ywo' }
+        'Desktop Demo' { 'Demo offline' }
+        default { $ModeBadgeText }
+    }
+    if ($IsDesktop) { $StartLabel = 'Rozpocznij sesj' + [char]0x0119 }
+    $headerSubtitle.Text = 'Asystent spotka' + [char]0x0144
+    $cmdSectionLabel.Text = 'Szybkie polecenia'
+    $toggleFast.Content = 'Tryb szybki'
+    if (-not $IsDesktop) { $root.FindName('ManualModeCard').Visibility = [Windows.Visibility]::Collapsed }
+    Set-FfWpfBtnIconText -Button $btnCommands -IconName 'sliders' -Text 'Polecenia' -UseButtonForeground -IconSize 11
+    Set-FfWpfBtnIconText -Button $btnEmotion -IconName 'wave' -Text 'Ton' -UseButtonForeground -IconSize 11
+    Set-FfWpfBtnIconText -Button $btnKnowledge -IconName 'book' -Text 'Wiedza' -UseButtonForeground -IconSize 11
+    Set-FfWpfBtnIconText -Button $calendarButton -IconName 'calendar' -Text 'Kalendarz' -UseButtonForeground -IconSize 11
+    Set-FfWpfBtnIconText -Button $btnMinimizeTray -IconName 'tray' -Text 'Do zasobnika' -UseButtonForeground -IconSize 11
+    [Windows.Automation.AutomationProperties]::SetName($btnMinimizeTray, 'Do zasobnika')
+    [Windows.Automation.AutomationProperties]::SetName($calendarButton, 'Kalendarz')
     $btnEmotion.ToolTip = 'Analiza tonu wypowiedzi (opt-in)'
     $btnKnowledge.ToolTip = 'Przegl' + [char]0x0105 + 'darka notatek Notion (tylko odczyt)'
-    Set-FfWpfBtnIconText -Button $btnHint -IconName 'sparkles' -Text ('Podpowied' + [char]0x017A) -IconHex '#FFFFFF' -IconSize 13
-    Set-FfWpfBtnIconText -Button $btnAdHoc -IconName 'chat' -Text ('W' + [char]0x0142 + 'asne polecenie') -IconHex '#C4B5FD' -IconSize 12.5
+    Set-FfWpfBtnIconText -Button $btnHint -IconName 'sparkles' -Text ('Podpowied' + [char]0x017A) -UseButtonForeground -IconSize 13
+    Set-FfWpfBtnIconText -Button $btnAdHoc -IconName 'chat' -Text ('W' + [char]0x0142 + 'asne polecenie') -UseButtonForeground -IconSize 12.5
+    $btnAutoQuestions.ToolTip = if ($ModeBadgeText -eq 'Desktop Demo') {
+        'Symulacja: bez wysy' + [char]0x0142 + 'ki do OpenAI.'
+    } else {
+        'Po osobnej zgodzie asystent wysy' + [char]0x0142 + 'a fragmenty rozmowy do OpenAI bez podgl' + [char]0x0105 + 'du.'
+    }
     $btnAdHoc.ToolTip = ('Jednorazowe w' + [char]0x0142 + 'asne pytanie (skr' + [char]0x00F3 + 't na karcie: Ctrl+Alt+Q, Enter wysy' + [char]0x0142 + 'a)')
     if ($null -ne $btnClipboardAssist) {
         $btnClipboardAssist.Visibility = if ($IsDesktop) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
-        Set-FfWpfBtnIconText -Button $btnClipboardAssist -IconName 'copy' -Text 'Ze schowka' -IconHex '#C4B5FD' -IconSize 12
+        Set-FfWpfBtnIconText -Button $btnClipboardAssist -IconName 'copy' -Text 'Ze schowka' -UseButtonForeground -IconSize 12
         $btnClipboardAssist.ToolTip = ('Przetw' + [char]0x00F3 + 'rz tekst ze schowka lub zaznaczenia poza spotkaniem')
     }
     if ($null -ne $btnClipboardPick) {
         $btnClipboardPick.Visibility = if ($IsDesktop) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
-        Set-FfWpfBtnIconText -Button $btnClipboardPick -IconName 'sliders' -Text 'Akcja...' -IconHex '#C4B5FD' -IconSize 11
+        Set-FfWpfBtnIconText -Button $btnClipboardPick -IconName 'sliders' -Text 'Akcja...' -UseButtonForeground -IconSize 11
         $btnClipboardPick.ToolTip = ('Wybierz konkretn' + [char]0x0105 + ' akcj' + [char]0x0119 + ' lub wpisz pytanie dla tekstu ze schowka')
     }
     if ($null -ne $btnWrapUp) {
         $btnWrapUp.Visibility = if ($IsDesktop) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
-        Set-FfWpfBtnIconText -Button $btnWrapUp -IconName 'book' -Text 'Podsumuj spotkanie' -IconHex '#9EEAD9' -IconSize 12
+        Set-FfWpfBtnIconText -Button $btnWrapUp -IconName 'book' -Text 'Podsumuj spotkanie' -UseButtonForeground -IconSize 12
         $btnWrapUp.ToolTip = ('Wygeneruj podsumowanie spotkania (MoM), Action Items i szkic maila follow-up')
     }
     if ($null -ne $memoryBar) {
         $memoryBar.Visibility = if ($IsDesktop) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
     }
     if ($null -ne $toggleMemory) {
-        $toggleMemory.Content = ('Pami' + [char]0x0119 + [char]0x0107 + ' spotkania (Running Context)')
+        $toggleMemory.Content = ('Pami' + [char]0x0119 + [char]0x0107 + ' spotkania')
     }
     if ($null -ne $toggleAutoMemory) {
-        $toggleAutoMemory.Content = 'Auto bufor (0 API)'
+        $toggleAutoMemory.Content = 'Bufor lokalny (bez OpenAI)'
         $toggleAutoMemory.ToolTip = ('Co 2 min lokalnie pobiera now' + [char]0x0105 + ' tre' + [char]0x015B + [char]0x0107 + ' z Fireflies wy' + [char]0x0142 + [char]0x0105 + 'cznie do pami' + [char]0x0119 + 'ci RAM (bez OpenAI). Mo' + [char]0x017C + 'e na chwil' + [char]0x0119 + ' rozwin' + [char]0x0105 + [char]0x0107 + ' panel Fireflies.')
     }
     if ($null -ne $btnViewMemory) {
-        Set-FfWpfBtnIconText -Button $btnViewMemory -IconName 'book' -Text ('Podgl' + [char]0x0105 + 'd osi czasu') -IconHex '#C4B5FD' -IconSize 11
+        Set-FfWpfBtnIconText -Button $btnViewMemory -IconName 'book' -Text ('Podgl' + [char]0x0105 + 'd osi czasu') -UseButtonForeground -IconSize 11
     }
     if ($null -ne $btnResetMemory) {
-        Set-FfWpfBtnIconText -Button $btnResetMemory -IconName 'undo' -Text ('Resetuj pami' + [char]0x0119 + [char]0x0107) -IconHex '#C4B5FD' -IconSize 11
+        Set-FfWpfBtnIconText -Button $btnResetMemory -IconName 'undo' -Text ('Resetuj pami' + [char]0x0119 + [char]0x0107) -UseButtonForeground -IconSize 11
     }
-    Set-FfWpfBtnIconText -Button $btnCancel -IconName 'close' -Text 'Anuluj' -IconHex '#B6B8CE' -IconSize 11.5
-    Set-FfWpfBtnIconText -Button $btnSession -IconName 'play' -Text $StartLabel -IconHex '#FFFFFF' -IconSize 11.5
+    Set-FfWpfBtnIconText -Button $btnCancel -IconName 'close' -Text 'Anuluj' -UseButtonForeground -IconSize 11.5
+    Set-FfWpfBtnIconText -Button $btnSession -IconName 'play' -Text $StartLabel -UseButtonForeground -IconSize 11.5
+    [Windows.Automation.AutomationProperties]::SetName($btnSession, $StartLabel)
     $previewHeader.Text = 'Podgl' + [char]0x0105 + 'd pobranej transkrypcji'
     $previewTip.Text = 'Zaznacz tekst, aby wys' + [char]0x0142 + 'a' + [char]0x0107 + ' tylko wycinek'
-    Set-FfWpfBtnIconText -Button $btnSlice -IconName 'copy' -Text ('Wy' + [char]0x015B + 'lij zaznaczenie') -IconHex '#C4B5FD' -IconSize 12
-    Set-FfWpfBtnIconText -Button $btnRestoreSlice -IconName 'undo' -Text ('Ca' + [char]0x0142 + 'o' + [char]0x015B + [char]0x0107) -IconHex '#C4B5FD' -IconSize 12
-    Set-FfWpfBtnIconText -Button $btnApprove -IconName 'send' -Text $ApproveLabel -IconHex '#FFFFFF' -IconSize 12.5
-    Set-FfWpfBtnIconText -Button $btnExport -IconName 'folder' -Text 'Eksportuj pomiary' -IconHex '#C4B5FD' -IconSize 12
+    Set-FfWpfBtnIconText -Button $btnSlice -IconName 'copy' -Text ('Wy' + [char]0x015B + 'lij zaznaczenie') -UseButtonForeground -IconSize 12
+    Set-FfWpfBtnIconText -Button $btnRestoreSlice -IconName 'undo' -Text ('Ca' + [char]0x0142 + 'o' + [char]0x015B + [char]0x0107) -UseButtonForeground -IconSize 12
+    Set-FfWpfBtnIconText -Button $btnApprove -IconName 'send' -Text $ApproveLabel -UseButtonForeground -IconSize 12.5
+    Set-FfWpfBtnIconText -Button $btnExport -IconName 'folder' -Text 'Eksportuj pomiary' -UseButtonForeground -IconSize 12
     if ($HasExport) { $btnExport.Visibility = [System.Windows.Visibility]::Visible }
+    if (-not $IsDesktop) {
+        $root.FindName('AutoQuestionSettings').Visibility = [System.Windows.Visibility]::Collapsed
+        if (-not $HasExport) { $settings.Visibility = [System.Windows.Visibility]::Collapsed }
+    }
 
     $ctx = [pscustomobject]@{
         Connected = $false
@@ -2870,6 +2892,7 @@ function global:New-FfWpfMainSurface {
         LastReadyKey = ''
         LastStatusKind = ''
         LastShowPreview = $null
+        PendingPreviewReveal = $null
         LastDiagKey = ''
         LastFooterFixKey = ''
         FooterFixActionId = ''
@@ -2886,134 +2909,131 @@ function global:New-FfWpfMainSurface {
         $dtl = if ($Info.PSObject.Properties['Detail']) { [string]$Info.Detail } else { '' }
         $act = if ($Info.PSObject.Properties['ActionId']) { [string]$Info.ActionId } else { '' }
         if ($lbl -and $Tb.Text -cne $lbl) { $Tb.Text = $lbl }
+        [Windows.Automation.AutomationProperties]::SetName($Btn, $Tb.Text)
         if ([string]$Btn.ToolTip -cne $dtl) { $Btn.ToolTip = $dtl }
         switch ($lvl) {
             'ok' {
-                $Dot.Fill = New-FfWpfBrush '#4ADE80'
-                $Btn.Background = New-FfWpfBrush '#142E25'
-                $Btn.BorderBrush = New-FfWpfBrush '#286B51'
-                $Btn.Foreground = New-FfWpfBrush '#A7F3D0'
+                $Dot.Fill = New-FfWpfBrush '#0F7A3E'
+                $Btn.Background = New-FfWpfBrush '#EAF7EF'
+                $Btn.BorderBrush = New-FfWpfBrush '#BFE6CD'
+                $Btn.Foreground = New-FfWpfBrush '#0F7A3E'
             }
             'warn' {
-                $Dot.Fill = New-FfWpfBrush '#FBBF24'
-                $Btn.Background = New-FfWpfBrush '#2C2214'
-                $Btn.BorderBrush = New-FfWpfBrush '#926119'
-                $Btn.Foreground = New-FfWpfBrush '#FDE68A'
+                $Dot.Fill = New-FfWpfBrush '#8A5000'
+                $Btn.Background = New-FfWpfBrush '#FFF6E6'
+                $Btn.BorderBrush = New-FfWpfBrush '#F6D69C'
+                $Btn.Foreground = New-FfWpfBrush '#8A5000'
             }
             'err' {
-                $Dot.Fill = New-FfWpfBrush '#F87171'
-                $Btn.Background = New-FfWpfBrush '#361722'
-                $Btn.BorderBrush = New-FfWpfBrush '#B9384F'
-                $Btn.Foreground = New-FfWpfBrush '#FECDD3'
+                $Dot.Fill = New-FfWpfBrush '#B4232A'
+                $Btn.Background = New-FfWpfBrush '#FDEEEE'
+                $Btn.BorderBrush = New-FfWpfBrush '#F4C4C4'
+                $Btn.Foreground = New-FfWpfBrush '#B4232A'
             }
             default {
-                $Dot.Fill = New-FfWpfBrush '#8B90B5'
-                $Btn.Background = New-FfWpfBrush '#141628'
-                $Btn.BorderBrush = New-FfWpfBrush '#2D3154'
-                $Btn.Foreground = New-FfWpfBrush '#C8CCE6'
+                $Dot.Fill = New-FfWpfBrush '#6B6B80'
+                $Btn.Background = New-FfWpfBrush '#FFFFFF'
+                $Btn.BorderBrush = New-FfWpfBrush '#D2D2DD'
+                $Btn.Foreground = New-FfWpfBrush '#55556A'
             }
         }
         return $act
     }.GetNewClosure()
 
-    $pillTplXml = '<ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" TargetType="Button"><Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="10" Padding="{TemplateBinding Padding}"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border></ControlTemplate>'
-    $pillTemplate = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader ([xml]$pillTplXml)))
+    $tileStyle = $root.FindResource('FfMainTile')
     $dangerBtnStyle = $root.FindResource('FfDangerBtn')
     $primaryBtnStyle = $root.FindResource('FfPrimaryBtn')
+    $secondaryBtnStyle = $root.FindResource('FfSecondaryBtn')
 
     $refreshReadyCopy = {
-        if ($ctx.Connected) {
-            $readyHeadline.Text = if ($IsDesktop) { 'Asystent gotowy. Nagranie jest sprawdzane przy odczycie.' } else { 'Sesja aktywna' }
-            if ($IsDesktop -and $ctx.FastMode) {
-                $readyDesc.Text = 'Tryb szybki aktywny: naci' + [char]0x015B + 'nij dowolny skr' + [char]0x00F3 + 't (lub przycisk Logitech Options+), aby natychmiast pobra' + [char]0x0107 + ' transkrypcj' + [char]0x0119 + ', wys' + [char]0x0142 + 'a' + [char]0x0107 + ' j' + [char]0x0105 + ' do OpenAI i skopiowa' + [char]0x0107 + ' wynik.'
-            } elseif ($IsDesktop) {
-                $readyDesc.Text = 'Tryb podgl' + [char]0x0105 + 'du aktywny: po klikni' + [char]0x0119 + 'ciu Podpowied' + [char]0x017A + ' lub u' + [char]0x017C + 'yciu skr' + [char]0x00F3 + 'tu zobaczysz tu fragment transkrypcji do sprawdzenia i ewentualnego przyci' + [char]0x0119 + 'cia przed wys' + [char]0x0142 + 'aniem.'
+        if ($IsDesktop) {
+            $privacyModeText.Text = if ($ModeBadgeText -eq 'Desktop Demo') {
+                'Demo: bez po' + [char]0x0142 + [char]0x0105 + 'czenia z OpenAI i Fireflies.'
+            } elseif ($ctx.FastMode) {
+                'R' + [char]0x0119 + 'czne podpowiedzi (tryb szybki): wysy' + [char]0x0142 + 'ka fragmentu transkrypcji do OpenAI bez podgl' + [char]0x0105 + 'du.'
             } else {
-                $readyDesc.Text = 'Sesja demonstracyjna gotowa: wybierz polecenie powy' + [char]0x017C + 'ej i kliknij Podpowied' + [char]0x017A + ' lub u' + [char]0x017C + 'yj skr' + [char]0x00F3 + 'tu klawiszowego.'
+                'R' + [char]0x0119 + 'czne podpowiedzi (tryb podgl' + [char]0x0105 + 'du): sprawdzasz fragment transkrypcji przed wys' + [char]0x0142 + 'aniem do OpenAI.'
             }
         } else {
-            $readyHeadline.Text = 'Rozpocznij sesj' + [char]0x0119 + ', aby aktywowa' + [char]0x0107 + ' skr' + [char]0x00F3 + 'ty'
-            $readyDesc.Text = 'Kliknij ' + $ctx.StartLabel + ' w prawym g' + [char]0x00F3 + 'rnym rogu. Po po' + [char]0x0142 + [char]0x0105 + 'czeniu skr' + [char]0x00F3 + 'ty globalne dzia' + [char]0x0142 + 'aj' + [char]0x0105 + ' z ka' + [char]0x017C + 'dego okna (r' + [char]0x00F3 + 'wnie' + [char]0x017C + ' w tle podczas spotkania).'
+            $privacyModeText.Visibility = [System.Windows.Visibility]::Collapsed
         }
-        if ($IsDesktop -and $ctx.FastMode) {
-            if ($null -ne $summaryCapTitle) { $summaryCapTitle.Text = 'Tryb szybki (1 klik / skr' + [char]0x00F3 + 't)' }
-            if ($null -ne $summaryCapSub) { $summaryCapSub.Text = 'Bezpo' + [char]0x015B + 'rednio do OpenAI i karty' }
-        } elseif ($IsDesktop) {
-            if ($null -ne $summaryCapTitle) { $summaryCapTitle.Text = 'Podgl' + [char]0x0105 + 'd przed wys' + [char]0x0142 + 'aniem' }
-            if ($null -ne $summaryCapSub) { $summaryCapSub.Text = 'Sprawdzenie lub przyci' + [char]0x0119 + 'cie tekstu' }
+        if ($ctx.Connected) {
+            $readyHeadline.Text = if ($IsDesktop -and -not $ctx.FastMode) { 'Podgl' + [char]0x0105 + 'd rozmowy' } else { 'Wyniki na ' + [char]0x017C + 'ywo' }
+            $readyDesc.Text = if ($IsDesktop -and -not $ctx.FastMode) {
+                'Wybierz polecenie i naci' + [char]0x015B + 'nij Podpowied' + [char]0x017A + ', aby sprawdzi' + [char]0x0107 + ' pobrany fragment.'
+            } else {
+                'Wybierz polecenie i naci' + [char]0x015B + 'nij Podpowied' + [char]0x017A + ' lub u' + [char]0x017C + 'yj skr' + [char]0x00F3 + 'tu.'
+            }
         } else {
-            if ($null -ne $summaryCapTitle) { $summaryCapTitle.Text = 'Sesja Demo (offline)' }
-            if ($null -ne $summaryCapSub) { $summaryCapSub.Text = 'Bez po' + [char]0x0142 + [char]0x0105 + 'czenia z OpenAI / Fireflies' }
+            $readyHeadline.Text = 'Akcje dost' + [char]0x0119 + 'pne po rozpocz' + [char]0x0119 + 'ciu sesji'
+            $readyDesc.Text = 'Po starcie skr' + [char]0x00F3 + 'ty dzia' + [char]0x0142 + 'aj' + [char]0x0105 + ' tak' + [char]0x017C + 'e w tle.'
         }
-        $ivLbl = if ($null -ne $autoInterval -and $autoInterval.SelectedIndex -ge 0) { 'Co ' + @('1 min','2 min','5 min')[$autoInterval.SelectedIndex] } else { 'Co 2 min' }
-        $rlLbl = if ($null -ne $autoRole -and $autoRole.SelectedIndex -ge 0) { [string]$autoRole.SelectedItem.Content } else { 'PM / Service Mgr' }
-        $autoOn = ([string]$btnAutoQuestions.Content -ceq 'Auto pytania: WL.')
-        if ($null -ne $summaryAutoTitle) {
-            $summaryAutoTitle.Text = if ($autoOn) { 'Aktywne (' + $ivLbl + ')' } else { 'Wy' + [char]0x0142 + [char]0x0105 + 'czone' }
-        }
-        if ($null -ne $summaryAutoSub) {
-            $summaryAutoSub.Text = 'Rola: ' + $rlLbl
-        }
+        $resultsLocation.Text = 'Odpowied' + [char]0x017A + ' pojawia si' + [char]0x0119 + ' na karcie lub w oknie wyniku, zgodnie z ustawieniami polecenia.'
     }.GetNewClosure()
 
     $renderCommands = {
         param([object[]]$CommandDefs, [string]$ActiveId)
         $ctx.Commands = @($CommandDefs)
-        if ($ActiveId) { $ctx.ActiveCommandId = $ActiveId }
+        $ctx.ActiveCommandId = $ActiveId
+        $focusedElement = [Windows.Input.Keyboard]::FocusedElement
+        $focusedId = if ($pillsPanel.IsKeyboardFocusWithin -and $focusedElement -is [Windows.Controls.Button]) { [string]$focusedElement.Tag } else { '' }
         $pillsPanel.Children.Clear()
+        $focusedTile = $null
+        $selectedLabel = ''
 
-        $activeTitle = ''
-        $activeSc = ''
-        $activeModel = ''
-        $activeEffort = ''
         $idx = 0
         foreach ($cmd in $ctx.Commands) {
             $cid = [string]$cmd.Id
             $cname = [string]$cmd.Name
             $csc = if ($cmd.PSObject.Properties['Shortcut']) { [string]$cmd.Shortcut } else { '' }
             $isAct = ($cid -ceq $ctx.ActiveCommandId)
+            $label = if ($isAct) { 'Wybrane: ' + $cname } else { $cname }
+            if ($isAct) { $selectedLabel = $label }
+            $accessLabel = if ($csc) { $label + ', skr' + [char]0x00F3 + 't: ' + $csc } else { $label }
+            $pillBtn = New-Object Windows.Controls.Button
+            $pillBtn.Style = $tileStyle
+            $pillBtn.Tag = $cid
+            $pillBtn.ToolTip = $accessLabel
+            [Windows.Automation.AutomationProperties]::SetName($pillBtn, $accessLabel)
             if ($isAct) {
-                $activeTitle = $cname
-                $activeSc = $csc
-                $activeModel = if ($cmd.PSObject.Properties['Model']) { [string]$cmd.Model } else { '' }
-                $activeEffort = if ($cmd.PSObject.Properties['ReasoningEffort']) { [string]$cmd.ReasoningEffort } else { 'auto' }
+                $pillBtn.Background = New-FfWpfBrush '#F4F1FF'
+                $pillBtn.BorderBrush = New-FfWpfBrush '#6A3DE8'
+                $pillBtn.Foreground = New-FfWpfBrush '#5830C7'
             }
 
-            $pillBtn = New-Object System.Windows.Controls.Button
-            $pillBtn.Margin = [System.Windows.Thickness]::new(0, 0, 8, 8)
-            $pillBtn.Padding = [System.Windows.Thickness]::new(12, 7, 12, 7)
-            $pillBtn.Cursor = [System.Windows.Input.Cursors]::Hand
-            $pillBtn.BorderThickness = [System.Windows.Thickness]::new(1)
-            $pillBtn.Background = if ($isAct) { New-FfWpfBrush '#2B2252' } else { New-FfWpfBrush '#1F213B' }
-            $pillBtn.BorderBrush = if ($isAct) { New-FfWpfBrush '#9373FF' } else { New-FfWpfBrush '#33365A' }
-            $pillBtn.Foreground = if ($isAct) { New-FfWpfBrush '#FFFFFF' } else { New-FfWpfBrush '#D6D9EE' }
-            $pillBtn.FontSize = 12.5
-            $pillBtn.FontWeight = if ($isAct) { [System.Windows.FontWeights]::SemiBold } else { [System.Windows.FontWeights]::Normal }
-            $pillBtn.Template = $pillTemplate
+            $tile = New-Object Windows.Controls.StackPanel
+            $symbol = New-Object Windows.Controls.Border
+            $symbol.Background = New-FfWpfBrush '#EBE5FF'
+            $symbol.CornerRadius = [Windows.CornerRadius]::new(6)
+            $symbol.Width = 23
+            $symbol.Height = 23
+            $symbol.HorizontalAlignment = [Windows.HorizontalAlignment]::Left
+            $iconName = switch -Wildcard ($cid) {
+                'summar*' { 'book' }
+                '*question*' { 'chat' }
+                '*action*' { 'check' }
+                default { 'sparkles' }
+            }
+            $symbol.Child = New-FfWpfIconPath -Name $iconName -Size 12 -BrushHex '#5830C7'
+            [void]$tile.Children.Add($symbol)
 
-            $sp = New-Object System.Windows.Controls.StackPanel
-            $sp.Orientation = [System.Windows.Controls.Orientation]::Horizontal
-            $lbl = New-Object System.Windows.Controls.TextBlock
+            $lbl = New-Object Windows.Controls.TextBlock
             $lbl.Text = $cname
-            $lbl.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
-            [void]$sp.Children.Add($lbl)
+            $lbl.TextTrimming = [Windows.TextTrimming]::CharacterEllipsis
+            $lbl.Margin = [Windows.Thickness]::new(0,3,0,0)
+            [void]$tile.Children.Add($lbl)
             if ($csc) {
-                $scBorder = New-Object System.Windows.Controls.Border
-                $scBorder.Background = if ($isAct) { New-FfWpfBrush '#42337A' } else { New-FfWpfBrush '#141629' }
-                $scBorder.BorderBrush = if ($isAct) { New-FfWpfBrush '#7B61DB' } else { New-FfWpfBrush '#2D3054' }
-                $scBorder.BorderThickness = [System.Windows.Thickness]::new(1)
-                $scBorder.CornerRadius = [System.Windows.CornerRadius]::new(5)
-                $scBorder.Padding = [System.Windows.Thickness]::new(6, 1, 6, 1)
-                $scBorder.Margin = [System.Windows.Thickness]::new(8, 0, 0, 0)
-                $scTb = New-Object System.Windows.Controls.TextBlock
+                $scTb = New-Object Windows.Controls.TextBlock
                 $scTb.Text = $csc
-                $scTb.Foreground = if ($isAct) { New-FfWpfBrush '#E3DAFF' } else { New-FfWpfBrush '#9BA0C4' }
+                $scTb.TextTrimming = [Windows.TextTrimming]::CharacterEllipsis
+                $scTb.Foreground = New-FfWpfBrush '#55556A'
+                $scTb.FontFamily = Get-FfWpfConsolasFont
                 $scTb.FontSize = 11
-                $scTb.FontWeight = [System.Windows.FontWeights]::SemiBold
-                $scBorder.Child = $scTb
-                [void]$sp.Children.Add($scBorder)
+                $scTb.Margin = [Windows.Thickness]::new(0,2,0,0)
+                [void]$tile.Children.Add($scTb)
             }
-            $pillBtn.Content = $sp
+            $pillBtn.Content = $tile
+            if ($focusedId -and $focusedId -ceq $cid) { $focusedTile = $pillBtn }
             $capturedIdx = $idx
             $capturedId = $cid
             $cbSelect = $OnSelectCommand
@@ -3023,22 +3043,17 @@ function global:New-FfWpfMainSurface {
             [void]$pillsPanel.Children.Add($pillBtn)
             $idx++
         }
-
-        if ($activeTitle) {
-            $mdlShow = if ($activeModel) { $activeModel } else { 'gpt-5.4-mini (domy' + [char]0x015B + 'lny)' }
-            $effShow = if ($activeEffort -and $activeEffort -cne 'auto') { ' ' + [char]0x00B7 + ' ' + $activeEffort } else { '' }
-            $activeCmdHint.Text = 'Wybrane: ' + $activeTitle + $(if ($activeSc) { ' (' + $activeSc + ')' } else { '' }) + $(if ($activeModel -or ($activeEffort -and $activeEffort -cne 'auto')) { '  [' + $mdlShow + $effShow + ']' } else { '' })
-            if ($null -ne $summaryCmdTitle) {
-                $summaryCmdTitle.Text = $activeTitle + $(if ($activeSc) { ' (' + $activeSc + ')' } else { '' })
-            }
-            if ($null -ne $summaryModelInfo) {
-                $effTxt = if ($activeEffort -and $activeEffort -cne 'auto') { $activeEffort } else { 'auto (none)' }
-                $summaryModelInfo.Text = 'Model: ' + $mdlShow + ' ' + [char]0x00B7 + ' Moc: ' + $effTxt
-            }
-        } else {
-            $activeCmdHint.Text = ''
-        }
+        if ($null -ne $focusedTile) { [void]$focusedTile.Focus() }
+        $activeCmdHint.Text = $selectedLabel
+        $activeCmdHint.ToolTip = if ($selectedLabel) { $selectedLabel } else { $null }
     }.GetNewClosure()
+
+    $revealPreview = [Action]({
+        $ctx.PendingPreviewReveal = $null
+        if ($ctx.LastShowPreview -eq $true -and $previewCard.IsVisible) {
+            $previewCard.BringIntoView()
+        }
+    }.GetNewClosure())
 
     $syncState = {
         param(
@@ -3068,32 +3083,35 @@ function global:New-FfWpfMainSurface {
         if ($connChanged -or $busyChanged) {
             if ($Connected) {
                 if ($connChanged) {
-                    Set-FfWpfBtnIconText -Button $btnSession -IconName 'stop' -Text 'Zatrzymaj' -IconHex '#FCA5A5' -IconSize 11.5
+                    $stopLabel = 'Zatrzymaj sesj' + [char]0x0119
+                    Set-FfWpfBtnIconText -Button $btnSession -IconName 'stop' -Text $stopLabel -UseButtonForeground -IconSize 11.5
+                    [Windows.Automation.AutomationProperties]::SetName($btnSession, $stopLabel)
                     $btnSession.Style = $dangerBtnStyle
                 }
                 $btnSession.IsEnabled = $StopEnabled
                 if ($CancelEnabled) {
-                    $connBadge.Background = New-FfWpfBrush '#261F45'
-                    $connBadge.BorderBrush = New-FfWpfBrush '#7C5CFF'
-                    $connDot.Fill = New-FfWpfBrush '#A78BFA'
+                    $connBadge.Background = New-FfWpfBrush '#F4F1FF'
+                    $connBadge.BorderBrush = New-FfWpfBrush '#B9A1FF'
+                    $connDot.Fill = New-FfWpfBrush '#6A3DE8'
                     $connText.Text = 'Przetwarzam' + [char]0x2026
-                    $connText.Foreground = New-FfWpfBrush '#E3DAFF'
+                    $connText.Foreground = New-FfWpfBrush '#5830C7'
                 } else {
-                    $connBadge.Background = New-FfWpfBrush '#142E25'
-                    $connBadge.BorderBrush = New-FfWpfBrush '#286B51'
-                    $connDot.Fill = New-FfWpfBrush '#4ADE80'
-                    $connText.Text = if ($IsDesktop) { 'Asystent aktywny' } else { 'Po' + [char]0x0142 + [char]0x0105 + 'czono' }
-                    $connText.Foreground = New-FfWpfBrush '#86EFAC'
+                    $connBadge.Background = New-FfWpfBrush '#EAF7EF'
+                    $connBadge.BorderBrush = New-FfWpfBrush '#BFE6CD'
+                    $connDot.Fill = New-FfWpfBrush '#0F7A3E'
+                    $connText.Text = 'Sesja trwa'
+                    $connText.Foreground = New-FfWpfBrush '#0F7A3E'
                 }
             } else {
                 if ($connChanged) {
-                    Set-FfWpfBtnIconText -Button $btnSession -IconName 'play' -Text $ctx.StartLabel -IconHex '#FFFFFF' -IconSize 11.5
+                    Set-FfWpfBtnIconText -Button $btnSession -IconName 'play' -Text $ctx.StartLabel -UseButtonForeground -IconSize 11.5
+                    [Windows.Automation.AutomationProperties]::SetName($btnSession, $ctx.StartLabel)
                     $btnSession.Style = $primaryBtnStyle
-                    $connBadge.Background = New-FfWpfBrush '#1D2036'
-                    $connBadge.BorderBrush = New-FfWpfBrush '#33375A'
-                    $connDot.Fill = New-FfWpfBrush '#8B90B5'
-                    $connText.Text = 'Gotowy'
-                    $connText.Foreground = New-FfWpfBrush '#C8CCE6'
+                    $connBadge.Background = New-FfWpfBrush '#EFEFF4'
+                    $connBadge.BorderBrush = New-FfWpfBrush '#E4E4EC'
+                    $connDot.Fill = New-FfWpfBrush '#6B6B80'
+                    $connText.Text = 'Sesja nieaktywna'
+                    $connText.Foreground = New-FfWpfBrush '#55556A'
                 }
                 $btnSession.IsEnabled = $StartEnabled
             }
@@ -3104,6 +3122,8 @@ function global:New-FfWpfMainSurface {
         }
 
         $btnHint.IsEnabled = $HintEnabled
+        $hintStyle = if ($Connected -and $HintEnabled -and -not $ApproveEnabled) { $primaryBtnStyle } else { $secondaryBtnStyle }
+        if ($btnHint.Style -ne $hintStyle) { $btnHint.Style = $hintStyle }
         $btnAdHoc.IsEnabled = $HintEnabled -and $IsDesktop
         if ($null -ne $btnClipboardAssist) { $btnClipboardAssist.IsEnabled = $HintEnabled -and $IsDesktop }
         if ($null -ne $btnClipboardPick) { $btnClipboardPick.IsEnabled = $HintEnabled -and $IsDesktop }
@@ -3122,7 +3142,7 @@ function global:New-FfWpfMainSurface {
         try { if ($toggleFast.IsChecked -ne $FastChecked) { $toggleFast.IsChecked = $FastChecked } } finally { $ctx.SuppressToggle = $false }
 
         if ($ctx.LastHasApiKey -ne $HasApiKey) {
-            $apiKeyDot.Fill = if ($HasApiKey) { New-FfWpfBrush '#4ADE80' } else { New-FfWpfBrush '#FBBF24' }
+            $apiKeyDot.Fill = if ($HasApiKey) { New-FfWpfBrush '#0F7A3E' } else { New-FfWpfBrush '#8A5000' }
             $ctx.LastHasApiKey = $HasApiKey
         }
         $tipTxt = if ($HasApiKey -and $ApiKeyMasked) { 'Klucz API: ' + $ApiKeyMasked } elseif ($HasApiKey) { 'Klucz API skonfigurowany' } else { 'Kliknij, aby zapisa' + [char]0x0107 + ' klucz OpenAI (DPAPI)' }
@@ -3137,6 +3157,8 @@ function global:New-FfWpfMainSurface {
                 $readyCard.Visibility = [System.Windows.Visibility]::Collapsed
                 $previewCard.Visibility = [System.Windows.Visibility]::Visible
                 $ctx.LastShowPreview = $true
+                # Wait for layout; scroll the preview into view without moving focus or the caret.
+                $ctx.PendingPreviewReveal = $previewCard.Dispatcher.BeginInvoke([Windows.Threading.DispatcherPriority]::Background, $revealPreview)
             }
         } else {
             if ($previewBox.Text) { $previewBox.Text = '' }
@@ -3144,6 +3166,10 @@ function global:New-FfWpfMainSurface {
                 $previewCard.Visibility = [System.Windows.Visibility]::Collapsed
                 $readyCard.Visibility = [System.Windows.Visibility]::Visible
                 $ctx.LastShowPreview = $false
+                if ($null -ne $ctx.PendingPreviewReveal) {
+                    [void]$ctx.PendingPreviewReveal.Abort()
+                    $ctx.PendingPreviewReveal = $null
+                }
             }
         }
 
@@ -3189,10 +3215,10 @@ function global:New-FfWpfMainSurface {
         }
         if ($ctx.LastStatusKind -cne $statusKind) {
             $footerDot.Fill = switch ($statusKind) {
-                'err' { New-FfWpfBrush '#F87171' }
-                'busy' { New-FfWpfBrush '#A78BFA' }
-                'ok' { New-FfWpfBrush '#4ADE80' }
-                default { New-FfWpfBrush '#8E6BFF' }
+                'err' { New-FfWpfBrush '#B4232A' }
+                'busy' { New-FfWpfBrush '#6A3DE8' }
+                'ok' { New-FfWpfBrush '#0F7A3E' }
+                default { New-FfWpfBrush '#6A3DE8' }
             }
             $ctx.LastStatusKind = $statusKind
         }
