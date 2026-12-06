@@ -2,13 +2,22 @@ import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { createNotionClient } from '../notion/notion-client.mjs';
 import { loadNotionSourcesConfigFromFile } from '../notion/notion-config.mjs';
 import { createArchive, privateStore } from './archive.mjs';
 import { analyze } from './analysis.mjs';
 
 const assets = new Map([['/',['index.html','text/html']],['/calendar.css',['calendar.css','text/css']],['/ui.mjs',['ui.mjs','text/javascript']],['/dates.mjs',['dates.mjs','text/javascript']]]);
+async function readFavicon() {
+  try {
+    const text=(await readFile(new URL('./web/favicon.ico.b64',import.meta.url),'ascii')).replace(/\s/g,'');
+    if (text.length !== 7984) return null;
+    const bytes=Buffer.from(text,'base64');
+    return createHash('sha256').update(bytes).digest('hex')==='7e4ac0683af5a478660351c4eda6e363735c4be9f96735d18270179bfeb52f69' ? bytes : null;
+  } catch { return null; }
+}
+
 export async function serveCalendar(archive, ai, {socketPath}={}) {
   const session = randomBytes(32).toString('hex');
   let aiPending = false;
@@ -20,6 +29,11 @@ export async function serveCalendar(archive, ai, {socketPath}={}) {
     res.setHeader('Content-Security-Policy',"default-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'");
     if (req.headers.host !== new URL(origin).host || (req.headers.origin && req.headers.origin !== origin)) { res.writeHead(403).end(); return; }
     try {
+      if (req.method === 'GET' && req.url === '/favicon.ico') {
+        const icon=await readFavicon();
+        if (!icon) { res.writeHead(404).end(); return; }
+        res.writeHead(200,{'Content-Type':'image/vnd.microsoft.icon'}).end(icon); return;
+      }
       if (req.method === 'GET' && assets.has(req.url)) {
         const [file,type] = assets.get(req.url);
         const bytes = await readFile(new URL('./web/'+file,import.meta.url));

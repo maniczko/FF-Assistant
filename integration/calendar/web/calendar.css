@@ -66,30 +66,45 @@ header,.heading,.tools,.brand,.bar,.rangebar,.navigation,nav,footer,.asidehead,.
 }
 header {
   justify-content:space-between;
-  padding:11px clamp(16px,3vw,48px);
+  padding:7px clamp(16px,3vw,48px);
   background:var(--card);
   border-bottom:1px solid var(--line)
 }
 .brand {
   letter-spacing:.015em
 }
-.brand span:last-child,.muted,footer,p#status {
+.muted,footer,p#status {
   color:var(--muted)
 }
 .logo {
-  font:italic 700 20px Georgia;
-  background:#6447ae;
-  color:white;
-  border-radius:8px;
-  padding:1px 9px 5px
+  width:30px;
+  height:30px;
+  background:#7233d8 url('/favicon.ico') center / contain no-repeat;
+  border-radius:8px
 }
-.brand i {
-  height:20px;
-  border-left:1px solid var(--line);
-  margin:0 4px
+.calendar-settings {
+  position:relative;
+  font-size:13px
+}
+.calendar-settings summary {
+  cursor:pointer;
+  padding:5px 8px;
+  border-radius:8px
+}
+.settings-card {
+  position:absolute;
+  z-index:2;
+  right:0;
+  min-width:max-content;
+  margin-top:3px;
+  padding:6px;
+  border:1px solid var(--line);
+  border-radius:10px;
+  background:var(--card);
+  box-shadow:var(--shadow)
 }
 main {
-  padding:24px clamp(16px,3vw,48px);
+  padding:14px clamp(16px,3vw,48px) 20px;
   max-width:1840px;
   margin:auto
 }
@@ -97,13 +112,26 @@ main {
   justify-content:space-between
 }
 .heading h1 {
-  font-size:clamp(24px,3vw,38px);
+  font-size:clamp(22px,2.4vw,30px);
   letter-spacing:-.05em;
   line-height:1.15;
   margin:0
 }
 .heading p {
-  margin:5px 0 0
+  margin:4px 0 0
+}
+.heading-tools {
+  flex-wrap:wrap;
+  justify-content:flex-end
+}
+:root {
+  --sync-error:#a51a39
+}
+:root[data-theme=dark] {
+  --sync-error:#ffabbc
+}
+p#status[data-error=true] {
+  color:var(--sync-error)
 }
 .accent,button.active {
   background:var(--accent);
@@ -116,7 +144,7 @@ main {
   filter:brightness(.93)
 }
 .bar {
-  margin:23px 0 12px;
+  margin:14px 0 10px;
   flex-wrap:wrap
 }
 .bar input {
@@ -148,7 +176,7 @@ main {
   max-width:190px
 }
 .rangebar {
-  margin:18px 0 12px;
+  margin:12px 0 9px;
   flex-wrap:wrap
 }
 .navigation {
@@ -208,7 +236,7 @@ nav button {
   border-bottom:1px solid var(--line)
 }
 .cell {
-  min-height:98px;
+  min-height:62px;
   padding:7px 5px;
   border-right:1px solid var(--line);
   border-bottom:1px solid var(--line)
@@ -246,13 +274,22 @@ nav button {
   border-radius:4px;
   padding:3px 5px;
   background:var(--tint);
-  white-space:nowrap;
+  max-width:100%;
   overflow:hidden;
-  text-overflow:ellipsis;
   font-size:12px
 }
+.event-title {
+  display:-webkit-box;
+  -webkit-box-orient:vertical;
+  -webkit-line-clamp:2;
+  overflow:hidden;
+  overflow-wrap:anywhere
+}
+.week .event-title {
+  display:block
+}
 .event time {
-  font-weight:600;
+  font-weight:700;
   margin-right:4px
 }
 .c0 {
@@ -410,16 +447,24 @@ textarea {
   }
 }
 @media(max-width:900px) {
+  .workspace {
+    flex-direction:column
+  }
+  #canvas,aside {
+    width:100%
+  }
   aside {
-    position:fixed;
-    top:64px;
-    right:12px;
-    width:min(390px,94vw);
-    max-height:86vh;
-    box-shadow:0 12px 60px #0004
+    position:static;
+    max-height:none
   }
   .bar select {
     max-width:45%
+  }
+}
+@media(max-width:520px) {
+  .heading {
+    align-items:flex-start;
+    flex-direction:column
   }
 }
 @media(prefers-reduced-motion:reduce) {

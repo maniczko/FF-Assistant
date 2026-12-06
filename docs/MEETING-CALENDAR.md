@@ -13,11 +13,11 @@ W **Wiedza** skonfiguruj istniejące połączenie z Notion. Przy ograniczonym za
 - **Miesiąc** pokazuje maksymalnie trzy tytuły na dzień. Numer dnia i „+N kolejne” otwierają pełną agendę.
 - **Tydzień** pokazuje siedem dni od poniedziałku. **Lista** obejmuje wszystkie daty i pozwala zaznaczyć kilka spotkań do porównania.
 - Źródłem wpisów jest katalog. Pole **Oryginał** otwiera konkretną stronę spotkania. Data bez godziny pozostaje datą. Dostępne znaczniki czasu są wyświetlane w strefie Europe/Warsaw.
-- Filtry klienta i projektu działają po pobraniu katalogu. Filtry uczestników, podsumowania, transkrypcji i zadań korzystają z odczytanych treści. Licznik w stopce pokazuje pokrycie indeksu. Można je zwiększyć przez **Filtry → Indeksuj treść spotkań** dla przefiltrowanego zakresu.
+- Filtry klienta i projektu działają po pobraniu katalogu. Filtry uczestników, podsumowania, transkrypcji i zadań korzystają z odczytanych treści. Licznik w stopce pokazuje pokrycie indeksu. Można je zwiększyć przez **Więcej filtrów → Indeksuj treść spotkań** dla przefiltrowanego zakresu.
 - Okno otwiera lokalny cache i aktualizuje katalog w tle. Pierwsze pobranie uzupełnia także metadane zapisane w treści wierszy katalogu. Kolejne pobrania wykorzystują czas ostatniej edycji. Pełne porównanie metadanych odbywa się przy pierwszym odświeżeniu po upływie doby.
 - Szczegóły są pobierane z Notion na żądanie. Połączenie z Fireflies jest potrzebne wyłącznie do otwarcia linku do Fireflies. Cache jest szyfrowany i przypisany do tokena oraz zakresu źródeł. Zmiana tokena lub źródeł rozpoczyna nowy cache.
 - **Zapytaj AI** pozwala analizować dzień, tydzień, miesiąc, wyniki po filtrach lub zaznaczone spotkania. Przed wysłaniem widać zakres. Transkrypcje są opcjonalne. Model, limity i rozliczanie wywołań pochodzą z mechanizmów FF Assistant. Odpowiedź zawiera odsyłacze do spotkań i liczbę skróconych materiałów.
-- Ustawienia widoków, filtrów i motywu są zapamiętywane dla profilu. Dedykowany profil okna Edge przechowuje położenie i rozmiar.
+- Ustawienia widoków, filtrów i motywu są zapamiętywane dla profilu. Motyw zmienisz w **Ustawieniach** w nagłówku. Dedykowany profil okna Edge przechowuje położenie i rozmiar.
 
 ## Zakres odbioru
 

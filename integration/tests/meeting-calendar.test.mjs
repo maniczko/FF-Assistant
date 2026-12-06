@@ -1,6 +1,6 @@
 import test from 'node:test';
 import http from 'node:http';
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -10,7 +10,7 @@ import { createArchive, privateStore } from '../calendar/archive.mjs';
 import { serveCalendar } from '../calendar/server.mjs';
 import { analyze } from '../calendar/analysis.mjs';
 import { createNotionClient } from '../notion/notion-client.mjs';
-import { dayOf,timeOf,monthGrid,range,filterRows } from '../calendar/web/dates.mjs';
+import { dayOf,timeOf,monthGrid,range,filterRows,meetingAssignment } from '../calendar/web/dates.mjs';
 
 const uid=n=>('00000000-0000-4000-8000-'+String(n).padStart(12,'0'));
 const rt=s=>[{plain_text:s}];
@@ -39,6 +39,20 @@ test('real catalog field names resolve original Notion permalink and safe date f
 test('Warsaw midnight, both DST transitions, Monday grid and cross-year week',()=>{
   assert.equal(dayOf('2026-07-01T22:30:00Z'),'2026-07-02');assert.equal(timeOf('2026-03-29T01:30:00Z'),'03:30');assert.equal(timeOf('2026-10-25T01:30:00Z'),'02:30');assert.equal(timeOf('2026-10-25'),'');
   assert.deepEqual(range('2027-01-01','week'),['2026-12-28','2027-01-03']);assert.equal(monthGrid('2026-11-01')[0],'2026-10-26');assert.equal(monthGrid('2026-11-01').length,42);
+});
+test('calendar assignment label covers blank, unassigned and confirmed fields',()=>{
+  const cases=[
+    [{},'Do przypisania'],
+    [{client:'',project:''},'Do przypisania'],
+    [{client:'  ',project:null},'Do przypisania'],
+    [{client:' Nie ustalono ',project:'NIE USTALONO'},'Do przypisania'],
+    [{client:'Nie ustalono',project:''},'Do przypisania'],
+    [{client:'Klient X',project:'Nie ustalono'},'Klient X'],
+    [{client:' ',project:'Projekt A'},'Projekt A'],
+    [{client:'Wspólna nazwa',project:' Wspólna nazwa '},'Wspólna nazwa'],
+    [{client:'Klient X',project:'Projekt A'},'Klient X · Projekt A'],
+  ];
+  for(const [fields,label] of cases) assert.equal(meetingAssignment(fields),label,JSON.stringify(fields));
 });
 test('archive preserves speaker lines, separates tasks, ignores unchecked-source guesses',()=>{
   const d=parseContent(originalBlocks);assert.match(d.summary,/rozliczeń/);assert.match(d.tasks,/^\[ \]/);assert.equal(d.transcript,originalBlocks.at(-1).code.rich_text[0].plain_text);
@@ -95,14 +109,24 @@ test('actual module entry point serves UI, scoped API, meeting details and searc
     if(!socketPath) return fetch(url,options);
     return new Promise((ok,fail)=>{
       const req=http.request({socketPath,path:new URL(url).pathname,method:options.method,headers:{host:'127.0.0.1',...options.headers}},res=>{
-        let content='';res.setEncoding('utf8');res.on('data',x=>content+=x);
-        res.on('end',()=>ok(new Response(content,{status:res.statusCode})));
+        const chunks=[];res.on('data',x=>chunks.push(x));
+        res.on('end',()=>ok(new Response(Buffer.concat(chunks),{status:res.statusCode,headers:res.headers})));
       });
       req.on('error',fail);req.end(options.body);
     });
   }
   const api=(path,body={})=>request(u.origin+'/'+path,{method:'POST',headers,body:JSON.stringify(body)});
-  assert.match(await (await request(url)).text(),/Kalendarz spotkań/);assert.equal((await (await api('state')).json()).rows.length,1);
+  const html=await (await request(url)).text();
+  assert.match(html,/Kalendarz spotkań/);
+  assert.match(html,/<link rel="icon" href="\/favicon.ico"/);
+  const icon=await request(u.origin+'/favicon.ico');
+  assert.equal(icon.status,200);
+  assert.equal(icon.headers.get('content-type'),'image/vnd.microsoft.icon');
+  assert.equal(icon.headers.get('x-content-type-options'),'nosniff');
+  assert.equal(createHash('sha256').update(Buffer.from(await icon.arrayBuffer())).digest('hex'),'7e4ac0683af5a478660351c4eda6e363735c4be9f96735d18270179bfeb52f69');
+  assert.equal((await request(u.origin+'/favicon.ico',{headers:{origin:'https://other.invalid'}})).status,403);
+  assert.equal((await request(u.origin+'/favicon.ico',{method:'POST'})).status,403);
+  assert.equal((await (await api('state')).json()).rows.length,1);
   assert.match((await (await api('detail',{id:uid(99),full:true})).json()).transcript,/Mówca B/);
   assert.deepEqual(await (await api('search',{q:'płatności'})).json(),[uid(99)]);
   assert.equal((await request(u.origin+'/state',{method:'POST'})).status,403);
