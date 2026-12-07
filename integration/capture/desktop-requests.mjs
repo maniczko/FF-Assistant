@@ -1,0 +1,1029 @@
+import {createHash} from 'node:crypto';
+import {createPrivacyGate} from './privacy-gate.mjs';
+import {getCommand, createAdHocCommand, normalizeCommandRole} from '../live/commands.mjs';
+import {createDeltaEmitter} from '../live/manual-hint-service.mjs';
+import {selectTranscriptContext} from '../live/transcript-context.mjs';
+import {isNearlyIdenticalAutoContext} from '../live/auto-context-similarity.mjs';
+import {extractSpeakersFromText, mergeSpeakerLists} from '../live/meeting-memory.mjs';
+import {createMeetingIdentityResolver} from './meeting-identity.mjs';
+
+const NOTICES = new Set(['clipboard_not_restored', 'focus_not_restored', 'previous_state_recovered']);
+const safeDiag = value => (typeof value === 'string' && /^[A-Za-z0-9_:=;,.-]{1,300}$/.test(value) ? value : null);
+const sanitizeTitle = (value, maxLen = 120) => (
+  typeof value === 'string'
+    ? value.replace(/[\x00-\x1f\x7f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, maxLen)
+    : ''
+);
+const needsClientPicker = ctx => Boolean(
+  ctx && (
+    ctx.status === 'ambiguous' ||
+    (ctx.status === 'unmatched' && ctx.needsClientPick === true && Array.isArray(ctx.candidates) && ctx.candidates.length > 0 && !(ctx.snippets?.length))
+  )
+);
+
+const TIMING_FIELDS = ['worker_spawn_ms','observe_ms','expand_ms','tab_switch_ms','read_ms','settle_ms','restore_ms','obs_count','reader','retrieval_ms'];
+function mergeTiming(latency, timing) {
+  if (!timing || typeof timing !== 'object') return;
+  for (const key of TIMING_FIELDS) {
+    if (timing[key] !== undefined && timing[key] !== null) latency[key] = timing[key];
+  }
+}
+
+function resolveDesktopCommand(commandId, commandRegistry, { adHocInstruction = null, roleOverride = null, useNotion = null } = {}) {
+  const baseCmd = commandId === 'adhoc'
+    ? createAdHocCommand(adHocInstruction, { role: roleOverride ?? 'auto', useNotion: useNotion === true })
+    : getCommand(commandId, commandRegistry);
+  if (commandId !== 'adhoc' && (roleOverride || useNotion !== null)) {
+    return Object.freeze({
+      ...baseCmd,
+      ...(roleOverride ? { role: normalizeCommandRole(roleOverride) } : {}),
+      ...(useNotion !== null ? { useNotion: useNotion === true } : {})
+    });
+  }
+  return baseCmd;
+}
+
+export function createDesktopRequests({reader, session, service, emit, demo=false, approvalMs=60000, maxContextAgeMs=90000, now=() => Date.now(), commandRegistry=null, prewarmAi=null, notionService=null, meetingMemory=null, meetingIdentity=createMeetingIdentityResolver()}) {
+  let active = null;
+  let lastCaptured = null;
+  let lastAutoContext = null;
+  let lastExchange = null;
+  let activeWindowTitle = '';
+  let silentCaptureInFlight = false;
+  let silentCaptureJob = null;
+  const usedIds = new Set();
+
+  async function abortSilentRefresh(callerSignal = null) {
+    const current = silentCaptureJob;
+    if (!current) return;
+    try { current.controller.abort(); } catch {}
+    if (!callerSignal) {
+      await current.promise.catch(() => {});
+      return;
+    }
+    if (callerSignal.aborted) return;
+    await Promise.race([
+      current.promise.catch(() => {}),
+      new Promise(resolve => {
+        callerSignal.addEventListener('abort', resolve, { once: true });
+      })
+    ]);
+  }
+
+  function tryAcquireOperation(operationId) {
+    if (!/^[a-f0-9]{32}$/.test(operationId ?? '') || usedIds.has(operationId)) {
+      return null;
+    }
+    if (usedIds.size >= 4096) {
+      emit({ type: 'desktop.error', operationId, code: 'quota_exceeded' });
+      return null;
+    }
+    if (active) {
+      usedIds.add(operationId);
+      emit({
+        type: 'desktop.error',
+        operationId,
+        code: 'busy',
+        ...(lastCaptured ? { reusableContext: true } : {})
+      });
+      return null;
+    }
+    usedIds.add(operationId);
+    const job = { controller: new AbortController(), decision: null };
+    active = job;
+    return job;
+  }
+
+  function buildNotionHints({ text = '', windowTitle = '', frameMeetingTitle = '' } = {}) {
+    const memSpeakers = meetingMemory?.getStats?.().speakers || [];
+    const textSpeakers = text ? extractSpeakersFromText(text, 25) : [];
+    const attendees = mergeSpeakerLists([memSpeakers, textSpeakers], 25);
+    const meetingTitle = sanitizeTitle(
+      frameMeetingTitle || windowTitle || activeWindowTitle || lastCaptured?.meetingTitle || lastCaptured?.windowTitle || '',
+      120
+    );
+    return { meetingTitle, attendees };
+  }
+
+  async function resolvePrecomputedNotion({
+    operationId,
+    transcriptText = '',
+    queryText = '',
+    sessionId = '',
+    meetingTitle = '',
+    attendees = [],
+    notionOnly = false,
+    command,
+    errorFn,
+    silent = false,
+    signal = undefined
+  }) {
+    const ctx = await notionService.resolveContextForPrompt({
+      transcriptText,
+      queryText,
+      sessionId,
+      meetingTitle,
+      attendees,
+      allowExternalEmbedding: false,
+      notionOnly,
+      command,
+      signal
+    });
+    if (!ctx?.ok) {
+      const code = ctx?.code || 'notion_unavailable';
+      if (!silent) errorFn(code);
+      return { ok: false, code };
+    }
+    if (needsClientPicker(ctx)) {
+      const candidates = ctx.candidates || [];
+      if (!silent) {
+        emit({ type: 'notion.ambiguous', operationId, candidates });
+        errorFn('notion_ambiguous_client');
+      }
+      return { ok: false, code: 'notion_ambiguous_client', ambiguous: true, candidates };
+    }
+    const meta = {
+      status: ctx.status,
+      client: ctx.resolvedClient || null,
+      indexVersion: ctx.indexVersion ?? 0,
+      conflictsCount: (ctx.conflicts || []).length,
+      sources: (ctx.snippets || []).map(s => ({
+        title: s.title, url: s.url, meetingDate: s.meetingDate, evidenceKind: s.evidenceKind, excerpt: s.excerpt
+      }))
+    };
+    return { ok: true, precomputedNotionContext: ctx, notionPreviewMeta: meta };
+  }
+
+  function emitMemoryStatus() {
+    if (meetingMemory && typeof meetingMemory.getStats === 'function') {
+      emit({ type: 'memory.status', ...meetingMemory.getStats() });
+    }
+  }
+
+  function recordExchange({ commandId, instruction = '', hint, sourceKind = 'fireflies', meetingId = 'desktop' }) {
+    if (!hint) return;
+    const answerText = String(hint.fullResultMarkdown || hint.shortAnswer || '').trim();
+    if (!answerText) return;
+    lastExchange = {
+      commandId,
+      shortAnswer: String(hint.shortAnswer || '').trim(),
+      fullText: answerText,
+      question: String(instruction || commandId || '').trim(),
+      sourceKind,
+      meetingId,
+      turns: [{ role: 'assistant', text: answerText.slice(0, 1800) }],
+      createdAt: now()
+    };
+  }
+
+  function buildMemoryForPrompt(recentText, command) {
+    if (!meetingMemory || !meetingMemory.isEnabled?.()) return null;
+    if (command?.id === 'answer-short' || command?.profile === 'short') {
+      // Short live nudges keep ultra-low latency with recent utterance context only unless explicitly extended.
+      return null;
+    }
+    const digest = meetingMemory.buildMemoryDigest({ recentText, maxEarlierChars: 2400 });
+    return digest?.hasEarlierMemory ? digest : null;
+  }
+
+  function cancel() {
+    if (!active || active.controller.signal.aborted) return false;
+    lastCaptured = null;
+    active.controller.abort();
+    service.cancel();
+    return true;
+  }
+
+  function requestPrivacyApproval({ job, signal, operationId, commandId, previewText, notices = [], notionMeta = null }) {
+    let pendingDecision;
+    const waitDecision = id => new Promise(resolve => {
+      const finish = decision => {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', abort);
+        job.decision = null;
+        resolve(decision);
+      };
+      const abort = () => finish(null);
+      const timer = setTimeout(abort, approvalMs);
+      job.decision = { id, finish };
+      if (signal.aborted) abort();
+      else signal.addEventListener('abort', abort, { once: true });
+    });
+    const gate = createPrivacyGate({
+      // Create the decision slot before sending the preview to the local UI.
+      showPreview: async ({ id, context: shown }) => {
+        pendingDecision = waitDecision(id);
+        const notice = (notices ?? []).find(code => NOTICES.has(code));
+        emit({
+          type: 'desktop.preview',
+          operationId,
+          approvalId: id,
+          context: shown,
+          ...(notice ? { notice } : {}),
+          ...(notionMeta ? { notion: notionMeta } : {})
+        });
+      },
+      requestDecision: () => pendingDecision
+    });
+    return gate({ context: String(previewText ?? '').replaceAll('\r\n', '\n'), commandId, signal });
+  }
+
+  async function run(commandId, operationId, { fast = false, adHocInstruction = null, automatic = false, roleOverride = null, useNotion = null, windowTitle = '' } = {}) {
+    const job = tryAcquireOperation(operationId);
+    if (!job) return;
+    const previousCapture = automatic ? lastCaptured : null;
+    lastCaptured = null; // A fresh capture supersedes the previous widget result, including on denial.
+    const {signal} = job.controller;
+    const started = performance.now();
+    const latency = {started,api_attempts:0};
+    const error = (code, jobId, diag) => {
+      const cleanDiag = safeDiag(diag);
+      emit({type:'desktop.error',operationId,code,jobId,...(cleanDiag ? {diag:cleanDiag} : {}),latency:{...latency,operationId,worker_ms:performance.now()-started}});
+    };
+    const openPreviewGate = (previewText, notices, notionMeta = null) =>
+      requestPrivacyApproval({ job, signal, operationId, commandId, previewText, notices, notionMeta });
+
+    try {
+      const cmd = resolveDesktopCommand(commandId, commandRegistry, { adHocInstruction, roleOverride, useNotion });
+      const maxContext = cmd.maxContextChars ?? 3000;
+      const fullContextCap = Math.max(12000, maxContext);
+      const rawChars = Math.min(400000, Math.max(36000, fullContextCap * 3));
+      const rawTokens = Math.min(1500, Math.max(600, Math.ceil(rawChars / 24)));
+      if (!demo && typeof prewarmAi === 'function') prewarmAi();
+      await abortSilentRefresh(signal);
+      if (signal.aborted) return error('cancelled');
+
+      let early = null;
+      let previewPromise = null;
+      let fastNotionPromise = null;
+
+      const onCaptured = frame => {
+        if (!frame?.ok || early || signal.aborted) return;
+        latency.capture_ms = performance.now() - started;
+        mergeTiming(latency, frame.timing);
+        const contextStart = performance.now();
+        const fullContext = selectTranscriptContext(frame.text, fullContextCap);
+        const context = selectTranscriptContext(fullContext, maxContext);
+        latency.context_ms = performance.now() - contextStart;
+        const capAt = Number.isFinite(frame.capturedAt) ? frame.capturedAt : now();
+        const idInfo = meetingIdentity.resolve({
+          sourceId: frame.sourceId ?? '',
+          text: fullContext,
+          externalMeetingId: frame.meetingHint ?? '',
+          nowMs: capAt
+        });
+        early = {
+          context,
+          fullContext,
+          sourceId: frame.sourceId ?? null,
+          meetingHint: frame.meetingHint ?? '',
+          meetingTitle: sanitizeTitle(frame.meetingTitle || '', 120),
+          meetingMeta: idInfo,
+          capturedAt: capAt
+        };
+        if (!fast && (!cmd.useNotion || !notionService)) {
+          previewPromise = openPreviewGate(context, frame.notices);
+        } else if (fast && cmd.useNotion && notionService && !demo) {
+          const earlyHints = buildNotionHints({
+            text: fullContext || context,
+            windowTitle,
+            frameMeetingTitle: early.meetingTitle
+          });
+          fastNotionPromise = resolvePrecomputedNotion({
+            operationId,
+            transcriptText: context,
+            queryText: cmd.id === 'adhoc' ? cmd.instruction : '',
+            sessionId: idInfo.meetingId || early.sourceId || '',
+            meetingTitle: earlyHints.meetingTitle,
+            attendees: earlyHints.attendees,
+            command: cmd,
+            errorFn: error,
+            silent: true,
+            signal
+          }).catch(err => ({ ok: false, code: err?.message || 'notion_unavailable' }));
+        }
+      };
+
+      const captured = await reader.capture({signal, onCaptured, maxTokens: rawTokens, maxChars: rawChars});
+      if (!early) latency.capture_ms = performance.now() - started;
+      mergeTiming(latency, captured?.timing);
+
+      if (signal.aborted || !captured.ok) {
+        if (previewPromise) {
+          const dec = job.decision;
+          if (dec) dec.finish(null);
+          await previewPromise.catch(() => {});
+        }
+        if (signal.aborted) return error('cancelled');
+        return error(captured.code, undefined, captured.diag);
+      }
+
+      let fullContext = early?.fullContext;
+      let context = early?.context;
+      const capTimestamp = Number.isFinite(captured.capturedAt) ? captured.capturedAt : (early?.capturedAt ?? now());
+      if (!early) {
+        const contextStart = performance.now();
+        fullContext = selectTranscriptContext(captured.text, fullContextCap);
+        context = selectTranscriptContext(fullContext, maxContext);
+        latency.context_ms = performance.now() - contextStart;
+      }
+      const idInfo = early?.meetingMeta ?? meetingIdentity.resolve({
+        sourceId: captured.sourceId ?? early?.sourceId ?? '',
+        text: fullContext,
+        externalMeetingId: captured.meetingHint ?? early?.meetingHint ?? '',
+        nowMs: capTimestamp
+      });
+      const meetingSummary = Object.freeze({
+        id: idInfo.meetingId,
+        epoch: idInfo.epoch,
+        stability: idInfo.stability,
+        changed: idInfo.changed
+      });
+
+      if (automatic && lastAutoContext && lastAutoContext.meetingId === idInfo.meetingId && isNearlyIdenticalAutoContext(lastAutoContext.text, context)) {
+        if (previousCapture && previousCapture.meetingMeta?.meetingId === idInfo.meetingId &&
+            previousCapture.sourceId === (captured.sourceId ?? early?.sourceId ?? null) &&
+            now() - previousCapture.capturedAt <= maxContextAgeMs * 2) lastCaptured = previousCapture;
+        emit({type:'desktop.skipped', operationId, code:'no_new_context', reusableContext:Boolean(lastCaptured)});
+        return;
+      }
+
+      const frameTitle = sanitizeTitle(captured.meetingTitle || early?.meetingTitle || '', 120);
+      const notionHints = buildNotionHints({
+        text: fullContext || context,
+        windowTitle,
+        frameMeetingTitle: frameTitle
+      });
+      let contextToSend = context;
+      let precomputedNotionContext = null;
+      let notionPreviewMeta = null;
+      if (fast && cmd.useNotion && notionService && fastNotionPromise) {
+        const preRes = await fastNotionPromise;
+        if (signal.aborted) return error('cancelled');
+        if (!preRes?.ok) {
+          if (preRes?.ambiguous) {
+            emit({ type: 'notion.ambiguous', operationId, candidates: preRes.candidates || [] });
+            return error('notion_ambiguous_client');
+          }
+          return error(preRes?.code || 'notion_unavailable');
+        }
+        precomputedNotionContext = preRes.precomputedNotionContext;
+      } else if (!fast && cmd.useNotion && notionService) {
+        const preRes = await resolvePrecomputedNotion({
+          operationId,
+          transcriptText: context,
+          queryText: cmd.id === 'adhoc' ? cmd.instruction : '',
+          sessionId: idInfo.meetingId || captured.sourceId || early?.sourceId || '',
+          meetingTitle: notionHints.meetingTitle,
+          attendees: notionHints.attendees,
+          command: cmd,
+          errorFn: error,
+          signal
+        });
+        if (signal.aborted && !preRes.ok) return error('cancelled');
+        if (!preRes.ok) return;
+        precomputedNotionContext = preRes.precomputedNotionContext;
+        notionPreviewMeta = preRes.notionPreviewMeta;
+      }
+      if (!fast) {
+        const approval = await (previewPromise ?? openPreviewGate(context, captured.notices, notionPreviewMeta));
+        if (signal.aborted) return error('cancelled');
+        if (!approval.approved) return error('privacy_denied');
+        contextToSend = approval.context;
+        if (approval.sliced && cmd.useNotion && notionService) {
+          const sliceRes = await resolvePrecomputedNotion({
+            operationId,
+            transcriptText: contextToSend,
+            queryText: cmd.id === 'adhoc' ? cmd.instruction : '',
+            sessionId: idInfo.meetingId || captured.sourceId || early?.sourceId || '',
+            meetingTitle: notionHints.meetingTitle,
+            attendees: notionHints.attendees,
+            command: cmd,
+            errorFn: error,
+            signal
+          });
+          if (signal.aborted && !sliceRes.ok) return error('cancelled');
+          if (!sliceRes.ok) return;
+          precomputedNotionContext = sliceRes.precomputedNotionContext;
+        }
+        if (!demo) {
+          if (typeof reader.verify === 'function') {
+            // Recoverable reader: send exactly the approved preview, but only while the same
+            // recording is still active and the preview is recent. Observation only: the
+            // Fireflies panel is not opened a second time.
+            const capTime = Number.isFinite(captured.capturedAt) ? captured.capturedAt : early?.capturedAt;
+            if (!Number.isFinite(capTime) || now() - capTime > maxContextAgeMs) return error('stale_context');
+            const current = await reader.verify({signal, sourceId: captured.sourceId ?? early?.sourceId});
+            if (signal.aborted) return error('cancelled');
+            if (!current.ok) return error(current.code === 'source_changed' ? 'stale_context' : current.code, undefined, current.diag);
+          } else {
+            const current = await reader.capture({signal});
+            if (signal.aborted) return error('cancelled');
+            if (!current.ok || current.sourceId !== captured.sourceId || current.lastSeconds !== captured.lastSeconds ||
+                selectTranscriptContext(current.text, maxContext) !== context) return error('stale_context');
+          }
+        }
+      }
+      if (!session.update(contextToSend, { meetingId: idInfo.meetingId, epoch: idInfo.epoch })) return error('empty_context');
+      const memStats = meetingMemory
+        ? meetingMemory.ingestCapture({
+            meetingId: idInfo.meetingId,
+            epoch: idInfo.epoch,
+            text: fast ? fullContext : contextToSend,
+            capturedAt: capTimestamp
+          })
+        : null;
+      const memoryContext = buildMemoryForPrompt(contextToSend, cmd);
+      const deltaEmitter = createDeltaEmitter({ emit, operationId, commandId });
+      let result;
+      try {
+        result = await service.request({
+          commandId,
+          ...(commandId === 'adhoc' || roleOverride || useNotion !== null ? {commandOverride: cmd} : {}),
+          precomputedNotionContext,
+          meetingTitle: notionHints.meetingTitle,
+          attendees: notionHints.attendees,
+          ...(memoryContext ? { memoryContext } : {}),
+          latency,
+          signal,
+          onAccepted: data => {
+            if (!demo) latency.api_attempts = 1;
+            emit({type:'hint.started',...data,operationId});
+          },
+          onDelta: ev => deltaEmitter.push(ev)
+        });
+      } finally {
+        deltaEmitter.stop();
+      }
+      if (signal.aborted) return error('cancelled',result.jobId ?? result.hint?.jobId);
+      if (!result.ok) {
+        if (result.code === 'notion_ambiguous_client' && result.candidates) {
+          emit({ type: 'notion.ambiguous', operationId, candidates: result.candidates });
+        }
+        return error(result.code,result.jobId);
+      }
+      if (automatic) lastAutoContext = {meetingId:idInfo.meetingId, text:context};
+      lastCaptured = { text: fast ? fullContext : contextToSend, sourceKind: 'fireflies', sourceId: captured.sourceId ?? early?.sourceId ?? null, ...(notionHints.meetingTitle ? { meetingTitle: notionHints.meetingTitle } : {}), meetingMeta: idInfo, capturedAt: capTimestamp };
+      if (!automatic) {
+        recordExchange({ commandId, instruction: adHocInstruction || cmd.title, hint: result.hint, sourceKind: 'fireflies', meetingId: idInfo.meetingId });
+      }
+      const notice = (captured.notices ?? []).find(code => NOTICES.has(code));
+      emit({...result.hint,operationId,capturedAt:capTimestamp,meeting:meetingSummary,...(memStats ? { memoryStats: memStats } : {}),...(memoryContext ? { usedMeetingMemory: true } : {}),...(notice ? {notice} : {}),latency:{...latency,operationId,worker_ms:performance.now()-started,...(safeDiag(captured.diag) ? {diag:safeDiag(captured.diag)} : {})}});
+    } catch {
+      error(signal.aborted ? 'cancelled' : 'command_failed');
+    } finally {
+      session.clear();
+      active = null;
+    }
+  }
+
+  async function rerun(commandId, operationId, { adHocInstruction = null, roleOverride = null, useNotion = null, windowTitle = '' } = {}) {
+    const job = tryAcquireOperation(operationId);
+    if (!job) return;
+    const {signal} = job.controller;
+    const started = performance.now();
+    const latency = {started,api_attempts:0,capture_ms:0};
+    const error = (code, jobId, diag) => {
+      const cleanDiag = safeDiag(diag);
+      emit({type:'desktop.error',operationId,code,jobId,reusableContext:Boolean(lastCaptured),...(cleanDiag ? {diag:cleanDiag} : {}),latency:{...latency,operationId,worker_ms:performance.now()-started}});
+    };
+    try {
+      const cmd = resolveDesktopCommand(commandId, commandRegistry, { adHocInstruction, roleOverride, useNotion });
+      if (!lastCaptured || !lastCaptured.text) return error('empty_context');
+      const isClipboardSource = lastCaptured.sourceKind === 'clipboard';
+      const reuseWindowMs = isClipboardSource ? Math.max(maxContextAgeMs * 2, 15 * 60 * 1000) : maxContextAgeMs * 2;
+      if (now() - lastCaptured.capturedAt > reuseWindowMs) {
+        lastCaptured = null;
+        return error('stale_context');
+      }
+      if (!demo && typeof prewarmAi === 'function') prewarmAi();
+      if (!demo && !isClipboardSource) {
+        await abortSilentRefresh(signal);
+        if (signal.aborted) return error('cancelled');
+        const verify = reader.verify ?? reader.verifyForReuse;
+        if (typeof verify !== 'function' || !lastCaptured.sourceId) {
+          lastCaptured = null;
+          return error('source_unconfirmed');
+        }
+        const current = await verify.call(reader,{signal,sourceId:lastCaptured.sourceId});
+        if (signal.aborted) return error('cancelled');
+        if (!current.ok || now() - lastCaptured.capturedAt > reuseWindowMs) {
+          lastCaptured = null;
+          return error(current.ok || current.code === 'source_changed' ? 'stale_context' : current.code, undefined, current.diag);
+        }
+      }
+      const context = selectTranscriptContext(lastCaptured.text, cmd.maxContextChars ?? 3000);
+      const rerunMeta = lastCaptured.meetingMeta;
+      if (!session.update(context, rerunMeta ? { meetingId: rerunMeta.meetingId, epoch: rerunMeta.epoch } : {})) return error('empty_context');
+      const memoryContext = isClipboardSource ? null : buildMemoryForPrompt(context, cmd);
+      const notionHints = buildNotionHints({ text: context, windowTitle });
+      const deltaEmitter = createDeltaEmitter({ emit, operationId, commandId });
+      let result;
+      try {
+        result = await service.request({
+          commandId,
+          commandOverride: cmd,
+          meetingTitle: notionHints.meetingTitle,
+          attendees: notionHints.attendees,
+          ...(memoryContext ? { memoryContext } : {}),
+          latency,
+          isRerun: true,
+          signal,
+          onAccepted: data => {
+            if (!demo) latency.api_attempts = 1;
+            emit({type:'hint.started',...data,operationId});
+          },
+          onDelta: ev => deltaEmitter.push(ev)
+        });
+      } finally {
+        deltaEmitter.stop();
+      }
+      if (signal.aborted) return error('cancelled',result.jobId ?? result.hint?.jobId);
+      if (!result.ok) {
+        if (result.code === 'notion_ambiguous_client' && result.candidates) {
+          emit({ type: 'notion.ambiguous', operationId, candidates: result.candidates });
+        }
+        return error(result.code,result.jobId);
+      }
+      recordExchange({ commandId, instruction: adHocInstruction || cmd.title, hint: result.hint, sourceKind: isClipboardSource ? 'clipboard' : 'fireflies', meetingId: rerunMeta?.meetingId || 'desktop' });
+      emit({...result.hint,operationId,capturedAt:lastCaptured.capturedAt,reusedContext:true,...(isClipboardSource ? { externalSource: true, sourceKind: 'clipboard' } : {}),...(memoryContext ? { usedMeetingMemory: true } : {}),latency:{...latency,operationId,worker_ms:performance.now()-started}});
+    } catch {
+      error(signal.aborted ? 'cancelled' : 'command_failed');
+    } finally {
+      session.clear();
+      active = null;
+    }
+  }
+
+  async function runNotionOnly(commandId, operationId, { adHocInstruction = null, roleOverride = null, windowTitle = '' } = {}) {
+    const job = tryAcquireOperation(operationId);
+    if (!job) return;
+    const {signal} = job.controller;
+    const started = performance.now();
+    const latency = {started,api_attempts:0,capture_ms:0};
+    const error = (code, jobId, diag) => {
+      const cleanDiag = safeDiag(diag);
+      emit({type:'desktop.error',operationId,code,jobId,reusableContext:Boolean(lastCaptured),...(cleanDiag ? {diag:cleanDiag} : {}),latency:{...latency,operationId,worker_ms:performance.now()-started}});
+    };
+    try {
+      const cmd = resolveDesktopCommand(commandId, commandRegistry, { adHocInstruction, roleOverride, useNotion: true });
+      if (!notionService) return error('notion_unavailable');
+      if (!demo && typeof prewarmAi === 'function') prewarmAi();
+      const notionHints = buildNotionHints({ windowTitle });
+      const preRes = await resolvePrecomputedNotion({
+        operationId,
+        transcriptText: '',
+        queryText: cmd.id === 'adhoc' ? cmd.instruction : '',
+        sessionId: '',
+        meetingTitle: notionHints.meetingTitle,
+        attendees: notionHints.attendees,
+        notionOnly: true,
+        command: cmd,
+        errorFn: error,
+        signal
+      });
+      if (signal.aborted) return error('cancelled');
+      if (!preRes.ok) return;
+      const precomputedNotionContext = preRes.precomputedNotionContext;
+      const deltaEmitter = createDeltaEmitter({ emit, operationId, commandId });
+      let result;
+      try {
+        result = await service.request({
+          commandId,
+          commandOverride: cmd,
+          precomputedNotionContext,
+          meetingTitle: notionHints.meetingTitle,
+          attendees: notionHints.attendees,
+          allowEmptyTranscript: true,
+          latency,
+          signal,
+          onAccepted: data => {
+            if (!demo) latency.api_attempts = 1;
+            emit({type:'hint.started',...data,operationId});
+          },
+          onDelta: ev => deltaEmitter.push(ev)
+        });
+      } finally {
+        deltaEmitter.stop();
+      }
+      if (signal.aborted) return error('cancelled',result?.jobId ?? result?.hint?.jobId);
+      if (!result.ok) {
+        if (result.code === 'notion_ambiguous_client' && result.candidates) {
+          emit({ type: 'notion.ambiguous', operationId, candidates: result.candidates });
+        }
+        return error(result.code,result.jobId);
+      }
+      recordExchange({ commandId, instruction: adHocInstruction || cmd.title, hint: result.hint, sourceKind: 'notion', meetingId: 'notion-only' });
+      emit({...result.hint,operationId,notionOnly:true,reusableContext:Boolean(lastCaptured),latency:{...latency,operationId,worker_ms:performance.now()-started}});
+    } catch {
+      error(signal.aborted ? 'cancelled' : 'command_failed');
+    } finally {
+      session.clear();
+      active = null;
+    }
+  }
+
+  async function followup(operationId, { adHocInstruction = null, roleOverride = null, useNotion = false, windowTitle = '' } = {}) {
+    const job = tryAcquireOperation(operationId);
+    if (!job) return;
+    const {signal} = job.controller;
+    const started = performance.now();
+    const latency = {started,api_attempts:0,capture_ms:0};
+    const error = (code, jobId, diag) => {
+      const cleanDiag = safeDiag(diag);
+      emit({type:'desktop.error',operationId,code,jobId,reusableContext:Boolean(lastCaptured),...(cleanDiag ? {diag:cleanDiag} : {}),latency:{...latency,operationId,worker_ms:performance.now()-started}});
+    };
+    try {
+      if (!lastExchange || !lastExchange.fullText) return error('empty_context');
+      const cmd = resolveDesktopCommand('adhoc', commandRegistry, { adHocInstruction, roleOverride, useNotion: Boolean(useNotion) });
+      if (!demo && typeof prewarmAi === 'function') prewarmAi();
+      const hasSnippet = Boolean(lastCaptured?.text && (now() - lastCaptured.capturedAt) <= Math.max(maxContextAgeMs * 4, 15 * 60 * 1000));
+      const contextText = hasSnippet ? selectTranscriptContext(lastCaptured.text, Math.min(4500, cmd.maxContextChars ?? 4500)) : '';
+      if (contextText) {
+        const meta = lastCaptured.meetingMeta;
+        session.update(contextText, meta ? { meetingId: meta.meetingId, epoch: meta.epoch } : {});
+      }
+      const followUpContext = {
+        previousAnswer: lastExchange.fullText.slice(0, 5000),
+        turns: lastExchange.turns.slice(-4),
+        hasTranscript: Boolean(contextText),
+        meetingId: lastExchange.meetingId || 'followup'
+      };
+      const notionHints = buildNotionHints({ text: contextText || lastCaptured?.text || '', windowTitle });
+      const deltaEmitter = createDeltaEmitter({ emit, operationId, commandId: 'adhoc' });
+      let result;
+      try {
+        result = await service.request({
+          commandId: 'adhoc',
+          commandOverride: cmd,
+          followUpContext,
+          meetingTitle: notionHints.meetingTitle,
+          attendees: notionHints.attendees,
+          allowEmptyTranscript: true,
+          latency,
+          isRerun: true,
+          signal,
+          onAccepted: data => {
+            if (!demo) latency.api_attempts = 1;
+            emit({type:'hint.started',...data,operationId});
+          },
+          onDelta: ev => deltaEmitter.push(ev)
+        });
+      } finally {
+        deltaEmitter.stop();
+      }
+      if (signal.aborted) return error('cancelled',result?.jobId ?? result?.hint?.jobId);
+      if (!result.ok) {
+        if (result.code === 'notion_ambiguous_client' && result.candidates) {
+          emit({ type: 'notion.ambiguous', operationId, candidates: result.candidates });
+        }
+        return error(result.code,result.jobId);
+      }
+      const newAnswer = String(result.hint.fullResultMarkdown || result.hint.shortAnswer || '').trim();
+      lastExchange.turns = [...lastExchange.turns.slice(-4), { role: 'user', text: String(adHocInstruction || '').slice(0, 900) }, { role: 'assistant', text: newAnswer.slice(0, 1800) }];
+      lastExchange.shortAnswer = String(result.hint.shortAnswer || '').trim();
+      lastExchange.fullText = newAnswer;
+      emit({
+        ...result.hint,
+        operationId,
+        followUp: true,
+        reusedContext: true,
+        ...(hasSnippet ? { capturedAt: lastCaptured.capturedAt } : {}),
+        ...(lastCaptured?.sourceKind === 'clipboard' ? { externalSource: true, sourceKind: 'clipboard' } : {}),
+        latency:{...latency,operationId,worker_ms:performance.now()-started}
+      });
+    } catch {
+      error(signal.aborted ? 'cancelled' : 'command_failed');
+    } finally {
+      session.clear();
+      active = null;
+    }
+  }
+
+  async function runExternalText(commandId, operationId, { text = '', fast = false, adHocInstruction = null, roleOverride = null, useNotion = null, sourceKind = 'clipboard', windowTitle = '' } = {}) {
+    const job = tryAcquireOperation(operationId);
+    if (!job) return;
+    const {signal} = job.controller;
+    const started = performance.now();
+    const latency = {started,api_attempts:0,capture_ms:0};
+    const error = (code, jobId, diag) => {
+      const cleanDiag = safeDiag(diag);
+      emit({type:'desktop.error',operationId,code,jobId,reusableContext:Boolean(lastCaptured),...(cleanDiag ? {diag:cleanDiag} : {}),latency:{...latency,operationId,worker_ms:performance.now()-started}});
+    };
+    try {
+      const rawText = typeof text === 'string' ? text.replace(/\0/g, '').trim() : '';
+      if (!rawText) return error('empty_context');
+      const cleanWindowTitle = typeof windowTitle === 'string'
+        ? windowTitle.replace(/[\x00-\x1f\x7f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80)
+        : '';
+      const cmd = resolveDesktopCommand(commandId, commandRegistry, { adHocInstruction, roleOverride, useNotion });
+      if (!demo && typeof prewarmAi === 'function') prewarmAi();
+      const boundedFull = selectTranscriptContext(rawText, 12000);
+      const context = selectTranscriptContext(boundedFull, cmd.maxContextChars ?? 3000);
+      let contextToSend = context;
+      let precomputedNotionContext = null;
+      let notionPreviewMeta = null;
+      const hashId = createHash('sha256').update(boundedFull).digest('hex').slice(0, 12);
+      const extMeetingMeta = Object.freeze({ id: `clipboard-${hashId}`, epoch: 0, stability: 'clipboard', changed: false });
+      const notionHints = buildNotionHints({ text: context, windowTitle: cleanWindowTitle });
+
+      if (!fast && cmd.useNotion && notionService) {
+        const preRes = await resolvePrecomputedNotion({
+          operationId,
+          transcriptText: context,
+          queryText: cmd.id === 'adhoc' ? cmd.instruction : '',
+          sessionId: extMeetingMeta.id,
+          meetingTitle: notionHints.meetingTitle,
+          attendees: notionHints.attendees,
+          command: cmd,
+          errorFn: error,
+          signal
+        });
+        if (signal.aborted && !preRes.ok) return error('cancelled');
+        if (!preRes.ok) return;
+        precomputedNotionContext = preRes.precomputedNotionContext;
+        notionPreviewMeta = preRes.notionPreviewMeta;
+      }
+      if (!fast) {
+        const approval = await requestPrivacyApproval({ job, signal, operationId, commandId, previewText: context, notices: [], notionMeta: notionPreviewMeta });
+        if (signal.aborted) return error('cancelled');
+        if (!approval.approved) return error('privacy_denied');
+        contextToSend = approval.context;
+      }
+      if (!session.update(contextToSend, { meetingId: extMeetingMeta.id, epoch: 0 })) return error('empty_context');
+      const deltaEmitter = createDeltaEmitter({ emit, operationId, commandId });
+      let result;
+      try {
+        result = await service.request({
+          commandId,
+          ...(commandId === 'adhoc' || roleOverride || useNotion !== null ? {commandOverride: cmd} : {}),
+          precomputedNotionContext,
+          meetingTitle: notionHints.meetingTitle,
+          attendees: notionHints.attendees,
+          latency,
+          signal,
+          onAccepted: data => {
+            if (!demo) latency.api_attempts = 1;
+            emit({type:'hint.started',...data,operationId});
+          },
+          onDelta: ev => deltaEmitter.push(ev)
+        });
+      } finally {
+        deltaEmitter.stop();
+      }
+      if (signal.aborted) return error('cancelled',result?.jobId ?? result?.hint?.jobId);
+      if (!result.ok) {
+        if (result.code === 'notion_ambiguous_client' && result.candidates) {
+          emit({ type: 'notion.ambiguous', operationId, candidates: result.candidates });
+        }
+        return error(result.code,result.jobId);
+      }
+      const capAt = now();
+      lastCaptured = { text: fast ? boundedFull : contextToSend, sourceKind: 'clipboard', sourceId: `clipboard:${hashId}`, ...(cleanWindowTitle ? { windowTitle: cleanWindowTitle } : {}), meetingMeta: { meetingId: extMeetingMeta.id, epoch: 0, stability: 'clipboard', changed: false }, capturedAt: capAt };
+      recordExchange({ commandId, instruction: adHocInstruction || cmd.title, hint: result.hint, sourceKind: 'clipboard', meetingId: extMeetingMeta.id });
+      emit({...result.hint,operationId,capturedAt:capAt,externalSource:true,sourceKind,...(cleanWindowTitle ? { windowTitle: cleanWindowTitle } : {}),reusableContext:true,latency:{...latency,operationId,worker_ms:performance.now()-started}});
+    } catch {
+      error(signal.aborted ? 'cancelled' : 'command_failed');
+    } finally {
+      session.clear();
+      active = null;
+    }
+  }
+
+  async function runWrapUp(operationId, { roleOverride = null, useNotion = false, modelOverride = null, refineInstruction = null, windowTitle = '' } = {}) {
+    const job = tryAcquireOperation(operationId);
+    if (!job) return;
+    const {signal} = job.controller;
+    const started = performance.now();
+    const latency = {started,api_attempts:0,capture_ms:0};
+    const error = (code, jobId, diag) => {
+      const cleanDiag = safeDiag(diag);
+      emit({type:'desktop.error',operationId,code,jobId,reusableContext:Boolean(lastCaptured),...(cleanDiag ? {diag:cleanDiag} : {}),latency:{...latency,operationId,worker_ms:performance.now()-started}});
+    };
+    try {
+      const cleanModel = typeof modelOverride === 'string' && /^[a-zA-Z0-9._-]{3,60}$/.test(modelOverride.trim())
+        ? modelOverride.trim()
+        : '';
+      const cleanRefine = typeof refineInstruction === 'string'
+        ? refineInstruction.replace(/[\x00-\x1f\x7f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 1400)
+        : '';
+      if (!demo && typeof prewarmAi === 'function') prewarmAi();
+      let sourceText = meetingMemory ? meetingMemory.getFullTranscript({ maxChars: 10000 }) : '';
+      let metaId = meetingMemory?.getStats?.().meetingId || lastCaptured?.meetingMeta?.meetingId || 'wrapup';
+      let metaEpoch = meetingMemory?.getStats?.().epoch ?? lastCaptured?.meetingMeta?.epoch ?? 0;
+
+      if (!sourceText && lastCaptured?.text) {
+        sourceText = selectTranscriptContext(lastCaptured.text, 10000);
+      }
+      const prevWrapUp = lastExchange?.fullText ? String(lastExchange.fullText) : '';
+      if (!sourceText && !(cleanRefine && prevWrapUp)) {
+        await abortSilentRefresh(signal);
+        if (signal.aborted) return error('cancelled');
+        const capStarted = performance.now();
+        const cap = await reader.capture({ signal, maxTokens: 1200, maxChars: 24000 });
+        latency.capture_ms = performance.now() - capStarted;
+        mergeTiming(latency, cap?.timing);
+        if (signal.aborted) return error('cancelled');
+        if (!cap?.ok || !cap.text?.trim()) return error(cap?.code || 'empty_context', undefined, cap?.diag);
+        sourceText = selectTranscriptContext(cap.text, 10000);
+        const capMeta = meetingIdentity.resolve({
+          sourceId: cap.sourceId ?? '',
+          text: sourceText,
+          externalMeetingId: cap.meetingHint ?? '',
+          nowMs: Number.isFinite(cap.capturedAt) ? cap.capturedAt : now()
+        });
+        metaId = capMeta.meetingId;
+        metaEpoch = capMeta.epoch;
+        if (meetingMemory) {
+          meetingMemory.ingestCapture({ meetingId: metaId, epoch: metaEpoch, text: cap.text, capturedAt: now() });
+        }
+        lastCaptured = { text: sourceText, sourceKind: 'fireflies', sourceId: cap.sourceId ?? null, meetingMeta: capMeta, capturedAt: now() };
+      }
+
+      const baseInstr = cleanRefine
+        ? `Przygotuj zaktualizowane podsumowanie całego spotkania (MoM, Action Items i szkic maila follow-up) zgodnie ze wskazówką użytkownika: ${cleanRefine}`.slice(0, 1950)
+        : 'Przygotuj zwięzłe podsumowanie całego spotkania: główne ustalenia i decyzje (MoM), listę Action Items (kto / co / termin) oraz gotowy szkic maila follow-up po spotkaniu.';
+
+      const wrapUpCmd = createAdHocCommand(
+        baseInstr,
+        {
+          role: roleOverride ?? 'auto',
+          style: 'structured',
+          model: cleanModel,
+          useNotion: Boolean(useNotion)
+        }
+      );
+      const wrapCmdFull = Object.freeze({
+        ...wrapUpCmd,
+        id: 'wrapup',
+        title: 'Podsumowanie spotkania',
+        maxContextChars: 10500,
+        maxOutputTokens: 1600,
+        maxAnswerChars: 6000
+      });
+      if (sourceText && !session.update(sourceText, { meetingId: metaId, epoch: metaEpoch })) return error('empty_context');
+      const followUpCtx = cleanRefine && prevWrapUp
+        ? {
+            previousAnswer: prevWrapUp.slice(0, 5000),
+            turns: (lastExchange.turns || []).slice(-2),
+            hasTranscript: Boolean(sourceText),
+            meetingId: metaId
+          }
+        : null;
+      const wuNotionHints = buildNotionHints({ text: sourceText, windowTitle });
+      const result = await service.request({
+        commandId: 'wrapup',
+        commandOverride: wrapCmdFull,
+        wrapUpMode: true,
+        followUpContext: followUpCtx,
+        meetingTitle: wuNotionHints.meetingTitle,
+        attendees: wuNotionHints.attendees,
+        allowEmptyTranscript: Boolean(cleanRefine && prevWrapUp),
+        latency,
+        isRerun: true,
+        signal,
+        onAccepted: data => {
+          if (!demo) latency.api_attempts = 1;
+          emit({type:'hint.started',...data,operationId});
+        }
+      });
+      if (signal.aborted) return error('cancelled',result?.jobId ?? result?.hint?.jobId);
+      if (!result.ok) {
+        if (result.code === 'notion_ambiguous_client' && result.candidates) {
+          emit({ type: 'notion.ambiguous', operationId, candidates: result.candidates });
+        }
+        return error(result.code,result.jobId);
+      }
+      const wu = result.wrapUp || {};
+      if (meetingMemory && wu.summaryMarkdown) meetingMemory.setAiDigest(wu.summaryMarkdown);
+      recordExchange({ commandId: 'wrapup', instruction: baseInstr, hint: result.hint, sourceKind: lastCaptured?.sourceKind || 'fireflies', meetingId: metaId });
+      emit({
+        schemaVersion: 1,
+        type: 'wrapup.ready',
+        operationId,
+        origin: result.hint.origin,
+        title: wu.title || 'Podsumowanie spotkania',
+        summaryMarkdown: wu.summaryMarkdown || result.hint.fullResultMarkdown || result.hint.shortAnswer,
+        actionItemsMarkdown: wu.actionItemsMarkdown || '',
+        emailDraftMarkdown: wu.emailDraftMarkdown || '',
+        notionBodyMarkdown: wu.notionBodyMarkdown || wu.summaryMarkdown || result.hint.shortAnswer,
+        notionClient: result.hint.notionClient || null,
+        notionSources: result.hint.notionSources || [],
+        modelId: cleanModel || null,
+        refined: Boolean(cleanRefine),
+        stats: meetingMemory ? meetingMemory.getStats() : null,
+        latency:{...latency,operationId,worker_ms:performance.now()-started}
+      });
+    } catch {
+      error(signal.aborted ? 'cancelled' : 'command_failed');
+    } finally {
+      session.clear();
+      active = null;
+    }
+  }
+
+  async function refreshMemorySilently() {
+    if (!meetingMemory || !meetingMemory.isEnabled?.()) {
+      emitMemoryStatus();
+      return { ok: false, skipped: 'memory_disabled' };
+    }
+    if (active || silentCaptureInFlight) {
+      return { ok: false, skipped: 'busy' };
+    }
+    silentCaptureInFlight = true;
+    const jobController = new AbortController();
+    const task = (async () => {
+      try {
+        const cap = await reader.capture({ signal: jobController.signal, maxTokens: 900, maxChars: 14000 });
+        if (jobController.signal.aborted) {
+          return { ok: false, skipped: 'cancelled' };
+        }
+        if (!cap?.ok || !cap.text?.trim()) {
+          return { ok: false, skipped: cap?.code || 'capture_unavailable' };
+        }
+        const idInfo = meetingIdentity.resolve({
+          sourceId: cap.sourceId ?? '',
+          text: cap.text,
+          externalMeetingId: cap.meetingHint ?? '',
+          nowMs: Number.isFinite(cap.capturedAt) ? cap.capturedAt : now()
+        });
+        if (jobController.signal.aborted) {
+          return { ok: false, skipped: 'cancelled' };
+        }
+        const nextStats = meetingMemory.ingestCapture({
+          meetingId: idInfo.meetingId,
+          epoch: idInfo.epoch,
+          text: cap.text,
+          capturedAt: Number.isFinite(cap.capturedAt) ? cap.capturedAt : now()
+        });
+        emit({ type: 'memory.status', ...nextStats, silentCapture: true });
+        return { ok: true, stats: nextStats };
+      } catch {
+        return { ok: false, skipped: jobController.signal.aborted ? 'cancelled' : 'capture_failed' };
+      } finally {
+        silentCaptureInFlight = false;
+        if (silentCaptureJob?.controller === jobController) silentCaptureJob = null;
+      }
+    })();
+    silentCaptureJob = { controller: jobController, promise: task };
+    return await task;
+  }
+
+  return {
+    run,
+    rerun,
+    runNotionOnly,
+    followup,
+    runExternalText,
+    runWrapUp,
+    refreshMemorySilently,
+    resetMemory() {
+      meetingMemory?.reset?.();
+      lastExchange = null;
+      emitMemoryStatus();
+    },
+    setMemoryEnabled(val) {
+      meetingMemory?.setEnabled?.(Boolean(val));
+      emitMemoryStatus();
+    },
+    getMemoryStats() {
+      return meetingMemory?.getStats?.() || null;
+    },
+    getMemoryLines(opts) {
+      return meetingMemory?.getLines?.(opts) || [];
+    },
+    deleteMemoryLine(index) {
+      const res = meetingMemory?.removeLine?.(index) || { removed: false, stats: null };
+      emitMemoryStatus();
+      return res;
+    },
+    warmUp() {
+      return typeof reader.warmUp === 'function' ? reader.warmUp() : false;
+    },
+    setCommandRegistry(nextRegistry = null) {
+      commandRegistry = nextRegistry;
+    },
+    setWindowTitle(title = '') {
+      activeWindowTitle = sanitizeTitle(title, 120);
+      return activeWindowTitle;
+    },
+    decide(id, action, slice = null) {
+      const decision = active?.decision;
+      if (decision?.id === id && ['approve','deny'].includes(action)) {
+        decision.finish({id, action, ...(slice ? {slice} : {})});
+      }
+    },
+    cancel,
+    stop() {
+      lastCaptured = null;
+      lastAutoContext = null;
+      lastExchange = null;
+      activeWindowTitle = '';
+      meetingMemory?.reset?.();
+      meetingIdentity?.reset?.();
+      try { silentCaptureJob?.controller?.abort(); } catch {}
+      cancel();
+      return reader.stop();
+    }
+  };
+}

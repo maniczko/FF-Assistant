@@ -1,0 +1,114 @@
+#requires -Version 5.1
+# Read the supported Live Assist layout. Called only by the isolated desktop reader.
+
+function Get-FfTranscriptAnchors {
+    param($Root, [string]$Name)
+    $ae = [System.Windows.Automation.AutomationElement]
+    $condition = [System.Windows.Automation.PropertyCondition]::new($ae::NameProperty, $Name)
+    foreach ($item in $Root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)) {
+        if ($item.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and
+            !$item.Current.IsOffscreen -and $item.Current.IsEnabled) { $item }
+    }
+}
+
+function Get-FirefliesTranscript {
+    $ErrorActionPreference = 'Stop'
+    $failure = { param($code) @{ok=$false;code=$code} }
+    try {
+        $processes = @(Get-Process -Name Fireflies -ErrorAction SilentlyContinue)
+        if (!$processes.Count) { return (& $failure 'fireflies_not_running') }
+        $ae = [System.Windows.Automation.AutomationElement]
+        $scope = [System.Windows.Automation.TreeScope]
+        $type = [System.Windows.Automation.ControlType]
+        $named = [System.Windows.Automation.PropertyCondition]::new($ae::NameProperty,'Live Assist')
+        $windows = @($ae::RootElement.FindAll($scope::Children,$named) | Where-Object {
+            $_.Current.ProcessId -in $processes.Id -and !$_.Current.IsOffscreen
+        })
+        if (!$windows.Count) { return (& $failure 'no_active_recording') }
+        if ($windows.Count -ne 1) { return (& $failure 'source_unconfirmed') }
+        $window = $windows[0]
+        $record = @(Get-FfTranscriptAnchors $window 'Stop recording')
+        if (!$record.Count) { return (& $failure 'no_active_recording') }
+        if ($record.Count -ne 1) { return (& $failure 'source_unconfirmed') }
+        $transcript = @(Get-FfTranscriptAnchors $window 'Transcript')
+        $search = @(Get-FfTranscriptAnchors $window 'Search')
+        $copy = @(Get-FfTranscriptAnchors $window 'Copy')
+        if (!$transcript.Count) { return (& $failure 'transcript_closed') }
+        if (!$search.Count -or !$copy.Count) { return (& $failure 'transcript_tab_required') }
+        if ($transcript.Count -ne 1 -or $search.Count -ne 1 -or $copy.Count -ne 1) {
+            return (& $failure 'source_unconfirmed')
+        }
+        # Observed Fireflies layout: the first shared group enclosing Transcript,
+        # Search and Copy directly contains the speech list as a sibling of the toolbar.
+        $walker = [System.Windows.Automation.TreeWalker]::RawViewWalker
+        $panel = $walker.GetParent($search[0])
+        while ($null -ne $panel -and $panel.Current.ControlType -eq $type::Group) {
+            $tabs = @(Get-FfTranscriptAnchors $panel 'Transcript')
+            $copies = @(Get-FfTranscriptAnchors $panel 'Copy')
+            if ($tabs.Count -eq 1 -and $copies.Count -eq 1) { break }
+            $panel = $walker.GetParent($panel)
+        }
+        if ($null -eq $panel -or $panel.Current.ControlType -ne $type::Group -or $panel.Current.IsOffscreen) {
+            return (& $failure 'source_unconfirmed')
+        }
+        if (@(Get-FfTranscriptAnchors $panel 'Stop recording').Count) { return (& $failure 'source_unconfirmed') }
+        $document = $panel
+        while ($null -ne $document -and $document.Current.ControlType -ne $type::Document -and !$document.Equals($window)) {
+            $document = $walker.GetParent($document)
+        }
+        if ($null -eq $document -or $document.Current.ControlType -ne $type::Document -or
+            @(Get-FfTranscriptAnchors $document 'Stop recording').Count -ne 1) {
+            return (& $failure 'source_unconfirmed')
+        }
+        $all = [System.Windows.Automation.Condition]::TrueCondition
+        $groups = @($panel.FindAll($scope::Children,$all) | Where-Object {
+            $_.Current.ControlType -eq $type::Group -and !$_.Current.IsOffscreen
+        })
+        $candidates = @()
+        foreach ($group in $groups) {
+            $children = $group.FindAll($scope::Children,$all)
+            if ($children.Count -lt 4) { continue }
+            $types = @($children | ForEach-Object {$_.Current.ControlType})
+            if ($types -contains $type::Image -and @($types | Where-Object {
+                $_ -ne $type::Text -and $_ -ne $type::Image
+            }).Count -eq 0) {
+                $candidates += ,$children
+            }
+        }
+        if ($candidates.Count -ne 1) { return (& $failure 'source_unconfirmed') }
+        $rows = [Collections.Generic.List[object]]::new()
+        $current = $null
+        $children = $candidates[0]
+        # Start at one full row near the tail. Offscreen text is part of this
+        # same list and is retained. The reader's parent bounds blocking UIA.
+        $start = [Math]::Max(0, $children.Count - 100)
+        if ($start -gt 0) {
+            while ($start -lt $children.Count -and $children.Item($start).Current.ControlType -ne $type::Image) {
+                $start++
+            }
+        }
+        for ($i = $start; $i -lt $children.Count; $i++) {
+            $node = $children.Item($i)
+            if ($node.Current.ControlType -eq $type::Image) {
+                $current = [Collections.Generic.List[string]]::new()
+                $rows.Add($current)
+                continue
+            }
+            $pattern = $null
+            if ($null -eq $current -or !$node.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern,[ref]$pattern)) {
+                return (& $failure 'source_unconfirmed')
+            }
+            $text = $pattern.DocumentRange.GetText(1001)
+            if ($null -eq $text -or $text.Length -gt 1000) { return (& $failure 'source_unconfirmed') }
+            $current.Add($text)
+        }
+        $recordAfter = @(Get-FfTranscriptAnchors $window 'Stop recording')
+        if ($recordAfter.Count -ne 1 -or !$recordAfter[0].Equals($record[0]) -or
+            @(Get-FfTranscriptAnchors $window 'Search').Count -ne 1) {
+            return (& $failure 'source_unconfirmed')
+        }
+        return @{ok=$true;rows=$rows.ToArray();sourceId=($record[0].GetRuntimeId() -join '.')}
+    } catch {
+        return (& $failure 'capture_unavailable')
+    }
+}
