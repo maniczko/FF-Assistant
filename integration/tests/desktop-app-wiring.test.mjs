@@ -271,3 +271,10 @@ test('Live Desktop UI leaves running Fireflies intact and clears stale fix cards
   assert.match(manual, /ResumeOnUnlock/);
   assert.match(read('integration/live-manual.mjs'), /action === 'prewarm'/);
 });
+
+test('FF-197: complete cards keep manual Copy without copying on arrival',()=>{
+  const ready=manual.slice(manual.indexOf('$state.LastSourceLabel = $srcText'),manual.lastIndexOf('& $syncCardHistoryControls'));
+  assert.match(ready,/\$isShortComplete = if .*shortAnswerIsComplete.*else \{ \$true \}[\s\S]*\$cardCanCopy = \(\$isShortComplete -or \$hasFullMd\)/);
+  assert.doesNotMatch(manual,/& \$copyAnswerToClipboard \$true/);
+  assert.match(manual,/& \$copyAnswerToClipboard \$false/);
+});

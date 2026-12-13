@@ -72,3 +72,6 @@ try {
 } finally {
     if (Test-Path -LiteralPath $tmpDir) { Remove-Item -LiteralPath $tmpDir -Recurse -Force }
 }
+
+# Run the additional P0 guard checks in their own script scope.
+& (Join-Path $PSScriptRoot 'test-p0-guards.ps1')

@@ -3461,7 +3461,7 @@ public static class FfStdoutWakeup {
                         $state.LastExternalSource = ''
                         $state.LastSourceLabel = $srcText
                         # Copy is only performed by the explicit Copy action.
-                        $autoCopied = $false
+                        $isShortComplete = if ($null -ne $msg.PSObject.Properties['shortAnswerIsComplete']) { [bool]$msg.shortAnswerIsComplete } else { $true }
                         if ($isDesktop) {
                             $isNotionOnlyReady = ($null -ne $msg.PSObject.Properties['notionOnly'] -and $msg.notionOnly -eq $true)
                             if ($isNotionOnlyReady) {
@@ -3479,7 +3479,7 @@ public static class FfStdoutWakeup {
                         $cardDisplayBody = if ($hasFullMd) { $state.LastMarkdown } else { $state.LastAnswer }
                         $cardCanCopy = ($isShortComplete -or $hasFullMd)
                         & $recordAnswerHistory $readyTitle $state.LastAnswer $cardDisplayBody $srcText ([string]$msg.commandId) ($isDesktop -and $state.HasCapturedContext) $cardCanCopy $true $state.NotionSources $state.NotionConflicts ([string]$state.NotionClient)
-                        & $presentNotice $readyTitle $cardDisplayBody $srcText $cardCanCopy $autoCopied $false ([string]$msg.commandId) ($isDesktop -and $state.HasCapturedContext) $true $state.NotionSources $state.NotionConflicts
+                        & $presentNotice $readyTitle $cardDisplayBody $srcText $cardCanCopy $false $false ([string]$msg.commandId) ($isDesktop -and $state.HasCapturedContext) $true $state.NotionSources $state.NotionConflicts
                         & $syncCardHistoryControls
                         $outMode = if ($null -ne $msg.PSObject.Properties['outputMode'] -and $msg.outputMode) { [string]$msg.outputMode } elseif ($null -ne $readyCmd -and $null -ne $readyCmd.PSObject.Properties['OutputMode']) { [string]$readyCmd.OutputMode } else { 'both' }
                         if ($outMode -eq 'full') { & $openFullView }
@@ -3496,7 +3496,7 @@ public static class FfStdoutWakeup {
                             $btnHint.Enabled = $state.Connected -and !$state.Stopping
                         }
                         $btnCancel.Enabled = $false
-                        $Status.Text = if (-not $isShortComplete) { 'LIVE: długi wynik — otwórz Pełny wynik, aby skopiować całość.' } elseif ($autoCopied) { 'LIVE: odpowiedź gotowa i automatycznie skopiowana do schowka.' } else { 'LIVE: odpowiedź gotowa. Kliknij Kopiuj, aby skopiować tekst.' }
+                        $Status.Text = if (-not $isShortComplete) { 'LIVE: długi wynik — otwórz Pełny wynik, aby skopiować całość.' } else { 'LIVE: odpowiedź gotowa. Kliknij Kopiuj, aby skopiować tekst.' }
                     }
                 } elseif ($msg.type -eq 'hint.error' -or $msg.type -eq 'command.error') {
                     # A second hotkey press can yield 'busy' while the first job is
