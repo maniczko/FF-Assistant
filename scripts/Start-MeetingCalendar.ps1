@@ -1,5 +1,5 @@
 ﻿#requires -Version 5.1
-param([switch]$Offline)
+param([switch]$Offline, [switch]$Coach)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $profileDir = Join-Path $env:LOCALAPPDATA 'FfAssistant-P0'
@@ -30,22 +30,29 @@ try {
     if ($Offline) {
         $psi.EnvironmentVariables.Remove('NOTION_API_KEY')
         $psi.EnvironmentVariables.Remove('OPENAI_API_KEY')
+        $psi.EnvironmentVariables.Remove('FIREFLIES_API_KEY')
     } else {
         $psi.EnvironmentVariables['NOTION_API_KEY'] = [string](Read-FfNotionApiToken -PreferEnv)
         $psi.EnvironmentVariables['OPENAI_API_KEY'] = [string](Read-FfOpenAiApiKey -PreferEnv)
+        $ffTok = if (Get-Command Read-FfFirefliesApiKey -CommandType Function -ErrorAction SilentlyContinue) { [string](Read-FfFirefliesApiKey -PreferEnv) } else { '' }
+        if (-not [string]::IsNullOrWhiteSpace($ffTok)) { $psi.EnvironmentVariables['FIREFLIES_API_KEY'] = $ffTok }
     }
     if (-not $env:FF_LIVE_BUDGET_FILE) {
         $psi.EnvironmentVariables['FF_LIVE_BUDGET_FILE'] = Join-Path $root 'config\acceptance-budget-2026-11-24.json'
+    }
+    if (-not $env:FF_COACH_BUDGET_FILE) {
+        $psi.EnvironmentVariables['FF_COACH_BUDGET_FILE'] = Join-Path $root 'config\coach-budget-2026-12-13.json'
     }
     $worker = [Diagnostics.Process]::Start($psi)
     $startup = $worker.StandardOutput.ReadLineAsync()
     if (-not $startup.Wait(15000) -or $startup.Result -notmatch '^http://127\.0\.0\.1:\d+/#\w{64}$') {
         throw 'Nie udało się otworzyć lokalnego kalendarza.'
     }
+    $launchUrl = if ($Coach) { $startup.Result -replace '/#', '/coach-ui#' } else { $startup.Result }
     $edgeInfo = New-Object Diagnostics.ProcessStartInfo
     $edgeInfo.FileName = $edge
     $edgeInfo.UseShellExecute = $false
-    $edgeInfo.Arguments = '--no-first-run --disable-background-mode --disable-sync --disable-extensions --user-data-dir="' + (Join-Path $profileDir 'CalendarWindow') + '" --app="' + $startup.Result + '"'
+    $edgeInfo.Arguments = '--no-first-run --disable-background-mode --disable-sync --disable-extensions --user-data-dir="' + (Join-Path $profileDir 'CalendarWindow') + '" --app="' + $launchUrl + '"'
     foreach ($name in @('NOTION_API_KEY','OPENAI_API_KEY','FIREFLIES_API_KEY')) { $edgeInfo.EnvironmentVariables.Remove($name) }
     $windowProcess = [Diagnostics.Process]::Start($edgeInfo)
     $windowProcess.WaitForExit()

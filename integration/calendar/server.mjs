@@ -1,6 +1,7 @@
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { createHash, randomBytes } from 'node:crypto';
 import { createNotionClient } from '../notion/notion-client.mjs';
@@ -9,6 +10,12 @@ import { createArchive, privateStore } from './archive.mjs';
 import { analyze } from './analysis.mjs';
 import { buildPreMeetingBrief } from '../notion/meeting-brief.mjs';
 import { createProductivitySuite } from '../productivity/suite.mjs';
+import { readCoachBudgetConfig, CoachBudgetGuard } from '../coach/coach-budget-guard.mjs';
+import { CoachProfileVault } from '../coach/profile-vault.mjs';
+import { TrainingPlanner } from '../coach/training-planner.mjs';
+import { CoachOrchestrator } from '../coach/coach-orchestrator.mjs';
+import { MockOfflineProvider, TerraTextProvider } from '../coach/speech-analysis-provider.mjs';
+import { createCoachApiHandler } from '../coach/explorer-coach-routes.mjs';
 
 async function loadCalendarDetails(archive, rows, { full = false, limit = 15 } = {}) {
   const out = [];
@@ -187,8 +194,33 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const token=process.env.NOTION_API_KEY||'';
   const client=token ? createNotionClient({token,minRequestIntervalMs:550}) : null;
   const archive=await createArchive({client,config,store:privateStore(join(folder,'Calendar'),token,config)});
+
+  let coachHandler = null;
+  try {
+    const coachRoot = join(folder, 'Coach');
+    mkdirSync(coachRoot, { recursive: true });
+    const vaultKeyPath = join(coachRoot, 'vault-key.hex');
+    const masterSecret = existsSync(vaultKeyPath)
+      ? readFileSync(vaultKeyPath, 'utf8').trim()
+      : (() => {
+          const gen = randomBytes(32).toString('hex');
+          writeFileSync(vaultKeyPath, gen, { encoding: 'utf8', mode: 0o600 });
+          return gen;
+        })();
+    const vault = new CoachProfileVault({ rootDir: coachRoot, masterSecret });
+    const coachCfgPath = process.env.FF_COACH_BUDGET_FILE || resolve('config/coach-budget-2026-12-13.json');
+    const coachCfg = existsSync(coachCfgPath) ? readCoachBudgetConfig(coachCfgPath) : null;
+    const budgetGuard = coachCfg ? new CoachBudgetGuard({ config: coachCfg, ledgerPath: join(coachRoot, 'coach-ledger.json') }) : null;
+    const trainingPlanner = new TrainingPlanner({ vault });
+    const provider = process.env.OPENAI_API_KEY
+      ? new TerraTextProvider({ apiKey: process.env.OPENAI_API_KEY })
+      : new MockOfflineProvider();
+    const orchestrator = budgetGuard ? new CoachOrchestrator({ budgetGuard, vault, provider, stateDir: join(coachRoot, 'jobs') }) : null;
+    coachHandler = createCoachApiHandler({ vault, budgetGuard, trainingPlanner, orchestrator });
+  } catch {}
+
   const {url,server}=await serveCalendar(archive,{key:process.env.OPENAI_API_KEY,budgetPath:process.env.FF_LIVE_BUDGET_FILE,
-    ledgerPath:process.env.FF_LIVE_LEDGER_PATH || join(folder,'acceptance-ledger.json'), model:process.env.FF_OPENAI_MODEL});
+    ledgerPath:process.env.FF_LIVE_LEDGER_PATH || join(folder,'acceptance-ledger.json'), model:process.env.FF_OPENAI_MODEL},{coachHandler});
   process.stdout.write(url+'\n');
   void archive.refresh();
   process.stdin.resume();

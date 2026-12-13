@@ -39,7 +39,7 @@ test('FF-213: Fireflies API adapter detects expiring 24h audio_url, refreshes it
                 transcript: {
                   id: 'take-notes-id',
                   title: 'Take Notes Meeting',
-                  duration: 300,
+                  duration: 5,
                   audio_url: null,
                   sentences: [{ index: 0, speaker_name: 'Iwo', start_time: 5, end_time: 9, text: 'Potwierdzam zakres.' }]
                 }
@@ -57,7 +57,7 @@ test('FF-213: Fireflies API adapter detects expiring 24h audio_url, refreshes it
               transcript: {
                 id: 'audio-id',
                 title: 'Audio Meeting',
-                duration: 240,
+                duration: 4,
                 audio_url: gqlCalls === 1 ? expSoon : expFresh,
                 sentences: [{ index: 0, speaker_name: 'Iwo', start_time: 1, end_time: 4, text: 'Dzien dobry.' }]
               }

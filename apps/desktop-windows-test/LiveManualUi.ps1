@@ -751,6 +751,14 @@ public static class FfStdoutWakeup {
         Start-Process -FilePath 'powershell.exe' -ArgumentList $argsText -WindowStyle Hidden
     }.GetNewClosure()
 
+    $openCoach = {
+        if ($technical) { $Status.Text = 'Opcja niedostępna w izolowanym profilu odbioru P0.'; return }
+        $file = Join-Path $Root 'scripts\Start-MeetingCalendar.ps1'
+        $argsText = '-NoProfile -STA -ExecutionPolicy Bypass -File "' + $file + '" -Coach'
+        if ($DesktopMode -ne 'Live') { $argsText += ' -Offline' }
+        Start-Process -FilePath 'powershell.exe' -ArgumentList $argsText -WindowStyle Hidden
+    }.GetNewClosure()
+
     $openCalendar = {
         if ($technical) { return }
         if ($state.UnifiedEditor) {
@@ -1439,6 +1447,32 @@ public static class FfStdoutWakeup {
                 $removed = if (Get-Command Remove-FfOpenAiApiKey -CommandType Function -ErrorAction SilentlyContinue) { Remove-FfOpenAiApiKey } else { $false }
                 $null = & $fnStatus -Force
                 $lblStatus.Text = if ($removed) { 'Usunięto zapisany klucz API z DPAPI.' } else { 'Brak pliku klucza API do usunięcia.' }
+                return $removed
+            }.GetNewClosure())
+            return
+        }
+        $Status.Text = 'Moduł dialogu WPF dla klucza API nie został załadowany.'
+    }.GetNewClosure()
+
+    $openFirefliesKeyDialog = {
+        $lblFfStatus = $Status
+        if (Get-Command Show-FfWpfApiKeyDialog -CommandType Function -ErrorAction SilentlyContinue) {
+            Show-FfWpfApiKeyDialog -OwnerForm $Form -OnGetStatus ({
+                if (Get-Command Get-FfFirefliesApiKeyStatus -CommandType Function -ErrorAction SilentlyContinue) {
+                    return (Get-FfFirefliesApiKeyStatus)
+                }
+                return [pscustomobject]@{ HasKey = $false; Source = 'none'; Masked = '' }
+            }.GetNewClosure()) -OnSaveKey ({
+                param([string]$rawKey)
+                if (-not (Get-Command Save-FfFirefliesApiKey -CommandType Function -ErrorAction SilentlyContinue)) {
+                    throw 'Moduł ApiSecretStore.ps1 nie obsługuje zapisu klucza Fireflies.'
+                }
+                $saved = Save-FfFirefliesApiKey -ApiKey $rawKey
+                $lblFfStatus.Text = 'Klucz API Fireflies zapisany bezpiecznie w magazynie DPAPI (' + [string]$saved.Masked + ').'
+                return $saved
+            }.GetNewClosure()) -OnClearKey ({
+                $removed = if (Get-Command Remove-FfFirefliesApiKey -CommandType Function -ErrorAction SilentlyContinue) { Remove-FfFirefliesApiKey } else { $false }
+                $lblFfStatus.Text = if ($removed) { 'Usunięto zapisany klucz API Fireflies z DPAPI.' } else { 'Brak klucza API Fireflies do usunięcia.' }
                 return $removed
             }.GetNewClosure())
             return
@@ -4377,6 +4411,10 @@ public static class FfStdoutWakeup {
         $miWrapUp = New-Object Windows.Forms.ToolStripMenuItem 'Podsumuj spotkanie (MoM + Mail)'
         $miCalendar = New-Object Windows.Forms.ToolStripMenuItem 'Kalendarz spotkań'
         $miCalendar.Add_Click({ & $openCalendar }.GetNewClosure())
+        $miCoach = New-Object Windows.Forms.ToolStripMenuItem 'Executive Coach'
+        $miCoach.Add_Click({ & $openCoach }.GetNewClosure())
+        $miFirefliesKey = New-Object Windows.Forms.ToolStripMenuItem 'Klucz API Fireflies...'
+        $miFirefliesKey.Add_Click({ & $openFirefliesKeyDialog }.GetNewClosure())
         $miSep = New-Object Windows.Forms.ToolStripSeparator
         $miExit = New-Object Windows.Forms.ToolStripMenuItem 'Zakończ FF Assistant'
 
@@ -4402,7 +4440,7 @@ public static class FfStdoutWakeup {
         }.GetNewClosure())
         $miWrapUp.Add_Click({ & $requestWrapUp }.GetNewClosure())
         $miExit.Add_Click({ if (-not $Form.IsDisposed) { $Form.Close() } }.GetNewClosure())
-        [void]$trayMenu.Items.AddRange(@($miToggle, $miHint, $miAdHoc, $miClipboard, $miRefresh, $miCopy, $miFull, $miPin, $miAuto, $miWrapUp, $miCalendar, $miSep, $miExit))
+        [void]$trayMenu.Items.AddRange(@($miToggle, $miHint, $miAdHoc, $miClipboard, $miRefresh, $miCopy, $miFull, $miPin, $miAuto, $miWrapUp, $miCalendar, $miCoach, $miFirefliesKey, $miSep, $miExit))
 
         $trayMenu.Add_Opening({
             $isHiddenOrMin = (-not $Form.Visible) -or $state.MinimizedToTray -or ($Form.WindowState -eq [Windows.Forms.FormWindowState]::Minimized)
