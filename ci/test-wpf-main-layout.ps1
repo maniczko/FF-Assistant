@@ -45,6 +45,10 @@ $window = New-Object Windows.Window
 $window.ShowActivated = $false
 $window.ShowInTaskbar = $false
 $window.WindowStyle = [Windows.WindowStyle]::None
+# Layout breakpoints use the client grid in DIP. Window chrome and the hosted
+# runner's desktop bounds must not change the three requested client sizes.
+$window.ResizeMode = [Windows.ResizeMode]::NoResize
+$root.Width = 1120
 $window.Width = 1120
 $window.Height = 520
 $window.Content = $root
@@ -58,11 +62,13 @@ try {
     Assert-Layout ($surface.Controls.AutoInterval.SelectedIndex -eq 1 -and $surface.Controls.AutoRole.SelectedIndex -eq 0) 'Session defaults changed.'
     $settings.IsExpanded = $true
     foreach ($layout in @(@{ width = 1120; nav = 0; rail = 2; cols = 3 }, @{ width = 780; nav = 0; rail = 0; cols = 2 }, @{ width = 640; nav = 1; rail = 0; cols = 3 })) {
+        $root.Width = $layout.width
         $window.Width = $layout.width
         Complete-Layout $window $root
+        Assert-Layout ([Math]::Abs($root.ActualWidth - $layout.width) -le 1) "Unexpected client width $($root.ActualWidth) for $($layout.width) DIP."
         Assert-Layout ([Windows.Controls.Grid]::GetColumn($nav) -eq $layout.nav) 'Navigation breakpoint did not apply.'
         Assert-Layout ([Windows.Controls.Grid]::GetColumn($rail) -eq $layout.rail) 'Session rail breakpoint did not apply.'
-        Assert-Layout ($tiles.Columns -eq $layout.cols) 'Command tile columns do not match the width.'
+        Assert-Layout ($tiles.Columns -eq $layout.cols) "Command tile columns $($tiles.Columns), expected $($layout.cols) at $($root.ActualWidth) DIP."
         Assert-Layout ([object]::ReferenceEquals($tiles.Children[0], $firstTile)) 'Resize must not replace command controls.'
         Assert-Layout ($scroll.ScrollableWidth -le 1) 'Main shell overflowed horizontally.'
         foreach ($id in @('BtnSessionToggle', 'BtnCancel', 'BtnDiagFireflies', 'AutoRole', 'FooterStatusText', 'BtnFooterFix', 'BtnMinimizeTray')) {
