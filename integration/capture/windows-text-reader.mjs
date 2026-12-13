@@ -149,7 +149,7 @@ export function createWindowsTextReader({timeoutMs=20000, spawnReader} = {}) {
     const executable = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
     const env = {...process.env};
     for (const key of Object.keys(env)) {
-      if (/^(?:openai_|fireflies_|node_options$)/i.test(key)) delete env[key];
+      if (/^(?:openai_|fireflies_|notion_|ff_live_|node_options$)/i.test(key)) delete env[key];
     }
     return spawn(executable, ['-NoLogo','-NoProfile','-NonInteractive','-STA','-File',script],
       {env,windowsHide:true,stdio:['pipe','pipe','ignore']});
@@ -183,7 +183,7 @@ export function createWindowsTextReader({timeoutMs=20000, spawnReader} = {}) {
         if (pending.command === 'verify' && data.ok === true) {
           finish(data.verifiedSourceId === pending.sourceId ? {ok:true} : {ok:false,code:'source_changed'});
         } else {
-          finish(validateDesktopCapture(data));
+          finish(validateDesktopCapture(data, 12000));
         }
       } catch { stop('capture_unavailable'); }
     });

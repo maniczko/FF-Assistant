@@ -605,3 +605,72 @@ test('Faza B: prompts deduplicate suggest-questions criteria, repeated untrusted
   assert.equal((usrMulti.match(new RegExp(prevAns, 'g')) || []).length, 1, 'previousAnswer must not be duplicated in FOLLOWUP_THREAD');
   assert.equal(usrMulti.includes('Wczesniejsze pytanie uzytkownika'), true);
 });
+
+test('Pakiet 1A: prewarm refreshes idle sockets >=25s, completedSeen beats idle timeout, and translate-fr enforces 3500 cap', async () => {
+  let now = 10000;
+  let prewarmRequests = 0;
+  const sock = Object.assign(new EventEmitter(), { destroyed: false, destroy() { this.destroyed = true; } });
+  const mockAgent = Object.assign(new EventEmitter(), {
+    freeSockets: { 'api.openai.com:443:': [sock] },
+    destroy() {}
+  });
+  const transport = createPersistentHttpsTransport({
+    nowFn: () => now,
+    agent: mockAgent,
+    httpsImpl: {
+      request: (_opts, cb) => {
+        prewarmRequests++;
+        const req = new EventEmitter();
+        req.reusedSocket = prewarmRequests > 1;
+        req.end = () => {
+          const res = new EventEmitter();
+          res.statusCode = 200;
+          cb(res);
+          res.emit('end');
+        };
+        req.destroy = () => {};
+        return req;
+      }
+    }
+  });
+  mockAgent.emit('free', sock);
+  now += 10000;
+  transport.prewarm();
+  assert.equal(prewarmRequests, 0, 'fresh socket (<25s) skips redundant prewarm');
+
+  now += 20000;
+  transport.prewarm();
+  assert.equal(prewarmRequests, 1, 'socket older than 25s triggers keep-alive refresh prewarm');
+
+  // SSE completedSeen before idle timeout must return completed answer rather than openai_timeout
+  const enc = new TextEncoder();
+  const sseFn = createOpenAIHintGenerator({
+    apiKey: 'test-key',
+    stream: true,
+    returnUsage: true,
+    timeoutMs: 1000,
+    idleTimeoutMs: 200,
+    fetchImpl: async () => ({
+      ok: true,
+      reusedSocket: true,
+      headers: { get: () => 'text/event-stream' },
+      body: new ReadableStream({
+        start(controller) {
+          controller.enqueue(enc.encode('event: response.output_text.delta\ndata: {"delta":"Bon"}\n\n'));
+          controller.enqueue(enc.encode('event: response.completed\ndata: {"response":{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"Bonjour."}]}]}}\n\n'));
+        }
+      })
+    })
+  });
+  const sseTimings = {};
+  const sseOut = await sseFn({ context: 'Hello', commandId: 'translate-fr', wantDual: true, timings: sseTimings, onDelta: () => {} });
+  assert.equal(sseOut.text, 'Bonjour.');
+  assert.equal(sseTimings.socket_reused, true);
+
+  // translate-fr with dualOutput=false and wantDual=true still respects maxAnswerChars=3500
+  const cappedFn = createOpenAIHintGenerator({
+    apiKey: 'test-key',
+    fetchImpl: async () => fakeResponse('a'.repeat(3600))
+  });
+  await assert.rejects(() => cappedFn({ context: 'Long English sentence', commandId: 'translate-fr', wantDual: true }), /invalid_answer/);
+});

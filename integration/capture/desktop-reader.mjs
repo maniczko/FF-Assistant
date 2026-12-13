@@ -8,6 +8,7 @@ import {validateDesktopCapture} from './windows-text-reader.mjs';
 
 const worker = fileURLToPath(new URL('../../scripts/FirefliesCaptureWorker.ps1', import.meta.url));
 const restorer = fileURLToPath(new URL('../../scripts/Restore-FirefliesState.ps1', import.meta.url));
+const openSurfaceScript = fileURLToPath(new URL('../../scripts/Open-FirefliesLiveSurface.ps1', import.meta.url));
 
 /** Child processes never receive OpenAI, Fireflies, or Notion credentials. */
 export function workerEnvironment(env = process.env) {
@@ -23,7 +24,7 @@ export function createDesktopReader({env = process.env, spawnProcess = spawn, pr
   const childEnv = workerEnvironment(env);
   const launch = file => spawnProcess(executable, ['-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-File', file],
     {env: childEnv, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore']});
-  return createRecoverableReader({
+  const recoverable = createRecoverableReader({
     spawnWorker: () => launch(worker),
     spawnRestorer: () => launch(restorer),
     journal: createCaptureJournal({path: defaultJournalPath(env)}), preserveUnrestored,
@@ -34,4 +35,60 @@ export function createDesktopReader({env = process.env, spawnProcess = spawn, pr
     graceMs: 3000,
     restoreTimeoutMs: 8000
   });
+
+  function openLiveSurface({signal = null, timeoutMs = 6500} = {}) {
+    if (signal?.aborted) return Promise.resolve({ok: false, code: 'cancelled'});
+    return new Promise(resolve => {
+      let settled = false;
+      let stdout = '';
+      let timer = null;
+      let child = null;
+      const done = payload => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        if (signal) signal.removeEventListener('abort', onAbort);
+        resolve(payload);
+      };
+      const killChild = () => {
+        try { child?.kill?.(); } catch {}
+      };
+      const onAbort = () => {
+        killChild();
+        done({ok: false, code: 'cancelled'});
+      };
+      try {
+        child = launch(openSurfaceScript);
+      } catch {
+        return done({ok: false, code: 'open_failed'});
+      }
+      if (!child) return done({ok: false, code: 'open_failed'});
+      if (signal) signal.addEventListener('abort', onAbort, {once: true});
+      timer = setTimeout(() => {
+        killChild();
+        done({ok: false, code: 'open_timeout'});
+      }, Math.max(1000, timeoutMs));
+      child.stdout?.on('data', chunk => {
+        if (stdout.length < 8192) stdout += String(chunk);
+      });
+      child.on('error', () => done({ok: false, code: 'open_failed'}));
+      child.on('close', exitCode => {
+        if (settled) return;
+        const lines = stdout.trim().split(/\r?\n/).filter(Boolean);
+        const last = lines.at(-1) || '';
+        try {
+          const parsed = JSON.parse(last);
+          if (parsed && typeof parsed === 'object' && typeof parsed.ok === 'boolean') {
+            return done({
+              ok: parsed.ok,
+              code: typeof parsed.code === 'string' && /^[a-z0-9_]+$/.test(parsed.code) ? parsed.code : null
+            });
+          }
+        } catch {}
+        done({ok: false, code: 'open_failed'});
+      });
+    });
+  }
+
+  return {...recoverable, openLiveSurface};
 }

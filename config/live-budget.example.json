@@ -8,6 +8,7 @@
     "maxOutputTokens": 240,
     "maxEstimatedCostPerMeetingUsd": 0.25,
     "maxEstimatedCostPerDayUsd": 1.0,
+    "maxEstimatedCostPerMonthUsd": 5.0,
     "currency": "USD"
   },
   "pricing": {

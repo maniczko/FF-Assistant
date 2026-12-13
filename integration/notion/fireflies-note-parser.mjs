@@ -114,8 +114,13 @@ export function collectRelationIdsFromPage(page, mapping = {}) {
   const out = [];
   const seen = new Set();
   for (const [propName, propVal] of Object.entries(props)) {
-    if (!targetNames.has(propName.toLowerCase()) || propVal?.type !== 'relation' || !Array.isArray(propVal.relation)) continue;
-    for (const rel of propVal.relation) {
+    if (!targetNames.has(propName.toLowerCase())) continue;
+    const relItems = propVal?.type === 'relation' && Array.isArray(propVal.relation)
+      ? propVal.relation
+      : propVal?.type === 'rollup' && propVal.rollup?.type === 'array' && Array.isArray(propVal.rollup.array)
+        ? propVal.rollup.array.flatMap(item => item?.type === 'relation' && Array.isArray(item.relation) ? item.relation : [])
+        : [];
+    for (const rel of relItems) {
       const rid = normalizeNotionId(String(rel?.id || ''));
       if (rid && !seen.has(rid)) {
         seen.add(rid);

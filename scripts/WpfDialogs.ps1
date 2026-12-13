@@ -119,13 +119,16 @@ function global:New-FfWpfFullResultWindow {
     $win = [Windows.Markup.XamlReader]::Load($reader)
     try { [System.Windows.Forms.Integration.ElementHost]::EnableModelessKeyboardInterop($win) } catch {}
     Set-FfWpfWindowDarkChrome -Window $win
-
-    $dpiScale = Get-FfSystemDpiScale
-    $wa = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
-    $waW = [double]$wa.Width / $dpiScale
-    $waH = [double]$wa.Height / $dpiScale
-    if ($win.Width -gt ($waW - 40)) { $win.Width = [Math]::Max(460, $waW - 40) }
-    if ($win.Height -gt ($waH - 48)) { $win.Height = [Math]::Max(340, $waH - 48) }
+    if (Get-Command Set-FfWpfClampWindowToScreen -CommandType Function -ErrorAction SilentlyContinue) {
+        Set-FfWpfClampWindowToScreen -Window $win -MinW 460 -MinH 340
+    } else {
+        $dpiScale = Get-FfSystemDpiScale
+        $wa = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+        $waW = [double]$wa.Width / $dpiScale
+        $waH = [double]$wa.Height / $dpiScale
+        if ($win.Width -gt ($waW - 40)) { $win.Width = [Math]::Max(460, $waW - 40) }
+        if ($win.Height -gt ($waH - 48)) { $win.Height = [Math]::Max(340, $waH - 48) }
+    }
 
     $titleTb = $win.FindName('FullTitle')
     $sourceTb = $win.FindName('FullSource')
@@ -449,13 +452,16 @@ function global:New-FfWpfEmotionWindow {
     $win = [Windows.Markup.XamlReader]::Load($reader)
     try { [System.Windows.Forms.Integration.ElementHost]::EnableModelessKeyboardInterop($win) } catch {}
     Set-FfWpfWindowDarkChrome -Window $win
-
-    $dpiScale = Get-FfSystemDpiScale
-    $wa = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
-    $waW = [double]$wa.Width / $dpiScale
-    $waH = [double]$wa.Height / $dpiScale
-    if ($win.Width -gt ($waW - 40)) { $win.Width = [Math]::Max(460, $waW - 40) }
-    if ($win.Height -gt ($waH - 48)) { $win.Height = [Math]::Max(360, $waH - 48) }
+    if (Get-Command Set-FfWpfClampWindowToScreen -CommandType Function -ErrorAction SilentlyContinue) {
+        Set-FfWpfClampWindowToScreen -Window $win -MinW 460 -MinH 360
+    } else {
+        $dpiScale = Get-FfSystemDpiScale
+        $wa = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+        $waW = [double]$wa.Width / $dpiScale
+        $waH = [double]$wa.Height / $dpiScale
+        if ($win.Width -gt ($waW - 40)) { $win.Width = [Math]::Max(460, $waW - 40) }
+        if ($win.Height -gt ($waH - 48)) { $win.Height = [Math]::Max(360, $waH - 48) }
+    }
 
     $titleTb = $win.FindName('EmoTitle')
     $sourceTb = $win.FindName('EmoSource')
@@ -1359,7 +1365,8 @@ function global:New-FfWpfWrapUpWindow {
         [scriptblock]$OnCopyText = $null,
         [scriptblock]$OnSaveToNotion = $null,
         [scriptblock]$OnRegenerate = $null,
-        [scriptblock]$OnOpenNotionUrl = $null
+        [scriptblock]$OnOpenNotionUrl = $null,
+        [scriptblock]$OnOpenProductivity = $null
     )
     Initialize-FfWpfRuntime
     $xaml = @'
@@ -1491,6 +1498,7 @@ function global:New-FfWpfWrapUpWindow {
         <Button x:Name="WuEditToggleBtn" Style="{StaticResource FfWuBtn}" Content="Edytuj" Margin="0,0,8,4"/>
         <Button x:Name="WuSaveNotionBtn" Style="{StaticResource FfWuBtn}" Background="#173835" BorderBrush="#2D7A72" Foreground="#CCFBF1" Content="Zapisz do Notion" Margin="0,0,8,4"/>
         <Button x:Name="WuOpenNotionBtn" Style="{StaticResource FfWuBtn}" Background="#1E3A5F" BorderBrush="#3B82F6" Foreground="#DBEAFE" Content="Otworz w Notion" Margin="0,0,8,4" Visibility="Collapsed"/>
+        <Button x:Name="WuProductivityBtn" Style="{StaticResource FfWuBtn}" Background="#251F47" BorderBrush="#6D4AD8" Foreground="#EDE9FE" Content="Produktywnosc (FF-188..193)" Margin="0,0,8,4"/>
       </WrapPanel>
       <Button x:Name="WuCloseBtn" Style="{StaticResource FfWuBtn}" HorizontalAlignment="Right" Margin="0,0,0,4" Content="Zamknij"/>
     </Grid>
@@ -1502,6 +1510,9 @@ function global:New-FfWpfWrapUpWindow {
     $win = [Windows.Markup.XamlReader]::Load($reader)
     try { [System.Windows.Forms.Integration.ElementHost]::EnableModelessKeyboardInterop($win) } catch {}
     Set-FfWpfWindowDarkChrome -Window $win
+    if (Get-Command Set-FfWpfClampWindowToScreen -CommandType Function -ErrorAction SilentlyContinue) {
+        Set-FfWpfClampWindowToScreen -Window $win -MinW 540 -MinH 420
+    }
 
     $titleTb = $win.FindName('WuTitleText')
     $metaTb = $win.FindName('WuMetaText')
@@ -1526,6 +1537,7 @@ function global:New-FfWpfWrapUpWindow {
     $editBtn = $win.FindName('WuEditToggleBtn')
     $saveNotionBtn = $win.FindName('WuSaveNotionBtn')
     $openNotionBtn = $win.FindName('WuOpenNotionBtn')
+    $prodBtn = $win.FindName('WuProductivityBtn')
     $closeBtn = $win.FindName('WuCloseBtn')
 
     $win.Title = 'FF Assistant ' + [char]0x2014 + ' Podsumowanie spotkania'
@@ -1598,6 +1610,7 @@ function global:New-FfWpfWrapUpWindow {
         Close = { try { $win.Close() } catch {} }.GetNewClosure()
         SetWrapUpData = $null
         SetNotionSavedStatus = $null
+        UnlockRegenerate = $null
     }
 
     $primSt = $win.TryFindResource('FfWuPrimaryBtn')
@@ -1675,6 +1688,13 @@ function global:New-FfWpfWrapUpWindow {
         $pSt = if ($payload.PSObject.Properties['stats']) { $payload.stats } else { $null }
         $pMod = if ($payload.PSObject.Properties['modelId'] -and $payload.modelId) { [string]$payload.modelId } else { '' }
         & $applyDataImpl $pTitle $pSum $pAct $pMail $pNb $pCl $pSt $pMod
+    }.GetNewClosure()
+
+    $wuState.UnlockRegenerate = {
+        if ($wuState.IsDisposed) { return }
+        if ($null -ne $refineBtn) { $refineBtn.IsEnabled = $true }
+        if ($null -ne $quickEnBtn) { $quickEnBtn.IsEnabled = $true }
+        if ($null -ne $quickShortBtn) { $quickShortBtn.IsEnabled = $true }
     }.GetNewClosure()
 
     $wuState.SetNotionSavedStatus = {
@@ -1789,6 +1809,14 @@ function global:New-FfWpfWrapUpWindow {
                 & $OnOpenNotionUrl ([string]$wuState.SavedNotionUrl)
             }
         }.GetNewClosure())
+    }
+    if ($null -ne $prodBtn) {
+        if ($null -eq $OnOpenProductivity) {
+            $prodBtn.Visibility = [System.Windows.Visibility]::Collapsed
+        } else {
+            Set-FfWpfBtnIconText -Button $prodBtn -IconName 'sliders' -Text ('Produktywno' + [char]0x015B + [char]0x0107) -IconHex '#DFD6FF' -IconSize 12
+            $prodBtn.Add_Click({ & $OnOpenProductivity }.GetNewClosure())
+        }
     }
 
     $closeBtn.Add_Click({ $win.Close() }.GetNewClosure())
@@ -1949,6 +1977,9 @@ function global:Show-FfWpfNotionWritePreviewDialog {
     try { [System.Windows.Forms.Integration.ElementHost]::EnableModelessKeyboardInterop($win) } catch {}
     Set-FfWpfWindowDarkChrome -Window $win
     Set-FfWpfDialogOwner -Window $win -Owner $OwnerForm
+    if (Get-Command Set-FfWpfClampWindowToScreen -CommandType Function -ErrorAction SilentlyContinue) {
+        Set-FfWpfClampWindowToScreen -Window $win -MinW 480 -MinH 420 -OwnerWindow $OwnerForm
+    }
 
     $hdrTitle = $win.FindName('NwHeaderTitle')
     $hdrSub = $win.FindName('NwHeaderSub')
@@ -2263,6 +2294,9 @@ function global:New-FfWpfMemoryTimelineWindow {
     $win = [Windows.Markup.XamlReader]::Load($reader)
     try { [System.Windows.Forms.Integration.ElementHost]::EnableModelessKeyboardInterop($win) } catch {}
     Set-FfWpfWindowDarkChrome -Window $win
+    if (Get-Command Set-FfWpfClampWindowToScreen -CommandType Function -ErrorAction SilentlyContinue) {
+        Set-FfWpfClampWindowToScreen -Window $win -MinW 500 -MinH 360
+    }
 
     $titleTb = $win.FindName('MemTitle')
     $statsTb = $win.FindName('MemStatsText')
@@ -2457,6 +2491,9 @@ function global:Show-FfWpfClipboardActionDialog {
     try { [System.Windows.Forms.Integration.ElementHost]::EnableModelessKeyboardInterop($win) } catch {}
     Set-FfWpfWindowDarkChrome -Window $win
     Set-FfWpfDialogOwner -Window $win -Owner $OwnerForm
+    if (Get-Command Set-FfWpfClampWindowToScreen -CommandType Function -ErrorAction SilentlyContinue) {
+        Set-FfWpfClampWindowToScreen -Window $win -MinW 460 -MinH 360 -OwnerWindow $OwnerForm
+    }
 
     $headerTb = $win.FindName('CbHeader')
     $srcTb = $win.FindName('CbSourceInfo')
@@ -2528,6 +2565,372 @@ function global:Show-FfWpfClipboardActionDialog {
 
     [void]$win.ShowDialog()
     return $cbRes.Result
+}
+
+function global:New-FfWpfProductivityWindow {
+    param(
+        [string]$Client = '',
+        [string]$MeetingTitle = 'Spotkanie',
+        [scriptblock]$OnAnalyze = $null,
+        [scriptblock]$OnWeekly = $null,
+        [scriptblock]$OnConfirmDeadline = $null,
+        [scriptblock]$OnConfigureClosing = $null,
+        [scriptblock]$OnCheckClosing = $null,
+        [scriptblock]$OnCopyText = $null,
+        [scriptblock]$OnSaveToNotion = $null,
+        [scriptblock]$OnOpenUrl = $null
+    )
+    Initialize-FfWpfRuntime
+    $xaml = @'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="FF Assistant - Produktywnosc spotkan (FF-188..194)"
+        Width="880"
+        Height="680"
+        MinWidth="660"
+        MinHeight="500"
+        WindowStartupLocation="CenterScreen"
+        Background="#111327"
+        Foreground="#F4F5FA"
+        FontFamily="Segoe UI">
+  <Window.Resources>
+    <Style x:Key="FfPrBtn" TargetType="Button">
+      <Setter Property="Foreground" Value="#F4F5FA"/>
+      <Setter Property="Background" Value="#252745"/>
+      <Setter Property="BorderBrush" Value="#464972"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="Padding" Value="11,6"/>
+      <Setter Property="Margin" Value="0,0,8,0"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8" Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="bd" Property="Background" Value="#363965"/>
+                <Setter TargetName="bd" Property="BorderBrush" Value="#8F6EFF"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="FfPrPrimaryBtn" BasedOn="{StaticResource FfPrBtn}" TargetType="Button">
+      <Setter Property="Background" Value="#6D4AD8"/>
+      <Setter Property="BorderBrush" Value="#9B7BFF"/>
+      <Setter Property="Foreground" Value="#FFFFFF"/>
+    </Style>
+    __FF_PR_STYLES__
+  </Window.Resources>
+  <Grid Margin="18">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="*"/>
+      <RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+    <Grid Grid.Row="0" Margin="0,0,0,10">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*"/>
+        <ColumnDefinition Width="Auto"/>
+      </Grid.ColumnDefinitions>
+      <StackPanel Grid.Column="0">
+        <TextBlock x:Name="PrTitle" Text="Produktywnosc spotkania" Foreground="#F4F5FA" FontSize="16" FontWeight="SemiBold"/>
+        <TextBlock x:Name="PrMeta" Text="Tryb offline po spotkaniu (bez automatycznego zapisu i wysylki)" Foreground="#B6B8CE" FontSize="11.5" Margin="0,2,0,0"/>
+      </StackPanel>
+      <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+        <TextBox x:Name="PrSpeakerBox" Width="130" Background="#1C1E38" Foreground="#F4F5FA" BorderBrush="#464972" BorderThickness="1" Padding="6,5" Margin="0,0,6,0" ToolTip="Twoj podpis w transkrypcji (EN Coach i Moje zobowiazania)"/>
+        <ComboBox x:Name="PrLangCombo" Width="90" Margin="0,0,6,0">
+          <ComboBoxItem Content="PL" Tag="pl" IsSelected="True"/>
+          <ComboBoxItem Content="EN" Tag="en"/>
+        </ComboBox>
+        <Button x:Name="PrAnalyzeBtn" Style="{StaticResource FfPrPrimaryBtn}" Content="Analizuj offline" Margin="0"/>
+      </StackPanel>
+    </Grid>
+    <WrapPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,10">
+      <Button x:Name="PrTabCommitBtn" Style="{StaticResource FfPrPrimaryBtn}" Content="Zobowiazania (FF-189)"/>
+      <Button x:Name="PrTabRiskBtn" Style="{StaticResource FfPrBtn}" Content="Ryzyka i CR (FF-190)"/>
+      <Button x:Name="PrTabFollowBtn" Style="{StaticResource FfPrBtn}" Content="Follow-up i Diff (FF-191)"/>
+      <Button x:Name="PrTabCoachBtn" Style="{StaticResource FfPrBtn}" Content="EN Coach i Ocena (FF-192/193)"/>
+      <Button x:Name="PrTabClosingBtn" Style="{StaticResource FfPrBtn}" Content="Domykanie (FF-188)" Margin="0"/>
+    </WrapPanel>
+    <Border Grid.Row="2" Background="#17192D" BorderBrush="#2E3259" BorderThickness="1" CornerRadius="10" Padding="14">
+      <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel x:Name="PrContentPanel"/>
+      </ScrollViewer>
+    </Border>
+    <Grid Grid.Row="3" Margin="0,12,0,0">
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
+        <Button x:Name="PrWeeklyBtn" Style="{StaticResource FfPrBtn}" Content="Raport tygodniowy"/>
+        <Button x:Name="PrSaveNotionBtn" Style="{StaticResource FfPrBtn}" Background="#173835" BorderBrush="#2D7A72" Foreground="#CCFBF1" Content="Podglad zapisu Notion"/>
+        <Button x:Name="PrCopyBtn" Style="{StaticResource FfPrBtn}" Content="Kopiuj widok"/>
+      </StackPanel>
+      <Button x:Name="PrCloseBtn" Style="{StaticResource FfPrBtn}" HorizontalAlignment="Right" Margin="0" Content="Zamknij"/>
+    </Grid>
+  </Grid>
+</Window>
+'@
+    $xaml = $xaml.Replace('__FF_PR_STYLES__', (Get-FfWpfDarkControlStylesXaml))
+    $reader = New-Object System.Xml.XmlNodeReader ([xml]$xaml)
+    $win = [Windows.Markup.XamlReader]::Load($reader)
+    try { [System.Windows.Forms.Integration.ElementHost]::EnableModelessKeyboardInterop($win) } catch {}
+    Set-FfWpfWindowDarkChrome -Window $win
+    if (Get-Command Set-FfWpfClampWindowToScreen -CommandType Function -ErrorAction SilentlyContinue) {
+        Set-FfWpfClampWindowToScreen -Window $win -MinW 600 -MinH 420
+    }
+
+    $titleTb = $win.FindName('PrTitle')
+    $metaTb = $win.FindName('PrMeta')
+    $speakerBox = $win.FindName('PrSpeakerBox')
+    $langCombo = $win.FindName('PrLangCombo')
+    $analyzeBtn = $win.FindName('PrAnalyzeBtn')
+    $tabCommitBtn = $win.FindName('PrTabCommitBtn')
+    $tabRiskBtn = $win.FindName('PrTabRiskBtn')
+    $tabFollowBtn = $win.FindName('PrTabFollowBtn')
+    $tabCoachBtn = $win.FindName('PrTabCoachBtn')
+    $tabClosingBtn = $win.FindName('PrTabClosingBtn')
+    $contentPanel = $win.FindName('PrContentPanel')
+    $weeklyBtn = $win.FindName('PrWeeklyBtn')
+    $saveNotionBtn = $win.FindName('PrSaveNotionBtn')
+    $copyBtn = $win.FindName('PrCopyBtn')
+    $closeBtn = $win.FindName('PrCloseBtn')
+
+    $prState = [pscustomobject]@{
+        Window = $win
+        IsDisposed = $false
+        ActiveTab = 'commitments'
+        Data = $null
+        Weekly = $null
+        Client = $Client
+        MeetingTitle = $MeetingTitle
+        ApprovedUpdates = @{}
+        EmailDraftText = ''
+        LastPlain = ''
+    }
+
+    $titleTb.Text = ('Produktywno' + [char]0x015B + [char]0x0107 + ' ' + [char]0x2014 + ' ' + $MeetingTitle)
+    $metaTb.Text = ('Analiza offline (brak auto-wysy' + [char]0x0142 + 'ki i brak auto-zapisu Notion)' + $(if ($Client) { ' | Klient: ' + $Client } else { '' }))
+
+    $addText = {
+        param([string]$Txt, [double]$Size = 12.5, [string]$Hex = '#E2E4F5', [bool]$Bold = $false)
+        $tb = New-Object System.Windows.Controls.TextBlock
+        $tb.Text = $Txt
+        $tb.FontSize = $Size
+        $tb.Foreground = New-FfWpfBrush $Hex
+        if ($Bold) { $tb.FontWeight = [System.Windows.FontWeights]::SemiBold }
+        $tb.TextWrapping = [System.Windows.TextWrapping]::Wrap
+        $tb.Margin = [System.Windows.Thickness]::new(0, 0, 0, 5)
+        [void]$contentPanel.Children.Add($tb)
+    }.GetNewClosure()
+
+    $renderTab = {
+        $contentPanel.Children.Clear()
+        $prim = $win.TryFindResource('FfPrPrimaryBtn')
+        $sec = $win.TryFindResource('FfPrBtn')
+        if ($null -ne $prim -and $null -ne $sec) {
+            $tabCommitBtn.Style = if ($prState.ActiveTab -ceq 'commitments') { $prim } else { $sec }
+            $tabRiskBtn.Style = if ($prState.ActiveTab -ceq 'risks') { $prim } else { $sec }
+            $tabFollowBtn.Style = if ($prState.ActiveTab -ceq 'followup') { $prim } else { $sec }
+            $tabCoachBtn.Style = if ($prState.ActiveTab -ceq 'coach') { $prim } else { $sec }
+            $tabClosingBtn.Style = if ($prState.ActiveTab -ceq 'closing') { $prim } else { $sec }
+        }
+        $d = $prState.Data
+        if ($null -eq $d) {
+            & $addText ('Kliknij "Analizuj offline" powy' + [char]0x017C + 'ej, aby odczyta' + [char]0x0107 + ' bie' + [char]0x017C + [char]0x0105 + 'ce zobowi' + [char]0x0105 + 'zania, ryzyka, follow-up i ocen' + [char]0x0119 + '.') 13 '#B6B8CE' $false
+            return
+        }
+        $linesOut = New-Object Collections.Generic.List[string]
+        if ($prState.ActiveTab -ceq 'commitments') {
+            $items = if ($null -ne $d.commitmentsView -and $null -ne $d.commitmentsView.items) { @($d.commitmentsView.items) } else { @() }
+            & $addText ('Zobowi' + [char]0x0105 + 'zania (' + $items.Count + ')') 14 '#EDE9FE' $true
+            if ($items.Count -eq 0) { & $addText ('Brak wykrytych zobowi' + [char]0x0105 + 'za' + [char]0x0144 + '.') 12.5 '#9BA0C4' $false }
+            foreach ($it in $items) {
+                $dirLbl = switch ([string]$it.direction) { 'mine' { 'Moje' } 'others' { 'Oczekuj' + [char]0x0119 } default { 'Nieprzypisane' } }
+                $ownLbl = if ($it.owner) { [string]$it.owner } else { 'do potwierdzenia' }
+                $dlLbl = if ($it.deadline) { [string]$it.deadline } else { 'do potwierdzenia' }
+                $line = ('[' + $dirLbl + '] ' + [string]$it.task + ' | w' + [char]0x0142 + 'a' + [char]0x015B + 'ciciel: ' + $ownLbl + ' | termin: ' + $dlLbl + ' | status: ' + [string]$it.status)
+                [void]$linesOut.Add($line)
+                & $addText $line 12.5 '#E2E4F5' $false
+            }
+            $pendingDl = if ($null -ne $d.commitmentsView -and $null -ne $d.commitmentsView.pendingDeadlineChanges) { @($d.commitmentsView.pendingDeadlineChanges) } else { @() }
+            foreach ($pd in $pendingDl) {
+                $row = New-Object System.Windows.Controls.StackPanel
+                $row.Orientation = 'Horizontal'
+                $row.Margin = [System.Windows.Thickness]::new(0, 4, 0, 6)
+                $lbl = New-Object System.Windows.Controls.TextBlock
+                $lbl.Text = ('Zmiana terminu (' + [string]$pd.previousDeadline + ' -> ' + [string]$pd.proposedDeadline + '): ' + [string]$pd.task)
+                $lbl.Foreground = New-FfWpfBrush '#FBD38D'
+                $lbl.VerticalAlignment = 'Center'
+                $lbl.Margin = [System.Windows.Thickness]::new(0, 0, 8, 0)
+                [void]$row.Children.Add($lbl)
+                $accBtn = New-Object System.Windows.Controls.Button
+                $accBtn.Content = 'Zatwierdz zmiane'
+                $accBtn.Tag = @{ id = [string]$pd.commitmentId; cb = $OnConfirmDeadline }
+                $accBtn.Add_Click({ param($s,$e); $null = $e; if ($s.Tag.cb) { & $s.Tag.cb $s.Tag.id $true } }.GetNewClosure())
+                [void]$row.Children.Add($accBtn)
+                [void]$contentPanel.Children.Add($row)
+            }
+        } elseif ($prState.ActiveTab -ceq 'risks') {
+            $rItems = if ($null -ne $d.risks -and $null -ne $d.risks.items) { @($d.risks.items) } else { @() }
+            & $addText ('Risk Radar (' + $rItems.Count + ')') 14 '#EDE9FE' $true
+            if ($rItems.Count -eq 0) { & $addText 'Brak wykrytych ryzyk i blokerow.' 12.5 '#9BA0C4' $false }
+            foreach ($rx in $rItems) {
+                $crTag = if ($rx.crCandidate -eq $true) { ' [CR]' } else { '' }
+                $ln = ('[' + [string]$rx.category + '/' + [string]$rx.kind + $crTag + '] ' + [string]$rx.evidence + ' -> Pytanie: ' + [string]$rx.question)
+                [void]$linesOut.Add($ln)
+                & $addText $ln 12.5 '#FBD38D' $false
+            }
+        } elseif ($prState.ActiveTab -ceq 'followup') {
+            $fu = $d.followUp
+            & $addText 'Szkic maila follow-up (edycja lokalna)' 14 '#EDE9FE' $true
+            $mailBox = New-Object System.Windows.Controls.TextBox
+            $mailBox.AcceptsReturn = $true
+            $mailBox.TextWrapping = 'Wrap'
+            $mailBox.MinHeight = 150
+            $mailBox.Background = New-FfWpfBrush '#13152A'
+            $mailBox.Foreground = New-FfWpfBrush '#F4F5FA'
+            $mailBox.BorderBrush = New-FfWpfBrush '#464972'
+            $mailBox.Padding = [System.Windows.Thickness]::new(8)
+            $mailBox.Margin = [System.Windows.Thickness]::new(0, 0, 0, 10)
+            $mailText = if ($prState.EmailDraftText) { $prState.EmailDraftText } elseif ($null -ne $fu.emailDraft) { [string]$fu.emailDraft.body } else { '' }
+            $mailBox.Text = $mailText
+            $mailBox.Tag = $prState
+            $mailBox.Add_TextChanged({ param($s,$e); $null = $e; if ($null -ne $s.Tag) { $s.Tag.EmailDraftText = $s.Text } }.GetNewClosure())
+            [void]$contentPanel.Children.Add($mailBox)
+            [void]$linesOut.Add($mailText)
+
+            & $addText 'Proponowane zmiany do Notion (zaznacz sekcje do podgladu zapisu):' 13 '#EDE9FE' $true
+            $upds = if ($null -ne $fu -and $null -ne $fu.notionUpdates) { @($fu.notionUpdates) } else { @() }
+            foreach ($u in $upds) {
+                $cb = New-Object System.Windows.Controls.CheckBox
+                $cb.Content = [string]$u.section
+                $cb.Foreground = New-FfWpfBrush '#E2E4F5'
+                $cb.IsChecked = $prState.ApprovedUpdates.ContainsKey([string]$u.id)
+                $cb.Margin = [System.Windows.Thickness]::new(0, 4, 0, 2)
+                $cb.Tag = @{ state = $prState; id = [string]$u.id; after = [string]$u.after }
+                $cb.Add_Checked({ param($s,$e); $null = $e; if ($null -ne $s.Tag.state) { $s.Tag.state.ApprovedUpdates[$s.Tag.id] = $s.Tag.after } }.GetNewClosure())
+                $cb.Add_Unchecked({ param($s,$e); $null = $e; if ($null -ne $s.Tag.state) { $s.Tag.state.ApprovedUpdates.Remove($s.Tag.id) } }.GetNewClosure())
+                [void]$contentPanel.Children.Add($cb)
+                & $addText ([string]$u.diffMarkdown) 11.5 '#B6B8CE' $false
+            }
+        } elseif ($prState.ActiveTab -ceq 'coach') {
+            $eng = $d.english
+            if ($null -ne $eng) {
+                & $addText ('EN Coach (FF-192): ' + [string]$eng.summaryPl) 13.5 '#EDE9FE' $true
+                foreach ($f in @($eng.findings)) {
+                    $fn = ('[' + [string]$f.category + '] "' + [string]$f.original + '" -> "' + [string]$f.improved + '" | ' + [string]$f.explanationPl)
+                    [void]$linesOut.Add($fn)
+                    & $addText $fn 12 '#C4F1F9' $false
+                }
+                foreach ($ag in @($eng.asrGlitches)) {
+                    & $addText ('[ASR glitch] "' + [string]$ag.fragment + '" - ' + [string]$ag.explanationPl) 11.5 '#9BA0C4' $false
+                }
+            }
+            $perf = $d.performance
+            if ($null -ne $perf) {
+                $avgTxt = if ($null -ne $perf.averageScore) { [string]$perf.averageScore + '/5' } else { 'brak danych' }
+                & $addText ('Ocena spotkania (FF-193) | srednia: ' + $avgTxt) 13.5 '#EDE9FE' $true
+                foreach ($prop in $perf.rubric.PSObject.Properties) {
+                    $rv = $prop.Value
+                    $sc = if ($null -ne $rv.score) { [string]$rv.score + '/5' } else { 'n/d' }
+                    $rl = ($prop.Name + ': ' + $sc + ' - ' + [string]$rv.note)
+                    [void]$linesOut.Add($rl)
+                    & $addText $rl 12 '#E2E4F5' $false
+                }
+            }
+            if ($null -ne $prState.Weekly) {
+                & $addText ('Raport tygodniowy (' + [string]$prState.Weekly.performanceWeekly.meetingsAnalyzed + ' spotkan):') 13.5 '#C4B5FD' $true
+                foreach ($wa in @($prState.Weekly.performanceWeekly.weeklyActions)) {
+                    & $addText ('- ' + [string]$wa.action) 12 '#E2E4F5' $false
+                }
+            }
+        } elseif ($prState.ActiveTab -ceq 'closing') {
+            $cl = $d.closing
+            & $addText 'Meeting Closing Assistant (FF-188)' 14 '#EDE9FE' $true
+            $timerRow = New-Object System.Windows.Controls.StackPanel
+            $timerRow.Orientation = 'Horizontal'
+            $timerRow.Margin = [System.Windows.Thickness]::new(0, 4, 0, 10)
+            $minBox = New-Object System.Windows.Controls.TextBox
+            $minBox.Width = 54
+            $minBox.Text = '30'
+            $minBox.Background = New-FfWpfBrush '#13152A'
+            $minBox.Foreground = New-FfWpfBrush '#F4F5FA'
+            $minBox.Margin = [System.Windows.Thickness]::new(0, 0, 8, 0)
+            $setTimerBtn = New-Object System.Windows.Controls.Button
+            $setTimerBtn.Content = 'Ustaw alarm T-5/2 min'
+            $setTimerBtn.Margin = [System.Windows.Thickness]::new(0, 0, 8, 0)
+            $setTimerBtn.Tag = @{ box = $minBox; cb = $OnConfigureClosing }
+            $setTimerBtn.Add_Click({
+                param($s,$e)
+                $null = $e
+                $mins = 0
+                if ($null -ne $s.Tag.box -and [int]::TryParse($s.Tag.box.Text, [ref]$mins) -and $mins -ge 1 -and $s.Tag.cb) { & $s.Tag.cb $mins }
+            }.GetNewClosure())
+            $chkNowBtn = New-Object System.Windows.Controls.Button
+            $chkNowBtn.Content = ('Sprawd' + [char]0x017A + ' luki teraz')
+            $chkNowBtn.Tag = $OnCheckClosing
+            $chkNowBtn.Add_Click({ param($s,$e); $null = $e; if ($s.Tag) { & $s.Tag } }.GetNewClosure())
+            [void]$timerRow.Children.Add($minBox); [void]$timerRow.Children.Add($setTimerBtn); [void]$timerRow.Children.Add($chkNowBtn)
+            [void]$contentPanel.Children.Add($timerRow)
+            if ($null -ne $cl) {
+                & $addText ([string]$cl.markdown) 12.5 '#E2E4F5' $false
+                [void]$linesOut.Add([string]$cl.markdown)
+            }
+        }
+        $prState.LastPlain = ($linesOut.ToArray() -join "`n")
+    }.GetNewClosure()
+
+    $tabCommitBtn.Add_Click({ $prState.ActiveTab = 'commitments'; & $renderTab }.GetNewClosure())
+    $tabRiskBtn.Add_Click({ $prState.ActiveTab = 'risks'; & $renderTab }.GetNewClosure())
+    $tabFollowBtn.Add_Click({ $prState.ActiveTab = 'followup'; & $renderTab }.GetNewClosure())
+    $tabCoachBtn.Add_Click({ $prState.ActiveTab = 'coach'; & $renderTab }.GetNewClosure())
+    $tabClosingBtn.Add_Click({ $prState.ActiveTab = 'closing'; & $renderTab }.GetNewClosure())
+
+    $analyzeBtn.Add_Click({
+        $lang = if ($null -ne $langCombo.SelectedItem) { [string]$langCombo.SelectedItem.Tag } else { 'pl' }
+        if ($OnAnalyze) { & $OnAnalyze ([string]$speakerBox.Text).Trim() $lang }
+    }.GetNewClosure())
+    $weeklyBtn.Add_Click({ if ($OnWeekly) { & $OnWeekly $prState.Client } }.GetNewClosure())
+    $copyBtn.Add_Click({ if ($OnCopyText -and $prState.LastPlain) { & $OnCopyText $prState.LastPlain } }.GetNewClosure())
+    $saveNotionBtn.Add_Click({
+        $parts = @($prState.ApprovedUpdates.Values | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
+        if ($parts.Count -eq 0 -and $null -ne $prState.Data -and $null -ne $prState.Data.followUp) {
+            $parts = @($prState.Data.followUp.notionUpdates | ForEach-Object { [string]$_.after })
+        }
+        if ($OnSaveToNotion -and $parts.Count -gt 0) {
+            & $OnSaveToNotion $prState.MeetingTitle ($parts -join "`n`n") $prState.Client
+        }
+    }.GetNewClosure())
+    $closeBtn.Add_Click({ $win.Close() }.GetNewClosure())
+    $win.Add_Closed({ $prState.IsDisposed = $true }.GetNewClosure())
+    $win.Add_PreviewKeyDown({ if ($_.Key -eq [System.Windows.Input.Key]::Escape) { $win.Close(); $_.Handled = $true } }.GetNewClosure())
+
+    $prState | Add-Member -NotePropertyName UpdateAnalysis -NotePropertyValue ({
+        param($payload)
+        $prState.Data = $payload
+        if ($null -ne $payload.PSObject.Properties['client'] -and $payload.client) { $prState.Client = [string]$payload.client }
+        if ($null -ne $payload.PSObject.Properties['meetingTitle'] -and $payload.meetingTitle) { $prState.MeetingTitle = [string]$payload.meetingTitle }
+        $prState.EmailDraftText = ''
+        $prState.ApprovedUpdates = @{}
+        & $renderTab
+    }.GetNewClosure())
+    $prState | Add-Member -NotePropertyName UpdateWeekly -NotePropertyValue ({
+        param($wkPayload)
+        $prState.Weekly = $wkPayload
+        $prState.ActiveTab = 'coach'
+        & $renderTab
+    }.GetNewClosure())
+    $prState | Add-Member -NotePropertyName Show -NotePropertyValue ({ $win.Show() }.GetNewClosure())
+    $prState | Add-Member -NotePropertyName Close -NotePropertyValue ({ if (-not $prState.IsDisposed) { $win.Close() } }.GetNewClosure())
+    $prState | Add-Member -NotePropertyName Activate -NotePropertyValue ({ if (-not $prState.IsDisposed) { [void]$win.Activate() } }.GetNewClosure())
+
+    & $renderTab
+    return $prState
 }
 
 $global:FfWpfDialogsLoaded = $true

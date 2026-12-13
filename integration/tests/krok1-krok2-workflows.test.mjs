@@ -565,3 +565,33 @@ test('E2E desktop-demo worker: notion-write-inspect, memory-refresh/dump/delete-
     lines.close();
   }
 });
+
+test('E2E desktop-demo worker: hint runs immediately without blocking on notion-sync or memory-refresh', { timeout: 12000 }, async () => {
+  const child = spawn(process.execPath, [resolve('integration/live-manual.mjs'), '--desktop-demo'], {
+    env: { ...process.env, NODE_OPTIONS: '', OPENAI_API_KEY: '' },
+    stdio: ['pipe', 'pipe', 'pipe']
+  });
+  const lines = createInterface({ input: child.stdout });
+  const opHint = 'a'.repeat(32);
+  let readyEv = null;
+
+  try {
+    for await (const raw of lines) {
+      const ev = JSON.parse(raw);
+      if (ev.type === 'session.status' && ev.status === 'connected') {
+        child.stdin.write('notion-sync\n');
+        child.stdin.write('memory-refresh\n');
+        child.stdin.write(`hint translate-fr ${opHint} fast\n`);
+      } else if (ev.type === 'hint.ready' && ev.operationId === opHint) {
+        readyEv = ev;
+        child.stdin.write('stop\n');
+        break;
+      }
+    }
+    assert.ok(readyEv, 'Expected hint.ready without queue stall');
+    assert.equal(readyEv.commandId, 'translate-fr');
+  } finally {
+    child.kill();
+    lines.close();
+  }
+});

@@ -78,11 +78,26 @@ try {
         if ($knWin.AccessScope -cne 'allowlist' -or $knWin.Sources.Count -ne 2) {
             throw 'Clicking discovered source should switch back to allowlist and append source'
         }
+        $knWin.Controls.MapClientBox.Text = ''
         & $knWin.UpdateConnectionTest ([pscustomobject]@{
             ok = $true;
-            previews = @([pscustomobject]@{ label = 'CRM'; accessible = $true; schemaFields = @('Name','Konto','SLA') })
+            previews = @(
+                [pscustomobject]@{ id = '416e1de1-f67a-8003-bce0-ff431967e1d3'; label = 'CRM'; accessible = $true; kindMismatch = $true; detectedKind = 'database'; schemaFields = @('Name','Konto','SLA'); suggestedMapping = [pscustomobject]@{ client = 'Konto'; project = 'Projekt'; date = 'Termin' } },
+                [pscustomobject]@{ id = '99999999-9999-4999-8999-999999999901'; label = 'Brak'; accessible = $false; errorCode = 'notion_not_found' }
+            )
         })
         if ($knWin.Controls.SchemaHintText.Text -notmatch 'Konto, SLA') { throw 'Detected schemaFields were not surfaced in SchemaHintText' }
+        if ([string]$knWin.Sources[0].kind -cne 'database') { throw 'kindMismatch from UpdateConnectionTest should update source kind in UI' }
+        if ($knWin.Controls.FooterMsg.Text -notmatch 'notion_not_found') { throw 'Inaccessible preview errorCode was not surfaced in FooterMsg' }
+        if ($knWin.Controls.MapClientBox.Text -cne 'Konto') { throw 'suggestedMapping failed to prefill empty MapClientBox' }
+        if ($knWin.Controls.MapProjectBox.Text -cne 'Obszar') { throw 'suggestedMapping must not overwrite explicit MapProjectBox' }
+        $knNewId = $knWin.Window.FindName('KnNewSrcIdBox')
+        $knNewKind = $knWin.Window.FindName('KnNewSrcKindBox')
+        $knNewId.Text = 'https://www.notion.so/workspace/CRM-416e1de1f67a8003bce0ff431967e1d3?v=1234567890abcdef1234567890abcdef'
+        if ([string]$knNewKind.SelectedItem -cne 'database') { throw 'Database ?v= URL should auto-select database kind' }
+        $manyItems = 1..32 | ForEach-Object { [pscustomobject]@{ id = ('55555555-5555-4555-8555-5555555555' + $_.ToString('00')); kind = 'page'; title = ('Page ' + $_) } }
+        & $knWin.UpdateDiscoveredSources ([pscustomobject]@{ ok = $true; items = $manyItems })
+        if ($knWin.Controls.FooterMsg.Text -notmatch '32' -or $knWin.Controls.FooterMsg.Text -notmatch '30') { throw 'Discovered sources >30 overflow indicator missing' }
         $knWin.Controls.SearchBox.Text = 'Jakie SLA?'
         $knWin.Controls.AskAiBtn.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent))
         if ($script:askedAiQuery -cne 'Jakie SLA?') { throw 'AskAiBtn callback did not forward query' }

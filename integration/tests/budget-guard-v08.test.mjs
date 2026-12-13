@@ -215,3 +215,96 @@ test('per-command model uses its own reservation and settlement prices, and unpr
   rmSync(acceptLedger, { force: true });
  }
 }));
+
+test('Pakiet 1A: stale lock (>15s) recovers automatically while active lock fails closed', async () => workspace(async path => {
+ const { utimesSync, mkdirSync: mkd } = await import('node:fs');
+ const g = guard(path);
+ const lockDir = path + '.lock';
+ mkd(lockDir);
+ const staleSec = (Date.now() - 30000) / 1000;
+ utimesSync(lockDir, staleSec, staleSec);
+ const recovered = g.reserve(req);
+ assert.equal(recovered.ok, true);
+ assert.equal(g.settle({ reservationId: recovered.reservationId, usage: { input_tokens: 10, output_tokens: 5 } }), true);
+}));
+
+test('Pakiet 1A: day rollover prunes settled meetings older than 7 days and pending older than 2 days while retaining active pending', () => workspace(path => {
+ let nowMs = Date.parse('2026-12-01T10:00:00.000Z');
+ const cfg = conf();
+ cfg.pricing.validUntil = '2026-12-20';
+ cfg.limits.maxRequestsPerDay = 20;
+ cfg.limits.maxRequestsPerSession = 20;
+ const g = guard(path, cfg, () => nowMs);
+
+ const oldRes = g.reserve({ ...req, meetingId: 'meeting-old-settled' });
+ assert.equal(oldRes.ok, true);
+ assert.equal(g.settle({ reservationId: oldRes.reservationId, usage: { input_tokens: 10, output_tokens: 5 } }), true);
+
+ nowMs = Date.parse('2026-12-08T10:00:00.000Z');
+ const pendingRecent = g.reserve({ ...req, meetingId: 'meeting-pending-recent' });
+ assert.equal(pendingRecent.ok, true);
+
+ nowMs = Date.parse('2026-12-09T10:00:00.000Z');
+ const todayRes = g.reserve({ ...req, meetingId: 'meeting-today' });
+ assert.equal(todayRes.ok, true);
+ const afterRollover = read(path);
+ assert.equal(Object.keys(afterRollover.meetings).length, 2, 'settled meeting >7d old should be pruned while active pending and today remain');
+ assert.ok(afterRollover.pending[pendingRecent.reservationId]);
+
+ nowMs = Date.parse('2026-12-12T10:00:00.000Z');
+ const laterRes = g.reserve({ ...req, meetingId: 'meeting-later' });
+ assert.equal(laterRes.ok, true);
+ const afterPendingPrune = read(path);
+ assert.equal(afterPendingPrune.pending[pendingRecent.reservationId], undefined, 'abandoned pending >2d old should be pruned');
+}));
+
+test('FF-178: optional monthly USD cap shares reservations across restarts and late settlement across UTC month', () => workspace(path => {
+ const cfg = conf();
+ cfg.limits.maxEstimatedCostPerMonthUsd = 0.02;
+ let t = Date.parse('2026-11-30T10:00:00.000Z');
+ const g = () => guard(path, cfg, () => t);
+ const first = g().reserve(req);
+ assert.equal(first.ok, true);
+ t += 3600000;
+ assert.equal(g().reserve({ ...req, meetingId: 'other' }).code, 'budget_cost_limit');
+ t = Date.parse('2026-12-01T00:00:01Z');
+ assert.equal(g().reserve(req).ok, true);
+ const held = read(path).monthly.micros;
+ assert.ok(held > 0);
+ assert.equal(g().settle({ reservationId: first.reservationId, usage: { input_tokens: 10, output_tokens: 10 } }), true);
+ assert.equal(read(path).monthly.micros, held);
+}));
+
+test('recovers prior-month monthly counter when day already rolled into new month while failing closed on future/corrupt monthly state', () => workspace(path => {
+ const cfg = conf();
+ cfg.pricing.updatedAt = '2026-12-01';
+ cfg.pricing.validUntil = '2026-12-24';
+ writeFileSync(path, JSON.stringify({
+  version: 1,
+  day: '2026-12-05',
+  daily: { requests: 8, micros: 5353 },
+  meetings: {},
+  pending: {},
+  lastMinute: [],
+  monthly: { month: '2026-11', micros: 34844 }
+ }));
+ const clockDec9 = () => Date.parse('2026-12-09T19:30:00.000Z');
+ const g = guard(path, cfg, clockDec9);
+ const res = g.reserve(req);
+ assert.equal(res.ok, true);
+ const after = read(path);
+ assert.equal(after.day, '2026-12-09');
+ assert.equal(after.monthly.month, '2026-12');
+ assert.equal(after.monthly.micros, res.reservedMicros);
+
+ writeFileSync(path, JSON.stringify({
+  version: 1,
+  day: '2026-12-09',
+  daily: { requests: 0, micros: 0 },
+  meetings: {},
+  pending: {},
+  lastMinute: [],
+  monthly: { month: '2027-01', micros: 10 }
+ }));
+ assert.equal(guard(path, cfg, clockDec9).reserve(req).code, 'budget_unavailable');
+}));

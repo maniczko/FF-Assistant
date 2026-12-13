@@ -5,13 +5,14 @@
  * Desktop previews travel only through the local UI pipe.
  */
 import { createInterface } from 'node:readline';
+import { createAutoSuggestions, createManualPriority } from './live/auto-suggestions.mjs';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { TranscriptBuffer } from '../modules/live-copilot/src/transcript-buffer.js';
 import { RealtimeSession } from '../modules/live-copilot/src/realtime-session.js';
 import { DesktopSession } from './live/desktop-session.mjs';
-import { loadCommandsFromFile } from './live/commands.mjs';
+import { getCommand, loadCommandsFromFile } from './live/commands.mjs';
 import { createOpenAIHintGenerator } from './live/openai-hint-client.mjs';
 import { createDeltaEmitter, ManualHintService } from './live/manual-hint-service.mjs';
 import { createHeartbeatReporter } from './live/heartbeat.mjs';
@@ -20,12 +21,14 @@ import {HintFreshnessTracker} from './live/hint-freshness.mjs';
 import {join} from 'node:path';
 import {createWindowsTextReader} from './capture/windows-text-reader.mjs';
 import {createDesktopReader} from './capture/desktop-reader.mjs';
+import {createMeetingIdentityResolver} from './capture/meeting-identity.mjs';
 import {createDesktopRequests} from './capture/desktop-requests.mjs';
-import {buildEmotionRequestPayload,validateAndNormalizeEmotionResult} from './emotion/emotion-analyzer.mjs';
+import {buildEmotionRequestPayload,extractEmotionModelOutput,validateAndNormalizeEmotionResult} from './emotion/emotion-analyzer.mjs';
 import {createNotionService} from './notion/notion-service.mjs';
 import {acceptsTechnicalCommand} from './live/technical-profile.mjs';
 import {createMeetingMemory} from './live/meeting-memory.mjs';
 import {commitNotionWrite, inspectNotionWriteTarget} from './notion/notion-writer.mjs';
+import {createProductivitySuite} from './productivity/suite.mjs';
 
 const argv = new Set(process.argv.slice(2));
 const valid = new Set(['--demo', '--demo-openai', '--live', '--desktop', '--desktop-demo', '--consent', '--send-to-openai']);
@@ -56,6 +59,7 @@ const resolveEnvReasoningEffort = () => {
   return raw === 'omit' ? 'off' : raw;
 };
 const envReasoningEffort = resolveEnvReasoningEffort();
+let runtimeOpenAiKey = process.env.OPENAI_API_KEY?.trim() || '';
 const freshness=new HintFreshnessTracker();
 if (modeDesktopDemo) {
   session = new DesktopSession();
@@ -86,10 +90,14 @@ if (modeDesktopDemo) {
     budgetGuard = new LiveBudgetGuard({ config, ledgerPath });
   } catch { fail('Invalid configured desktop budget.'); }
   session = new DesktopSession();
-  generate = createOpenAIHintGenerator({
-    apiKey:openaiKey, model:process.env.FF_OPENAI_MODEL || 'gpt-5.4-mini', timeoutMs:20000, returnUsage:true, commandRegistry, maxOutputTokensCap: budgetGuard?.maxOutputTokens, dualOutput:true,
-    reasoningEffort: envReasoningEffort
-  });
+  try {
+    generate = createOpenAIHintGenerator({
+      apiKey:openaiKey, model:process.env.FF_OPENAI_MODEL || 'gpt-5.4-mini', timeoutMs:20000, returnUsage:true, commandRegistry, maxOutputTokensCap: budgetGuard?.maxOutputTokens, dualOutput:true,
+      reasoningEffort: envReasoningEffort
+    });
+  } catch (err) {
+    fail(err?.message === 'invalid_reasoning_effort' ? 'Invalid FF_OPENAI_REASONING_EFFORT value.' : 'Invalid OpenAI client configuration.');
+  }
 } else if (modeDemo || modeDemoOpenAI) {
   const root=dirname(fileURLToPath(import.meta.url));
   const fixture=JSON.parse(readFileSync(resolve(root,'../modules/live-copilot/fixtures/demo-events.json'),'utf8'));
@@ -248,13 +256,107 @@ if (modeDesktopDemo && typeof generate === 'function') {
   };
 }
 const meetingMemory = modeDesktop ? createMeetingMemory() : null;
+let demoTick = 0;
+const autoDemoReader = {
+  async capture() {
+    const text = 'Początek spotkania.' + (demoTick++ ? '\nKto odpowiada za testy wdrożenia?' : '');
+    return {
+      ok: true,
+      sourceId: 'demo-recording',
+      meetingHint: 'demo-recording',
+      capturedAt: Date.now(),
+      text,
+      restore: { panel: 'restored' },
+      effects: { clipboard: 'untouched' }
+    };
+  },
+  async verify() { return { ok: true }; }
+};
+const meetingIdentity = createMeetingIdentityResolver();
+let desktopReader = null;
 const service=new ManualHintService({session,generate,enabled:true,maxRequests:modeDemoOpenAI?1:(modeDesktop?60:20),cooldownMs:modeDesktop?1200:8000,rerunCooldownMs:modeDesktop?250:undefined,origin:modeDemo||modeDesktopDemo?'synthetic-fixture-only':'openai-manual',budgetGuard,commandRegistry,notionService});
-const desktop = modeDesktop ? createDesktopRequests({session,service,emit,demo:modeDesktopDemo,confirmBoundaries:!modeDesktopDemo,commandRegistry,notionService,meetingMemory,
+const desktop = modeDesktop ? createDesktopRequests({session,service,emit,meetingIdentity,demo:modeDesktopDemo,confirmBoundaries:!modeDesktopDemo,commandRegistry,notionService,meetingMemory,
   prewarmAi: !technical && modeDesktop && !modeDesktopDemo ? (() => generate?.prewarm?.()) : null,
   reader:modeDesktopDemo ? {
     capture:async()=>({ok:true,sourceId:'desktop-demo',text:'Testowe wdrożenie jest gotowe.\nJakie są następne kroki?'}),
     stop() {}
-  } : !technical && process.env.FF_CAPTURE_ENGINE === 'p08-clipboard' ? createWindowsTextReader() : createDesktopReader()}) : null;
+  } : (desktopReader = !technical && process.env.FF_CAPTURE_ENGINE === 'p08-clipboard' ? createWindowsTextReader() : createDesktopReader())}) : null;
+let automatic = null;
+const manualPriority = createManualPriority({ yieldAutomatic: () => automatic?.yieldToManual?.(), emit, isEnded: () => ended });
+const autoSession = new DesktopSession();
+const autoCommands = Object.fromEntries(['auto-text', 'auto-notion'].map(id => [id, {
+  ...getCommand('ask-risk'),
+  id,
+  useNotion: id === 'auto-notion',
+  dualOutput: false,
+  instruction: 'Provide one concrete next question or action in Polish based on the new utterances. For negotiation or language requests give 1-2 short neutral clarifying questions or the requested phrasing without inventing prices/dates. Cite Notion facts with [N1] etc. If no useful suggestion is supported return exactly SKIP.'
+}]));
+const autoService = modeDesktop ? new ManualHintService({
+  session: autoSession,
+  generate,
+  enabled: true,
+  budgetGuard,
+  notionService,
+  commandRegistry: autoCommands,
+  origin: modeDesktopDemo ? 'synthetic-fixture-only' : 'openai-manual'
+}) : null;
+async function generateSuggestion({ context, meetingId, epoch, notion, signal }) {
+  const commandId = notion ? 'auto-notion' : 'auto-text';
+  let ctx = null;
+  if (notion) {
+    const pin = notionService.status().pinnedClient;
+    if (!pin) return { ok: false, code: 'notion_ambiguous_client' };
+    ctx = await notionService.resolveContextForPrompt({ transcriptText: context, sessionId: meetingId, localOnly: true, command: autoCommands[commandId], signal });
+    if (!ctx.ok || ctx.resolvedClient !== pin || ctx.status !== 'ready' || !ctx.snippets.every(s => s.client === pin)) {
+      return { ok: false, code: 'notion_no_sources' };
+    }
+  }
+  if (signal.aborted) return { ok: false, code: 'cancelled' };
+  autoSession.update(context, { meetingId, epoch });
+  try {
+    let attempted = false;
+    const res = await autoService.request({ commandId, signal, precomputedNotionContext: ctx, onAccepted: () => { attempted = true; } });
+    const estimate = budgetGuard?.monthlyEstimate?.();
+    if (!res.ok) return { ...res, attempted, estimate };
+    return {
+      ok: true,
+      text: res.hint.shortAnswer,
+      sources: res.hint.notionSources || [],
+      attempted,
+      estimate,
+      isCurrent: () => !ctx || (ctx.indexVersion === notionService.getIndexVersion() && ctx.resolvedClient === notionService.status().pinnedClient)
+    };
+  } finally {
+    autoSession.clear();
+  }
+}
+automatic = !technical && modeDesktop && (modeDesktopDemo || (process.env.FF_CAPTURE_ENGINE !== 'p08-clipboard' && process.env.FF_CAPTURE_CLIPBOARD_FALLBACK !== '1'))
+  ? createAutoSuggestions({
+      meetingIdentity,
+      reader: modeDesktopDemo ? autoDemoReader : desktopReader,
+      emit,
+      generate: generateSuggestion,
+      canRead: manualPriority.canRead
+    })
+  : null;
+const getProductivityTranscript = () => {
+  const fb = desktop?.getEmotionFallbackContext?.({ maxChars: 14000 })?.text || '';
+  if (fb.trim()) return fb;
+  return modeDesktopDemo
+    ? 'Iwo: Cel spotkania to potwierdzenie zakresu MVP.\nAnna: Wyślemy specyfikację do 2026-12-12.\nPiotr: Trzeba zdecydować czy opcja A czy opcja B.\nKlient: Mamy ryzyko opóźnienia API?'
+    : '';
+};
+const productivitySuite = modeDesktop
+  ? createProductivitySuite({
+      emit,
+      getTranscript: getProductivityTranscript,
+      getMeetingMeta: () => ({
+        title: desktop?.getWindowTitle?.() || '',
+        client: notionService?.status?.()?.pinnedClient || '',
+        meetingId: meetingMemory?.getStats?.()?.meetingId || ''
+      })
+    })
+  : null;
 if (modeDesktop && !modeDesktopDemo && desktop?.warmUp) desktop.warmUp();
 let prewarmTimer = null;
 if (!technical && modeDesktop && !modeDesktopDemo && generate?.prewarm) {
@@ -267,22 +369,41 @@ if (!technical && modeDesktop && !modeDesktopDemo && generate?.prewarm) {
 const heartbeat=createHeartbeatReporter({emit,getStatus:()=>session.status});
 let ended=false;
 async function runEmotionAnalysis({ optIn = false, operationId = null, mode = 'analyze' } = {}) {
+  const started = performance.now();
+  const emotionLatency = { started };
+  const emitEmotionError = (code) => {
+    emit({
+      type: 'hint.error',
+      code,
+      jobId: null,
+      operationId: operationId || null,
+      latency: { ...emotionLatency, ...(operationId ? { operationId } : {}), worker_ms: performance.now() - started }
+    });
+  };
   if (optIn !== true) {
-    emit({ type: 'hint.error', code: 'emotion_opt_in_required', jobId: null });
+    emitEmotionError('emotion_opt_in_required');
     return;
   }
   const snap = session.safeSnapshot({ windowSeconds: 60, maxChars: 12000 });
   let sourceText = snap.ok && snap.snapshot?.text ? snap.snapshot.text : '';
+  let sourceMeetingId = snap.snapshot?.meetingId || 'desktop-emotion';
+  if (!sourceText.trim() && modeDesktop && desktop?.getEmotionFallbackContext) {
+    const fb = desktop.getEmotionFallbackContext({ maxChars: 12000 });
+    if (fb?.text && fb.text.trim()) {
+      sourceText = fb.text;
+      sourceMeetingId = fb.meetingId || sourceMeetingId;
+    }
+  }
   if (!sourceText.trim() && modeDesktopDemo) {
     sourceText = 'Testowe wdrożenie jest gotowe.\nJakie są następne kroki?';
   }
   if (!sourceText.trim()) {
-    emit({ type: 'hint.error', code: 'empty_context', jobId: null });
+    emitEmotionError('empty_context');
     return;
   }
   const built = buildEmotionRequestPayload(sourceText, mode);
   if (!built.ok) {
-    emit({ type: 'hint.error', code: built.code, jobId: null });
+    emitEmotionError(built.code);
     return;
   }
   const origin = (modeDemo || modeDesktopDemo) ? 'synthetic-fixture-only' : 'openai-manual';
@@ -300,57 +421,76 @@ async function runEmotionAnalysis({ optIn = false, operationId = null, mode = 'a
       coaching: ['Dopytaj o konkretne kryterium gotowości']
     };
   } else {
-    const openaiKey = process.env.OPENAI_API_KEY?.trim();
+    const openaiKey = runtimeOpenAiKey || process.env.OPENAI_API_KEY?.trim();
     if (!openaiKey) {
-      emit({ type: 'hint.error', code: 'ai_unauthorized', jobId: null });
+      emitEmotionError('ai_unauthorized');
       return;
     }
-    const allowance = budgetGuard ? budgetGuard.reserve({ meetingId: snap.snapshot?.meetingId || 'desktop-emotion', context: sourceText }) : null;
+    const allowance = budgetGuard ? budgetGuard.reserve({ meetingId: sourceMeetingId, context: sourceText, maxOutputTokens: 700 }) : null;
     if (allowance && !allowance.ok) {
-      emit({ type: 'hint.error', code: allowance.code, jobId: null });
+      emitEmotionError(allowance.code);
       return;
     }
     let settled = false;
+    const reqStarted = performance.now();
+    const genTimings = {};
     try {
-      const response = await fetch('https://api.openai.com/v1/responses', {
-        method: 'POST',
-        signal: AbortSignal.timeout(20000),
-        headers: { Authorization: `Bearer ${openaiKey}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model: process.env.FF_OPENAI_MODEL || 'gpt-5.4-mini',
-          store: false,
-          max_output_tokens: 700,
-          input: built.messages
-        })
-      });
-      if (!response.ok) {
-        if (response.status === 401 || response.status === 403) throw Error('openai_unauthorized');
-        if (response.status === 429) throw Error('openai_rate_limited');
-        throw Error('openai_request_failed');
+      const reqBody = {
+        model: process.env.FF_OPENAI_MODEL || 'gpt-5.4-mini',
+        store: false,
+        max_output_tokens: 700,
+        input: built.messages
+      };
+      let decoded;
+      if (typeof generate?.postJson === 'function') {
+        decoded = await generate.postJson({ body: reqBody, timeoutMs: 20000, maxBytes: 131072, timings: genTimings });
+      } else {
+        const response = await fetch('https://api.openai.com/v1/responses', {
+          method: 'POST',
+          signal: AbortSignal.timeout(20000),
+          headers: { Authorization: `Bearer ${openaiKey}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify(reqBody)
+        });
+        genTimings.headers_ms = performance.now() - reqStarted;
+        if (!response.ok) {
+          if (response.status === 401 || response.status === 403) throw Error('openai_unauthorized');
+          if (response.status === 429) throw Error('openai_rate_limited');
+          throw Error('openai_request_failed');
+        }
+        const rawPayload = await response.text();
+        if (rawPayload.length > 131072) throw Error('oversized_response');
+        decoded = JSON.parse(rawPayload);
+        if (decoded?.status && decoded.status !== 'completed') throw Error('incomplete_response');
       }
-      const decoded = JSON.parse(await response.text());
+      emotionLatency.generation_ms = performance.now() - reqStarted;
+      if (typeof genTimings.headers_ms === 'number') emotionLatency.headers_ms = genTimings.headers_ms;
+      if (typeof genTimings.socket_reused === 'boolean') emotionLatency.socket_reused = genTimings.socket_reused;
       const usage = decoded?.usage ?? null;
       if (allowance && !budgetGuard.settle({ reservationId: allowance.reservationId, usage })) {
-        emit({ type: 'hint.error', code: 'budget_unavailable', jobId: null });
+        emitEmotionError('budget_unavailable');
         return;
       }
       settled = true;
-      rawModelOutput = (Array.isArray(decoded?.output) ? decoded.output : [])
-        .flatMap(item => Array.isArray(item.content) ? item.content : [])
-        .filter(part => part?.type === 'output_text' && typeof part.text === 'string')
-        .map(part => part.text).join('\n').trim();
+      const extracted = extractEmotionModelOutput(decoded);
+      if (!extracted.ok) throw Error(extracted.code);
+      rawModelOutput = extracted.text;
     } catch (cause) {
+      emotionLatency.generation_ms = performance.now() - reqStarted;
+      if (typeof genTimings.headers_ms === 'number') emotionLatency.headers_ms = genTimings.headers_ms;
+      if (typeof genTimings.socket_reused === 'boolean') emotionLatency.socket_reused = genTimings.socket_reused;
       if (allowance && !settled) budgetGuard.settle({ reservationId: allowance.reservationId });
       const code = cause?.message === 'openai_unauthorized' ? 'ai_unauthorized'
         : cause?.message === 'openai_rate_limited' ? 'ai_rate_limited'
-        : cause?.name === 'TimeoutError' ? 'ai_timeout' : 'ai_unavailable';
-      emit({ type: 'hint.error', code, jobId: null });
+        : cause?.message === 'emotion_action_rejected' ? 'emotion_action_rejected'
+        : cause?.message === 'emotion_invalid_response' ? 'emotion_invalid_response'
+        : (cause?.message === 'openai_timeout' || cause?.name === 'TimeoutError') ? 'ai_timeout' : 'ai_unavailable';
+      emitEmotionError(code);
       return;
     }
   }
   const validated = validateAndNormalizeEmotionResult(rawModelOutput, sourceText, { optIn: true });
   if (!validated.ok) {
-    emit({ type: 'hint.error', code: validated.code, jobId: null });
+    emitEmotionError(validated.code);
     return;
   }
   emit({
@@ -360,16 +500,32 @@ async function runEmotionAnalysis({ optIn = false, operationId = null, mode = 'a
     origin,
     ephemeralOnly: true,
     disclaimer: validated.disclaimer,
-    result: validated.result
+    result: validated.result,
+    latency: { ...emotionLatency, ...(operationId ? { operationId } : {}), worker_ms: performance.now() - started }
   });
 }
-function stop(){
+async function stop(){
   if(ended) return;
   ended=true;
+  manualPriority.cancel();
   clearInterval(prewarmTimer);
   heartbeat.stop();
   freshness.stop();
-  desktop?.stop();
+  productivitySuite?.stop?.();
+  automatic?.stop();
+  autoService?.stop();
+  let stopTimer = null;
+  try {
+    await Promise.race([
+      Promise.resolve(desktop?.stop?.()),
+      new Promise(resolve => {
+        stopTimer = setTimeout(resolve, 12000);
+        stopTimer.unref?.();
+      })
+    ]);
+  } catch {} finally {
+    if (stopTimer) clearTimeout(stopTimer);
+  }
   notionService?.clear?.();
   generate?.close?.();
   service.stop();
@@ -385,6 +541,18 @@ if (modeLive) session.start({consent:true});
 emit({type:'session.status',status:modeLive?'connecting':'connected',reasonCode:modeDemoOpenAI?'synthetic_openai':modeDemo?'synthetic_demo':'live_start',gapDetected:false});
 heartbeat.start();
 const rl=createInterface({input:process.stdin,crlfDelay:Infinity});
+let desktopWorkQueue = Promise.resolve();
+const enqueueDesktopWork = fn => {
+  const next = desktopWorkQueue.then(fn, fn);
+  desktopWorkQueue = next.catch(() => {});
+  return next;
+};
+let notionWorkQueue = Promise.resolve();
+const enqueueNotionWork = fn => {
+  const next = notionWorkQueue.then(fn, fn);
+  notionWorkQueue = next.catch(() => {});
+  return next;
+};
 rl.on('line',async line=>{
   if(ended) return;
   if (modeDesktop) {
@@ -394,40 +562,109 @@ rl.on('line',async line=>{
       if (operationId) emit({type:'desktop.error',operationId,code:'technical_profile'});
       return;
     }
-    if (line.startsWith('notion-') && !line.startsWith('notion-write') && line.length <= 1024 && notionService) {
-      const [nAct, nArg1, nArg2] = line.trim().split(/\s+/);
-      if (nAct === 'notion-status' && !nArg1) {
-        emit({ type: 'notion.status', ...notionService.status() });
-      } else if (nAct === 'notion-sync' && (!nArg1 || nArg1 === 'force') && !nArg2) {
-        const res = await notionService.sync({ force: nArg1 === 'force' });
-        emit({ type: 'notion.status', ...res });
-      } else if (nAct === 'notion-test' && !nArg1) {
-        const res = await notionService.testConnection();
-        emit({ type: 'notion.connection', ...res });
-        emit({ type: 'notion.status', ...notionService.status() });
-      } else if (nAct === 'notion-discover' && !nArg1) {
-        const res = await notionService.discoverSources();
-        emit({ type: 'notion.discovered', ...res });
-        emit({ type: 'notion.status', ...notionService.status() });
-      } else if (nAct === 'notion-reload' && !nArg1) {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    if (trimmed.length <= 520) {
+      const [action, first, second, third, fourth, ...rest] = trimmed.split(/\s+/);
+      if (!rest.length) {
+        if (action === 'stop' && !first) { await stop(); return; }
+        if (action === 'cancel' && !first) { manualPriority.cancel(); desktop?.cancel?.(); return; }
+        if (action === 'auto-stop' && !first) { automatic?.stop(); return; }
+        if (action === 'auto-pause' && !first) { automatic?.pause(); return; }
+        if (action === 'auto-resume' && !first) { automatic?.resume(); return; }
+        if (action === 'auto-mute' && !first) { automatic?.mute(); return; }
+        if (action === 'prewarm' && !first) { generate?.prewarm?.(); return; }
+        if (action === 'notion-status' && !first && notionService) { emit({ type: 'notion.status', ...notionService.status() }); return; }
+        if (action === 'memory-status' && !first && meetingMemory) { emit({ type: 'memory.status', ...meetingMemory.getStats() }); return; }
+        if (action === 'memory-refresh' && !first) { void desktop?.refreshMemorySilently?.().catch(() => {}); return; }
+        if (action === 'window-context' && first && !second) {
+          if (desktop && typeof desktop.setWindowTitle === 'function') {
+            if (first === 'clear') desktop.setWindowTitle('');
+            else if (/^[A-Za-z0-9+/=]{1,360}$/.test(first)) {
+              try { desktop.setWindowTitle(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(first, 'base64'))); } catch {}
+            }
+          }
+          return;
+        }
+        if (action === 'boundary' && first && second && !third) { desktop.decideBoundary(first,second); return; }
+        if (action === 'decide' && first && second && (!third || /^\d{1,5}:\d{1,5}$/.test(third)) && !fourth) {
+          let slice = null;
+          if (third) {
+            const [sStr, eStr] = third.split(':');
+            slice = { start: Number.parseInt(sStr, 10), end: Number.parseInt(eStr, 10) };
+          }
+          desktop?.decide?.(first, second, slice);
+          return;
+        }
+      }
+    }
+    if (line.startsWith('notion-write-inspect ')) {
+      const iMatch = /^notion-write-inspect ([a-f0-9]{32}) ([A-Za-z0-9+/=]{4,8000})$/.exec(trimmed);
+      if (!iMatch) return;
+      let iPayload;
+      try { iPayload = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(iMatch[2], 'base64'))); } catch { return; }
+      enqueueNotionWork(async () => {
+        if (ended) return;
+        const insRes = await inspectNotionWriteTarget({
+          token: runtimeNotionToken,
+          demo: modeDesktopDemo,
+          target: iPayload?.target
+        });
+        emit({ type: 'notion.write_schema', operationId: iMatch[1], ...insRes });
+      });
+      return;
+    }
+    if (line.startsWith('notion-write ')) {
+      const wMatch = /^notion-write ([a-f0-9]{32}) ([A-Za-z0-9+/=]{4,48000})$/.exec(trimmed);
+      if (!wMatch) return;
+      let wPayload;
+      try { wPayload = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(wMatch[2], 'base64'))); } catch { return; }
+      enqueueNotionWork(async () => {
+        if (ended) return;
+        const writeRes = await commitNotionWrite({
+          token: runtimeNotionToken,
+          demo: modeDesktopDemo,
+          target: wPayload?.target,
+          title: wPayload?.title,
+          contentMarkdown: wPayload?.contentMarkdown,
+          clientName: wPayload?.clientName,
+          projectName: wPayload?.projectName,
+          statusName: wPayload?.statusName,
+          tags: wPayload?.tags,
+          dateIso: wPayload?.dateIso
+        });
+        emit({ type: 'notion.written', operationId: wMatch[1], ...writeRes });
+      });
+      return;
+    }
+    if (line.startsWith('notion-') && !line.startsWith('notion-write') && notionService) {
+      if (line.length > 1024) return;
+      const [nAct, nArg1, nArg2] = trimmed.split(/\s+/);
+      if (nAct === 'notion-reload' && !nArg1) {
         const st = notionService.reloadConfig(process.env.FF_NOTION_CONFIG_FILE?.trim() || '');
         emit({ type: 'notion.status', ...st });
-      } else if (nAct === 'notion-set-token' && nArg1 && !nArg2) {
+        return;
+      }
+      if (nAct === 'notion-set-token' && nArg1 && !nArg2) {
         let nextTok = '';
         if (nArg1 !== 'clear') {
-          try { nextTok = Buffer.from(nArg1, 'base64').toString('utf8'); } catch {}
+          try { nextTok = Buffer.from(nArg1, 'base64').toString('utf8'); } catch { return; }
         }
         runtimeNotionToken = modeDesktopDemo ? '' : nextTok.trim();
         const st = notionService.reloadConfig(process.env.FF_NOTION_CONFIG_FILE?.trim() || '', nextTok);
         emit({ type: 'notion.status', ...st });
-      } else if (nAct === 'notion-client' && nArg1 && !nArg2) {
+        return;
+      }
+      if (nAct === 'notion-client' && nArg1 && !nArg2) {
         let clientName = '';
-        try { clientName = Buffer.from(nArg1, 'base64').toString('utf8'); } catch {}
+        try { clientName = Buffer.from(nArg1, 'base64').toString('utf8'); } catch { return; }
         const st = notionService.setPinnedClient(clientName);
         emit({ type: 'notion.status', ...st });
-      } else if (nAct === 'notion-search' && /^[a-f0-9]{32}$/.test(nArg1 || '') && nArg2) {
+        return;
+      }
+      if (nAct === 'notion-search' && /^[a-f0-9]{32}$/.test(nArg1 || '') && nArg2) {
         let params = {};
-        try { params = JSON.parse(Buffer.from(nArg2, 'base64').toString('utf8')); } catch {}
+        try { params = JSON.parse(Buffer.from(nArg2, 'base64').toString('utf8')); } catch { return; }
         const res = notionService.searchManual({
           query: typeof params.query === 'string' ? params.query : '',
           client: typeof params.client === 'string' ? params.client : '',
@@ -437,60 +674,165 @@ rl.on('line',async line=>{
           limit: Number.isInteger(params.limit) ? params.limit : 15
         });
         emit({ type: 'notion.results', operationId: nArg1, ...res });
+        return;
+      }
+      enqueueNotionWork(async () => {
+        if (ended) return;
+        if (nAct === 'notion-sync' && (!nArg1 || nArg1 === 'force') && !nArg2) {
+          const res = await notionService.sync({ force: nArg1 === 'force' });
+          emit({ type: 'notion.status', ...res });
+        } else if (nAct === 'notion-test' && !nArg1) {
+          const res = await notionService.testConnection();
+          emit({ type: 'notion.connection', ...res });
+          emit({ type: 'notion.status', ...notionService.status() });
+        } else if (nAct === 'notion-discover' && !nArg1) {
+          const res = await notionService.discoverSources();
+          emit({ type: 'notion.discovered', ...res });
+          emit({ type: 'notion.status', ...notionService.status() });
+        } else if (nAct === 'notion-brief' && /^[a-f0-9]{32}$/.test(nArg1 || '')) {
+          let params = {};
+          if (nArg2) {
+            try { params = JSON.parse(Buffer.from(nArg2, 'base64').toString('utf8')); } catch { return; }
+          }
+          const res = await notionService.buildBrief({
+            client: typeof params.client === 'string' ? params.client : '',
+            project: typeof params.project === 'string' ? params.project : '',
+            meetingTitle: typeof params.meetingTitle === 'string' ? params.meetingTitle : (desktop?.getWindowTitle?.() || ''),
+            attendees: Array.isArray(params.attendees) ? params.attendees : [],
+            queryText: typeof params.query === 'string' ? params.query : ''
+          });
+          emit({ type: 'notion.brief', operationId: nArg1, ...res });
+        }
+      });
+      return;
+    }
+    await enqueueDesktopWork(async () => {
+      if (ended) return;
+    if (line.startsWith('auto-start ')) {
+      const startMatch = /^auto-start ([a-f0-9]{32}) (30|60|180) (local|paid|notion) ([a-z,]{1,60})$/.exec(line.trim());
+      if (startMatch) {
+        if (modeDesktopDemo) demoTick = 0;
+        const ok = automatic?.start({
+          token: startMatch[1],
+          seconds: Number(startMatch[2]),
+          paid: startMatch[3] !== 'local',
+          notion: startMatch[3] === 'notion',
+          enabled: startMatch[4].split(',')
+        });
+        if (!ok) emit({ type: 'auto.status', token: startMatch[1], state: 'off', reason: 'unavailable' });
       }
       return;
     }
-    if (line.startsWith('notion-write-inspect ')) {
-      const iMatch = /^notion-write-inspect ([a-f0-9]{32}) ([A-Za-z0-9+/=]{4,8000})$/.exec(line.trim());
-      if (!iMatch) return;
-      let iPayload;
-      try { iPayload = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(iMatch[2], 'base64'))); } catch { return; }
-      const insRes = await inspectNotionWriteTarget({
-        token: runtimeNotionToken,
-        demo: modeDesktopDemo,
-        target: iPayload?.target
-      });
-      emit({ type: 'notion.write_schema', operationId: iMatch[1], ...insRes });
+    if (productivitySuite && line.startsWith('closing-')) {
+      const [cAct, cArg1] = line.trim().split(/\s+/);
+      if (cAct === 'closing-config') {
+        if (cArg1 === 'off') {
+          productivitySuite.closingScheduler.configure({ durationMinutes: null });
+          emit({ type: 'session.action', action: 'closing-config', accepted: true, minutes: 0 });
+        } else if (/^\d{1,3}$/.test(cArg1 || '')) {
+          const mins = Number.parseInt(cArg1, 10);
+          if (mins >= 1 && mins <= 360) {
+            productivitySuite.closingScheduler.configure({ durationMinutes: mins });
+            emit({ type: 'session.action', action: 'closing-config', accepted: true, minutes: mins });
+          }
+        }
+      } else if (cAct === 'closing-check') {
+        const res = productivitySuite.closingScheduler.evaluateNow({
+          trigger: cArg1 === 'post' ? 'post_meeting' : 'manual',
+          force: cArg1 === 'post'
+        });
+        if (res && cArg1 === 'post') emit(res);
+      }
       return;
     }
-    if (line.startsWith('notion-write ')) {
-      const wMatch = /^notion-write ([a-f0-9]{32}) ([A-Za-z0-9+/=]{4,48000})$/.exec(line.trim());
-      if (!wMatch) return;
-      let wPayload;
-      try { wPayload = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(wMatch[2], 'base64'))); } catch { return; }
-      const writeRes = await commitNotionWrite({
-        token: runtimeNotionToken,
-        demo: modeDesktopDemo,
-        target: wPayload?.target,
-        title: wPayload?.title,
-        contentMarkdown: wPayload?.contentMarkdown,
-        clientName: wPayload?.clientName,
-        projectName: wPayload?.projectName,
-        statusName: wPayload?.statusName,
-        tags: wPayload?.tags,
-        dateIso: wPayload?.dateIso
-      });
-      emit({ type: 'notion.written', operationId: wMatch[1], ...writeRes });
+    if (productivitySuite && line.startsWith('productivity-')) {
+      const pMatch = /^(productivity-analyze|productivity-weekly)\s+([a-f0-9]{32})(?:\s+([A-Za-z0-9+/=]{4,48000}))?$/.exec(line.trim());
+      if (!pMatch) return;
+      let pParams = {};
+      if (pMatch[3]) {
+        try { pParams = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(pMatch[3], 'base64'))); } catch { return; }
+      }
+      if (pMatch[1] === 'productivity-analyze') {
+        const pinClient = typeof pParams.client === 'string' ? pParams.client : (notionService?.status?.()?.pinnedClient || '');
+        let matchedSnippets = [];
+        if (notionService && pinClient) {
+          try {
+            const sr = notionService.searchManual({ query: String(pParams.meetingTitle || ''), client: pinClient, limit: 8 });
+            if (sr?.ok && Array.isArray(sr.items)) matchedSnippets = sr.items.filter(s => s.client === pinClient);
+          } catch {}
+        }
+        const rep = productivitySuite.analyzePostMeeting({
+          transcriptText: typeof pParams.transcriptText === 'string' ? pParams.transcriptText : '',
+          meetingId: typeof pParams.meetingId === 'string' ? pParams.meetingId : '',
+          meetingTitle: typeof pParams.meetingTitle === 'string' ? pParams.meetingTitle : (desktop?.getWindowTitle?.() || 'Spotkanie'),
+          client: pinClient,
+          project: typeof pParams.project === 'string' ? pParams.project : '',
+          sourceUrl: typeof pParams.sourceUrl === 'string' ? pParams.sourceUrl : '',
+          targetNoteBefore: typeof pParams.targetNoteBefore === 'string' ? pParams.targetNoteBefore : '',
+          userSpeaker: typeof pParams.userSpeaker === 'string' ? pParams.userSpeaker : '',
+          language: pParams.language === 'en' ? 'en' : 'pl',
+          notionSnippets: matchedSnippets
+        });
+        emit({ type: 'productivity.ready', operationId: pMatch[2], ...rep });
+      } else {
+        const wk = productivitySuite.getWeeklyDigest({ client: typeof pParams.client === 'string' ? pParams.client : '' });
+        emit({ type: 'productivity.weekly', operationId: pMatch[2], ...wk });
+      }
+      return;
+    }
+    if (productivitySuite && line.startsWith('commitments-')) {
+      const cmMatch = /^commitments-(query|confirm)\s+([a-f0-9]{32})\s+([A-Za-z0-9+/=_-]{1,8000})(?:\s+(accept|reject))?$/.exec(line.trim());
+      if (!cmMatch) return;
+      if (cmMatch[1] === 'query') {
+        let qParams = {};
+        try { qParams = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(cmMatch[3], 'base64'))); } catch { return; }
+        const res = productivitySuite.commitments.query({
+          view: typeof qParams.view === 'string' ? qParams.view : 'all',
+          client: typeof qParams.client === 'string' ? qParams.client : ''
+        });
+        emit({ type: 'commitments.list', operationId: cmMatch[2], ...res });
+      } else if (cmMatch[1] === 'confirm') {
+        const res = productivitySuite.commitments.confirmDeadlineChange(cmMatch[3], cmMatch[4] !== 'reject');
+        emit({ type: 'commitments.confirmed', operationId: cmMatch[2], ...res });
+      }
+      return;
+    }
+    if (productivitySuite && line.startsWith('followup-update ')) {
+      const fMatch = /^followup-update\s+([a-f0-9]{32})\s+([A-Za-z0-9+/=]{4,24000})$/.exec(line.trim());
+      if (!fMatch) return;
+      let fp = {};
+      try { fp = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(fMatch[2], 'base64'))); } catch { return; }
+      if (fp.action === 'approve' && fp.meetingId && fp.updateId) {
+        const res = productivitySuite.followUpEngine.setNotionUpdateApproval(fp.meetingId, fp.updateId, fp.approved !== false, { language: fp.language || 'pl' });
+        emit({ type: 'followup.updated', operationId: fMatch[1], ...res });
+      } else if (fp.action === 'email' && fp.meetingId) {
+        const res = productivitySuite.followUpEngine.updateEmailDraft(fp.meetingId, { subject: fp.subject, body: fp.body, language: fp.language || 'pl' });
+        emit({ type: 'followup.updated', operationId: fMatch[1], ...res });
+      }
       return;
     }
     if (line.startsWith('external ')) {
-      const eMatch = /^external ([a-f0-9]{32}) ([a-zA-Z0-9_-]{1,40}) (preview|fast)(?: (\+notion))?(?: ([a-zA-Z0-9_-]{2,32}|b64:[A-Za-z0-9+/=]{4,400}))? ([A-Za-z0-9+/=]{4,36000})$/.exec(line.trim());
-      if (!eMatch) return;
+      const eMatch = /^external ([a-f0-9]{32}) ([a-zA-Z0-9_-]{1,40}) (preview|fast)(?: (\+notion))?(?: ([a-zA-Z0-9_-]{2,32}|b64:[A-Za-z0-9+/=]{4,400}))? ([A-Za-z0-9+/=]{4,48000})$/.exec(line.trim());
+      if (!eMatch) {
+        const opMatch = /^external ([a-f0-9]{32})\b/.exec(line.trim());
+        if (opMatch) emit({ type: 'desktop.error', operationId: opMatch[1], code: 'invalid_command' });
+        return;
+      }
       let extRole = null;
       if (eMatch[5]) {
         if (eMatch[5].startsWith('b64:')) {
-          try { extRole = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(eMatch[5].slice(4), 'base64')); } catch { return; }
+          try { extRole = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(eMatch[5].slice(4), 'base64')); } catch { emit({ type: 'desktop.error', operationId: eMatch[1], code: 'invalid_command' }); return; }
         } else {
           extRole = eMatch[5];
         }
       }
       let extPayload;
-      try { extPayload = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(eMatch[6], 'base64'))); } catch { return; }
+      try { extPayload = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(eMatch[6], 'base64'))); } catch { emit({ type: 'desktop.error', operationId: eMatch[1], code: 'invalid_command' }); return; }
       const textVal = typeof extPayload?.text === 'string' ? extPayload.text : '';
       const adHocInstr = typeof extPayload?.adHocInstruction === 'string' ? extPayload.adHocInstruction : null;
       const sourceKind = typeof extPayload?.sourceKind === 'string' ? extPayload.sourceKind : 'clipboard';
       const windowTitle = typeof extPayload?.windowTitle === 'string' ? extPayload.windowTitle : '';
-      await desktop.runExternalText(eMatch[2], eMatch[1], {
+      await manualPriority.run(eMatch[1], () => desktop.runExternalText(eMatch[2], eMatch[1], {
         text: textVal,
         fast: eMatch[3] === 'fast',
         adHocInstruction: adHocInstr,
@@ -498,13 +840,16 @@ rl.on('line',async line=>{
         useNotion: eMatch[4] === '+notion',
         sourceKind,
         windowTitle
-      });
+      }));
       return;
     }
     if (line.startsWith('wrapup ')) {
-      if (line.length > 4096) return;
       const parts = line.trim().split(/\s+/);
       const opId = parts[1] || '';
+      if (line.length > 4096) {
+        if (/^[a-f0-9]{32}$/.test(opId)) emit({ type: 'desktop.error', operationId: opId, code: 'oversized_command' });
+        return;
+      }
       if (!/^[a-f0-9]{32}$/.test(opId)) return;
       let wuUseNotion = false;
       let wuRole = null;
@@ -517,53 +862,55 @@ rl.on('line',async line=>{
           const cand = arg.slice(6).trim();
           if (/^[a-zA-Z0-9._-]{3,60}$/.test(cand)) wuModel = cand;
         } else if (arg.startsWith('b64prompt:')) {
-          try { wuRefine = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(arg.slice(10), 'base64')); } catch { return; }
+          try { wuRefine = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(arg.slice(10), 'base64')); } catch { emit({ type: 'desktop.error', operationId: opId, code: 'invalid_command' }); return; }
         } else if (arg.startsWith('b64:')) {
-          try { wuRole = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(arg.slice(4), 'base64')); } catch { return; }
+          try { wuRole = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(arg.slice(4), 'base64')); } catch { emit({ type: 'desktop.error', operationId: opId, code: 'invalid_command' }); return; }
         } else if (/^[a-zA-Z0-9_-]{2,32}$/.test(arg)) {
           wuRole = arg;
         }
       }
-      await desktop.runWrapUp(opId, { roleOverride: wuRole, useNotion: wuUseNotion, modelOverride: wuModel, refineInstruction: wuRefine });
+      await manualPriority.run(opId, () => desktop.runWrapUp(opId, { roleOverride: wuRole, useNotion: wuUseNotion, modelOverride: wuModel, refineInstruction: wuRefine }));
       return;
     }
     if (line.startsWith('adhoc ')) {
       const match = /^adhoc ([a-f0-9]{32}) (preview|fast|rerun|notion|followup)(?: (\+notion))?(?: ([a-zA-Z0-9_-]{2,32}|b64:[A-Za-z0-9+/=]{4,400}))? ([A-Za-z0-9+/=]{4,11000})$/.exec(line);
-      if (!match) return;
+      if (!match) {
+        const opMatch = /^adhoc ([a-f0-9]{32})\b/.exec(line.trim());
+        if (opMatch) emit({ type: 'desktop.error', operationId: opMatch[1], code: 'invalid_command' });
+        return;
+      }
       const useNotion = match[3] === '+notion' || match[2] === 'notion';
       let roleOverride = null;
       if (match[4]) {
         if (match[4].startsWith('b64:')) {
-          try { roleOverride = new TextDecoder('utf-8', {fatal:true}).decode(Buffer.from(match[4].slice(4), 'base64')); } catch { return; }
+          try { roleOverride = new TextDecoder('utf-8', {fatal:true}).decode(Buffer.from(match[4].slice(4), 'base64')); } catch { emit({ type: 'desktop.error', operationId: match[1], code: 'invalid_command' }); return; }
         } else {
           roleOverride = match[4];
         }
       }
       let instruction = '';
-      try { instruction = new TextDecoder('utf-8', {fatal:true}).decode(Buffer.from(match[5], 'base64')); } catch { return; }
-      if (match[2] === 'notion') await desktop.runNotionOnly('adhoc', match[1], { adHocInstruction: instruction, roleOverride });
-      else if (match[2] === 'followup') await desktop.followup(match[1], { adHocInstruction: instruction, roleOverride, useNotion });
-      else if (match[2] === 'rerun') await desktop.rerun('adhoc', match[1], { adHocInstruction: instruction, roleOverride, useNotion });
-      else await desktop.run('adhoc', match[1], {fast:match[2] === 'fast', adHocInstruction:instruction, roleOverride, useNotion});
+      try { instruction = new TextDecoder('utf-8', {fatal:true}).decode(Buffer.from(match[5], 'base64')); } catch { emit({ type: 'desktop.error', operationId: match[1], code: 'invalid_command' }); return; }
+      if (match[2] === 'notion') await manualPriority.run(match[1], () => desktop.runNotionOnly('adhoc', match[1], { adHocInstruction: instruction, roleOverride }));
+      else if (match[2] === 'followup') await manualPriority.run(match[1], () => desktop.followup(match[1], { adHocInstruction: instruction, roleOverride, useNotion }));
+      else if (match[2] === 'rerun') await manualPriority.run(match[1], () => desktop.rerun('adhoc', match[1], { adHocInstruction: instruction, roleOverride, useNotion }));
+      else await manualPriority.run(match[1], () => desktop.run('adhoc', match[1], {fast:match[2] === 'fast', adHocInstruction:instruction, roleOverride, useNotion}));
+      return;
+    }
+    if (line.startsWith('openai-set-key ') && line.length <= 1024) {
+      const kArg = line.slice(15).trim();
+      if (!/^[A-Za-z0-9+/=]{8,600}$/.test(kArg)) { emit({ type: 'session.action', action: 'openai-set-key', accepted: false }); return; }
+      let nextKey = '';
+      try { nextKey = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(kArg, 'base64')).trim(); } catch { emit({ type: 'session.action', action: 'openai-set-key', accepted: false }); return; }
+      if (!nextKey) { emit({ type: 'session.action', action: 'openai-set-key', accepted: false }); return; }
+      runtimeOpenAiKey = nextKey;
+      generate?.setApiKey?.(nextKey);
+      emit({ type: 'session.action', action: 'openai-set-key', accepted: true });
       return;
     }
     if (line.length > 520) return;
     const [action, first, second, third, fourth, ...rest] = line.trim().split(/\s+/);
     if (rest.length) return;
-    if (action === 'window-context' && first && !second) {
-      if (desktop && typeof desktop.setWindowTitle === 'function') {
-        if (first === 'clear') {
-          desktop.setWindowTitle('');
-        } else if (/^[A-Za-z0-9+/=]{1,360}$/.test(first)) {
-          try {
-            const winT = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(first, 'base64'));
-            desktop.setWindowTitle(winT);
-          } catch {}
-        }
-      }
-    } else if (action === 'memory-status' && !first) {
-      if (meetingMemory) emit({ type: 'memory.status', ...meetingMemory.getStats() });
-    } else if (action === 'memory-reset' && !first) {
+    if (action === 'memory-reset' && !first) {
       desktop.resetMemory();
     } else if (action === 'memory-dump' && !first) {
       if (desktop) emit({ type: 'memory.lines', lines: desktop.getMemoryLines({ limit: 400 }), stats: desktop.getMemoryStats() });
@@ -587,28 +934,28 @@ rl.on('line',async line=>{
           roleOverride = fourth;
         }
       }
-      await desktop.run(first, second, {fast:third === 'fast' || third === 'auto', automatic:third === 'auto', roleOverride, ...(technical ? {useNotion:false} : {})});
+      await manualPriority.run(second, () => desktop.run(first, second, {fast:third === 'fast' || third === 'auto', automatic:third === 'auto', roleOverride, ...(technical ? {useNotion:false} : {})}));
     }
-    else if (action === 'rerun' && !third) await desktop.rerun(first, second);
-    else if (action === 'emotion' && !third) await runEmotionAnalysis({ optIn: first === 'optin', operationId: second || null });
-    else if (action === 'boundary' && !third) desktop.decideBoundary(first,second);
-    else if (action === 'decide' && (!third || /^\d{1,5}:\d{1,5}$/.test(third))) {
-      let slice = null;
-      if (third) {
-        const [sStr, eStr] = third.split(':');
-        slice = { start: Number.parseInt(sStr, 10), end: Number.parseInt(eStr, 10) };
-      }
-      desktop.decide(first, second, slice);
-    }
+    else if (action === 'rerun' && !third) await manualPriority.run(second, () => desktop.rerun(first, second));
+    else if (action === 'emotion' && !third) await manualPriority.run(second || 'emotion', () => runEmotionAnalysis({ optIn: first === 'optin', operationId: second || null }));
     else if (action === 'reload-commands' && !first) {
       commandRegistry = loadCommandsFromFile(process.env.FF_COMMANDS_FILE);
       service.setCommandRegistry(commandRegistry);
       desktop.setCommandRegistry(commandRegistry);
       emit({ type: 'session.action', action: 'reload-commands', accepted: true, count: Object.keys(commandRegistry).length });
     }
-    else if (action === 'cancel' && !first) desktop.cancel();
-    else if (action === 'prewarm' && !first) { generate?.prewarm?.(); }
-    else if (action === 'stop' && !first) stop();
+    else if (action === 'budget-reload' && !first) {
+      try {
+        if (!modeDesktopDemo && budgetGuard && process.env.FF_LIVE_BUDGET_FILE?.trim()) {
+          const nextCfg = readLiveBudgetConfig(process.env.FF_LIVE_BUDGET_FILE.trim());
+          budgetGuard.reloadConfig(nextCfg);
+        }
+        emit({ type: 'session.action', action: 'budget-reload', accepted: true });
+      } catch {
+        emit({ type: 'session.action', action: 'budget-reload', accepted: false });
+      }
+    }
+    });
     return;
   }
   // Only a command ID and an optional random diagnostic ID are accepted.
@@ -621,10 +968,10 @@ rl.on('line',async line=>{
   const latency = operationId ? {started:performance.now()} : undefined;
   function withLatency(message) {
     if (!latency) return message;
-    const {snapshot_ms,worker_to_snapshot_ms,generation_ms,budget_reserve_ms,budget_settle_ms,ttft_ms,input_tokens,output_tokens,reasoning_tokens}=latency;
+    const {snapshot_ms,worker_to_snapshot_ms,retrieval_ms,generation_ms,headers_ms,socket_reused,budget_reserve_ms,budget_settle_ms,ttft_ms,input_tokens,output_tokens,reasoning_tokens}=latency;
     return {...message,latency:{
       operationId,snapshot_ms,worker_to_snapshot_ms,generation_ms,
-      ...(extendLatency ? {budget_reserve_ms,budget_settle_ms,ttft_ms,input_tokens,output_tokens,reasoning_tokens} : {}),
+      ...(extendLatency ? {retrieval_ms,headers_ms,socket_reused,budget_reserve_ms,budget_settle_ms,ttft_ms,input_tokens,output_tokens,reasoning_tokens} : {}),
       worker_ms:performance.now()-latency.started
     }};
   }

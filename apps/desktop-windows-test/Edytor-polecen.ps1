@@ -3,7 +3,7 @@
 # search (150+), shortcut recorder + AltGr/conflict checks, Model + ReasoningEffort,
 # outputMode/style/language/role/autoCopy, Notion context, duplicate, import/export, .bak rollback,
 # and configurable card action hotkeys + side mouse button bindings (XButton1/XButton2).
-param([string]$ConfigPath = '', [switch]$PassThru)
+param([string]$ConfigPath = '', [switch]$PassThru, [switch]$Embedded, $OwnerForm = $null, [scriptblock]$OnSaved)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Commands.ps1')
 . (Join-Path $PSScriptRoot 'WpfNotification.ps1')
@@ -588,6 +588,9 @@ $win = [Windows.Markup.XamlReader]::Load($reader)
 $brandWindowIcon = Get-FfBrandWpfImage -Size 32
 if ($brandWindowIcon) { $win.Icon = $brandWindowIcon }
 Set-FfWpfWindowDarkChrome -Window $win
+if (Get-Command Set-FfWpfClampWindowToScreen -CommandType Function -ErrorAction SilentlyContinue) {
+    Set-FfWpfClampWindowToScreen -Window $win -MinW 680 -MinH 500
+}
 $wpfRoot = $win
 
 $edBrandBadge = $wpfRoot.FindName('EdBrandBadge')
@@ -1051,7 +1054,7 @@ $showEdDialog = {
         [string]$NoLabel = 'Nie',
         [string]$CancelLabel = 'Anuluj'
     )
-    return (Show-FfWpfConfirmDialog -OwnerForm $win -Title $Title -Message $Message -Buttons $Buttons -Tone $Tone -OkLabel $OkLabel -YesLabel $YesLabel -NoLabel $NoLabel -CancelLabel $CancelLabel)
+    return (Show-FfWpfConfirmDialog -OwnerForm $(if ($Embedded) { $OwnerForm } else { $win }) -Title $Title -Message $Message -Buttons $Buttons -Tone $Tone -OkLabel $OkLabel -YesLabel $YesLabel -NoLabel $NoLabel -CancelLabel $CancelLabel)
 }.GetNewClosure()
 
 $searchBox.Add_TextChanged({
@@ -1168,7 +1171,8 @@ foreach ($row in $actionFieldMap) {
     $rRec.Add_Click(({ & $toggleRecordTarget $rBox $rRec 'Nagraj' }).GetNewClosure())
 }
 
-$wpfRoot.Add_PreviewKeyDown({
+$keyboardTarget = if ($Embedded) { $win.Content } else { $wpfRoot }
+$keyboardTarget.Add_PreviewKeyDown({
     if ($edState.Recording) {
         $_.Handled = $true
         $wk = if ($_.Key -eq [System.Windows.Input.Key]::System) { $_.SystemKey } else { $_.Key }
@@ -1206,7 +1210,7 @@ $wpfRoot.Add_PreviewKeyDown({
         & $setStatusMsg ('Nagrano skr' + [char]0x00F3 + 't: ' + $normCap + '. Kliknij Zapisz, aby utrwali' + [char]0x0107 + '.') $fgMutedBrush
         return
     }
-    if ($_.Key -eq [System.Windows.Input.Key]::Escape) { $win.Close() }
+    if (-not $Embedded -and $_.Key -eq [System.Windows.Input.Key]::Escape) { $win.Close() }
 }.GetNewClosure())
 
 $persistAllConfig = {
@@ -1223,6 +1227,7 @@ $persistAllConfig = {
 $save.Add_Click({
     try {
         & $persistAllConfig
+        if ($OnSaved) { & $OnSaved }
         & $refreshList $edState.Current
         & $setStatusMsg 'Zapisano konfigurację poleceń i skrótów akcji (z kopią .bak).' $fgAccentBrush
     } catch {
@@ -1253,7 +1258,7 @@ $exportBtn.Add_Click({
     $dlg.Filter = 'Plik JSON (*.json)|*.json'
     $dlg.FileName = 'ff-commands-export.json'
     try {
-        if ($dlg.ShowDialog($win) -eq $true) {
+        if ($(if ($Embedded) { $dlg.ShowDialog() } else { $dlg.ShowDialog($win) }) -eq $true) {
             & $saveFields
             Export-FirefliesCommands -Path $dlg.FileName -Commands @($commands.ToArray())
             & $setStatusMsg 'Wyeksportowano konfigurację poleceń (bez kluczy API).' $fgAccentBrush
@@ -1267,7 +1272,7 @@ $importBtn.Add_Click({
     $dlg = New-Object Microsoft.Win32.OpenFileDialog
     $dlg.Filter = 'Plik JSON (*.json)|*.json'
     try {
-        if ($dlg.ShowDialog($win) -eq $true) {
+        if ($(if ($Embedded) { $dlg.ShowDialog() } else { $dlg.ShowDialog($win) }) -eq $true) {
             $imported = @(Import-FirefliesCommands -SourcePath $dlg.FileName -TargetPath $ConfigPath)
             $commands.Clear()
             foreach ($c in $imported) { [void]$commands.Add($c) }
@@ -1310,6 +1315,9 @@ $win.Add_Closing({
 if ($PassThru) {
     return [pscustomobject]@{
         Window = $win
+        EditorState = $edState
+        PersistAll = $persistAllConfig
+        DiscardBtn = $discardBtn
         WpfRoot = $wpfRoot
         Commands = $commands
         ActionShortcutsPath = $ActionShortcutsPath

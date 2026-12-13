@@ -1274,3 +1274,235 @@ test('Faza B: parent-page incremental sync skips GET /pages/:id for unchanged ch
   const res = await slowSvc.resolveContextForPrompt({ transcriptText: 'Klient Beta', signal: ctl.signal });
   assert.deepEqual(res, { ok: false, code: 'cancelled' });
 });
+
+test('Pakiet 1A: configuration_changed is distinct from notion_unauthorized, reloadConfig clears error state, and unchanged parent retains grandchild notes', async () => {
+  const rootId = '99999999-9999-4999-8999-999999999901';
+  const childId = '99999999-9999-4999-8999-999999999902';
+  const grandChildId = '99999999-9999-4999-8999-999999999903';
+
+  let denyAuth = true;
+  const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'ff-notion-p1a-'));
+  const cfgPath = join(dir, 'notion-sources.json');
+  writeFileSync(cfgPath, JSON.stringify({
+    accessScope: 'allowlist',
+    sources: [{ id: rootId, kind: 'page', label: 'Root', clientHint: 'Klient Gamma', enabled: true }]
+  }));
+
+  try {
+    const svc = createNotionService({
+      token: 'bad-token-value',
+      configPath: cfgPath,
+      fetchImpl: async url => {
+        if (denyAuth) return fakeJson({ message: 'unauthorized' }, 401);
+        if (url.includes(`/blocks/${rootId}/children`)) {
+          return fakeJson({
+            has_more: false,
+            results: [{ id: childId, type: 'child_page', has_children: true, last_edited_time: '2026-12-03T10:00:00Z', child_page: { title: 'Projekt Gamma' } }]
+          });
+        }
+        if (url.endsWith(`/pages/${childId}`)) {
+          return fakeJson({ id: childId, object: 'page', last_edited_time: '2026-12-03T10:00:00Z', properties: { Name: { type: 'title', title: [{ plain_text: 'Projekt Gamma' }] } } });
+        }
+        if (url.includes(`/blocks/${childId}/children`)) {
+          return fakeJson({
+            has_more: false,
+            results: [{ id: grandChildId, type: 'child_page', has_children: false, last_edited_time: '2026-12-03T10:05:00Z', child_page: { title: 'Budzet Gamma' } }]
+          });
+        }
+        if (url.endsWith(`/pages/${grandChildId}`)) {
+          return fakeJson({ id: grandChildId, object: 'page', last_edited_time: '2026-12-03T10:05:00Z', properties: { Name: { type: 'title', title: [{ plain_text: 'Budzet Gamma' }] } } });
+        }
+        if (url.includes(`/blocks/${grandChildId}/children`)) {
+          return fakeJson({ has_more: false, results: [{ id: '99999999-9999-4999-8999-999999999904', type: 'paragraph', has_children: false, paragraph: { rich_text: [{ plain_text: 'Alokacja Gamma: 120000 PLN netto.' }] } }] });
+        }
+        return fakeJson({ has_more: false, results: [] });
+      }
+    });
+
+    const unauth = await svc.sync();
+    assert.equal(unauth.ok, false);
+    assert.equal(unauth.code, 'notion_unauthorized');
+
+    denyAuth = false;
+    svc.reloadConfig(cfgPath, 'good-token-value');
+    assert.notEqual(svc.status().errorCode, 'notion_unauthorized');
+    const searchedBeforeSync = await svc.searchManual('Alokacja Gamma');
+    assert.equal(searchedBeforeSync.ok, false);
+    assert.notEqual(searchedBeforeSync.code, 'notion_unauthorized');
+
+    const resolved = await svc.resolveContextForPrompt({ transcriptText: 'Klient Gamma Alokacja' });
+    assert.equal(resolved.ok, true, 'reloadConfig with updated config must allow lazy sync instead of sticking to notion_unauthorized');
+    const searched = await svc.searchManual('Alokacja Gamma');
+    assert.equal(searched.ok, true);
+    assert.equal(searched.items.length, 1);
+    assert.match(searched.items[0].excerpt, /120000 PLN/);
+
+    const secondSync = await svc.sync();
+    assert.equal(secondSync.ok, true);
+    assert.ok(secondSync.noteCount >= 2, 'grandchild pageDepth=1 note must remain indexed when unchanged pageDepth=0 parent skips re-fetch');
+    const searchedAgain = await svc.searchManual('120000 PLN');
+    assert.equal(searchedAgain.ok, true);
+    assert.equal(searchedAgain.items.length, 1);
+
+    writeFileSync(cfgPath, JSON.stringify({
+      accessScope: 'allowlist',
+      sources: [{ id: childId, kind: 'page', label: 'Moved', clientHint: 'Klient Gamma', enabled: true }]
+    }));
+    svc.reloadConfig(cfgPath, 'good-token-value');
+    const statusAfterChange = svc.status();
+    assert.equal(statusAfterChange.errorCode, 'configuration_changed');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('allowlist sync executes multiple enabled sources concurrently and supports 2025-09-03 database -> data_sources + auto-detect', async () => {
+  const srcA = 'aaaaaaaa-1111-4111-8111-111111111101';
+  const srcB = 'bbbbbbbb-2222-4222-8222-222222222202';
+  const srcC = 'cccccccc-3333-4333-8333-333333333303';
+  const dsC = 'dddddddd-4444-4444-8444-444444444404';
+  const pageA = '11111111-aaaa-4aaa-8aaa-aaaaaaaaaaa1';
+  const pageB = '22222222-bbbb-4bbb-8bbb-bbbbbbbbbbb2';
+  const pageC = '33333333-cccc-4ccc-8ccc-ccccccccccc3';
+  const deadId = 'eeeeeeee-5555-4555-8555-555555555505';
+
+  let activeBlockListFetches = 0;
+  let maxConcurrentFetches = 0;
+  let releaseBarrier;
+  const bothStarted = new Promise(resolve => {
+    let seen = 0;
+    releaseBarrier = () => {
+      seen++;
+      if (seen >= 2) resolve();
+    };
+  });
+
+  const svc = createNotionService({
+    token: 'fixture-token-value',
+    config: {
+      accessScope: 'allowlist',
+      sources: [
+        { id: srcA, kind: 'page', label: 'A', enabled: true },
+        { id: srcB, kind: 'page', label: 'B', enabled: true },
+        { id: srcC, kind: 'database', label: 'CRM 2025', enabled: true }
+      ]
+    },
+    fetchImpl: async (url, init) => {
+      const hdr = init?.headers?.['Notion-Version'];
+      if (url.includes(`/blocks/${srcA}/children`) || url.includes(`/blocks/${srcB}/children`)) {
+        activeBlockListFetches++;
+        maxConcurrentFetches = Math.max(maxConcurrentFetches, activeBlockListFetches);
+        releaseBarrier();
+        await bothStarted;
+        await new Promise(r => setTimeout(r, 5));
+        activeBlockListFetches--;
+        const pid = url.includes(srcA) ? pageA : pageB;
+        const cl = url.includes(srcA) ? 'Klient One' : 'Klient Two';
+        return fakeJson({
+          has_more: false,
+          results: [{ id: pid, type: 'child_page', has_children: false, last_edited_time: '2026-12-06T10:00:00Z', child_page: { title: `${cl} Note` } }]
+        });
+      }
+      if (url.endsWith(`/pages/${pageA}`) || url.endsWith(`/pages/${pageB}`)) {
+        const isA = url.endsWith(pageA);
+        return fakeJson({
+          id: isA ? pageA : pageB,
+          object: 'page',
+          last_edited_time: '2026-12-06T10:00:00Z',
+          properties: {
+            Name: { type: 'title', title: [{ plain_text: isA ? 'Notatka A' : 'Notatka B' }] },
+            Client: { type: 'select', select: { name: isA ? 'Klient One' : 'Klient Two' } }
+          }
+        });
+      }
+      if (url.includes(`/blocks/${pageA}/children`) || url.includes(`/blocks/${pageB}/children`)) {
+        const isA = url.includes(pageA);
+        return fakeJson({ has_more: false, results: [{ id: `blk-${isA ? 'a' : 'b'}`, type: 'paragraph', has_children: false, paragraph: { rich_text: [{ plain_text: isA ? 'Ustalono termin A.' : 'Ustalono termin B.' }] } }] });
+      }
+      if (url.endsWith(`/databases/${srcC}/query`)) {
+        return fakeJson({ message: 'Multiple data sources unsupported on legacy endpoint' }, 400);
+      }
+      if (url.endsWith(`/databases/${srcC}`) && hdr === '2025-09-03') {
+        return fakeJson({
+          id: srcC,
+          object: 'database',
+          title: [{ plain_text: 'CRM 2025 DB' }],
+          data_sources: [{ id: dsC, name: 'Primary Data Source' }]
+        });
+      }
+      if (url.endsWith(`/data_sources/${dsC}`) && hdr === '2025-09-03') {
+        return fakeJson({
+          id: dsC,
+          object: 'data_source',
+          title: [{ plain_text: 'CRM 2025 DS' }],
+          properties: { Name: {}, Konto: {}, Termin: {}, Projekt: {} }
+        });
+      }
+      if (url.endsWith(`/data_sources/${dsC}/query`) && hdr === '2025-09-03') {
+        return fakeJson({
+          has_more: false,
+          results: [{
+            id: pageC,
+            object: 'page',
+            last_edited_time: '2026-12-06T11:00:00Z',
+            properties: {
+              Name: { type: 'title', title: [{ plain_text: 'Klient Three Wdrozenie' }] },
+              Konto: { type: 'select', select: { name: 'Klient Three' } }
+            }
+          }]
+        });
+      }
+      if (url.includes(`/blocks/${pageC}/children`)) {
+        return fakeJson({ has_more: false, results: [{ id: 'blk-c', type: 'paragraph', has_children: false, paragraph: { rich_text: [{ plain_text: 'Multi data source 2025-09-03 OK.' }] } }] });
+      }
+      return fakeJson({ has_more: false, results: [] });
+    }
+  });
+
+  const syncRes = await svc.sync();
+  assert.equal(syncRes.ok, true);
+  assert.equal(syncRes.noteCount, 3);
+  assert.ok(maxConcurrentFetches >= 2, `Expected concurrent allowlist sources (>=2), got ${maxConcurrentFetches}`);
+
+  const connClient = createNotionClient({
+    token: 'fixture-token-value',
+    minRequestIntervalMs: 0,
+    sleep: async () => {},
+    fetchImpl: async (url, init) => {
+      const hdr = init?.headers?.['Notion-Version'];
+      if (url.endsWith('/users/me')) return fakeJson({ id: 'bot-1', type: 'bot' });
+      if (url.endsWith(`/pages/${srcC}`)) return fakeJson({ message: 'object is a database' }, 404);
+      if (url.endsWith(`/databases/${srcC}`) && hdr !== '2025-09-03') return fakeJson({ message: 'use 2025-09-03' }, 400);
+      if (url.endsWith(`/databases/${srcC}`) && hdr === '2025-09-03') {
+        return fakeJson({ id: srcC, object: 'database', title: [{ plain_text: 'CRM 2025 DB' }], data_sources: [{ id: dsC }] });
+      }
+      if (url.endsWith(`/data_sources/${dsC}`) && hdr === '2025-09-03') {
+        return fakeJson({ id: dsC, object: 'data_source', title: [{ plain_text: 'CRM DS' }], properties: { Name: {}, Konto: {}, Engagement: {}, Termin: {} } });
+      }
+      if (url.endsWith(`/data_sources/${dsC}/query`) && hdr === '2025-09-03') {
+        return fakeJson({ has_more: false, results: [{ id: pageC }] });
+      }
+      return fakeJson({ message: 'missing' }, 404);
+    }
+  });
+
+  const connRes = await connClient.testConnection({
+    config: {
+      accessScope: 'allowlist',
+      sources: [
+        { id: srcC, kind: 'page', label: 'Mislabeled DB', enabled: true },
+        { id: deadId, kind: 'page', label: 'Broken Source', enabled: true }
+      ]
+    }
+  });
+  assert.equal(connRes.ok, true);
+  assert.equal(connRes.previews[0].accessible, true);
+  assert.equal(connRes.previews[0].kindMismatch, true);
+  assert.equal(connRes.previews[0].detectedKind, 'data_source');
+  assert.deepEqual(connRes.previews[0].suggestedMapping, { client: 'Konto', project: 'Engagement', date: 'Termin' });
+  assert.equal(connRes.previews[1].accessible, false);
+  assert.equal(connRes.previews[1].errorCode, 'notion_not_found');
+});

@@ -7,6 +7,30 @@ import { createNotionClient } from '../notion/notion-client.mjs';
 import { loadNotionSourcesConfigFromFile } from '../notion/notion-config.mjs';
 import { createArchive, privateStore } from './archive.mjs';
 import { analyze } from './analysis.mjs';
+import { buildPreMeetingBrief } from '../notion/meeting-brief.mjs';
+import { createProductivitySuite } from '../productivity/suite.mjs';
+
+async function loadCalendarDetails(archive, rows, { full = false, limit = 15 } = {}) {
+  const out = [];
+  for (const row of rows.slice(0, limit)) {
+    try {
+      const detail = await archive.getDetail(row.id, { full });
+      out.push({ ...row, ...detail, id: row.id });
+    } catch {
+      out.push({ ...row });
+    }
+  }
+  return out;
+}
+
+function combineMeetingTranscript(detail) {
+  return [
+    detail.decisions ? `## Decyzje\n${detail.decisions}` : '',
+    detail.tasks ? `## Zadania\n${detail.tasks}` : '',
+    detail.notes ? `## Notatki\n${detail.notes}` : '',
+    detail.transcript ? `## Transkrypcja\n${detail.transcript}` : (detail.summary ? `## Podsumowanie\n${detail.summary}` : '')
+  ].filter(Boolean).join('\n\n');
+}
 
 const assets = new Map([['/',['index.html','text/html']],['/calendar.css',['calendar.css','text/css']],['/ui.mjs',['ui.mjs','text/javascript']],['/dates.mjs',['dates.mjs','text/javascript']]]);
 async function readFavicon() {
@@ -62,6 +86,86 @@ export async function serveCalendar(archive, ai, {socketPath}={}) {
           try {result=await analyze({...ai,archive,ids:args.ids,question:args.question,includeTranscript:args.transcript===true});}
           finally {aiPending=false;}
           break;
+        case '/brief': {
+          const allRows = archive.entries();
+          const wantedClient = typeof args.client === 'string' ? args.client.trim() : '';
+          const wantedProject = typeof args.project === 'string' ? args.project.trim() : '';
+          const idSet = Array.isArray(args.ids) && args.ids.length ? new Set(args.ids.map(String)) : null;
+          const matching = allRows.filter(r => {
+            if (idSet && !idSet.has(String(r.id))) return false;
+            if (wantedClient && String(r.client || '').toLowerCase() !== wantedClient.toLowerCase()) return false;
+            if (wantedProject && String(r.project || '').toLowerCase() !== wantedProject.toLowerCase()) return false;
+            return true;
+          });
+          const details = await loadCalendarDetails(archive, matching, { full: false, limit: 12 });
+          const knownClients = Array.from(new Set(allRows.map(r => r.client).filter(c => c && !/nie ustalono|do sprawdzenia/i.test(c))));
+          result = buildPreMeetingBrief({
+            client: wantedClient,
+            project: wantedProject,
+            meetingTitle: typeof args.meetingTitle === 'string' ? args.meetingTitle : '',
+            knownClients,
+            calendarDetails: details
+          });
+          break;
+        }
+        case '/productivity': {
+          const allRows = archive.entries();
+          const prodSuite = createProductivitySuite();
+          const reqMode = args.mode === 'weekly' ? 'weekly' : 'meeting';
+          if (reqMode === 'weekly') {
+            const wantedClient = typeof args.client === 'string' ? args.client.trim() : '';
+            const idSet = Array.isArray(args.ids) && args.ids.length ? new Set(args.ids.map(String)) : null;
+            const matching = allRows.filter(r => {
+              if (idSet && !idSet.has(String(r.id))) return false;
+              if (wantedClient && String(r.client || '').toLowerCase() !== wantedClient.toLowerCase()) return false;
+              return true;
+            });
+            const details = await loadCalendarDetails(archive, matching, { full: false, limit: 15 });
+            const items = [];
+            for (const d of details) {
+              const rep = prodSuite.analyzePostMeeting({
+                transcriptText: combineMeetingTranscript(d),
+                meetingId: d.meetingId || d.id,
+                meetingTitle: d.title,
+                client: d.client || wantedClient,
+                project: d.project || '',
+                sourceUrl: d.notionUrl || '',
+                userSpeaker: typeof args.userSpeaker === 'string' ? args.userSpeaker : '',
+                language: args.language === 'en' ? 'en' : 'pl',
+                dateIso: String(d.start || d.updated || '').slice(0, 10) || undefined
+              });
+              items.push({ id: d.id, title: d.title, client: d.client, dateIso: String(d.start || '').slice(0, 10), averageScore: rep.performance.averageScore });
+            }
+            const view = typeof args.view === 'string' ? args.view : 'all';
+            result = {
+              ok: true,
+              mode: 'weekly',
+              client: wantedClient || null,
+              meetings: items,
+              commitments: prodSuite.commitments.query({ view, client: wantedClient }),
+              ...prodSuite.getWeeklyDigest({ client: wantedClient })
+            };
+          } else {
+            const targetId = String(args.id || '');
+            if (!targetId) throw Error('unknown_meeting');
+            const detail = await archive.getDetail(targetId, { full: true });
+            const row = allRows.find(r => r.id === targetId) || {};
+            const combined = combineMeetingTranscript({ ...row, ...detail });
+            result = prodSuite.analyzePostMeeting({
+              transcriptText: combined,
+              meetingId: detail.meetingId || targetId,
+              meetingTitle: detail.title || row.title || 'Spotkanie',
+              client: detail.client || row.client || '',
+              project: detail.project || row.project || '',
+              sourceUrl: row.notionUrl || '',
+              targetNoteBefore: detail.summary || row.summary || '',
+              userSpeaker: typeof args.userSpeaker === 'string' ? args.userSpeaker : '',
+              language: args.language === 'en' ? 'en' : 'pl',
+              dateIso: String(detail.start || row.start || '').slice(0, 10) || undefined
+            });
+          }
+          break;
+        }
         default: res.writeHead(404).end(); return;
       }
       res.writeHead(200,{'Content-Type':'application/json; charset=utf-8'}).end(JSON.stringify(result));

@@ -92,6 +92,10 @@ function global:Register-FfLiveManualUi {
         ApprovalId = ''
         HasCapturedContext = $false
         FastModeConsented = $false
+        AutoToken = ''
+        AutoPaused = $false
+        OnAutoControl = $null
+        ClearAutoResult = $null
         LayoutApplied = $false
         LastAskUtc = [DateTime]::MinValue
         DebounceMs = 350
@@ -106,6 +110,11 @@ function global:Register-FfLiveManualUi {
         LastNotionStatus = $null
         WrapUpForm = $null
         LastWrapUpData = $null
+        ProductivityForm = $null
+        LastProductivityData = $null
+        LastProductivityWeekly = $null
+        LastBriefOpId = ''
+        LastProductivityOpId = ''
         LastMemoryStats = $null
         MemoryTimelineForm = $null
         LastMemoryLines = @()
@@ -123,6 +132,7 @@ function global:Register-FfLiveManualUi {
         WpfElementHost = $null
         SyncWpfMainFn = $null
         SyncWpfCommandsFn = $null
+        UnifiedEditor = $null
         CommandDefs = @()
         OnCopyBridge = $null
         OnFullBridge = $null
@@ -169,9 +179,12 @@ function global:Register-FfLiveManualUi {
         CachedBudgetDiagUtc = [DateTime]::MinValue
         FirefliesFixProcess = $null
         FirefliesFixTimer = $null
+        CommandsEditorProcess = $null
+        CommandsEditorTimer = $null
         ClipboardAssistTimer = $null
         AutoFirefliesFixAttempted = $false
         SessionLocked = $false
+        PowerSuspended = $false
         ResumeOnUnlock = $false
         InvokeFixFn = $null
         MaybeAutoEnsureFirefliesFn = $null
@@ -729,17 +742,35 @@ public static class FfStdoutWakeup {
         }
     }.GetNewClosure()
 
-    $openCalendar = {
+    $openExternalCalendar = {
         if ($technical) { $Status.Text = 'Opcja niedostępna w izolowanym profilu odbioru P0.'; return }
         $file = Join-Path $Root 'scripts\Start-MeetingCalendar.ps1'
         $argsText = '-NoProfile -STA -ExecutionPolicy Bypass -File "' + $file + '"'
         if ($DesktopMode -ne 'Live') { $argsText += ' -Offline' }
         Start-Process -FilePath 'powershell.exe' -ArgumentList $argsText -WindowStyle Hidden
     }.GetNewClosure()
+
+    $openCalendar = {
+        if ($technical) { return }
+        if ($state.UnifiedEditor) {
+            if (-not $Form.Visible -or $state.MinimizedToTray -or $Form.WindowState -eq [Windows.Forms.FormWindowState]::Minimized) {
+                $Form.Show()
+                $state.MinimizedToTray = $false
+                if ($Form.WindowState -eq [Windows.Forms.FormWindowState]::Minimized) { $Form.WindowState = [Windows.Forms.FormWindowState]::Normal }
+                $Form.Activate()
+            }
+            [void](& $state.UnifiedEditor.ShowCalendar)
+            return
+        }
+        & $openExternalCalendar
+    }.GetNewClosure()
     $wpfNotice = New-FfWpfNotification -OnCalendar $openCalendar -Desktop:$isDesktop -AutoHideSeconds 14 -OnCopy ({
         if ($state.OnCopyBridge) { & $state.OnCopyBridge }
     }.GetNewClosure()) -OnFullResult ({
         if ($state.OnFullBridge) { & $state.OnFullBridge }
+    }.GetNewClosure()) -OnAutoAction ({
+        param([string]$action)
+        if ($state.OnAutoControl) { & $state.OnAutoControl $action }
     }.GetNewClosure()) -OnFreshCapture ({
         if ($state.OnRefreshBridge) { & $state.OnRefreshBridge }
     }.GetNewClosure()) -OnSwitchCommand ({
@@ -935,6 +966,7 @@ public static class FfStdoutWakeup {
         ai_rate_limited = 'Przekroczono limit zapytań OpenAI (429). Odczekaj chwilę i spróbuj ponownie.'
         ai_timeout = 'OpenAI nie odpowiedziało w limicie czasu. Spróbuj ponownie.'
         ai_disabled = 'Analiza AI jest wyłączona w tej sesji.'
+        openai_key_required = 'Brak klucza API OpenAI. Dodaj klucz w ustawieniach FF Assistant.'
         budget_unavailable = 'Lokalny licznik kosztów jest niedostępny. Żądanie wstrzymane.'
         budget_rate_limit = 'Osiągnięto limit zapytań. Spróbuj później.'
         budget_cost_limit = 'Osiągnięto limit kosztów spotkania lub dnia.'
@@ -944,12 +976,21 @@ public static class FfStdoutWakeup {
         emotion_invalid_input = 'Fragment jest pusty lub zbyt długi do analizy tonu.'
         emotion_invalid_response = 'Nie udało się zweryfikować odpowiedzi analizy tonu.'
         emotion_diagnostic_rejected = 'Odrzucono wynik naruszający regułę braku diagnoz psychologicznych.'
+        emotion_prompt_leak_rejected = 'Odrzucono odpowiedź naruszającą izolację promptu lub sekretów.'
+        emotion_action_rejected = 'Odrzucono niedozwoloną próbę wywołania akcji lub kodu z transkrypcji.'
         notion_unauthorized = 'Notion odrzuciło dostęp (401/403). Wykluczono nieaktualne dane; sprawdź token i uprawnienia strony.'
         notion_unavailable = 'Nie udało się połączyć z Notion.'
         notion_token_required = 'Brak tokena Notion. Otwórz Wiedza (Notion) i zapisz token integracji w DPAPI.'
         notion_no_sources = 'Brak dozwolonych źródeł na allowliście Notion. Dodaj stronę lub bazę w Wiedza (Notion).'
         notion_ambiguous_client = 'Niejednoznaczny klient w Notion — wybierz właściwego klienta w oknie Wiedza (Notion).'
         stale_notion_index = 'Indeks Notion zmienił się lub utracił ważność podczas zapytania. Spróbuj ponownie.'
+        configuration_changed = 'Konfiguracja Notion uległa zmianie — zsynchronizuj źródła lub sprawdź wybór.'
+        notion_timeout = 'Notion nie odpowiedział w limicie czasu. Spróbuj ponownie.'
+        notion_not_found = 'Nie znaleziono wskazanego zasobu Notion (sprawdź udostępnienie przez Connections).'
+        notion_sync_incomplete = 'Synchronizacja Notion została przerwana lub była niepełna (zachowano bezpieczny stan).'
+        notion_oversized_response = 'Odpowiedź Notion przekroczyła bezpieczny limit rozmiaru.'
+        notion_request_failed = 'Błąd zapytania do Notion API. Spróbuj ponownie.'
+        notion_invalid_pagination = 'Notion zwróciło nieprawidłową paginację — przerwano bezpiecznie.'
         notion_write_permission_denied = 'Integracja Notion nie ma uprawnień zapisu (Insert/Update content). Włącz je w ustawieniach integracji Notion.'
         notion_target_not_found = 'Nie znaleziono wskazanej strony lub bazy docelowej w Notion (sprawdź udostępnienie przez Connections).'
         notion_write_validation_error = 'Notion odrzuciło format zapisu docelowej bazy/strony.'
@@ -1006,8 +1047,9 @@ public static class FfStdoutWakeup {
                 worker_spawn_ms = $null; observe_ms = $null; expand_ms = $null
                 tab_switch_ms = $null; read_ms = $null; settle_ms = $null
                 obs_count = $null; reader = $null
-                worker_to_snapshot_ms = $null; snapshot_ms = $null
-                budget_reserve_ms = $null; generation_ms = $null; ttft_ms = $null; budget_settle_ms = $null
+                worker_to_snapshot_ms = $null; snapshot_ms = $null; retrieval_ms = $null
+                budget_reserve_ms = $null; headers_ms = $null; generation_ms = $null; ttft_ms = $null; budget_settle_ms = $null
+                socket_reused = $null
                 worker_ms = $null; bridge_ms = $null
                 clipboard_ms = $null; present_ms = $null
                 click_to_first_token_ms = $null; click_to_widget_ms = $null
@@ -1015,11 +1057,14 @@ public static class FfStdoutWakeup {
                 capture_diag = $null
                 ai_diag = $null
             }
-            foreach ($key in @('capture_ms','restore_ms','worker_spawn_ms','observe_ms','expand_ms','tab_switch_ms','read_ms','settle_ms','obs_count','context_ms','worker_to_snapshot_ms','snapshot_ms','budget_reserve_ms','generation_ms','ttft_ms','budget_settle_ms','worker_ms','api_attempts','input_tokens','output_tokens','reasoning_tokens')) {
+            foreach ($key in @('capture_ms','restore_ms','worker_spawn_ms','observe_ms','expand_ms','tab_switch_ms','read_ms','settle_ms','obs_count','context_ms','retrieval_ms','worker_to_snapshot_ms','snapshot_ms','budget_reserve_ms','headers_ms','generation_ms','ttft_ms','budget_settle_ms','worker_ms','api_attempts','input_tokens','output_tokens','reasoning_tokens')) {
                 if ($null -eq $timing) { break }
                 $value = $timing.$key
                 if (($value -is [double] -or $value -is [decimal] -or $value -is [int] -or $value -is [long]) -and
                     $value -ge 0 -and $value -le 120000) { $row[$key] = [Math]::Round([double]$value, 3) }
+            }
+            if ($null -ne $timing -and $timing.PSObject.Properties['socket_reused'] -and $timing.socket_reused -is [bool]) {
+                $row['socket_reused'] = [bool]$timing.socket_reused
             }
             if ($null -ne $timing -and $timing.PSObject.Properties['reader'] -and $timing.reader -is [string] -and $timing.reader) {
                 $row['reader'] = [string]$timing.reader
@@ -1033,7 +1078,10 @@ public static class FfStdoutWakeup {
                   'ENOTFOUND','EAI_AGAIN','ETIMEDOUT','ERR_STREAM_PREMATURE_CLOSE','other_error')) {
                 $row['ai_diag'] = [string]$timing.ai_diag
             }
-            if ($null -ne $row.capture_ms) { $row.click_to_capture_ms = 0 }
+            if ($null -ne $row.capture_ms) {
+                $spawnPart = if ($null -ne $row.worker_spawn_ms) { [double]$row.worker_spawn_ms } else { 0.0 }
+                $row.click_to_capture_ms = [Math]::Round(($spawnPart + [double]$row.capture_ms), 3)
+            }
             if ($null -ne $meta) {
                 if ($null -ne $meta.busy_ms) { $row.click_to_busy_card_ms = [Math]::Round([double]$meta.busy_ms, 3) }
                 if ($null -ne $meta.clipboard_ms) { $row.clipboard_ms = [Math]::Round([double]$meta.clipboard_ms, 3) }
@@ -1194,6 +1242,8 @@ public static class FfStdoutWakeup {
             try { if (-not $p.HasExited) { $p.Kill() } } catch {}
             try { $p.Dispose() } catch {}
         }
+        $state.AutoToken = ''
+        $state.AutoPaused = $false
         $state.PendingLine = $null
         $poll.Interval = 100
         $state.FastPollUntil = [DateTime]::MinValue
@@ -1208,6 +1258,7 @@ public static class FfStdoutWakeup {
         $state.LastAnswer = ''; $state.LastMarkdown = ''; $state.NotionSources = @(); $state.NotionConflicts = @(); $state.NotionClient = ''; if($state.FullForm -and -not $state.FullForm.IsDisposed){& $state.FullForm.Close;$state.FullForm=$null}
         if ($state.KnowledgeForm -and -not $state.KnowledgeForm.IsDisposed) { & $state.KnowledgeForm.Close; $state.KnowledgeForm = $null }
         if ($state.WrapUpForm -and -not $state.WrapUpForm.IsDisposed) { & $state.WrapUpForm.Close; $state.WrapUpForm = $null }
+        if ($state.ProductivityForm -and -not $state.ProductivityForm.IsDisposed) { & $state.ProductivityForm.Close; $state.ProductivityForm = $null }
         if ($state.MemoryTimelineForm -and -not $state.MemoryTimelineForm.IsDisposed) { & $state.MemoryTimelineForm.Close; $state.MemoryTimelineForm = $null }
         $state.LastWrapUpData = $null
         $state.LastMemoryStats = $null
@@ -1242,7 +1293,7 @@ public static class FfStdoutWakeup {
         & $dismissNotice
         $state.Connected = $false
         $state.AwaitingConnection = $false
-        if ($state.Closing -or $state.Stopping -or -not $state.SessionLocked) {
+        if ($state.Closing -or $state.Stopping -or (-not $state.SessionLocked -and -not $state.PowerSuspended)) {
             $state.ResumeOnUnlock = $false
         }
         $state.Stopping = $false
@@ -1269,7 +1320,11 @@ public static class FfStdoutWakeup {
             11520
         } elseif ($command.StartsWith('wrapup ', [StringComparison]::Ordinal)) {
             4200
+        } elseif ($command.StartsWith('productivity-', [StringComparison]::Ordinal) -or $command.StartsWith('commitments-', [StringComparison]::Ordinal) -or $command.StartsWith('followup-', [StringComparison]::Ordinal)) {
+            32768
         } elseif ($command.StartsWith('notion-', [StringComparison]::Ordinal)) {
+            2048
+        } elseif ($command.StartsWith('openai-set-key ', [StringComparison]::Ordinal)) {
             1024
         } elseif ($command.StartsWith('window-context ', [StringComparison]::Ordinal)) {
             500
@@ -1285,6 +1340,39 @@ public static class FfStdoutWakeup {
             $state.Process.StandardInput.Flush()
             return $true
         } catch { return $false }
+    }.GetNewClosure()
+
+    $state.ClearAutoResult = {
+        param([bool]$ShowPaused)
+        if ($state.LastSourceLabel -ceq 'Automatyczna sugestia') {
+            $state.LastAnswer = ''; $state.LastMarkdown = ''; $state.LastSourceLabel = ''; $state.LastCommandTitle = ''
+            $state.NotionSources = @(); $state.NotionConflicts = @()
+            if ($state.FullForm -and -not $state.FullForm.IsDisposed) { & $state.FullForm.Close; $state.FullForm = $null }
+        }
+        $srcEl = $null
+        try { $srcEl = $wpfNotice.Context.Window.FindName('SourceText') } catch {}
+        if ($null -ne $srcEl -and $srcEl.Text -ceq 'Automatyczna sugestia') {
+            & $wpfNotice.SetAutoPaused $ShowPaused
+            if ($ShowPaused) {
+                & $wpfNotice.SetState 'Sugestie' 'Obserwacja wstrzymana.' 'Automatyczna sugestia'
+            } else {
+                & $wpfNotice.SetState
+                & $wpfNotice.Dismiss
+            }
+        }
+    }.GetNewClosure()
+    $state.OnAutoControl = {
+        param([string]$action)
+        if (-not $state.AutoToken -or $action -notin @('pause','resume','mute','stop')) { return }
+        if (-not (& $sendCommand "auto-$action")) { return }
+        if ($action -in @('pause','stop')) {
+            $state.AutoPaused = $true
+            & $state.ClearAutoResult ($action -eq 'pause')
+        }
+        if ($action -eq 'stop') {
+            $state.AutoToken = ''
+            $Status.Text = 'Sugestie zatrzymane.'
+        }
     }.GetNewClosure()
 
     $findCommandDef = {
@@ -1322,6 +1410,9 @@ public static class FfStdoutWakeup {
     $openApiKeyDialog = {
         $lblStatus = $Status
         $fnStatus = $getKeyStatus
+        $fnSendKey = $sendCommand
+        $stKeyRef = $state
+        $isDeskKey = $isDesktop
         if (Get-Command Show-FfWpfApiKeyDialog -CommandType Function -ErrorAction SilentlyContinue) {
             Show-FfWpfApiKeyDialog -OwnerForm $Form -OnGetStatus ({
                 & $fnStatus -Force
@@ -1332,7 +1423,16 @@ public static class FfStdoutWakeup {
                 }
                 $saved = Save-FfOpenAiApiKey -ApiKey $rawKey
                 $null = & $fnStatus -Force
-                $lblStatus.Text = 'Klucz API zapisany bezpiecznie w magazynie DPAPI (' + [string]$saved.Masked + ').'
+                $pushed = $false
+                if ($isDeskKey -and $stKeyRef.Connected -and -not $stKeyRef.Stopping) {
+                    $b64Key = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($rawKey.Trim()))
+                    $pushed = & $fnSendKey ('openai-set-key ' + $b64Key)
+                }
+                $lblStatus.Text = if ($pushed) {
+                    'Klucz API zapisany i zastosowany w aktywnej sesji (' + [string]$saved.Masked + ').'
+                } else {
+                    'Klucz API zapisany bezpiecznie w magazynie DPAPI (' + [string]$saved.Masked + ').'
+                }
                 return $saved
             }.GetNewClosure()) -OnClearKey ({
                 $removed = if (Get-Command Remove-FfOpenAiApiKey -CommandType Function -ErrorAction SilentlyContinue) { Remove-FfOpenAiApiKey } else { $false }
@@ -1737,6 +1837,7 @@ public static class FfStdoutWakeup {
     $stop = {
         if ($null -eq $state.Process) { return }
         $state.ResumeOnUnlock = $false
+        $state.PowerSuspended = $false
         if ($isDesktop) {
             $state.ApprovalId = ''
             $state.HasCapturedContext = $false
@@ -1761,6 +1862,7 @@ public static class FfStdoutWakeup {
         $state.LastAnswer = ''; $state.LastMarkdown = ''; $state.NotionSources = @(); $state.NotionConflicts = @(); $state.NotionClient = ''; if($state.FullForm -and -not $state.FullForm.IsDisposed){& $state.FullForm.Close;$state.FullForm=$null}
         if ($state.KnowledgeForm -and -not $state.KnowledgeForm.IsDisposed) { & $state.KnowledgeForm.Close; $state.KnowledgeForm = $null }
         if ($state.WrapUpForm -and -not $state.WrapUpForm.IsDisposed) { & $state.WrapUpForm.Close; $state.WrapUpForm = $null }
+        if ($state.ProductivityForm -and -not $state.ProductivityForm.IsDisposed) { & $state.ProductivityForm.Close; $state.ProductivityForm = $null }
         if ($state.MemoryTimelineForm -and -not $state.MemoryTimelineForm.IsDisposed) { & $state.MemoryTimelineForm.Close; $state.MemoryTimelineForm = $null }
         $state.LastWrapUpData = $null
         $state.LastMemoryStats = $null
@@ -2042,10 +2144,75 @@ public static class FfStdoutWakeup {
             if ($frmRef.Tag -and $frmRef.Tag.ContainsKey('RequestWrapUp')) {
                 & $frmRef.Tag.RequestWrapUp -UseNotion:([bool]$useNotionFlag) -ModelOverride ([string]$modelIdStr) -RefineInstruction ([string]$refineText)
             }
+        }.GetNewClosure()) -OnOpenProductivity ({
+            if ($frmRef.Tag -is [hashtable] -and $frmRef.Tag.ContainsKey('OpenProductivityWindow')) {
+                & $frmRef.Tag.OpenProductivityWindow
+            }
         }.GetNewClosure())
         & $state.WrapUpForm.Show
         return $state.WrapUpForm
     }.GetNewClosure()
+
+    $stRefP = $state
+    $fnSendP = $sendCommand
+    $fnCopyP = $copyAnswerToClipboard
+    $fnWritePreviewP = $openNotionWritePreview
+    $fnSafeUrlP = $openSafeNotionUrl
+    $openProductivityWindow = {
+        if ($stRefP.ProductivityForm -and -not $stRefP.ProductivityForm.IsDisposed) {
+            & $stRefP.ProductivityForm.Activate
+            return
+        }
+        [void](Import-FfWpfDialogsModule)
+        $prClient = if ($stRefP.NotionClient) { [string]$stRefP.NotionClient } else { '' }
+        $prTitle = if ($stRefP.ActiveMeetingWindowTitle) { [string]$stRefP.ActiveMeetingWindowTitle } else { 'Spotkanie' }
+        $stRefP.ProductivityForm = New-FfWpfProductivityWindow -Client $prClient -MeetingTitle $prTitle -OnAnalyze ({
+            param([string]$speaker, [string]$lang)
+            if (-not $stRefP.Connected) { return }
+            $opId = [Guid]::NewGuid().ToString('N')
+            $stRefP.LastProductivityOpId = $opId
+            $pay = (@{ userSpeaker = $speaker; language = $lang; client = $prClient; meetingTitle = $prTitle } | ConvertTo-Json -Compress)
+            $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($pay))
+            [void](& $fnSendP ('productivity-analyze ' + $opId + ' ' + $b64))
+        }.GetNewClosure()) -OnWeekly ({
+            param([string]$cl)
+            if (-not $stRefP.Connected) { return }
+            $opId = [Guid]::NewGuid().ToString('N')
+            $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((@{ client = $cl } | ConvertTo-Json -Compress)))
+            [void](& $fnSendP ('productivity-weekly ' + $opId + ' ' + $b64))
+        }.GetNewClosure()) -OnConfirmDeadline ({
+            param([string]$cId, [bool]$accept)
+            if (-not $stRefP.Connected) { return }
+            $opId = [Guid]::NewGuid().ToString('N')
+            $actWord = if ($accept) { 'accept' } else { 'reject' }
+            [void](& $fnSendP ('commitments-confirm ' + $opId + ' ' + $cId + ' ' + $actWord))
+        }.GetNewClosure()) -OnConfigureClosing ({
+            param([int]$mins)
+            if ($stRefP.Connected -and -not $stRefP.Stopping) { [void](& $fnSendP ('closing-config ' + $mins)) }
+        }.GetNewClosure()) -OnCheckClosing ({
+            if ($stRefP.Connected) { [void](& $fnSendP 'closing-check post') }
+        }.GetNewClosure()) -OnCopyText ({
+            param([string]$txt)
+            [void](& $fnCopyP $false $txt)
+        }.GetNewClosure()) -OnSaveToNotion ({
+            param([string]$nTitle, [string]$nDoc, [string]$nClient)
+            & $fnWritePreviewP $nTitle $nDoc $nClient
+        }.GetNewClosure()) -OnOpenUrl ({
+            param([string]$u)
+            & $fnSafeUrlP $u
+        }.GetNewClosure())
+        if ($null -ne $stRefP.LastProductivityData) { & $stRefP.ProductivityForm.UpdateAnalysis $stRefP.LastProductivityData }
+        if ($null -ne $stRefP.LastProductivityWeekly) { & $stRefP.ProductivityForm.UpdateWeekly $stRefP.LastProductivityWeekly }
+        & $stRefP.ProductivityForm.Show
+        if ($stRefP.Connected -and $null -eq $stRefP.LastProductivityData) {
+            $initOp = [Guid]::NewGuid().ToString('N')
+            $stRefP.LastProductivityOpId = $initOp
+            $initPay = (@{ userSpeaker = ''; language = 'pl'; client = $prClient; meetingTitle = $prTitle } | ConvertTo-Json -Compress)
+            $initB64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($initPay))
+            [void](& $fnSendP ('productivity-analyze ' + $initOp + ' ' + $initB64))
+        }
+    }.GetNewClosure()
+    if ($Form.Tag -is [hashtable]) { $Form.Tag['OpenProductivityWindow'] = $openProductivityWindow }
 
     $readExternalSelectionOrClipboard = {
         param([bool]$FromHotkey = $false, [switch]$DeferHotkeyCopy)
@@ -2227,7 +2394,7 @@ public static class FfStdoutWakeup {
                 External = $true
                 Text = $cleanText
                 AdHocInstruction = $AdHocInstruction
-                AdHocRole = $normAdHocRole
+                AdHocRole = $normRole
                 UseNotion = [bool]$UseNotion
                 SourceKind = $state.LastExternalSource
                 WindowTitle = $cleanWinTitle
@@ -2413,6 +2580,7 @@ public static class FfStdoutWakeup {
             return
         }
         $id = [Guid]::NewGuid().ToString('N')
+        if ($measure -and $traces.Count -lt 32) { $traces[$id] = [Diagnostics.Stopwatch]::StartNew() }
         $roleVal = if ($RoleOverride) { $RoleOverride } else { [string]$state.AutoQuestionsRole }
         $normRole = if (Get-Command ConvertTo-NormalizedFirefliesRole -CommandType Function -ErrorAction SilentlyContinue) {
             ConvertTo-NormalizedFirefliesRole $roleVal
@@ -2454,6 +2622,10 @@ public static class FfStdoutWakeup {
                 $state.FastPollUntil = [DateTime]::UtcNow.AddSeconds(45)
             }
         } else {
+            & $finishTrace $id 'no_result' $null $null $null
+            if ($state.WrapUpForm -and -not $state.WrapUpForm.IsDisposed -and $null -ne $state.WrapUpForm.PSObject.Properties['UnlockRegenerate'] -and $null -ne $state.WrapUpForm.UnlockRegenerate) {
+                & $state.WrapUpForm.UnlockRegenerate
+            }
             $Status.Text = 'LIVE: nie udało się wysłać żądania podsumowania.'
         }
     }.GetNewClosure()
@@ -2519,10 +2691,10 @@ public static class FfStdoutWakeup {
         $lblStatus = $Status
         $state.FullForm = New-FfWpfFullResultWindow -Title $viewTitle -Source $viewSource -Markdown $docMarkdown -NotionSources $state.NotionSources -NotionConflicts $state.NotionConflicts -NotionClient $state.NotionClient -OnOpenNotionUrl $openSafeNotionUrl -OnCopyText ({
             param([string]$plain)
-            [void](& $fnCopy $false $plain)
+            if (& $fnCopy $false $plain) { & $wpfNotice.MarkCopied }
         }.GetNewClosure()) -OnCopyMarkdown ({
             param([string]$md)
-            [void](& $fnCopy $false $md)
+            if (& $fnCopy $false $md) { & $wpfNotice.MarkCopied }
         }.GetNewClosure()) -OnEdited ({
             param([string]$updatedMd)
             $st.LastMarkdown = $updatedMd
@@ -2701,15 +2873,9 @@ public static class FfStdoutWakeup {
         return (& $dispatchCardAction $mappedAction)
     }.GetNewClosure()
 
-    $btnCommands.Add_Click({
-        $editorScript = Join-Path $PSScriptRoot 'Edytor-polecen.ps1'
-        if (-not (Test-Path -LiteralPath $editorScript -PathType Leaf)) { return }
+    $applyUpdatedCommands = {
         try {
             $wasConnected = $state.Connected
-            $epArgs = @('-NoLogo','-NoProfile','-STA','-File',('"' + $editorScript + '"'),'-ConfigPath',('"' + $commandsConfigPath + '"'))
-            if ([string]$env:FF_HIDDEN_HOST -eq '1') { $epArgs = @('-WindowStyle','Hidden') + $epArgs }
-            $ep = Start-Process -FilePath 'powershell.exe' -ArgumentList $epArgs -PassThru -Wait
-            $null = $ep
             & $loadCommandDefs
             & $setCalendarShortcut
             & $refreshCommandSelector
@@ -2732,6 +2898,52 @@ public static class FfStdoutWakeup {
             } else {
                 $Status.Text = 'Zaktualizowano polecenia i skróty.'
             }
+            if ($null -ne $state.SyncWpfMainFn) { & $state.SyncWpfMainFn }
+        } catch {
+            $Status.Text = 'Nie udało się zastosować zmian z edytora poleceń.'
+        }
+    }.GetNewClosure()
+
+    $btnCommands.Add_Click({
+        $editorScript = Join-Path $PSScriptRoot 'Edytor-polecen.ps1'
+        if (-not (Test-Path -LiteralPath $editorScript -PathType Leaf)) { return }
+        if ($null -ne $state.CommandsEditorProcess) {
+            try {
+                if (-not $state.CommandsEditorProcess.HasExited) {
+                    $Status.Text = 'Edytor poleceń jest już otwarty.'
+                    return
+                }
+            } catch {}
+        }
+        try {
+            $epArgs = @('-NoLogo','-NoProfile','-STA','-File',('"' + $editorScript + '"'),'-ConfigPath',('"' + $commandsConfigPath + '"'))
+            if ([string]$env:FF_HIDDEN_HOST -eq '1') { $epArgs = @('-WindowStyle','Hidden') + $epArgs }
+            $ep = Start-Process -FilePath 'powershell.exe' -ArgumentList $epArgs -PassThru
+            $state.CommandsEditorProcess = $ep
+            $Status.Text = 'Otwarto edytor poleceń…'
+            if ($null -ne $state.CommandsEditorTimer) {
+                try { $state.CommandsEditorTimer.Stop(); $state.CommandsEditorTimer.Dispose() } catch {}
+                $state.CommandsEditorTimer = $null
+            }
+            $edTimer = New-Object Windows.Forms.Timer
+            $edTimer.Interval = 250
+            $edTimer.Add_Tick({
+                $epCur = $state.CommandsEditorProcess
+                if ($null -eq $epCur) {
+                    $edTimer.Stop()
+                    return
+                }
+                if (-not $epCur.HasExited) { return }
+                $edTimer.Stop()
+                try { $epCur.Dispose() } catch {}
+                $state.CommandsEditorProcess = $null
+                try { $edTimer.Dispose() } catch {}
+                if ($state.CommandsEditorTimer -eq $edTimer) { $state.CommandsEditorTimer = $null }
+                if ($Form.IsDisposed -or $state.Closing) { return }
+                & $applyUpdatedCommands
+            }.GetNewClosure())
+            $state.CommandsEditorTimer = $edTimer
+            $edTimer.Start()
         } catch {
             $Status.Text = 'Nie udało się otworzyć edytora poleceń.'
         }
@@ -2749,7 +2961,7 @@ public static class FfStdoutWakeup {
             return
         }
         if ($state.KnowledgeForm -and -not $state.KnowledgeForm.IsDisposed) {
-            & $state.KnowledgeForm.Activate
+            if ($state.UnifiedEditor) { [void](& $state.UnifiedEditor.ShowKnowledge $state.KnowledgeForm) } else { & $state.KnowledgeForm.Activate }
             if ($state.Connected -and $isDesktop) { [void](& $sendCommand 'notion-status') }
             return
         }
@@ -2847,9 +3059,18 @@ public static class FfStdoutWakeup {
                 if ($stRef.Connected) { [void](& $fnSend 'reload-commands') }
                 $lblSt.Text = if ($nextState) { 'Włączono kontekst Notion dla Ctrl+Alt+7 (zapisano z kopią .bak).' } else { 'Wyłączono kontekst Notion dla Ctrl+Alt+7.' }
             }
-        }.GetNewClosure()) -OnOpenUrl $fnOpenUrl
+        }.GetNewClosure()) -OnOpenUrl $fnOpenUrl -OnCloseEmbedded ({ if ($stRef.UnifiedEditor) { [void](& $stRef.UnifiedEditor.Leave) } else { & $stRef.KnowledgeForm.Close } }.GetNewClosure()) -OnBuildBrief ({
+            param([string]$cl, [string]$qTxt)
+            if (-not $stRef.Connected) { $lblSt.Text = 'Uruchom sesję Desktop, aby wygenerować Brief FF-179.'; return }
+            $opId = [Guid]::NewGuid().ToString('N')
+            $stRef.LastBriefOpId = $opId
+            $bPay = (@{ client = $cl; query = $qTxt; meetingTitle = $stRef.ActiveMeetingWindowTitle } | ConvertTo-Json -Compress)
+            $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($bPay))
+            [void](& $fnSend ('notion-brief ' + $opId + ' ' + $b64))
+            $lblSt.Text = 'Przygotowywanie Briefu przed spotkaniem (FF-179)...'
+        }.GetNewClosure())
 
-        & $state.KnowledgeForm.Show
+        if ($state.UnifiedEditor) { [void](& $state.UnifiedEditor.ShowKnowledge $state.KnowledgeForm) } else { & $state.KnowledgeForm.Show }
         if ($null -ne $state.LastNotionStatus) { & $state.KnowledgeForm.UpdateStatus $state.LastNotionStatus }
         if ($state.Connected -and $isDesktop) {
             [void](& $sendCommand 'notion-status')
@@ -2876,9 +3097,11 @@ public static class FfStdoutWakeup {
             $state.EmotionOptInConsented = $true
         }
         $emoId = [Guid]::NewGuid().ToString('N')
+        if ($measure -and $traces.Count -lt 32) { $traces[$emoId] = [Diagnostics.Stopwatch]::StartNew() }
         if (& $sendCommand ('emotion optin ' + $emoId)) {
             $Status.Text = 'Emotion: analizuję obserwowalny ton wypowiedzi (opt-in)…'
         } else {
+            & $finishTrace $emoId 'no_result' $null $null $null
             $Status.Text = 'Emotion: nie udało się wysłać żądania analizy.'
         }
     }.GetNewClosure())
@@ -3000,7 +3223,7 @@ public static class FfStdoutWakeup {
             try {
                 $line = $state.PendingLine.GetAwaiter().GetResult()
                 if ($null -eq $line) { & $terminate 'proces zakończył działanie'; return }
-                if ($line.Length -lt 2 -or $line.Length -gt 20000 -or (!$isDesktop -and $line.Length -gt 8192)) { throw 'Invalid JSON line length' }
+                if ($line.Length -lt 2 -or $line.Length -gt 262144 -or (!$isDesktop -and $line.Length -gt 8192)) { throw 'Invalid JSON line length' }
                 $msg = ConvertFrom-Json -InputObject $line -ErrorAction Stop
                 $traceId = ''
                 $arrived = $null
@@ -3009,10 +3232,38 @@ public static class FfStdoutWakeup {
                     if ($traceId -and $traces.ContainsKey($traceId)) { $arrived = $traces[$traceId].Elapsed.TotalMilliseconds }
                 }
                 if ([string]::IsNullOrWhiteSpace([string]$msg.type)) { throw 'Missing type' }
-                if ($msg.type -eq 'session.status') {
+                if ($msg.type -eq 'auto.status') {
+                    if ($state.AutoToken -and $msg.token -ceq $state.AutoToken) {
+                        if ($msg.state -eq 'off') { $state.AutoToken = ''; & $state.ClearAutoResult $false }
+                        if ($msg.state -eq 'paused') { & $state.ClearAutoResult $true }
+                        if ($msg.state -ne 'active' -or $msg.reason -eq 'resumed') { $state.AutoPaused = ($msg.state -ne 'active') }
+                        & $wpfNotice.SetAutoPaused $state.AutoPaused
+                        $srcElS = $null
+                        try { $srcElS = $wpfNotice.Context.Window.FindName('SourceText') } catch {}
+                        if ($msg.reason -eq 'resumed' -and $null -ne $srcElS -and $srcElS.Text -ceq 'Automatyczna sugestia') {
+                            & $wpfNotice.SetState 'Sugestie' 'Obserwacja wznowiona.' 'Automatyczna sugestia'
+                        }
+                        $Status.Text = 'Sugestie: ' + $msg.state + ' (' + $msg.reason + ')'
+                    }
+                } elseif ($msg.type -eq 'auto.usage') {
+                    if ($state.AutoToken -and $msg.token -ceq $state.AutoToken -and -not $state.AutoPaused -and $null -ne $msg.estimate) {
+                        $Status.Text = ('Sugestie: {0} analiz. Szacunkowe zużycie wspólnego budżetu w miesiącu: {1:N4} USD.' -f $msg.requests, $msg.estimate.usd)
+                    }
+                } elseif ($msg.type -eq 'auto.suggestion') {
+                    if ($state.Connected -and -not $state.Stopping -and -not $state.AutoPaused -and $state.AutoToken -and $msg.token -ceq $state.AutoToken -and -not $state.DesktopRequest -and -not $state.ActiveHint) {
+                        $state.LastAnswer = [string]$msg.text
+                        $state.LastMarkdown = $state.LastAnswer
+                        $state.NotionSources = @($msg.sources)
+                        $state.NotionConflicts = @(); $state.NotionClient = ''
+                        $state.LastSourceLabel = 'Automatyczna sugestia'; $state.LastCommandTitle = 'Sugestia podczas spotkania'
+                        if ($state.FullForm -and -not $state.FullForm.IsDisposed) { & $state.FullForm.Close; $state.FullForm = $null }
+                        & $presentNotice ('Sugestia · ' + $msg.category) $state.LastAnswer $state.LastSourceLabel $true $false $false '' $false $true $state.NotionSources @()
+                    }
+                } elseif ($msg.type -eq 'session.status') {
                     $value = [string]$msg.status
                     if ($value -notin @('connected','connecting','reconnecting','degraded','error','stopped')) { throw 'Unexpected status' }
                     if ($value -eq 'connected') {
+                        $state.AutoToken = ''; $state.AutoPaused = $false
                         $state.Connected = $true
                         $state.AwaitingConnection = $false
                         $state.LastHeartbeatUtc = [DateTime]::UtcNow
@@ -3054,6 +3305,7 @@ public static class FfStdoutWakeup {
                             try { [void](& $maybeAutoEnsureFireflies) } catch {}
                         }
                     } else {
+                        if ($state.AutoToken) { [void](& $sendCommand 'auto-stop'); $state.AutoToken = ''; $state.AutoPaused = $true }
                         $state.Connected = $false
                         foreach ($id in @($traces.Keys)) { & $finishTrace $id 'no_result' $null $null $null }
                         $poll.Interval = 100
@@ -3106,6 +3358,16 @@ public static class FfStdoutWakeup {
                         $Status.Text = 'Brak nowego fragmentu do sugestii pytań.'
                         if (-not $state.LastAnswer) { & $wpfNotice.Dismiss }
                     }
+                } elseif ($isDesktop -and $msg.type -eq 'desktop.stage') {
+                    if ($state.DesktopRequest -and $msg.operationId -ceq $state.DesktopRequest -and
+                        -not $state.CancelRequested -and -not $state.Stopping -and
+                        [string]$msg.stage -eq 'opening_live_panel') {
+                        $stageMsg = 'Wykryto nagranie w Fireflies — otwieram pastylkę Live i pobieram transkrypcję…'
+                        $Status.Text = $stageMsg
+                        if (-not $state.AutoQuestionsOperation -or $state.AutoQuestionsOperation -cne [string]$msg.operationId) {
+                            & $presentNotice ($state.LastCommandTitle) $stageMsg 'Fireflies Desktop' $false $false $true ($state.LastCommandId) $false
+                        }
+                    }
                 } elseif ($isDesktop -and $msg.type -eq 'desktop.boundary') {
                     if ($state.DesktopRequest -and $msg.operationId -ceq $state.DesktopRequest -and
                         -not $state.CancelRequested -and -not $state.SessionLocked -and
@@ -3115,6 +3377,8 @@ public static class FfStdoutWakeup {
                         [void](& $sendCommand ('boundary ' + $msg.boundaryId + ' ' + $answer))
                     }
                 } elseif ($isDesktop -and $msg.type -eq 'desktop.newMeeting') {
+                    if ($state.AutoToken) { $state.AutoToken = ''; $state.AutoPaused = $true; [void](& $sendCommand 'auto-stop') }
+                    if ($state.ClearAutoResult) { & $state.ClearAutoResult $false }
                     & $clearAnswerHistory
                     $state.LastAnswer = ''; $state.LastMarkdown = ''; $state.LastWrapUpData = $null
                     $state.HasCapturedContext = $false
@@ -3252,11 +3516,15 @@ public static class FfStdoutWakeup {
                             $fix = if ($null -ne $state.ResolveErrorActionFn) { & $state.ResolveErrorActionFn $code $diagTag } else { $null }
                             $state.ActiveFixActionId = if ($fix) { [string]$fix.Id } else { '' }
                             $state.ActiveFixActionLabel = if ($fix) { [string]$fix.Label } else { '' }
-                            if ($code -eq 'no_active_recording' -and [string]::IsNullOrWhiteSpace($state.ActiveFixActionId)) {
-                                $message = if ($diagTag -match '^obs:no_stop_button(?:[,;]|$)') {
-                                    'Okno Fireflies nie pokazuje aktywnego „Stop recording”. Rozpocznij nagranie lub rozwiń panel Transcript.'
-                                } else {
-                                    'Fireflies działa z obsługą odczytu, ale nie wykryto aktywnego nagrania. Rozpocznij nagranie i spróbuj ponownie.'
+                            if ($code -eq 'no_active_recording') {
+                                if ($diagTag -match '^obs:live_panel_closed(?:[,;]|$)') {
+                                    $message = 'Fireflies nagrywa aktywne spotkanie, ale panel podglądu (Live Assist / View Notes) jest zamknięty. Kliknij „Otwórz panel Live w Fireflies” lub przycisk „View Notes” w Fireflies i ponów odczyt.'
+                                } elseif ([string]::IsNullOrWhiteSpace($state.ActiveFixActionId)) {
+                                    $message = if ($diagTag -match '^obs:no_stop_button(?:[,;]|$)') {
+                                        'Okno Fireflies nie pokazuje aktywnego „Stop recording”. Rozpocznij nagranie lub rozwiń panel Transcript.'
+                                    } else {
+                                        'Fireflies działa z obsługą odczytu, ale nie wykryto aktywnego nagrania. Rozpocznij nagranie i spróbuj ponownie.'
+                                    }
                                 }
                             }
                             if ($state.LastAdHocUseNotion -and $state.LastAdHocInstruction -and $code -in @('fireflies_not_running','no_active_recording','transcript_closed','transcript_tab_required','capture_unavailable','capture_timeout','source_unconfirmed','panel_state_unknown','expand_failed','tab_switch_failed')) {
@@ -3277,8 +3545,12 @@ public static class FfStdoutWakeup {
                                 & $wpfNotice.SetNotionCandidates $state.LastNotionCandidates
                             }
                         }
+                        if ($state.WrapUpForm -and -not $state.WrapUpForm.IsDisposed -and $null -ne $state.WrapUpForm.PSObject.Properties['UnlockRegenerate'] -and $null -ne $state.WrapUpForm.UnlockRegenerate) {
+                            & $state.WrapUpForm.UnlockRegenerate
+                        }
                         if ($null -ne $state.SyncWpfMainFn) { & $state.SyncWpfMainFn }
-                        & $finishTrace $traceId $code $msg.latency $arrived $null
+                        $deOutcome = if ($code -eq 'cancelled') {'cancelled'} elseif ($code -eq 'capture_timeout') {'timeout'} else {'error'}
+                        & $finishTrace $traceId $deOutcome $msg.latency $arrived $null
                     }
                 } elseif ($msg.type -eq 'hint.started') {
                     $validStartedId = ([string]$msg.commandId -match '^[a-zA-Z0-9_-]{1,40}$')
@@ -3501,7 +3773,7 @@ public static class FfStdoutWakeup {
                 } elseif ($msg.type -eq 'hint.error' -or $msg.type -eq 'command.error') {
                     # A second hotkey press can yield 'busy' while the first job is
                     # still running. Keep Cancel enabled for that original job.
-                    $allowed = @('ai_disabled','busy','cooldown','quota_exceeded','empty_context','not_ready','stale_context','cancelled','ai_unavailable','ai_unauthorized','ai_rate_limited','ai_timeout','command_failed','unknown_command','invalid_command','oversized_command','budget_unavailable','budget_rate_limit','budget_cost_limit','budget_input_too_large','pricing_unavailable','emotion_opt_in_required','emotion_invalid_input','emotion_invalid_response','emotion_diagnostic_rejected','notion_unauthorized','notion_unavailable','notion_token_required','notion_no_sources','notion_ambiguous_client','stale_notion_index')
+                    $allowed = @('ai_disabled','busy','cooldown','quota_exceeded','empty_context','not_ready','stale_context','cancelled','ai_unavailable','ai_unauthorized','ai_rate_limited','ai_timeout','openai_key_required','command_failed','unknown_command','invalid_command','oversized_command','budget_unavailable','budget_rate_limit','budget_cost_limit','budget_input_too_large','pricing_unavailable','emotion_opt_in_required','emotion_invalid_input','emotion_invalid_response','emotion_diagnostic_rejected','emotion_prompt_leak_rejected','emotion_action_rejected','notion_unauthorized','notion_unavailable','notion_token_required','notion_no_sources','notion_ambiguous_client','stale_notion_index','configuration_changed','notion_rate_limited','notion_timeout','notion_not_found','notion_sync_incomplete','notion_oversized_response','notion_request_failed','notion_invalid_pagination','notion_write_permission_denied','notion_target_not_found','notion_write_validation_error','notion_write_failed','notion_target_required','notion_empty_write_content')
                     $code = [string]$msg.code
                     if ($code -notin $allowed) { $code = 'unknown_error' }
                     $outcome = if ($code -eq 'cancelled') {'cancelled'} elseif ($code -eq 'ai_timeout') {'timeout'} else {'error'}
@@ -3536,23 +3808,36 @@ public static class FfStdoutWakeup {
                         $Status.Text = 'LIVE: poprzednia podpowiedź jest nadal przygotowywana. Możesz ją anulować.'
                     } elseif (-not $errorJobId -and -not $state.ActiveHint) {
                         $Status.Text = 'LIVE: ' + $errorText
-                        if ($code -ne 'cancelled' -and $state.ActiveFixActionId) {
+                        if ($code -notin @('cancelled','busy','cooldown')) {
                             & $presentNotice 'FF Assistant' $errorText '' $false $false $false ($state.LastCommandId) $false $false @() @() ($state.ActiveFixActionId) ($state.ActiveFixActionLabel)
                             if ($code -ceq 'notion_ambiguous_client' -and $state.LastNotionCandidates.Count -gt 0) {
                                 & $wpfNotice.SetNotionCandidates $state.LastNotionCandidates
                             }
                         }
                     }
+                    if ($state.WrapUpForm -and -not $state.WrapUpForm.IsDisposed -and $null -ne $state.WrapUpForm.PSObject.Properties['UnlockRegenerate'] -and $null -ne $state.WrapUpForm.UnlockRegenerate) {
+                        & $state.WrapUpForm.UnlockRegenerate
+                    }
                     if ($null -ne $state.SyncWpfMainFn) { & $state.SyncWpfMainFn }
                 } elseif ($msg.type -eq 'notion.status') {
                     $state.LastNotionStatus = $msg
                     if ($state.KnowledgeForm -and -not $state.KnowledgeForm.IsDisposed) { & $state.KnowledgeForm.UpdateStatus $msg }
-                    if ($null -ne $msg.PSObject.Properties['errorCode'] -and [string]$msg.errorCode -eq 'notion_unauthorized') {
+                    $nErr = if ($null -ne $msg.PSObject.Properties['errorCode']) { [string]$msg.errorCode } else { '' }
+                    $nInc = ($null -ne $msg.PSObject.Properties['lastSyncIncomplete'] -and $msg.lastSyncIncomplete -eq $true)
+                    $nTp = if ($null -ne $msg.PSObject.Properties['truncatedPages']) { [int]$msg.truncatedPages } else { 0 }
+                    $nTb = if ($null -ne $msg.PSObject.Properties['truncatedBlocks']) { [int]$msg.truncatedBlocks } else { 0 }
+                    if ($nErr -eq 'notion_unauthorized') {
                         $state.LastErrorCode = 'notion_unauthorized'
                         $fixN = if ($null -ne $state.ResolveErrorActionFn) { & $state.ResolveErrorActionFn 'notion_unauthorized' } else { $null }
                         $state.ActiveFixActionId = if ($fixN) { [string]$fixN.Id } else { '' }
                         $state.ActiveFixActionLabel = if ($fixN) { [string]$fixN.Label } else { '' }
                         $Status.Text = 'Notion: odmowa dostępu (401/403) — zablokowano indeks.'
+                    } elseif ($nErr -eq 'notion_rate_limited') {
+                        $Status.Text = 'Notion: limit zapytań API (429) — synchronizacja częściowa/wstrzymana.'
+                    } elseif ($nErr -eq 'notion_sync_incomplete' -or $nInc -or $nTp -gt 0 -or $nTb -gt 0) {
+                        $Status.Text = ('Notion: synchronizacja niepełna (ucięcia: ' + $nTp + ' źr. / ' + $nTb + ' str.). Sprawdź okno Wiedza.')
+                    } elseif ($nErr -and $nErr -cne 'configuration_changed') {
+                        $Status.Text = ('Notion: błąd synchronizacji (' + $nErr + ').')
                     }
                     if ($null -ne $state.SyncWpfMainFn) { & $state.SyncWpfMainFn }
                 } elseif ($msg.type -eq 'notion.connection') {
@@ -3565,6 +3850,35 @@ public static class FfStdoutWakeup {
                     if (-not $state.LastSearchOpId -or [string]$msg.operationId -ceq $state.LastSearchOpId) {
                         if ($state.KnowledgeForm -and -not $state.KnowledgeForm.IsDisposed) { & $state.KnowledgeForm.UpdateResults $msg }
                     }
+                } elseif ($msg.type -eq 'notion.brief') {
+                    if (-not $state.LastBriefOpId -or [string]$msg.operationId -ceq $state.LastBriefOpId) {
+                        if ($state.KnowledgeForm -and -not $state.KnowledgeForm.IsDisposed -and $null -ne $state.KnowledgeForm.PSObject.Properties['UpdateBrief']) {
+                            & $state.KnowledgeForm.UpdateBrief $msg
+                        }
+                        if ($msg.PSObject.Properties['needsClientPick'] -and $msg.needsClientPick -eq $true) {
+                            $Status.Text = 'Brief FF-179: wybierz klienta w oknie Wiedza (ochrona przed mieszaniem projektów).'
+                        } elseif ($msg.PSObject.Properties['markdown'] -and $msg.markdown) {
+                            $Status.Text = 'Brief przed spotkaniem (FF-179) gotowy.'
+                        }
+                    }
+                } elseif ($msg.type -eq 'closing.alert') {
+                    if (-not $state.Stopping) {
+                        $clTitle = if ($msg.PSObject.Properties['minutesRemaining'] -and $null -ne $msg.minutesRemaining) { 'Domykanie spotkania (T-' + [string]$msg.minutesRemaining + ' min)' } else { 'Domykanie spotkania (FF-188)' }
+                        $clBody = if ($msg.PSObject.Properties['markdown'] -and $msg.markdown) { [string]$msg.markdown } else { [string]$msg.spokenRecap }
+                        $state.LastAnswer = $clBody; $state.LastMarkdown = $clBody; $state.LastCommandId = 'closing'; $state.LastCommandTitle = $clTitle; $state.LastSourceLabel = 'Meeting Closing Assistant (FF-188)'
+                        & $presentNotice $clTitle $clBody $state.LastSourceLabel $false $false $false 'closing' $false $false @() @()
+                        $Status.Text = $clTitle + ' — zaktualizowano pojedynczą kartę (bez przejmowania fokusu).'
+                    }
+                } elseif ($msg.type -eq 'productivity.ready') {
+                    $state.LastProductivityData = $msg
+                    if ($state.ProductivityForm -and -not $state.ProductivityForm.IsDisposed) { & $state.ProductivityForm.UpdateAnalysis $msg }
+                    $Status.Text = 'Produktywność spotkania (FF-188..193): analiza offline gotowa.'
+                } elseif ($msg.type -eq 'productivity.weekly') {
+                    $state.LastProductivityWeekly = $msg
+                    if ($state.ProductivityForm -and -not $state.ProductivityForm.IsDisposed) { & $state.ProductivityForm.UpdateWeekly $msg }
+                    $Status.Text = 'Raport tygodniowy produktywności gotowy.'
+                } elseif ($msg.type -in @('commitments.list', 'commitments.confirmed', 'followup.updated')) {
+                    if ($msg.type -eq 'commitments.confirmed') { $Status.Text = 'Zaktualizowano status zmiany terminu zobowiązania.' }
                 } elseif ($msg.type -eq 'notion.ambiguous') {
                     $cands = @($msg.candidates) -join ', '
                     $state.LastNotionCandidates = @($msg.candidates)
@@ -3587,6 +3901,9 @@ public static class FfStdoutWakeup {
                     }
                     $disc = if ($msg.PSObject.Properties['disclaimer']) { [string]$msg.disclaimer } else { '' }
                     [void](& $presentEmotionView $msg.result $disc)
+                    if ($null -ne $arrived -and $traceId -and $traces.ContainsKey($traceId)) {
+                        & $finishTrace $traceId 'shown' $msg.latency $arrived ($traces[$traceId].Elapsed.TotalMilliseconds)
+                    }
                     $Status.Text = 'Emotion: zakończono analizę tonu (dane efemeryczne, bez zapisu).'
                 } elseif ($msg.type -eq 'wrapup.ready') {
                     if (($msg.schemaVersion -ne 1) -or
@@ -3635,6 +3952,9 @@ public static class FfStdoutWakeup {
                         & $presentNotice ($state.LastCommandTitle) ([string]$msg.summaryMarkdown) ($state.LastSourceLabel) $true $false $false 'wrapup' $false $true $wuNotionSrc @()
                         & $syncCardHistoryControls
                         [void](& $presentWrapUpView $msg)
+                        if ($null -ne $arrived -and $traceId -and $traces.ContainsKey($traceId)) {
+                            & $finishTrace $traceId 'shown' $msg.latency $arrived ($traces[$traceId].Elapsed.TotalMilliseconds)
+                        }
                         $Status.Text = 'LIVE: wygenerowano podsumowanie końca spotkania (otwarto 3 zakładki + opcję zapisu do Notion).'
                     } elseif ($isDesktop -and $wuOpMatch) {
                         $state.DesktopRequest = ''
@@ -3716,6 +4036,33 @@ public static class FfStdoutWakeup {
                         $Status.Text = 'LIVE: anulowanie przyjęte; sesja nadal aktywna.'
                     } elseif ($msg.type -eq 'session.action' -and $msg.action -eq 'reload-commands' -and $msg.accepted -eq $true) {
                         $Status.Text = 'Przeładowano konfigurację poleceń w aktywnej sesji.'
+                    } elseif ($msg.type -eq 'session.action' -and $msg.action -eq 'closing-config' -and $msg.accepted -eq $true) {
+                        $Status.Text = if ($msg.minutes -gt 0) { 'Domykanie spotkania (T-5/2 min) ustawione na +' + [string]$msg.minutes + ' min.' } else { 'Wyłączono alarm domykania spotkania.' }
+                    } elseif ($msg.type -eq 'session.action' -and $msg.action -eq 'openai-set-key') {
+                        if ($msg.accepted -eq $true) {
+                            if ($state.LastErrorCode -in @('ai_unauthorized','openai_key_required')) {
+                                $state.LastErrorCode = ''
+                                $state.ActiveFixActionId = ''
+                                $state.ActiveFixActionLabel = ''
+                                if ($null -ne $state.SyncWpfMainFn) { & $state.SyncWpfMainFn }
+                            }
+                            $Status.Text = 'OpenAI: zastosowano nowy klucz API w aktywnej sesji.'
+                        } else {
+                            $Status.Text = 'OpenAI: nie udało się zaktualizować klucza API w aktywnej sesji.'
+                        }
+                    } elseif ($msg.type -eq 'session.action' -and $msg.action -eq 'budget-reload') {
+                        if ($msg.accepted -eq $true) {
+                            $state.CachedBudgetDiagUtc = [DateTime]::MinValue
+                            if ($state.LastErrorCode -in @('pricing_unavailable','budget_unavailable','budget_cost_limit','budget_rate_limit')) {
+                                $state.LastErrorCode = ''
+                                $state.ActiveFixActionId = ''
+                                $state.ActiveFixActionLabel = ''
+                            }
+                            if ($null -ne $state.SyncWpfMainFn) { & $state.SyncWpfMainFn }
+                            $Status.Text = 'Budżet: przeładowano cennik/limity w aktywnej sesji.'
+                        } else {
+                            $Status.Text = 'Budżet: odnowiono plik, uruchom sesję ponownie aby zastosować.'
+                        }
                     }
                 } else {
                     throw 'Unknown event'
@@ -3736,7 +4083,20 @@ public static class FfStdoutWakeup {
         }
         if ($null -ne $state.Process -and $p.HasExited -and
             ($null -eq $state.PendingLine -or $state.PendingLine.IsCompleted)) {
+            $wasAwaitingPreConn = ($state.AwaitingConnection -and -not $state.Connected -and ($isLive -or $isOpenAITest -or ($isDesktop -and $DesktopMode -eq 'Live')))
             & $terminate 'worker zakończył pracę'
+            if ($wasAwaitingPreConn) {
+                try {
+                    $bPre = & $readBudgetSummary -Force
+                    if (-not $bPre.Exists -or -not $bPre.ValidJson -or $bPre.Expired) {
+                        $state.LastErrorCode = 'pricing_unavailable'
+                        $state.ActiveFixActionId = 'open_budget_config'
+                        $state.ActiveFixActionLabel = 'Sprawdź budżet i cennik'
+                        $Status.Text = 'Błąd startu: cennik lub plik budżetu OpenAI wygasł — odśwież w kafelku Budżet.'
+                        if ($null -ne $state.SyncWpfMainFn) { & $state.SyncWpfMainFn }
+                    }
+                } catch {}
+            }
         }
         } finally {
             $state.DrainingStdout = $false
@@ -3779,6 +4139,7 @@ public static class FfStdoutWakeup {
         & $drainStdout
     }.GetNewClosure())
     $handleSessionLock = {
+        if ($state.AutoToken) { $state.AutoToken = ''; $state.AutoPaused = $true; [void](& $sendCommand 'auto-stop') }
         $state.FastModeConsented = $false
         if ($DesktopMode -eq 'Live') { $chkFastMode.Checked = $false }
         if ($state.Connected -or $state.AwaitingConnection -or $null -ne $state.Process) {
@@ -3830,6 +4191,7 @@ public static class FfStdoutWakeup {
         if ($state.EmotionForm -and -not $state.EmotionForm.IsDisposed) { & $state.EmotionForm.Close; $state.EmotionForm = $null }
         if ($state.KnowledgeForm -and -not $state.KnowledgeForm.IsDisposed) { & $state.KnowledgeForm.Close; $state.KnowledgeForm = $null }
         if ($state.WrapUpForm -and -not $state.WrapUpForm.IsDisposed) { & $state.WrapUpForm.Close; $state.WrapUpForm = $null }
+        if ($state.ProductivityForm -and -not $state.ProductivityForm.IsDisposed) { & $state.ProductivityForm.Close; $state.ProductivityForm = $null }
         if ($state.MemoryTimelineForm -and -not $state.MemoryTimelineForm.IsDisposed) { & $state.MemoryTimelineForm.Close; $state.MemoryTimelineForm = $null }
         $state.LastWrapUpData = $null
         $state.LastMemoryStats = $null
@@ -3861,6 +4223,7 @@ public static class FfStdoutWakeup {
     }.GetNewClosure()
     $handleSessionUnlock = {
         $state.SessionLocked = $false
+        $state.PowerSuspended = $false
         if ($Form.IsDisposed -or $state.Closing -or $state.Stopping) { return }
         if ($state.Connected -and -not $state.Stopping) {
             $state.LastHeartbeatUtc = [DateTime]::UtcNow
@@ -4125,6 +4488,9 @@ public static class FfStdoutWakeup {
         param([string]$Code, [string]$DiagTag = '')
         switch ($Code) {
             { $_ -in @('fireflies_not_running','panel_state_unknown','expand_failed','tab_switch_failed','capture_unavailable','capture_timeout','restore_unconfirmed','source_unconfirmed','no_active_recording','transcript_closed','transcript_tab_required','multiple_controls') } {
+                if ($_ -eq 'no_active_recording' -and $DiagTag -match '^obs:live_panel_closed(?:[,;]|$)') {
+                    return [pscustomobject]@{ Id = 'open_fireflies_live'; Label = 'Otwórz panel Live w Fireflies' }
+                }
                 if ($_ -eq 'no_active_recording' -and $null -ne $state.GetFirefliesDiagFn) {
                     $ffDiag = & $state.GetFirefliesDiagFn -Force:$false
                     if ($null -ne $ffDiag -and [string]$ffDiag.Level -eq 'ok') {
@@ -4139,7 +4505,7 @@ public static class FfStdoutWakeup {
             { $_ -in @('pricing_unavailable','budget_unavailable','budget_cost_limit','budget_rate_limit') } {
                 return [pscustomobject]@{ Id = 'open_budget_config'; Label = 'Sprawdź budżet i cennik' }
             }
-            { $_ -in @('notion_token_required','notion_unauthorized','notion_no_sources','notion_ambiguous_client','notion_unavailable','stale_notion_index') } {
+            { $_ -in @('notion_token_required','notion_unauthorized','notion_no_sources','notion_ambiguous_client','notion_unavailable','stale_notion_index','configuration_changed','notion_rate_limited','notion_timeout','notion_not_found','notion_sync_incomplete') } {
                 return [pscustomobject]@{ Id = 'open_knowledge'; Label = 'Otwórz Wiedza (Notion)' }
             }
             default {
@@ -4150,7 +4516,14 @@ public static class FfStdoutWakeup {
 
     $getBudgetPaths = {
         $bPath = if (-not [string]::IsNullOrWhiteSpace($env:FF_LIVE_BUDGET_FILE)) { [string]$env:FF_LIVE_BUDGET_FILE } else { Join-Path $Root 'config\acceptance-budget-2026-11-24.json' }
-        $lPath = if (-not [string]::IsNullOrWhiteSpace($env:FF_LIVE_LEDGER_PATH)) { [string]$env:FF_LIVE_LEDGER_PATH } elseif (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) { Join-Path (Join-Path $env:LOCALAPPDATA 'FfAssistant-P0') 'acceptance-ledger.json' } else { '' }
+        $lPath = if (-not [string]::IsNullOrWhiteSpace($env:FF_LIVE_LEDGER_PATH)) {
+            [string]$env:FF_LIVE_LEDGER_PATH
+        } elseif (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+            $p0Dir = Join-Path $env:LOCALAPPDATA 'FfAssistant-P0'
+            $accLed = Join-Path $p0Dir 'acceptance-ledger.json'
+            $stdLed = Join-Path $p0Dir 'ledger.json'
+            if ([IO.File]::Exists($accLed) -or -not [IO.File]::Exists($stdLed)) { $accLed } else { $stdLed }
+        } else { '' }
         return [pscustomobject]@{ BudgetPath = $bPath; LedgerPath = $lPath }
     }.GetNewClosure()
 
@@ -4320,7 +4693,7 @@ public static class FfStdoutWakeup {
         $bAction = 'open_budget_config'
         if (-not $b.Exists -or -not $b.ValidJson -or $b.Expired -or $state.LastErrorCode -in @('pricing_unavailable','budget_unavailable')) {
             $bLevel = 'err'
-            $bShort = if (-not $b.Exists -or -not $b.ValidJson) { 'Budżet: brak' } else { 'Budżet: wygasł' }
+            $bShort = if (-not $b.Exists -or -not $b.ValidJson) { 'Budżet: brak' } elseif ($b.Expired -or $state.LastErrorCode -ceq 'pricing_unavailable') { 'Budżet: wygasł' } else { 'Licznik: błąd' }
         } elseif ($state.LastErrorCode -in @('budget_cost_limit','budget_rate_limit')) {
             $bLevel = 'err'
             $bShort = 'Budżet: limit'
@@ -4382,6 +4755,8 @@ public static class FfStdoutWakeup {
             $readSumFn = $readBudgetSummary
             $stRef = $state
             $lblSt = $Status
+            $fnSendBud = $sendCommand
+            $isDeskBud = $isDesktop
             Show-FfWpfBudgetDialog -OwnerForm $Form -Summary $b -OnOpenConfigDir ({
                 try {
                     $dir = if ($b.BudgetPath) { Split-Path -Parent $b.BudgetPath } else { Join-Path $Root 'config' }
@@ -4404,6 +4779,9 @@ public static class FfStdoutWakeup {
                 $upd = Update-FfBudgetPricingValidity -Path $curSum.BudgetPath -ValidDays 29
                 $stRef.CachedBudgetDiagUtc = [DateTime]::MinValue
                 $nextSum = & $readSumFn -Force
+                if ($isDeskBud -and $stRef.Connected -and -not $stRef.Stopping) {
+                    [void](& $fnSendBud 'budget-reload')
+                }
                 $lblSt.Text = 'Budżet: odświeżono ważność cennika do ' + $upd.ValidUntil + ' (kopia .bak zapisana).'
                 if ($null -ne $stRef.SyncWpfMainFn) { & $stRef.SyncWpfMainFn }
                 return $nextSum
@@ -4447,6 +4825,71 @@ public static class FfStdoutWakeup {
                 & $openBudgetDialog
                 $state.CachedBudgetDiagUtc = [DateTime]::MinValue
                 if ($null -ne $state.SyncWpfMainFn) { & $state.SyncWpfMainFn }
+            }
+            'open_fireflies_live' {
+                if (-not $isDesktop) {
+                    $Status.Text = 'Tryb nie-Desktop: otwieranie panelu Fireflies nie jest potrzebne.'
+                    return
+                }
+                if ($null -ne $state.FirefliesFixProcess) {
+                    try {
+                        if (-not $state.FirefliesFixProcess.HasExited) {
+                            $Status.Text = 'Trwa otwieranie panelu Live w Fireflies…'
+                            return
+                        }
+                    } catch {}
+                }
+                $uiaCommon = Join-Path $Root 'scripts\FirefliesUiaCommon.ps1'
+                if (-not [IO.File]::Exists($uiaCommon)) {
+                    $Status.Text = 'Brak skryptu FirefliesUiaCommon.ps1.'
+                    return
+                }
+                $escapedUia = $uiaCommon.Replace("'", "''")
+                $openScript = "`$ErrorActionPreference='Stop'; . '$escapedUia'; `$r = Invoke-FfOpenLiveSurface -ProcessIds @(Get-FfProcessIds); if (-not `$r.ok) { exit 2 }"
+                $b64Open = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($openScript))
+                try {
+                    $psiOpen = New-Object Diagnostics.ProcessStartInfo
+                    $psiOpen.FileName = 'powershell.exe'
+                    $psiOpen.Arguments = '-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -STA -ExecutionPolicy Bypass -EncodedCommand ' + $b64Open
+                    $psiOpen.UseShellExecute = $false
+                    $psiOpen.CreateNoWindow = $true
+                    $procOpen = [Diagnostics.Process]::Start($psiOpen)
+                    $state.FirefliesFixProcess = $procOpen
+                    $Status.Text = 'Otwieram panel Live w Fireflies…'
+                    if ($null -ne $state.FirefliesFixTimer) {
+                        try { $state.FirefliesFixTimer.Stop(); $state.FirefliesFixTimer.Dispose() } catch {}
+                    }
+                    $openTimer = New-Object Windows.Forms.Timer
+                    $openTimer.Interval = 200
+                    $openTimer.Add_Tick({
+                        $procCur = $state.FirefliesFixProcess
+                        if ($null -eq $procCur) { $openTimer.Stop(); return }
+                        if (-not $procCur.HasExited) { return }
+                        $openTimer.Stop()
+                        $ec = 1
+                        try { $ec = $procCur.ExitCode } catch {}
+                        try { $procCur.Dispose() } catch {}
+                        $state.FirefliesFixProcess = $null
+                        $state.CachedFirefliesDiagUtc = [DateTime]::MinValue
+                        $hadOpenCard = ($state.ActiveFixActionId -ceq 'open_fireflies_live')
+                        if ($ec -eq 0) {
+                            $state.LastErrorCode = ''
+                            $state.ActiveFixActionId = ''
+                            $state.ActiveFixActionLabel = ''
+                            $Status.Text = 'Otwarto panel Live w Fireflies. Kliknij „Pobierz aktualny fragment” lub wyślij polecenie.'
+                            if ($hadOpenCard -and $null -ne $wpfNotice -and (& $wpfNotice.IsShown)) {
+                                & $presentNotice 'FF Assistant' 'Otwarto panel Live w Fireflies. Kliknij ponownie „Pobierz aktualny fragment” lub wyślij polecenie.' 'Fireflies Desktop' $false $false $false ($state.LastCommandId) $state.HasCapturedContext $false @() @() '' ''
+                            }
+                        } else {
+                            $Status.Text = 'Nie udało się automatycznie otworzyć panelu Live — kliknij „View Notes” w Fireflies.'
+                        }
+                        if ($null -ne $state.SyncWpfMainFn) { & $state.SyncWpfMainFn }
+                    }.GetNewClosure())
+                    $state.FirefliesFixTimer = $openTimer
+                    $openTimer.Start()
+                } catch {
+                    $Status.Text = 'Nie udało się uruchomić akcji otwarcia panelu Fireflies.'
+                }
             }
             'fireflies_launch' {
                 if (-not $isDesktop) {
@@ -4528,6 +4971,7 @@ public static class FfStdoutWakeup {
     $maybeAutoEnsureFireflies = {
         param([switch]$AllowTestOverride)
         if (-not $isDesktop -or $DesktopMode -ne 'Live') { return $false }
+        if ($technical) { return $false }
         if ([string]$env:FF_SKIP_FIREFLIES_FLAG_LAUNCH -eq '1') { return $false }
         if (-not $AllowTestOverride -and $Form.Tag -and $Form.Tag.ContainsKey('TestComponentHealthOverride')) { return $false }
         if ($state.AutoFirefliesFixAttempted) { return $false }
@@ -4637,7 +5081,8 @@ public static class FfStdoutWakeup {
             }
 
             $badgeLbl = if ($fDesktopMode -eq 'Live') { 'Desktop Live' } elseif ($fDesktopMode -eq 'Demo') { 'Desktop Demo' } elseif ($fIsLive) { 'Live API' } elseif ($fIsOpenAI) { 'Test OpenAI' } else { 'Tryb Demo' }
-            $surface = New-FfWpfMainSurface -OnCalendar $openCalendar -ModeBadgeText $badgeLbl -IsDesktop $fIsDesktop -HasExport ($null -ne $fExport) -StartLabel ([string]$fStart.Text) -ApproveLabel ([string]$fApprove.Text) -OnStart ({
+            $guardedCalendar = { if ($fState.UnifiedEditor -and -not (& $fState.UnifiedEditor.Leave)) { return }; & $openCalendar }.GetNewClosure()
+            $surface = New-FfWpfMainSurface -OnCalendar $guardedCalendar -ModeBadgeText $badgeLbl -IsDesktop $fIsDesktop -HasExport ($null -ne $fExport) -StartLabel ([string]$fStart.Text) -ApproveLabel ([string]$fApprove.Text) -OnStart ({
                 $fStart.PerformClick()
             }.GetNewClosure()) -OnStop ({
                 $fStop.PerformClick()
@@ -4702,13 +5147,55 @@ public static class FfStdoutWakeup {
                 $null = $cid
                 if ($idx -ge 0 -and $idx -lt $fSel.Items.Count) { $fSel.SelectedIndex = $idx }
             }.GetNewClosure()) -OnCommands ({
-                $fCmds.PerformClick()
+                if ($fState.UnifiedEditor) { [void](& $fState.UnifiedEditor.Open) } else { $fCmds.PerformClick() }
             }.GetNewClosure()) -OnApiKey ({
                 $fApi.PerformClick()
             }.GetNewClosure()) -OnEmotion ({
-                $fEmo.PerformClick()
+                if ($fState.UnifiedEditor) { [void](& $fState.UnifiedEditor.ShowTone) } else { $fEmo.PerformClick() }
             }.GetNewClosure()) -OnKnowledge ({
+                if ($fState.UnifiedEditor -and -not (& $fState.UnifiedEditor.Leave)) { return }
                 $fKnowledge.PerformClick()
+            }.GetNewClosure()) -OnSuggestions ({
+                param($action, $seconds, $enabled)
+                if ($technical) { $fStatus.Text = 'Sugestie są wyłączone w profilu odbioru P0.'; return }
+                if ($action -eq 'closing_30') {
+                    if (-not $fState.Connected -or $fState.Stopping) { $fStatus.Text = 'Uruchom sesję Desktop, aby ustawić alarm domykania.'; return }
+                    [void](& $fSendCommand 'closing-config 30')
+                    return
+                }
+                if ($action -eq 'closing_check') {
+                    if (-not $fState.Connected) { $fStatus.Text = 'Uruchom sesję Desktop, aby sprawdzić luki domykania.'; return }
+                    [void](& $fSendCommand 'closing-check post')
+                    return
+                }
+                if ($action -eq 'productivity_open') {
+                    if (-not $fState.Connected) { $fStatus.Text = 'Uruchom sesję Desktop, aby otworzyć panel produktywności.'; return }
+                    if ($fForm.Tag -is [hashtable] -and $fForm.Tag.ContainsKey('OpenProductivityWindow')) {
+                        & $fForm.Tag.OpenProductivityWindow
+                    } else {
+                        $opP = [guid]::NewGuid().ToString('N')
+                        $b64P = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('{}'))
+                        [void](& $fSendCommand ('productivity-analyze ' + $opP + ' ' + $b64P))
+                    }
+                    return
+                }
+                if (-not $fState.Connected -or $fState.Stopping) { $fStatus.Text = 'Uruchom sesję Desktop, aby włączyć sugestie.'; return }
+                if ($action -in @('local','paid','notion')) {
+                    if ($fState.AutoToken) { $fStatus.Text = 'Zatrzymaj bieżące sugestie przed zmianą trybu.'; return }
+                    if (-not $enabled) { $fStatus.Text = 'Wybierz przynajmniej jedną kategorię.'; return }
+                    if ($action -ne 'local') {
+                        $info = if ($action -eq 'notion') { ' i fragmenty notatek przypiętego klienta z indeksu Notion' } else { '' }
+                        $choice = [System.Windows.MessageBox]::Show("Wysyłać nowe fragmenty transkrypcji$info do OpenAI automatycznie podczas tego spotkania? Analiza może zużywać budżet API.", 'Automatyczna wysyłka', 'YesNo', 'Question', 'No')
+                        if ($choice -ne 'Yes') { return }
+                    }
+                    $token = [guid]::NewGuid().ToString('N')
+                    if (& $fSendCommand "auto-start $token $seconds $action $enabled") {
+                        $fState.AutoToken = $token
+                        $fState.AutoPaused = $false
+                    }
+                } elseif ($fState.AutoToken) {
+                    & $fState.OnAutoControl $action
+                }
             }.GetNewClosure()) -OnToggleFast ({
                 param([bool]$checked)
                 if ($technical) { $fFast.Checked = $false; $fStatus.Text = 'Odbiór P0 wymaga podglądu.'; return }
@@ -4760,6 +5247,15 @@ public static class FfStdoutWakeup {
                 }
             }.GetNewClosure()) -OnViewMemory ({
                 if ($fForm.Tag -and $fForm.Tag.ContainsKey('OpenMemoryTimeline')) { [void](& $fForm.Tag.OpenMemoryTimeline) }
+            }.GetNewClosure()) -OnProductivity ({
+                if ($fState.UnifiedEditor -and -not (& $fState.UnifiedEditor.Leave)) { return }
+                if (-not $fState.Connected) {
+                    $fStatus.Text = 'Najpierw uruchom sesję Desktop, aby otworzyć panel produktywności (FF-188..194).'
+                    return
+                }
+                if ($fForm.Tag -is [hashtable] -and $fForm.Tag.ContainsKey('OpenProductivityWindow')) {
+                    & $fForm.Tag.OpenProductivityWindow
+                }
             }.GetNewClosure()) -OnResetMemory ({
                 if ($fState.Connected -and -not $fState.Stopping -and $fIsDesktop) {
                     [void](& $fSendCommand 'memory-reset')
@@ -4787,6 +5283,19 @@ public static class FfStdoutWakeup {
             $fForm.Controls.Add($eh)
             $eh.BringToFront()
 
+            . (Join-Path $Root 'scripts\UnifiedEditorView.ps1')
+            $askEditorLeave = {
+                $answer = [Windows.Forms.MessageBox]::Show($fForm, 'Masz niezapisane zmiany. Zapisac przed opuszczeniem widoku?', 'FF Assistant', [Windows.Forms.MessageBoxButtons]::YesNoCancel, [Windows.Forms.MessageBoxIcon]::Question)
+                if ($answer -eq [Windows.Forms.DialogResult]::Yes) { return 'Save' }
+                if ($answer -eq [Windows.Forms.DialogResult]::No) { return 'Discard' }
+                return 'Cancel'
+            }.GetNewClosure()
+            $editorError = { param($message) $fStatus.Text = 'Edytor: ' + $message }.GetNewClosure()
+            . (Join-Path $Root 'scripts\EmbeddedCalendar.ps1')
+            $calendarFactory = { [void](Import-FfNotionKnowledgeModule); New-FfEmbeddedCalendar -Root $Root -Offline ($fDesktopMode -ne 'Live') -OnOpenUrl $openSafeNotionUrl -OnError $editorError }.GetNewClosure()
+            $fState.UnifiedEditor = New-FfUnifiedEditorView -CalendarFactory $calendarFactory -CalendarFallback $openExternalCalendar -Surface $surface -Root $Root -ConfigPath $commandsConfigPath -AskOnLeave $askEditorLeave -OwnerForm $fForm -OnError $editorError -OnApply $applyUpdatedCommands -OnTone ({ $fEmo.PerformClick() }.GetNewClosure())
+            $fForm.Tag.UnifiedEditor = $fState.UnifiedEditor
+            $fForm.Add_FormClosing({ if ($fState.UnifiedEditor -and -not (& $fState.UnifiedEditor.Leave)) { $_.Cancel = $true } }.GetNewClosure())
             $fState.WpfMainSurface = $surface
             $fState.WpfElementHost = $eh
             $fForm.Tag.WpfMainHost = $surface
@@ -4798,6 +5307,7 @@ public static class FfStdoutWakeup {
             }.GetNewClosure()
 
             $syncWpfMain = {
+                $fState.WpfSyncQueued = $false
                 if ($fForm.IsDisposed -or $fState.Closing) { return }
                 $ks = $null
                 try { $ks = & $fGetKey } catch {}
@@ -4817,6 +5327,7 @@ public static class FfStdoutWakeup {
             }.GetNewClosure()
 
             $wpfSyncAction = [Action]{
+                if (-not $fState.WpfSyncQueued) { return }
                 $fState.WpfSyncQueued = $false
                 & $syncWpfMain
             }.GetNewClosure()
@@ -4880,6 +5391,7 @@ public static class FfStdoutWakeup {
     try { [Microsoft.Win32.SystemEvents]::add_SessionSwitch($sessionSwitchHandler) } catch {}
 
     $handlePowerSuspend = {
+        $state.PowerSuspended = $true
         if ($state.Connected -or $state.AwaitingConnection -or $null -ne $state.Process) {
             $state.ResumeOnUnlock = $true
         }
@@ -4889,6 +5401,8 @@ public static class FfStdoutWakeup {
         $state.LastHeartbeatUtc = [DateTime]::UtcNow
         if (-not $state.SessionLocked) {
             & $handleSessionUnlock
+        } else {
+            $state.PowerSuspended = $false
         }
     }.GetNewClosure()
     $powerModeHandler = [Microsoft.Win32.PowerModeChangedEventHandler]{
@@ -4910,6 +5424,7 @@ public static class FfStdoutWakeup {
     try { [Microsoft.Win32.SystemEvents]::add_PowerModeChanged($powerModeHandler) } catch {}
 
     $Form.Add_FormClosed({
+        if ($state.UnifiedEditor) { & $state.UnifiedEditor.Dispose }
         $state.Closing = $true
         $autoQuestionsTimer.Stop()
         $autoQuestionsTimer.Dispose()
@@ -4931,6 +5446,7 @@ public static class FfStdoutWakeup {
         if ($state.EmotionForm -and -not $state.EmotionForm.IsDisposed) { & $state.EmotionForm.Close; $state.EmotionForm = $null }
         if ($state.KnowledgeForm -and -not $state.KnowledgeForm.IsDisposed) { & $state.KnowledgeForm.Close; $state.KnowledgeForm = $null }
         if ($state.WrapUpForm -and -not $state.WrapUpForm.IsDisposed) { & $state.WrapUpForm.Close; $state.WrapUpForm = $null }
+        if ($state.ProductivityForm -and -not $state.ProductivityForm.IsDisposed) { & $state.ProductivityForm.Close; $state.ProductivityForm = $null }
         if ($state.MemoryTimelineForm -and -not $state.MemoryTimelineForm.IsDisposed) { & $state.MemoryTimelineForm.Close; $state.MemoryTimelineForm = $null }
         $state.LastWrapUpData = $null
         $state.LastMemoryStats = $null
@@ -4943,8 +5459,8 @@ public static class FfStdoutWakeup {
         $state.PendingWriteSchema = $null
         if ($state.AutoMemoryTimer) { $state.AutoMemoryTimer.Stop() }
         if ($state.WpfMainSurface -and $null -ne $state.WpfMainSurface.SetMemoryStats) { & $state.WpfMainSurface.SetMemoryStats $null }
-        if ($state.WpfElementHost -and -not $state.WpfElementHost.IsDisposed) { try { $state.WpfElementHost.Dispose() } catch {}; $state.WpfElementHost = $null }
         & $terminate 'okno zamknięte'
+        if ($state.WpfElementHost -and -not $state.WpfElementHost.IsDisposed) { try { $state.WpfElementHost.Dispose() } catch {}; $state.WpfElementHost = $null }
         $poll.Dispose()
         & $wpfNotice.Close
         $popup.Close()
@@ -4964,6 +5480,14 @@ public static class FfStdoutWakeup {
         if ($state.FirefliesFixTimer) {
             try { $state.FirefliesFixTimer.Stop(); $state.FirefliesFixTimer.Dispose() } catch {}
             $state.FirefliesFixTimer = $null
+        }
+        if ($state.CommandsEditorTimer) {
+            try { $state.CommandsEditorTimer.Stop(); $state.CommandsEditorTimer.Dispose() } catch {}
+            $state.CommandsEditorTimer = $null
+        }
+        if ($state.CommandsEditorProcess) {
+            try { $state.CommandsEditorProcess.Dispose() } catch {}
+            $state.CommandsEditorProcess = $null
         }
         if ($state.ClipboardAssistTimer) {
             try { $state.ClipboardAssistTimer.Stop(); $state.ClipboardAssistTimer.Dispose() } catch {}

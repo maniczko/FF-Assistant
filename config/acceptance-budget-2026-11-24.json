@@ -5,9 +5,10 @@
     "maxRequestsPerSession": 60,
     "maxRequestsPerDay": 100,
     "maxInputTokens": 16384,
-    "maxOutputTokens": 1000,
+    "maxOutputTokens": 1600,
     "maxEstimatedCostPerMeetingUsd": 0.1,
     "maxEstimatedCostPerDayUsd": 0.25,
+    "maxEstimatedCostPerMonthUsd": 5.0,
     "currency": "USD"
   },
   "pricing": {

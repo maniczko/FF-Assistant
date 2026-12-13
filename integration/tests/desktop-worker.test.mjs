@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import {spawn,spawnSync} from 'node:child_process';
 import {createInterface} from 'node:readline';
 import {resolve} from 'node:path';
+import {EventEmitter} from 'node:events';
+import {PassThrough} from 'node:stream';
+import {createDesktopReader} from '../capture/desktop-reader.mjs';
 import {createDesktopRequests} from '../capture/desktop-requests.mjs';
 import {DesktopSession} from '../live/desktop-session.mjs';
 import {ManualHintService} from '../live/manual-hint-service.mjs';
@@ -532,4 +535,216 @@ test('Faza A: runWrapUp fallback capture records capture_ms and capture timing m
   assert.equal(ready.latency.observe_ms, 11);
   assert.equal(ready.latency.read_ms, 22);
   assert.equal(ready.latency.restore_ms, 33);
+});
+
+test('Pakiet 1A: runWrapUp retains emailDraftMarkdown in follow-up state and getEmotionFallbackContext skips clipboard captures', async () => {
+  const wuEvents = [];
+  const followContexts = [];
+  let currentClock = 1000;
+  let seq = 1;
+  const sess = new DesktopSession();
+  const desktop = createDesktopRequests({
+    now: () => currentClock,
+    reader: {
+      async capture({ source } = {}) {
+        seq++;
+        return {
+          ok: true,
+          captureVersion: seq,
+          sourceId: 'm-p1a',
+          capturedAt: currentClock,
+          text: 'Ustalono termin 15 stycznia oraz budzet 50000 PLN.'
+        };
+      },
+      async stop() {}
+    },
+    session: sess,
+    service: new ManualHintService({
+      session: sess,
+      enabled: true,
+      cooldownMs: 0,
+      rerunCooldownMs: 0,
+      generate: async ({ wrapUpMode, followUpContext }) => {
+        if (followUpContext) followContexts.push(followUpContext);
+        if (wrapUpMode) {
+          return {
+            title: 'Podsumowanie',
+            summaryMarkdown: '- Termin 15 stycznia.',
+            actionItemsMarkdown: '- Brak',
+            emailDraftMarkdown: 'Temat: Podsumowanie Q1\nBudzet 50000 PLN potwierdzony.',
+            notionBodyMarkdown: '## Q1',
+            text: '- Termin 15 stycznia.',
+            fullText: '- Termin 15 stycznia.'
+          };
+        }
+        return { text: 'Potwierdzam szkic z kwota 50000 PLN.', fullText: 'Potwierdzam szkic z kwota 50000 PLN.' };
+      }
+    }),
+    emit: e => wuEvents.push(e)
+  });
+
+  await desktop.runWrapUp('e'.repeat(32), {});
+  const ready = wuEvents.find(e => e.type === 'wrapup.ready');
+  assert.ok(ready);
+  assert.match(desktop.getEmotionFallbackContext()?.text || '', /15 stycznia/);
+
+  await desktop.followup('b'.repeat(32), { adHocInstruction: 'Jak brzmi szkic email?' });
+  assert.equal(followContexts.length, 1);
+  assert.match(followContexts[0].previousAnswer, /Temat: Podsumowanie Q1/);
+
+  // External clipboard capture must replace lastCaptured with clipboard source so getEmotionFallbackContext skips it
+  await desktop.runExternalText('answer-short', 'c'.repeat(32), { text: 'Skopiowany obcy tekst ze schowka spoza spotkania.', fast: true });
+  assert.equal(desktop.getEmotionFallbackContext().text, '');
+});
+
+test('manual request auto-opens Fireflies Live pill on obs:live_panel_closed while automatic background mode stays passive', async () => {
+  const sessionManual = new DesktopSession();
+  const manualEvents = [];
+  let captureAttempt = 0;
+  let openCalls = 0;
+  const desktopManual = createDesktopRequests({
+    reader: {
+      async capture({ onCaptured } = {}) {
+        captureAttempt++;
+        if (captureAttempt === 1) {
+          return { ok: false, code: 'no_active_recording', diag: 'obs:live_panel_closed,windows=2' };
+        }
+        const frame = {
+          ok: true,
+          sourceId: 'rec-auto-open',
+          capturedAt: Date.now(),
+          text: 'Klient prosi o oferte do piatku.',
+          diag: 'v2:ok,root=live',
+          notices: []
+        };
+        onCaptured?.(frame);
+        return frame;
+      },
+      async openLiveSurface() {
+        openCalls++;
+        return { ok: true, code: null };
+      },
+      async stop() {}
+    },
+    session: sessionManual,
+    service: new ManualHintService({
+      session: sessionManual,
+      enabled: true,
+      cooldownMs: 0,
+      generate: async ({ context }) => `Odpowiedz: ${context}`
+    }),
+    emit: ev => manualEvents.push(ev)
+  });
+
+  await desktopManual.run('answer-short', 'd'.repeat(32), { fast: true, automatic: false });
+  assert.equal(openCalls, 1);
+  assert.equal(captureAttempt, 2);
+  assert.ok(manualEvents.some(e => e.type === 'desktop.stage' && e.stage === 'opening_live_panel'));
+  const ready = manualEvents.find(e => e.type === 'hint.ready');
+  assert.ok(ready);
+  assert.match(ready.latency?.diag || '', /auto_open_live=1/);
+
+  // Background automatic checks never auto-open Fireflies Live Assist windows.
+  const sessionAuto = new DesktopSession();
+  const autoEvents = [];
+  let autoOpenCalls = 0;
+  const desktopAuto = createDesktopRequests({
+    reader: {
+      async capture() {
+        return { ok: false, code: 'no_active_recording', diag: 'obs:live_panel_closed,windows=2' };
+      },
+      async openLiveSurface() {
+        autoOpenCalls++;
+        return { ok: true, code: null };
+      },
+      async stop() {}
+    },
+    session: sessionAuto,
+    service: new ManualHintService({
+      session: sessionAuto,
+      enabled: true,
+      cooldownMs: 0,
+      generate: async () => 'unused'
+    }),
+    emit: ev => autoEvents.push(ev)
+  });
+
+  await desktopAuto.run('suggest-questions', 'e'.repeat(32), { fast: true, automatic: true });
+  assert.equal(autoOpenCalls, 0);
+  const autoErr = autoEvents.find(e => e.type === 'desktop.error');
+  assert.equal(autoErr?.code, 'no_active_recording');
+  assert.equal(autoErr?.diag, 'obs:live_panel_closed,windows=2');
+
+  // If auto-opening fails, keep the explicit live_panel_closed error for manual fix button fallback.
+  const sessionFailOpen = new DesktopSession();
+  const failOpenEvents = [];
+  let failOpenCaptureCalls = 0;
+  const desktopFailOpen = createDesktopRequests({
+    reader: {
+      async capture() {
+        failOpenCaptureCalls++;
+        return { ok: false, code: 'no_active_recording', diag: 'obs:live_panel_closed,windows=2' };
+      },
+      async openLiveSurface() {
+        return { ok: false, code: 'open_failed' };
+      },
+      async stop() {}
+    },
+    session: sessionFailOpen,
+    service: new ManualHintService({
+      session: sessionFailOpen,
+      enabled: true,
+      cooldownMs: 0,
+      generate: async () => 'unused'
+    }),
+    emit: ev => failOpenEvents.push(ev)
+  });
+
+  await desktopFailOpen.run('answer-short', 'f'.repeat(32), { fast: true, automatic: false });
+  assert.equal(failOpenCaptureCalls, 1);
+  const failErr = failOpenEvents.find(e => e.type === 'desktop.error');
+  assert.equal(failErr?.code, 'no_active_recording');
+  assert.equal(failErr?.diag, 'obs:live_panel_closed,windows=2');
+});
+
+test('createDesktopReader.openLiveSurface spawns Open-FirefliesLiveSurface.ps1 without secrets and handles abort', async () => {
+  let seenArgs = null;
+  let seenEnv = null;
+  const readerOk = createDesktopReader({
+    env: { ...process.env, OPENAI_API_KEY: 'sk-test-secret', FIREFLIES_API_KEY: 'ff-secret', NOTION_API_KEY: 'ntn-secret' },
+    spawnProcess: (_exe, args, opts) => {
+      seenArgs = args;
+      seenEnv = opts.env;
+      const child = new EventEmitter();
+      child.stdout = new PassThrough();
+      child.kill = () => {};
+      queueMicrotask(() => {
+        child.stdout.end('{"ok":true,"code":null}\n');
+        child.emit('close', 0);
+      });
+      return child;
+    }
+  });
+  const okRes = await readerOk.openLiveSurface();
+  assert.deepEqual(okRes, { ok: true, code: null });
+  assert.ok(Array.isArray(seenArgs) && seenArgs.some(a => String(a).endsWith('Open-FirefliesLiveSurface.ps1')));
+  assert.equal(seenEnv.OPENAI_API_KEY, undefined);
+  assert.equal(seenEnv.FIREFLIES_API_KEY, undefined);
+  assert.equal(seenEnv.NOTION_API_KEY, undefined);
+
+  let killed = false;
+  const ac = new AbortController();
+  const readerAbort = createDesktopReader({
+    spawnProcess: () => {
+      const child = new EventEmitter();
+      child.stdout = new PassThrough();
+      child.kill = () => { killed = true; };
+      return child;
+    }
+  });
+  const p = readerAbort.openLiveSurface({ signal: ac.signal });
+  ac.abort();
+  const cancelRes = await p;
+  assert.deepEqual(cancelRes, { ok: false, code: 'cancelled' });
+  assert.equal(killed, true);
 });

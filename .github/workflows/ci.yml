@@ -54,6 +54,9 @@ jobs:
       - name: Desktop P0 WinForms + WPF GUI, PrivacyGate & Emotion contracts
         shell: powershell
         run: .\ci\test-desktop-p0-gui.ps1
+      - name: FF-178 desktop suggestion menu and synthetic capture
+        shell: powershell
+        run: .\ci\test-auto-suggestions.ps1
       - name: Question controls, automatic question scheduling and retained answers
         shell: powershell
         run: |
@@ -66,6 +69,26 @@ jobs:
       - name: V1.1 Notion Knowledge Engine DPAPI, workspace/allowlist & WPF Wiedza GUI
         shell: powershell
         run: .\ci\test-notion-knowledge.ps1
+      - name: FF-179 Brief & FF-188..195 Meeting Productivity WPF & IPC verification
+        shell: powershell
+        run: powershell.exe -NoProfile -NonInteractive -STA -File .\ci\test-productivity-ui.ps1
+      - name: Light Premium WPF layout & embedded navigation / editor integration
+        shell: powershell
+        run: |
+          powershell.exe -NoProfile -NonInteractive -STA -File .\ci\test-wpf-main-layout.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell.exe -NoProfile -NonInteractive -STA -File .\ci\test-embedded-navigation.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell.exe -NoProfile -NonInteractive -STA -File .\ci\test-embedded-editor-prototype.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell.exe -NoProfile -NonInteractive -STA -File .\ci\test-embedded-editor-save.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell.exe -NoProfile -NonInteractive -STA -File .\ci\test-integrated-navigation-editor.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell.exe -NoProfile -NonInteractive -STA -File .\ci\test-unified-editor-surface.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell.exe -NoProfile -NonInteractive -STA -File .\ci\test-unified-editor-live-host.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Fireflies FF-011 1-click launcher & active-meeting guard
         shell: powershell
         run: .\ci\test-fireflies-flag-launcher.ps1

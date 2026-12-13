@@ -7,6 +7,7 @@ import { createNotionClient } from './notion-client.mjs';
 import { createNotionKnowledgeIndex } from './knowledge-index.mjs';
 import { formatNotionSnippetsForPrompt, isSafeNotionUrl } from './notion-privacy.mjs';
 import { DEMO_NOTION_SOURCE_CONFIG, buildDemoNotionNotes } from './demo-fixtures.mjs';
+import { buildPreMeetingBrief } from './meeting-brief.mjs';
 
 export function createNotionService({
   token = '',
@@ -27,6 +28,8 @@ export function createNotionService({
   let pinRevision = 0;
   let lastErrorCode = '';
   let cachedPageUpdated = new Map();
+  let cachedChildrenByParent = new Map();
+  const sharedCooldown = { until: 0 };
   let initializedDemo = false;
   let indexComplete = null;
   let lastSyncIncomplete = false;
@@ -61,6 +64,7 @@ export function createNotionService({
         syncController?.abort();
         lastErrorCode = '';
         cachedPageUpdated.clear();
+        cachedChildrenByParent.clear();
         index.invalidate('notion_token_required');
         indexComplete = null;
         lastSyncIncomplete = false;
@@ -76,12 +80,15 @@ export function createNotionService({
       index.setAllowedSources(effectiveConfig.accessScope === 'workspace' ? [] : enabledIds);
       if (effectiveConfig.accessScope === 'allowlist' && enabledIds.length === 0) {
         cachedPageUpdated.clear();
+        cachedChildrenByParent.clear();
         index.clear();
       }
       if (effectiveToken && (oldToken !== effectiveToken || oldConfig !== JSON.stringify(effectiveConfig))) {
         generation++;
         syncController?.abort();
+        lastErrorCode = '';
         cachedPageUpdated.clear();
+        cachedChildrenByParent.clear();
         index.invalidate('configuration_changed');
         indexComplete = null;
         lastSyncIncomplete = false;
@@ -109,6 +116,7 @@ export function createNotionService({
     setPinnedClient();
     lastErrorCode = '';
     cachedPageUpdated.clear();
+    cachedChildrenByParent.clear();
     initializedDemo = false;
     indexComplete = null;
     lastSyncIncomplete = false;
@@ -152,7 +160,7 @@ export function createNotionService({
     }
     if (!effectiveToken) return { ok: false, code: 'notion_token_required', items: [] };
     try {
-      const client = createNotionClient({ token: effectiveToken, fetchImpl });
+      const client = createNotionClient({ token: effectiveToken, fetchImpl, sharedCooldown });
       const res = await client.discoverSharedSources({ signal, maxItems });
       return { ok: true, complete: Boolean(res.complete), items: res.items || [] };
     } catch (err) {
@@ -162,6 +170,7 @@ export function createNotionService({
         syncController?.abort();
         lastErrorCode = 'notion_unauthorized';
         cachedPageUpdated.clear();
+        cachedChildrenByParent.clear();
         setPinnedClient();
         index.invalidate('notion_unauthorized');
         indexComplete = null;
@@ -196,7 +205,7 @@ export function createNotionService({
     }
 
     try {
-      const client = createNotionClient({ token: effectiveToken, fetchImpl });
+      const client = createNotionClient({ token: effectiveToken, fetchImpl, sharedCooldown });
       const res = await client.testConnection({ config: effectiveConfig, signal });
       lastErrorCode = '';
       return res;
@@ -207,6 +216,7 @@ export function createNotionService({
         syncController?.abort();
         lastErrorCode = 'notion_unauthorized';
         cachedPageUpdated.clear();
+        cachedChildrenByParent.clear();
         setPinnedClient();
         index.invalidate('notion_unauthorized');
         indexComplete = null;
@@ -250,11 +260,13 @@ export function createNotionService({
       return { ok: false, code: 'notion_no_sources', ...status() };
     }
     try {
-      const client = createNotionClient({ token: effectiveToken, fetchImpl });
+      const client = createNotionClient({ token: effectiveToken, fetchImpl, sharedCooldown });
       const updatedMap = force ? new Map() : cachedPageUpdated;
+      const childRefsMap = force ? new Map() : cachedChildrenByParent;
       const synced = await client.syncAllowlistedNotes({
         config: effectiveConfig,
         existingUpdatedAt: updatedMap,
+        existingChildRefs: childRefsMap,
         signal
       });
       if (startGeneration !== generation || signal?.aborted) {
@@ -278,6 +290,9 @@ export function createNotionService({
         nextMap.set(note.pageId, note.updatedAt);
       }
       cachedPageUpdated = synced.complete === false ? new Map() : nextMap;
+      cachedChildrenByParent = synced.complete === false
+        ? new Map()
+        : (synced.childRefsByParent instanceof Map ? synced.childRefsByParent : new Map());
       index.applySync({
         notes: synced.notes,
         unchangedPageIds: synced.unchangedPageIds,
@@ -296,6 +311,7 @@ export function createNotionService({
       lastErrorCode = code;
       if (code === 'notion_unauthorized') {
         cachedPageUpdated.clear();
+        cachedChildrenByParent.clear();
         setPinnedClient();
         index.invalidate('notion_unauthorized');
         indexComplete = null;
@@ -318,10 +334,17 @@ export function createNotionService({
     const requestedPinRevision = pinRevision;
     if (signal?.aborted) return { ok: false, code: 'cancelled' };
     if (demo) ensureDemoLoaded();
-    if (lastErrorCode === 'notion_unauthorized' || index.status().state === 'invalidated') {
+    const st = index.status();
+    if (lastErrorCode === 'notion_unauthorized' || st.errorCode === 'notion_unauthorized') {
       return { ok: false, code: 'notion_unauthorized' };
     }
-    const st = index.status();
+    if (st.state === 'invalidated') {
+      const hasReadyConfig = !demo && Boolean(effectiveToken) &&
+        (effectiveConfig.accessScope === 'workspace' || effectiveConfig.sources.some(s => s.enabled));
+      if (!(st.errorCode === 'configuration_changed' && hasReadyConfig)) {
+        return { ok: false, code: st.errorCode || 'configuration_changed' };
+      }
+    }
     if (!demo && st.noteCount === 0) {
       if (!effectiveToken) return { ok: false, code: 'notion_token_required' };
       if (effectiveConfig.accessScope !== 'workspace' && effectiveConfig.sources.filter(s => s.enabled).length === 0) {
@@ -436,8 +459,12 @@ export function createNotionService({
 
   function searchManual({ query = '', client = '', project = '', dateFrom = '', dateTo = '', limit = 15 } = {}) {
     if (demo) ensureDemoLoaded();
-    if (lastErrorCode === 'notion_unauthorized' || index.status().state === 'invalidated') {
+    const st = index.status();
+    if (lastErrorCode === 'notion_unauthorized' || st.errorCode === 'notion_unauthorized') {
       return { ok: false, code: 'notion_unauthorized', items: [], conflicts: [] };
+    }
+    if (st.state === 'invalidated') {
+      return { ok: false, code: st.errorCode || 'configuration_changed', items: [], conflicts: [] };
     }
     const res = index.search({
       query,
@@ -458,6 +485,103 @@ export function createNotionService({
     };
   }
 
+  async function buildBrief({
+    client = '',
+    project = '',
+    meetingTitle = '',
+    attendees = [],
+    queryText = '',
+    maxItems = 6,
+    signal = undefined
+  } = {}) {
+    if (signal?.aborted) return { ok: false, code: 'cancelled' };
+    if (demo) ensureDemoLoaded();
+    const st = index.status();
+    if (lastErrorCode === 'notion_unauthorized' || st.errorCode === 'notion_unauthorized') {
+      return { ok: false, code: 'notion_unauthorized' };
+    }
+    if (st.state === 'invalidated') {
+      const hasReadyConfig = !demo && Boolean(effectiveToken) &&
+        (effectiveConfig.accessScope === 'workspace' || effectiveConfig.sources.some(s => s.enabled));
+      if (!(st.errorCode === 'configuration_changed' && hasReadyConfig)) {
+        return { ok: false, code: st.errorCode || 'configuration_changed' };
+      }
+    }
+    if (!demo && st.noteCount === 0) {
+      if (!effectiveToken) return { ok: false, code: 'notion_token_required' };
+      if (effectiveConfig.accessScope !== 'workspace' && effectiveConfig.sources.filter(s => s.enabled).length === 0) {
+        return { ok: false, code: 'notion_no_sources' };
+      }
+      const syncRes = await sync({ signal });
+      if (signal?.aborted) return { ok: false, code: 'cancelled' };
+      if (!syncRes.ok) return { ok: false, code: syncRes.code || 'notion_unavailable' };
+    }
+
+    const effectivePin = String(client || pinnedClient || '').trim();
+    const knownClients = index.listClients();
+    let targetClient = effectivePin;
+    if (!targetClient) {
+      const res = index.resolveMeetingContext({
+        meetingTitle,
+        attendees,
+        recentText: [meetingTitle, project, queryText].filter(Boolean).join(' '),
+        pinnedClient: ''
+      });
+      if (res.status === 'ambiguous' || (res.status === 'unmatched' && knownClients.length > 0)) {
+        return {
+          ok: true,
+          status: res.status,
+          needsClientPick: true,
+          resolvedClient: null,
+          candidates: res.candidates,
+          recentDecisions: [],
+          openCommitments: [],
+          openRisks: [],
+          openQuestions: [],
+          gaps: [],
+          sources: [],
+          markdown: ''
+        };
+      }
+      targetClient = res.client || '';
+    }
+
+    const combined = [];
+    const seenChunkIds = new Set();
+    for (const mode of ['decisions', 'tasks', 'risks', 'auto']) {
+      const sr = index.search({
+        query: [queryText, project, meetingTitle].filter(Boolean).join(' '),
+        recentText: meetingTitle,
+        client: targetClient || null,
+        project,
+        mode,
+        limit: 12,
+        requireClientWhenTagged: true,
+        excludeTaggedClients: !targetClient && effectiveConfig.accessScope === 'workspace'
+      });
+      for (const item of sr.items || []) {
+        if (targetClient && (!item.client || item.client.toLowerCase() !== targetClient.toLowerCase())) continue;
+        if (item.url && !isSafeNotionUrl(item.url)) continue;
+        if (seenChunkIds.has(item.chunkId)) continue;
+        seenChunkIds.add(item.chunkId);
+        combined.push(item);
+      }
+    }
+
+    return {
+      ...buildPreMeetingBrief({
+        client: targetClient,
+        project,
+        meetingTitle,
+        attendees,
+        knownClients,
+        snippets: combined,
+        maxItemsPerSection: maxItems
+      }),
+      indexVersion: index.status().indexVersion
+    };
+  }
+
   return {
     status,
     reloadConfig,
@@ -467,6 +591,7 @@ export function createNotionService({
     sync,
     resolveContextForPrompt,
     searchManual,
+    buildBrief,
     getIndexVersion: () => index.status().indexVersion,
     getPinRevision: () => pinRevision,
     clear

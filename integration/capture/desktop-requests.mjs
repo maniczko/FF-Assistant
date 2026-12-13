@@ -21,7 +21,7 @@ const needsClientPicker = ctx => Boolean(
   )
 );
 
-const TIMING_FIELDS = ['worker_spawn_ms','observe_ms','expand_ms','tab_switch_ms','read_ms','settle_ms','restore_ms','obs_count','reader','retrieval_ms'];
+const TIMING_FIELDS = ['worker_spawn_ms','observe_ms','expand_ms','tab_switch_ms','read_ms','settle_ms','restore_ms','obs_count','reader','retrieval_ms','open_live_ms'];
 function mergeTiming(latency, timing) {
   if (!timing || typeof timing !== 'object') return;
   for (const key of TIMING_FIELDS) {
@@ -107,6 +107,39 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     ]);
   }
 
+  async function captureWithAutoOpen({
+    operationId,
+    maxTokens,
+    maxChars,
+    onCaptured,
+    signal,
+    latency,
+    automatic = false
+  } = {}) {
+    let cap = await reader.capture({ signal, onCaptured, maxTokens, maxChars });
+    if (signal.aborted || cap?.ok) return cap;
+    const diag = String(cap?.diag || '');
+    const canAutoOpen = !automatic &&
+      cap?.code === 'no_active_recording' &&
+      /^obs:live_panel_closed(?:[,;]|$)/.test(diag) &&
+      typeof reader.openLiveSurface === 'function';
+    if (!canAutoOpen) return cap;
+
+    emit({ type: 'desktop.stage', operationId, stage: 'opening_live_panel' });
+    const openStarted = performance.now();
+    const opened = await reader.openLiveSurface({ signal }).catch(() => ({ ok: false, code: 'open_failed' }));
+    if (latency) latency.open_live_ms = Math.round((performance.now() - openStarted) * 100) / 100;
+    if (signal.aborted) return { ok: false, code: 'cancelled' };
+    if (!opened?.ok) return cap;
+
+    cap = await reader.capture({ signal, onCaptured, maxTokens, maxChars });
+    if (cap && typeof cap === 'object') {
+      const nextDiag = safeDiag(cap.diag ? `${cap.diag},auto_open_live=1` : 'auto_open_live=1');
+      if (nextDiag) cap = { ...cap, diag: nextDiag };
+    }
+    return cap;
+  }
+
   function tryAcquireOperation(operationId) {
     if (!/^[a-f0-9]{32}$/.test(operationId ?? '') || usedIds.has(operationId)) {
       return null;
@@ -188,7 +221,12 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         title: s.title, url: s.url, meetingDate: s.meetingDate, evidenceKind: s.evidenceKind, excerpt: s.excerpt
       }))
     };
-    return { ok: true, precomputedNotionContext: ctx, notionPreviewMeta: meta };
+    return {
+      ok: true,
+      retrievalMs: typeof ctx.retrievalMs === 'number' ? ctx.retrievalMs : null,
+      precomputedNotionContext: ctx,
+      notionPreviewMeta: meta
+    };
   }
 
   function emitMemoryStatus() {
@@ -197,14 +235,20 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     }
   }
 
-  function recordExchange({ commandId, instruction = '', hint, sourceKind = 'fireflies', meetingId = 'desktop' }) {
+  function recordExchange({ commandId, instruction = '', hint, wrapUp = null, sourceKind = 'fireflies', meetingId = 'desktop' }) {
     if (!hint) return;
     const answerText = String(hint.fullResultMarkdown || hint.shortAnswer || '').trim();
     if (!answerText) return;
+    const emailDraft = wrapUp && typeof wrapUp.emailDraftMarkdown === 'string'
+      ? wrapUp.emailDraftMarkdown.trim().slice(0, 4500)
+      : '';
+    const fullWrapText = emailDraft
+      ? `${answerText}\n\n### Szkic wiadomości\n${emailDraft}`.slice(0, 8000)
+      : answerText;
     lastExchange = {
       commandId,
       shortAnswer: String(hint.shortAnswer || '').trim(),
-      fullText: answerText,
+      fullText: fullWrapText,
       question: String(instruction || commandId || '').trim(),
       sourceKind,
       meetingId,
@@ -343,7 +387,15 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         }
       };
 
-      const captured = await reader.capture({signal, onCaptured, maxTokens: rawTokens, maxChars: rawChars});
+      const captured = await captureWithAutoOpen({
+        operationId,
+        maxTokens: rawTokens,
+        maxChars: rawChars,
+        onCaptured,
+        signal,
+        latency,
+        automatic
+      });
       if (!early) latency.capture_ms = performance.now() - started;
       mergeTiming(latency, captured?.timing);
 
@@ -417,6 +469,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
       let notionPreviewMeta = null;
       if (fast && cmd.useNotion && notionService && fastNotionPromise) {
         const preRes = await fastNotionPromise;
+        if (typeof preRes?.retrievalMs === 'number') latency.retrieval_ms = preRes.retrievalMs;
         if (signal.aborted) return error('cancelled');
         if (!preRes?.ok) {
           if (preRes?.ambiguous) {
@@ -438,6 +491,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
           errorFn: error,
           signal
         });
+        if (typeof preRes?.retrievalMs === 'number') latency.retrieval_ms = preRes.retrievalMs;
         if (signal.aborted && !preRes.ok) return error('cancelled');
         if (!preRes.ok) return;
         precomputedNotionContext = preRes.precomputedNotionContext;
@@ -460,6 +514,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
             errorFn: error,
             signal
           });
+          if (typeof sliceRes?.retrievalMs === 'number') latency.retrieval_ms = sliceRes.retrievalMs;
           if (signal.aborted && !sliceRes.ok) return error('cancelled');
           if (!sliceRes.ok) return;
           if (JSON.stringify(notionPreviewMeta) !== JSON.stringify(sliceRes.notionPreviewMeta) ||
@@ -645,6 +700,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         errorFn: error,
         signal
       });
+      if (typeof preRes?.retrievalMs === 'number') latency.retrieval_ms = preRes.retrievalMs;
       if (signal.aborted) return error('cancelled');
       if (!preRes.ok) return;
       const precomputedNotionContext = preRes.precomputedNotionContext;
@@ -809,6 +865,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
           errorFn: error,
           signal
         });
+        if (typeof preRes?.retrievalMs === 'number') latency.retrieval_ms = preRes.retrievalMs;
         if (signal.aborted && !preRes.ok) return error('cancelled');
         if (!preRes.ok) return;
         precomputedNotionContext = preRes.precomputedNotionContext;
@@ -878,19 +935,28 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         ? refineInstruction.replace(/[\x00-\x1f\x7f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 1400)
         : '';
       if (!demo && typeof prewarmAi === 'function') prewarmAi();
+      await abortSilentRefresh(signal);
+      if (signal.aborted) return error('cancelled');
       let sourceText = meetingMemory ? meetingMemory.getFullTranscript({ maxChars: 10000 }) : '';
       let metaId = meetingMemory?.getStats?.().meetingId || lastCaptured?.meetingMeta?.meetingId || 'wrapup';
       let metaEpoch = meetingMemory?.getStats?.().epoch ?? lastCaptured?.meetingMeta?.epoch ?? 0;
 
-      if (!sourceText && lastCaptured?.text) {
+      if (!sourceText && lastCaptured?.sourceKind !== 'clipboard' && lastCaptured?.text &&
+          Number.isFinite(lastCaptured.capturedAt) && (now() - lastCaptured.capturedAt) <= (maxContextAgeMs * 2)) {
         sourceText = selectTranscriptContext(lastCaptured.text, 10000);
       }
       const prevWrapUp = lastExchange?.fullText ? String(lastExchange.fullText) : '';
       if (!sourceText && !(cleanRefine && prevWrapUp)) {
-        await abortSilentRefresh(signal);
-        if (signal.aborted) return error('cancelled');
         const capStarted = performance.now();
-        const cap = await reader.capture({ signal, maxTokens: 1200, maxChars: 24000 });
+        const cap = await captureWithAutoOpen({
+          operationId,
+          maxTokens: 1200,
+          maxChars: 24000,
+          onCaptured: () => { if (!demo && typeof prewarmAi === 'function') prewarmAi(); },
+          signal,
+          latency,
+          automatic: false
+        });
         latency.capture_ms = performance.now() - capStarted;
         mergeTiming(latency, cap?.timing);
         if (signal.aborted) return error('cancelled');
@@ -966,7 +1032,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
       }
       const wu = result.wrapUp || {};
       if (meetingMemory && wu.summaryMarkdown) meetingMemory.setAiDigest(wu.summaryMarkdown);
-      recordExchange({ commandId: 'wrapup', instruction: baseInstr, hint: result.hint, sourceKind: lastCaptured?.sourceKind || 'fireflies', meetingId: metaId });
+      recordExchange({ commandId: 'wrapup', instruction: baseInstr, hint: result.hint, wrapUp: wu, sourceKind: lastCaptured?.sourceKind || 'fireflies', meetingId: metaId });
       emit({
         schemaVersion: 1,
         type: 'wrapup.ready',
@@ -1066,6 +1132,22 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     getMemoryStats() {
       return meetingMemory?.getStats?.() || null;
     },
+    getEmotionFallbackContext({ maxChars = 12000 } = {}) {
+      const memText = meetingMemory ? meetingMemory.getFullTranscript({ maxChars }) : '';
+      if (memText && memText.trim()) {
+        return {
+          text: memText.trim(),
+          meetingId: meetingMemory?.getStats?.().meetingId || 'desktop-emotion'
+        };
+      }
+      if (lastCaptured?.text && lastCaptured.sourceKind !== 'clipboard' && String(lastCaptured.text).trim()) {
+        return {
+          text: selectTranscriptContext(lastCaptured.text, maxChars),
+          meetingId: lastCaptured?.meetingMeta?.meetingId || 'desktop-emotion'
+        };
+      }
+      return { text: '', meetingId: 'desktop-emotion' };
+    },
     getMemoryLines(opts) {
       return meetingMemory?.getLines?.(opts) || [];
     },
@@ -1082,6 +1164,9 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     },
     setWindowTitle(title = '') {
       activeWindowTitle = sanitizeTitle(title, 120);
+      return activeWindowTitle;
+    },
+    getWindowTitle() {
       return activeWindowTitle;
     },
     decideBoundary(id, action) {

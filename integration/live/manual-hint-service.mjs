@@ -11,7 +11,9 @@ const ERROR_CODES = new Set([
   'ai_disabled', 'not_ready', 'busy', 'cooldown', 'quota_exceeded',
   'empty_context', 'stale_context', 'cancelled', 'ai_unavailable', 'ai_unauthorized', 'ai_rate_limited', 'ai_timeout',
   'budget_unavailable','budget_rate_limit','budget_cost_limit','budget_input_too_large','pricing_unavailable',
-  'notion_unauthorized','notion_unavailable','notion_token_required','notion_no_sources','notion_ambiguous_client','stale_notion_index'
+  'notion_unauthorized','notion_unavailable','notion_token_required','notion_no_sources','notion_ambiguous_client',
+  'stale_notion_index','configuration_changed','notion_rate_limited','notion_timeout','notion_not_found',
+  'notion_sync_incomplete','notion_oversized_response','notion_request_failed','notion_invalid_pagination'
 ]);
 const error = (code, jobId = null, extra = null) => Object.freeze({
   ok: false,
@@ -209,7 +211,12 @@ export class ManualHintService {
       notionCtx?.promptContextText || ''
     ].filter(Boolean);
     const budgetContextText = budgetParts.join('\n').slice(0, 16384);
-    const allowance = this.#budgetGuard ? this.#budgetGuard.reserve({meetingId: snapshot.meetingId, context: budgetContextText, modelId: command.model || undefined}) : null;
+    const allowance = this.#budgetGuard ? this.#budgetGuard.reserve({
+      meetingId: snapshot.meetingId,
+      context: budgetContextText,
+      modelId: command.model || undefined,
+      maxOutputTokens: Number.isInteger(command.maxOutputTokens) ? command.maxOutputTokens : undefined
+    }) : null;
     if (latency && this.#budgetGuard) latency.budget_reserve_ms = performance.now() - reserveStarted;
     if (allowance && !allowance.ok) return error(allowance.code);
     const controller = new AbortController();
@@ -227,6 +234,11 @@ export class ManualHintService {
       if (onAccepted) onAccepted(Object.freeze({commandId, requestNumber: this.#requests, jobId}));
       const modelStarted = latency ? performance.now() : null;
       const genTimings = latency ? {} : null;
+      const syncGenTimings = () => {
+        if (!latency || !genTimings) return;
+        if (typeof genTimings.headers_ms === 'number' && Number.isFinite(genTimings.headers_ms)) latency.headers_ms = genTimings.headers_ms;
+        if (typeof genTimings.socket_reused === 'boolean') latency.socket_reused = genTimings.socket_reused;
+      };
       let firstDeltaSeen = false;
       const forwardDelta = typeof onDelta === 'function'
         ? ev => {
@@ -251,6 +263,7 @@ export class ManualHintService {
         });
       } finally {
         if (latency) latency.generation_ms = performance.now() - modelStarted;
+        syncGenTimings();
       }
       // Usage is optional; when unavailable the full pre-reserved amount remains
       // charged, even if the request was cancelled or its response was stale.
@@ -265,6 +278,8 @@ export class ManualHintService {
         latency.reasoning_tokens = Number.isSafeInteger(rTokens) && rTokens >= 0 ? rTokens : 0;
       }
       if (latency && providerTimings) {
+        if (typeof providerTimings.headers_ms === 'number' && Number.isFinite(providerTimings.headers_ms)) latency.headers_ms = providerTimings.headers_ms;
+        if (typeof providerTimings.socket_reused === 'boolean') latency.socket_reused = providerTimings.socket_reused;
         const ttft = typeof providerTimings.ttft_ms === 'number' && Number.isFinite(providerTimings.ttft_ms)
           ? providerTimings.ttft_ms
           : (typeof providerTimings.headers_ms === 'number' && Number.isFinite(providerTimings.headers_ms) ? providerTimings.headers_ms : null);

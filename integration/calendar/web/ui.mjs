@@ -114,7 +114,7 @@ async function showMeeting(id){
   const row=rows.find(m=>m.id===id);if(!row)return;
   dayPanel='';panelId=id;const version=++panelVersion,n=panel('Szczegóły spotkania');n.append(el('h3',row.title));
   const subtitle=el('p','','muted');n.append(subtitle);function stamp(m){subtitle.textContent=[format(dayOf(m.start),{dateStyle:'long'}),timeOf(m.start),m.duration,m.client,m.project].filter(Boolean).join(' · ');}stamp(row);
-  const a=el('div','','actions');a.append(link('Otwórz w Notion ↗',row.notionUrl),btn('Zapytaj AI',()=>aiDialog([row.id])),btn('Powiązane',()=>related(row)));n.append(a);
+  const a=el('div','','actions');a.append(link('Otwórz w Notion ↗',row.notionUrl),btn('Brief przed spotkaniem',()=>briefDialog({client:row.client,project:row.project,meetingTitle:row.title})),btn('Produktywność',()=>productivityDialog(row)),btn('Zapytaj AI',()=>aiDialog([row.id])),btn('Powiązane',()=>related(row)));n.append(a);
   const loading=el('p','Odczyt notatki…','muted');n.append(loading);
   try {const d=await api('detail',{id});if(version!==panelVersion)return;loading.remove();stamp({...row,...d,start:d.start||row.start});
     if(d.offline)n.append(el('small','Kopia offline','muted'));
@@ -160,7 +160,101 @@ $('today').onclick=()=>{p.day=today();save();showDay(p.day);};
 $('theme').onclick=()=>{p.theme=p.theme==='dark'?'light':'dark';save();render();};
 $('filters').onclick=()=>{$('more').hidden=!$('more').hidden;$('filters').setAttribute('aria-expanded',String(!$('more').hidden));};
 $('query').oninput=e=>{p.filters.q=e.target.value;++searchVersion;clearTimeout(searchTimer);searchTimer=setTimeout(()=>{save();search();},180);};
-$('ask').onclick=()=>aiDialog();$('close').onclick=()=>{closePanel();$('canvas').focus();};
+$('ask').onclick=()=>aiDialog();
+const weeklyBtn=btn('Brief i Raport',()=>weeklyDialog());if($('ask')?.parentElement)$('ask').parentElement.insertBefore(weeklyBtn,$('ask'));
+$('close').onclick=()=>{closePanel();$('canvas').focus();};
+
+function appendBullet(parent,txt,url=''){const li=el('div','','bodytext');li.style.margin='4px 0';li.append(document.createTextNode('• '+txt+' '));if(url)li.append(link('Notion ↗',url));parent.append(li);}
+
+async function briefDialog({client='',project='',meetingTitle=''}={}){
+  const out=dialog('Brief przed spotkaniem (FF-179)');
+  const pick=el('select');
+  const clients=[...new Set(rows.map(r=>r.client).filter(c=>c && !/nie ustalono|do sprawdzenia/i.test(c)))].sort((a,b)=>a.localeCompare(b,'pl'));
+  fillSelect(pick,[['','Auto / Wybierz klienta'],...clients.map(c=>[c,c])],client);
+  field(out,'Klient',pick);
+  const body=el('div');out.append(body);
+  async function loadBrief(){
+    body.replaceChildren(el('p','Przygotowywanie briefu z archiwum...','muted'));
+    try{
+      const r=await api('brief',{client:pick.value,project,meetingTitle});
+      body.replaceChildren();
+      if(r.needsClientPick){body.append(el('p','Wybierz konkretnego klienta powyżej, aby wykluczyć mieszanie danych między projektami.'));return;}
+      body.append(el('h4','Ostatnie decyzje'));
+      if(!r.recentDecisions.length)body.append(el('p','Brak potwierdzonych decyzji.','muted'));
+      else r.recentDecisions.forEach(d=>appendBullet(body,d.text,d.sourceUrl));
+      body.append(el('h4','Otwarte zobowiązania'));
+      if(!r.openCommitments.length)body.append(el('p','Brak otwartych zobowiązań.','muted'));
+      else r.openCommitments.forEach(c=>appendBullet(body,c.text+' ['+(c.owner||'właściciel: do potwierdzenia')+'; '+(c.deadline||'termin: do potwierdzenia')+']',c.sourceUrl));
+      body.append(el('h4','Ryzyka i otwarte pytania'));
+      if(!r.openRisks.length&&!r.openQuestions.length)body.append(el('p','Brak zapisanych ryzyk i otwartych pytań.','muted'));
+      r.openRisks.forEach(x=>appendBullet(body,'[Ryzyko] '+x.text,x.sourceUrl));
+      r.openQuestions.forEach(x=>appendBullet(body,'[Pytanie] '+x.text,x.sourceUrl));
+      if(r.gaps.length){body.append(el('h4','Luki do potwierdzenia'));r.gaps.forEach(g=>appendBullet(body,g));}
+      body.append(btn('Kopiuj Brief (Markdown)',async()=>{try{await navigator.clipboard.writeText(r.markdown);toast('Skopiowano brief');}catch{toast('Schowek niedostępny');}},'accent'));
+    }catch(e){body.replaceChildren(el('p',explain(e)));}
+  }
+  pick.onchange=loadBrief;
+  await loadBrief();
+}
+
+async function productivityDialog(row){
+  const out=dialog('Produktywność spotkania (FF-188..193)');
+  const speakerInp=el('input');speakerInp.placeholder='Np. Iwo (dla EN Coach i Moich zobowiązań)';
+  const langSel=el('select');fillSelect(langSel,[['pl','Polski (follow-up)'],['en','English (follow-up)']],'pl');
+  const runBtn=btn('Przelicz offline',()=>run(),'accent');
+  field(out,'Twój mówca w transkrypcji',speakerInp);field(out,'Język follow-up',langSel);out.append(runBtn);
+  const body=el('div');out.append(body);
+  async function run(){
+    runBtn.disabled=true;body.replaceChildren(el('p','Analiza offline transkrypcji...','muted'));
+    try{
+      const r=await api('productivity',{mode:'meeting',id:row.id,userSpeaker:speakerInp.value,language:langSel.value});
+      body.replaceChildren();
+      body.append(el('h4','Zobowiązania ('+r.commitmentsView.items.length+')'));
+      r.commitmentsView.items.forEach(c=>appendBullet(body,'['+(c.direction==='mine'?'Moje':(c.direction==='others'?'Oczekuję':'Nieprzypisane'))+'] '+c.task+' | właściciel: '+(c.owner||'do potwierdzenia')+' | termin: '+(c.deadline||'do potwierdzenia'),c.sourceUrl));
+      if(!r.commitmentsView.items.length)body.append(el('p','Brak wykrytych zobowiązań.','muted'));
+      body.append(el('h4','Ryzyka i CR ('+r.risks.items.length+')'));
+      r.risks.items.forEach(x=>appendBullet(body,'['+x.category+'/'+x.kind+(x.crCandidate?'/CR':'')+'] '+x.evidence+' -> '+x.question));
+      if(!r.risks.items.length)body.append(el('p','Brak wykrytych ryzyk.','muted'));
+      body.append(el('h4','Szkic maila follow-up (edycja lokalna — brak auto-wysyłki)'));
+      const mail=el('textarea');mail.rows=8;mail.value=r.followUp.emailDraft.body;body.append(mail);
+      body.append(btn('Kopiuj szkic maila',async()=>{try{await navigator.clipboard.writeText(mail.value);toast('Skopiowano szkic maila');}catch{toast('Schowek niedostępny');}}));
+      body.append(el('h4','Proponowany diff Notion (wymaga akceptacji)'));
+      r.followUp.notionUpdates.forEach(u=>{const lbl=el('label');const cb=el('input');cb.type='checkbox';lbl.append(cb,document.createTextNode(' '+u.section));body.append(lbl,el('pre',u.diffMarkdown,'bodytext'));});
+      body.append(el('h4','EN Coach (FF-192)'));
+      body.append(el('p',r.english.summaryPl,'muted'));
+      r.english.findings.forEach(f=>appendBullet(body,f.category+': "'+f.original+'" -> "'+f.improved+'" ('+f.explanationPl+')'));
+      body.append(el('h4','Ocena spotkania (FF-193) · średnia: '+(r.performance.averageScore??'brak danych')));
+      Object.entries(r.performance.rubric).forEach(([k,v])=>appendBullet(body,k+': '+(v.score??'brak danych')+'/5 — '+v.note));
+    }catch(e){body.replaceChildren(el('p',explain(e)));}finally{runBtn.disabled=false;}
+  }
+  await run();
+}
+
+async function weeklyDialog(){
+  const out=dialog('Brief i Raport tygodniowy (FF-179 / FF-189 / FF-193)');
+  const cPick=el('select');
+  const clients=[...new Set(rows.map(r=>r.client).filter(c=>c && !/nie ustalono|do sprawdzenia/i.test(c)))].sort((a,b)=>a.localeCompare(b,'pl'));
+  fillSelect(cPick,[['','Wszyscy / wg filtrów'],...clients.map(c=>[c,c])],p.filters.client||'');
+  const btnBrief=btn('Pokaż Brief klienta',()=>{$('dialog').close();briefDialog({client:cPick.value});});
+  const btnWk=btn('Generuj raport tygodniowy',()=>loadWk(),'accent');
+  field(out,'Klient (izolacja danych)',cPick);out.append(btnBrief,btnWk);
+  const body=el('div');out.append(body);
+  async function loadWk(){
+    btnWk.disabled=true;body.replaceChildren(el('p','Liczenie raportu tygodniowego...','muted'));
+    try{
+      const ids=(selection.size?[...selection]:filtered().map(m=>m.id)).slice(0,15);
+      const r=await api('productivity',{mode:'weekly',ids,client:cPick.value});
+      body.replaceChildren();
+      body.append(el('p','Przeanalizowano unikalnych spotkań: '+r.performanceWeekly.meetingsAnalyzed,'muted'));
+      r.performanceWeekly.qualityNotes.forEach(n=>appendBullet(body,n));
+      body.append(el('h4','Max 3 kroki rozwojowe na tydzień'));
+      r.performanceWeekly.weeklyActions.forEach(a=>appendBullet(body,a.action+' (częstość: '+a.frequency+')'));
+      body.append(el('h4','Otwarte zobowiązania ('+r.commitments.items.length+')'));
+      r.commitments.items.slice(0,12).forEach(c=>appendBullet(body,c.task+' ['+(c.owner||'właściciel: do potwierdzenia')+'; '+(c.deadline||'termin: do potwierdzenia')+']',c.sourceUrl));
+    }catch(e){body.replaceChildren(el('p',explain(e)));}finally{btnWk.disabled=false;}
+  }
+  await loadWk();
+}
 $('refresh').onclick=async()=>{try{status=await api('refresh');updateStatus();}catch(e){toast(explain(e));}};
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('dialog').open&&!$('panel').hidden){closePanel();$('canvas').focus();}});
 try{await reload(true);

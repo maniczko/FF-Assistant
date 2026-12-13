@@ -55,12 +55,13 @@ if ($null -eq $global:FfBrushCache) { $global:FfBrushCache = @{} }
 if ($null -eq $global:FfGeometryCache) { $global:FfGeometryCache = @{} }
 if ($null -eq $global:FfBrushConverter) { $global:FfBrushConverter = $null }
 if ($null -eq $global:FfConsolasFont) { $global:FfConsolasFont = $null }
-$script:FfWpfDialogsPath = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'scripts\WpfDialogs.ps1'
+$global:FfWpfDialogsPath = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'scripts\WpfDialogs.ps1'
+$global:FfWpfDialogsLoaded = $false
 
 function global:Import-FfWpfDialogsModule {
     if ($global:FfWpfDialogsLoaded -eq $true) { return $true }
-    if ($script:FfWpfDialogsPath -and [IO.File]::Exists($script:FfWpfDialogsPath)) {
-        . $script:FfWpfDialogsPath
+    if ($global:FfWpfDialogsPath -and [IO.File]::Exists($global:FfWpfDialogsPath)) {
+        . $global:FfWpfDialogsPath
         $global:FfWpfDialogsLoaded = $true
         return $true
     }
@@ -503,26 +504,35 @@ function global:ConvertFrom-FfInlineMarkdown {
     param([string]$Text)
     $parts = [Collections.Generic.List[object]]::new()
     if ([string]::IsNullOrEmpty($Text)) { return $parts }
-    $regex = [regex]'(\*\*[^*\r\n]+?\*\*|__[^_\r\n]+?__|`[^`\r\n]+?`|\*[^*\r\n]+?\*)'
+    $regex = [regex]'(\[[^\]\r\n]+\]\(https?://[^\s\)\r\n]+\)|\*\*[^*\r\n]+?\*\*|__[^_\r\n]+?__|`[^`\r\n]+?`|\*[^*\r\n]+?\*)'
     $pos = 0
     foreach ($m in $regex.Matches($Text)) {
         if ($m.Index -gt $pos) {
-            [void]$parts.Add(@{ text = $Text.Substring($pos, $m.Index - $pos); bold = $false; italic = $false; code = $false })
+            [void]$parts.Add(@{ text = $Text.Substring($pos, $m.Index - $pos); url = ''; bold = $false; italic = $false; code = $false })
         }
         $tok = $m.Value
-        if ((($tok.StartsWith('**') -and $tok.EndsWith('**')) -or ($tok.StartsWith('__') -and $tok.EndsWith('__'))) -and $tok.Length -gt 4) {
-            [void]$parts.Add(@{ text = $tok.Substring(2, $tok.Length - 4); bold = $true; italic = $false; code = $false })
+        if ($tok.StartsWith('[') -and $tok -match '^\[([^\]\r\n]+)\]\((https?://[^\s\)\r\n]+)\)$') {
+            $lbl = $Matches[1]
+            $rawUrl = $Matches[2]
+            $parsedUri = $null
+            if ([Uri]::TryCreate($rawUrl, [UriKind]::Absolute, [ref]$parsedUri) -and $parsedUri.Scheme -in @('http', 'https')) {
+                [void]$parts.Add(@{ text = $lbl; url = $parsedUri.AbsoluteUri; bold = $false; italic = $false; code = $false })
+            } else {
+                [void]$parts.Add(@{ text = $tok; url = ''; bold = $false; italic = $false; code = $false })
+            }
+        } elseif ((($tok.StartsWith('**') -and $tok.EndsWith('**')) -or ($tok.StartsWith('__') -and $tok.EndsWith('__'))) -and $tok.Length -gt 4) {
+            [void]$parts.Add(@{ text = $tok.Substring(2, $tok.Length - 4); url = ''; bold = $true; italic = $false; code = $false })
         } elseif ($tok.StartsWith('`') -and $tok.EndsWith('`') -and $tok.Length -gt 2) {
-            [void]$parts.Add(@{ text = $tok.Substring(1, $tok.Length - 2); bold = $false; italic = $false; code = $true })
+            [void]$parts.Add(@{ text = $tok.Substring(1, $tok.Length - 2); url = ''; bold = $false; italic = $false; code = $true })
         } elseif ($tok.StartsWith('*') -and $tok.EndsWith('*') -and $tok.Length -gt 2) {
-            [void]$parts.Add(@{ text = $tok.Substring(1, $tok.Length - 2); bold = $false; italic = $true; code = $false })
+            [void]$parts.Add(@{ text = $tok.Substring(1, $tok.Length - 2); url = ''; bold = $false; italic = $true; code = $false })
         } else {
-            [void]$parts.Add(@{ text = $tok; bold = $false; italic = $false; code = $false })
+            [void]$parts.Add(@{ text = $tok; url = ''; bold = $false; italic = $false; code = $false })
         }
         $pos = $m.Index + $m.Length
     }
     if ($pos -lt $Text.Length) {
-        [void]$parts.Add(@{ text = $Text.Substring($pos); bold = $false; italic = $false; code = $false })
+        [void]$parts.Add(@{ text = $Text.Substring($pos); url = ''; bold = $false; italic = $false; code = $false })
     }
     return $parts
 }
@@ -561,7 +571,7 @@ function global:ConvertTo-FfPlainText {
             continue
         }
         if ($trimmed -match '^\|(.+)\|\s*$') {
-            $cells = @($trimmed.Trim('|').Split('|') | ForEach-Object { ($_.Trim() -replace '\*\*([^*]+?)\*\*', '$1' -replace '__([^_]+?)__', '$1' -replace '`([^`]+?)`', '$1' -replace '\*([^*\r\n]+?)\*', '$1') })
+            $cells = @($trimmed.Trim('|').Split('|') | ForEach-Object { ($_.Trim() -replace '\[([^\]\r\n]+)\]\((https?://[^\s\)\r\n]+)\)', '$1 ($2)' -replace '\*\*([^*]+?)\*\*', '$1' -replace '__([^_]+?)__', '$1' -replace '`([^`]+?)`', '$1' -replace '\*([^*\r\n]+?)\*', '$1') })
             [void]$out.Add(($cells -join ' | '))
             continue
         }
@@ -575,6 +585,7 @@ function global:ConvertTo-FfPlainText {
         } elseif ($indentCount -ge 2 -and $clean -match '^(\d+[\.\)])\s+(.+)$') {
             $clean = '  ' + $Matches[1] + ' ' + $Matches[2]
         }
+        $clean = $clean -replace '\[([^\]\r\n]+)\]\((https?://[^\s\)\r\n]+)\)', '$1 ($2)'
         $clean = $clean -replace '\*\*([^*]+?)\*\*', '$1'
         $clean = $clean -replace '__([^_]+?)__', '$1'
         $clean = $clean -replace '`([^`]+?)`', '$1'
@@ -593,6 +604,27 @@ function global:Add-FfInlineRuns {
     )
     [System.Windows.Media.TextOptions]::SetTextFormattingMode($TextBlock, [System.Windows.Media.TextFormattingMode]::Display)
     foreach ($seg in (ConvertFrom-FfInlineMarkdown $Content)) {
+        if ($seg.url) {
+            try {
+                $linkRun = New-Object System.Windows.Documents.Run([string]$seg.text)
+                $link = New-Object System.Windows.Documents.Hyperlink($linkRun)
+                $link.NavigateUri = [Uri]$seg.url
+                $link.Foreground = New-FfWpfBrush '#93C5FD'
+                $link.Cursor = [System.Windows.Input.Cursors]::Hand
+                $link.Add_RequestNavigate({
+                    param($sender, $e)
+                    $null = $sender
+                    try {
+                        if ($null -ne $e -and $null -ne $e.Uri -and $e.Uri.Scheme -in @('http', 'https')) {
+                            Start-Process -FilePath $e.Uri.AbsoluteUri
+                        }
+                    } catch {}
+                    if ($null -ne $e) { $e.Handled = $true }
+                }.GetNewClosure())
+                [void]$TextBlock.Inlines.Add($link)
+                continue
+            } catch {}
+        }
         $run = New-Object System.Windows.Documents.Run($seg.text)
         if ($seg.bold) {
             $run.FontWeight = [System.Windows.FontWeights]::SemiBold
@@ -964,6 +996,40 @@ function global:Get-FfSystemDpiScale {
     return 1.0
 }
 
+function global:Set-FfWpfClampWindowToScreen {
+    param(
+        [Parameter(Mandatory=$true)][System.Windows.Window]$Window,
+        [double]$MinW = 460,
+        [double]$MinH = 340,
+        $OwnerWindow = $null
+    )
+    try {
+        $dpiScale = Get-FfSystemDpiScale
+        $screen = $null
+        if ($null -ne $OwnerWindow) {
+            try {
+                if ($OwnerWindow -is [System.Windows.Forms.Control] -and $OwnerWindow.IsHandleCreated) {
+                    $screen = [Windows.Forms.Screen]::FromControl($OwnerWindow)
+                } elseif ($OwnerWindow -is [System.Windows.Window]) {
+                    $h = (New-Object System.Windows.Interop.WindowInteropHelper($OwnerWindow)).Handle
+                    if ($h -ne [IntPtr]::Zero) { $screen = [Windows.Forms.Screen]::FromHandle($h) }
+                }
+            } catch {}
+        }
+        if ($null -eq $screen) {
+            try { $screen = [Windows.Forms.Screen]::FromPoint([Windows.Forms.Cursor]::Position) } catch {}
+        }
+        if ($null -eq $screen) { $screen = [Windows.Forms.Screen]::PrimaryScreen }
+        $wa = $screen.WorkingArea
+        $waW = [double]$wa.Width / $dpiScale
+        $waH = [double]$wa.Height / $dpiScale
+        if ($Window.MinWidth -gt ($waW - 32)) { $Window.MinWidth = [Math]::Max(360, $waW - 32) }
+        if ($Window.MinHeight -gt ($waH - 40)) { $Window.MinHeight = [Math]::Max(280, $waH - 40) }
+        if ($Window.Width -gt ($waW - 40)) { $Window.Width = [Math]::Max($MinW, [Math]::Min($waW - 40, $Window.Width)) }
+        if ($Window.Height -gt ($waH - 48)) { $Window.Height = [Math]::Max($MinH, [Math]::Min($waH - 48, $Window.Height)) }
+    } catch {}
+}
+
 function global:Get-FfWpfSavedPosition {
     param([switch]$Desktop, [double]$Width = 468, [double]$Height = 240)
     $folder = if ($Desktop) { 'FfAssistant-P0' } else { 'FfAssistant-Preview' }
@@ -1024,7 +1090,8 @@ function global:New-FfWpfNotification {
         [scriptblock]$OnSubmitAdHoc,
         [scriptblock]$OnHistoryStep,
         [scriptblock]$OnSelectAmbiguousClient,
-        [scriptblock]$OnCalendar
+        [scriptblock]$OnCalendar,
+        [scriptblock]$OnAutoAction
     )
     Initialize-FfWpfRuntime
     $xaml = @'
@@ -1287,7 +1354,11 @@ function global:New-FfWpfNotification {
           </Grid.RowDefinitions>
           <StackPanel Grid.Row="0" Orientation="Horizontal">
             <Button x:Name="CopyBtn" Style="{StaticResource FfActionBtn}" Padding="9.5,5" Margin="0,0,6,0" Background="#6D4AD8" BorderBrush="#9B7BFF" Content="Kopiuj"/>
-            <Button x:Name="FullBtn" Style="{StaticResource FfActionBtn}" Padding="9.5,5" Margin="0" Content="Pelny widok"/>
+            <Button x:Name="FullBtn" Style="{StaticResource FfActionBtn}" Padding="9.5,5" Margin="0,0,6,0" Content="Pelny widok"/>
+            <StackPanel x:Name="AutoControls" Orientation="Horizontal" Visibility="Collapsed">
+              <Button x:Name="AutoPauseBtn" Style="{StaticResource FfActionBtn}" Padding="9.5,5" Margin="0,0,6,0" Content="Pauza"/>
+              <Button x:Name="AutoStopBtn" Style="{StaticResource FfActionBtn}" Padding="9.5,5" Margin="0" Content="Stop"/>
+            </StackPanel>
           </StackPanel>
           <TextBlock x:Name="SourceText" Grid.Row="1" Text="" Foreground="#9E97B5" FontSize="10.5" Margin="0,5,0,0" HorizontalAlignment="Left" TextWrapping="Wrap" Visibility="Collapsed"/>
         </Grid>
@@ -1818,6 +1889,23 @@ function global:New-FfWpfNotification {
         if ($OnFullResult) { & $OnFullResult }
     }.GetNewClosure())
 
+    $autoControls = $win.FindName('AutoControls')
+    $autoPauseBtn = $win.FindName('AutoPauseBtn')
+    $autoStopBtn = $win.FindName('AutoStopBtn')
+    if ($null -ne $autoPauseBtn) {
+        $autoPauseBtn.Add_Click({
+            if ($OnAutoAction) {
+                $act = if ($autoPauseBtn.Tag -eq 'paused') { 'resume' } else { 'pause' }
+                & $OnAutoAction $act
+            }
+        }.GetNewClosure())
+    }
+    if ($null -ne $autoStopBtn) {
+        $autoStopBtn.Add_Click({
+            if ($OnAutoAction) { & $OnAutoAction 'stop' }
+        }.GetNewClosure())
+    }
+
     $errorActionBtn.Add_Click({
         if ($OnErrorAction -and $ctx.ErrorActionId) { & $OnErrorAction ([string]$ctx.ErrorActionId) }
     }.GetNewClosure())
@@ -1960,6 +2048,13 @@ function global:New-FfWpfNotification {
             & $restartTimer
         }.GetNewClosure()
         Dismiss = $dismissImpl
+        SetAutoPaused = {
+            param([bool]$Paused)
+            if ($null -ne $autoPauseBtn) {
+                $autoPauseBtn.Tag = if ($Paused) { 'paused' } else { 'active' }
+                $autoPauseBtn.Content = if ($Paused) { 'Wzn' + [char]0x00F3 + 'w' } else { 'Pauza' }
+            }
+        }.GetNewClosure()
         Close = {
             $ctx.Closing = $true
             $timer.Stop()
@@ -2000,6 +2095,9 @@ function global:New-FfWpfNotification {
                 [string]$ErrorActionLabel = ''
             )
             $ctx.IsBusy = $Busy
+            if ($null -ne $autoControls) {
+                $autoControls.Visibility = if ($Source -ceq 'Automatyczna sugestia' -and $OnAutoAction) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
+            }
             $ctx.PlainText = $Body
             $ctx.ErrorActionId = $ErrorActionId
             if ($Busy) { & $endAdHocFocus }
@@ -2098,6 +2196,7 @@ function global:New-FfWpfNotification {
                 $bodyPanel.Children[0] -is [System.Windows.Controls.TextBlock] -and
                 [string]$bodyPanel.Children[0].Tag -ceq 'stream')
             $ctx.IsBusy = $true
+            if ($null -ne $autoControls) { $autoControls.Visibility = [System.Windows.Visibility]::Collapsed }
             $ctx.PlainText = $Body
             if ($alreadyStreaming) {
                 $existingStream = [System.Windows.Controls.TextBlock]$bodyPanel.Children[0]
@@ -2321,6 +2420,7 @@ function global:New-FfWpfMainSurface {
         [scriptblock]$OnEmotion,
         [scriptblock]$OnCalendar,
         [scriptblock]$OnKnowledge,
+        [scriptblock]$OnSuggestions,
         [scriptblock]$OnToggleFast,
         [scriptblock]$OnSlice,
         [scriptblock]$OnRestoreSlice,
@@ -2334,7 +2434,8 @@ function global:New-FfWpfMainSurface {
         [scriptblock]$OnToggleMemory,
         [scriptblock]$OnToggleAutoMemory,
         [scriptblock]$OnResetMemory,
-        [scriptblock]$OnViewMemory
+        [scriptblock]$OnViewMemory,
+        [scriptblock]$OnProductivity
     )
     Initialize-FfWpfRuntime
 
@@ -2532,6 +2633,7 @@ function global:New-FfWpfMainSurface {
               <Button x:Name="BtnCommands" Style="{StaticResource FfMainNavBtn}" Content="Polecenia" AutomationProperties.Name="Polecenia"/>
               <Button x:Name="BtnCalendar" Style="{StaticResource FfMainNavBtn}" Content="Kalendarz"/>
               <Button x:Name="BtnKnowledge" Style="{StaticResource FfMainNavBtn}" Content="Wiedza" AutomationProperties.Name="Wiedza"/>
+              <Button x:Name="BtnProductivity" Style="{StaticResource FfMainNavBtn}" Content="Produktywno&#x015B;&#x0107;" Visibility="Collapsed" AutomationProperties.Name="Produktywno&#x015B;&#x0107;"/>
               <Button x:Name="BtnEmotion" Style="{StaticResource FfMainNavBtn}" Content="Ton" AutomationProperties.Name="Ton wypowiedzi"/>
               <Button x:Name="BtnApiKey" Style="{StaticResource FfMainNavBtn}" Visibility="Collapsed" AutomationProperties.Name="Klucz API">
                 <StackPanel x:Name="BtnApiKeyInner" Orientation="Horizontal" VerticalAlignment="Center">
@@ -2631,7 +2733,10 @@ function global:New-FfWpfMainSurface {
               <Border Style="{StaticResource FfMainCard}" Margin="0,0,0,12">
                 <StackPanel>
                   <TextBlock Style="{StaticResource FfMainHeading}" Text="Sterowanie sesj&#x0105;" Margin="0,0,0,8"/>
-                  <Button x:Name="BtnAutoQuestions" Style="{StaticResource FfAutoQBtn}" Content="Auto pytania: wyl." IsEnabled="False" HorizontalAlignment="Left"/>
+                  <WrapPanel Margin="0,0,0,-4">
+                    <Button x:Name="BtnAutoQuestions" Style="{StaticResource FfAutoQBtn}" Content="Auto pytania: wyl." IsEnabled="False" Margin="0,0,6,6"/>
+                    <Button x:Name="BtnSuggestions" Style="{StaticResource FfSecondaryBtn}" Content="Sugestie" Margin="0,0,0,6" Visibility="Collapsed" AutomationProperties.Name="Sugestie na &#x017C;ywo"/>
+                  </WrapPanel>
                   <TextBlock x:Name="AutoSchedule" Visibility="Collapsed" Style="{StaticResource FfMainBody}" TextWrapping="Wrap" Margin="0,6,0,0"/>
                   <StackPanel x:Name="MemoryBar" Margin="0,8,0,0" Visibility="Collapsed">
                     <CheckBox x:Name="ToggleMemory" Style="{StaticResource FfToggleSwitch}" Content="Pamiec spotkania" IsChecked="True"/>
@@ -2731,6 +2836,90 @@ function global:New-FfWpfMainSurface {
     if ($OnCalendar) { $calendarButton.Add_Click({ & $OnCalendar }.GetNewClosure()) }
     else { $calendarButton.Visibility = [Windows.Visibility]::Collapsed }
     $btnKnowledge = $root.FindName('BtnKnowledge')
+    $btnProductivity = $root.FindName('BtnProductivity')
+    if ($null -ne $btnProductivity) {
+        if ($IsDesktop -and $OnProductivity) {
+            $btnProductivity.Visibility = [System.Windows.Visibility]::Visible
+            $btnProductivity.Add_Click({ & $OnProductivity }.GetNewClosure())
+        } else { $btnProductivity.Visibility = [System.Windows.Visibility]::Collapsed }
+    }
+    $suggest = $root.FindName('BtnSuggestions')
+    if ($null -ne $suggest) {
+        if ($IsDesktop -and $OnSuggestions) {
+            $suggest.Visibility = [System.Windows.Visibility]::Visible
+            $menu = New-Object System.Windows.Controls.ContextMenu
+            $settings = @{ Seconds = 60 }
+            $categoryItems = @{}
+            $catLabels = [ordered]@{
+                question = 'Pytania'
+                risk = 'Ryzyka'
+                action = 'Decyzje i terminy'
+                conflict = ('Rozbie' + [char]0x017C + 'no' + [char]0x015B + 'ci')
+                reply = 'Pytanie do mnie'
+                language = ('Wsparcie j' + [char]0x0119 + 'zykowe')
+                negotiation = 'Negocjacje i zakres (FF-194)'
+                english = ('Wsparcie EN na ' + [char]0x017C + 'ywo (opcja OFF dom.)')
+            }
+            foreach ($entry in $catLabels.GetEnumerator()) {
+                $item = New-Object System.Windows.Controls.MenuItem
+                $item.Header = $entry.Value
+                $item.IsCheckable = $true
+                $item.IsChecked = ($entry.Key -cne 'english')
+                $categoryItems[$entry.Key] = $item
+                [void]$menu.Items.Add($item)
+            }
+            $period = New-Object System.Windows.Controls.MenuItem
+            $periodPrefix = 'Odst' + [char]0x0119 + 'p odczytu'
+            $period.Header = ($periodPrefix + ' (60 s)')
+            foreach ($s in @(30, 60, 180)) {
+                $item = New-Object System.Windows.Controls.MenuItem
+                $item.Header = "$s s"
+                $secVal = $s
+                $item.Add_Click({ $settings.Seconds = $secVal; $period.Header = ($periodPrefix + ' (' + $secVal + ' s)') }.GetNewClosure())
+                [void]$period.Items.Add($item)
+            }
+            [void]$menu.Items.Add($period)
+            $actionLabels = [ordered]@{
+                local = 'Rozpocznij lokalnie'
+                paid = ('Rozpocznij z OpenAI' + [char]0x2026)
+                notion = ('Rozpocznij z OpenAI i Notion' + [char]0x2026)
+                pause = 'Pauza'
+                resume = ('Wzn' + [char]0x00F3 + 'w')
+                mute = ('Wycisz ostatni' + [char]0x0105 + ' kategori' + [char]0x0119)
+                stop = 'Zatrzymaj sugestie'
+            }
+            foreach ($entry in $actionLabels.GetEnumerator()) {
+                $item = New-Object System.Windows.Controls.MenuItem
+                $item.Header = $entry.Value
+                $action = $entry.Key
+                $item.Add_Click({
+                    $enabled = @($categoryItems.Keys | Where-Object { $categoryItems[$_].IsChecked })
+                    & $OnSuggestions $action $settings.Seconds ($enabled -join ',')
+                }.GetNewClosure())
+                [void]$menu.Items.Add($item)
+            }
+            [void]$menu.Items.Add((New-Object System.Windows.Controls.Separator))
+            $extraProdActions = [ordered]@{
+                closing_30 = 'Domykanie: ustaw T-5/2 min (30 min)'
+                closing_check = ('Domykanie: sprawd' + [char]0x017A + ' luki teraz')
+                productivity_open = ('Panel produktywno' + [char]0x015B + 'ci (FF-188..193)' + [char]0x2026)
+            }
+            foreach ($pEntry in $extraProdActions.GetEnumerator()) {
+                $pItem = New-Object System.Windows.Controls.MenuItem
+                $pItem.Header = $pEntry.Value
+                $pAct = $pEntry.Key
+                $pItem.Add_Click({
+                    $enabled = @($categoryItems.Keys | Where-Object { $categoryItems[$_].IsChecked })
+                    & $OnSuggestions $pAct $settings.Seconds ($enabled -join ',')
+                }.GetNewClosure())
+                [void]$menu.Items.Add($pItem)
+            }
+            $suggest.ContextMenu = $menu
+            $suggest.Add_Click({ $menu.PlacementTarget = $suggest; $menu.IsOpen = $true }.GetNewClosure())
+        } else {
+            $suggest.Visibility = [System.Windows.Visibility]::Collapsed
+        }
+    }
     $btnMinimizeTray = $root.FindName('BtnMinimizeTray')
     $btnDiagFireflies = $root.FindName('BtnDiagFireflies')
     $diagFirefliesDot = $root.FindName('DiagFirefliesDot')
@@ -2833,6 +3022,15 @@ function global:New-FfWpfMainSurface {
     Set-FfWpfBtnIconText -Button $btnCommands -IconName 'sliders' -Text 'Polecenia' -UseButtonForeground -IconSize 11
     Set-FfWpfBtnIconText -Button $btnEmotion -IconName 'wave' -Text 'Ton' -UseButtonForeground -IconSize 11
     Set-FfWpfBtnIconText -Button $btnKnowledge -IconName 'book' -Text 'Wiedza' -UseButtonForeground -IconSize 11
+    if ($null -ne $btnProductivity) {
+        Set-FfWpfBtnIconText -Button $btnProductivity -IconName 'check' -Text ('Produktywno' + [char]0x015B + [char]0x0107) -UseButtonForeground -IconSize 11
+        [Windows.Automation.AutomationProperties]::SetName($btnProductivity, ('Produktywno' + [char]0x015B + [char]0x0107))
+        $btnProductivity.ToolTip = ('Zobowi' + [char]0x0105 + 'zania, ryzyka, follow-up, EN Coach, ocena spotkania i domykanie (FF-188..194)')
+    }
+    if ($null -ne $suggest) {
+        Set-FfWpfBtnIconText -Button $suggest -IconName 'sparkles' -Text 'Sugestie' -UseButtonForeground -IconSize 11.5
+        $suggest.ToolTip = ('Automatyczne sugestie na ' + [char]0x017C + 'ywo oraz alarm domykania spotkania')
+    }
     Set-FfWpfBtnIconText -Button $calendarButton -IconName 'calendar' -Text 'Kalendarz' -UseButtonForeground -IconSize 11
     Set-FfWpfBtnIconText -Button $btnMinimizeTray -IconName 'tray' -Text 'Do zasobnika' -UseButtonForeground -IconSize 11
     [Windows.Automation.AutomationProperties]::SetName($btnMinimizeTray, 'Do zasobnika')
@@ -3374,6 +3572,8 @@ function global:New-FfWpfMainSurface {
             BtnApiKey = $btnApiKey
             BtnEmotion = $btnEmotion
             BtnKnowledge = $btnKnowledge
+            BtnProductivity = $btnProductivity
+            BtnSuggestions = $suggest
             BtnMinimizeTray = $btnMinimizeTray
             BtnDiagFireflies = $btnDiagFireflies
             DiagFirefliesDot = $diagFirefliesDot
@@ -3470,10 +3670,28 @@ function global:New-FfWpfWrapUpWindow {
         [scriptblock]$OnCopyText = $null,
         [scriptblock]$OnSaveToNotion = $null,
         [scriptblock]$OnRegenerate = $null,
-        [scriptblock]$OnOpenNotionUrl = $null
+        [scriptblock]$OnOpenNotionUrl = $null,
+        [scriptblock]$OnOpenProductivity = $null
     )
     if (-not (Import-FfWpfDialogsModule)) { throw 'Brak modulu dialogow WPF (scripts\WpfDialogs.ps1).' }
     & 'New-FfWpfWrapUpWindow' @PSBoundParameters
+}
+
+function global:New-FfWpfProductivityWindow {
+    param(
+        [string]$Client = '',
+        [string]$MeetingTitle = 'Spotkanie',
+        [scriptblock]$OnAnalyze = $null,
+        [scriptblock]$OnWeekly = $null,
+        [scriptblock]$OnConfirmDeadline = $null,
+        [scriptblock]$OnConfigureClosing = $null,
+        [scriptblock]$OnCheckClosing = $null,
+        [scriptblock]$OnCopyText = $null,
+        [scriptblock]$OnSaveToNotion = $null,
+        [scriptblock]$OnOpenUrl = $null
+    )
+    if (-not (Import-FfWpfDialogsModule)) { throw 'Brak modulu dialogow WPF (scripts\WpfDialogs.ps1).' }
+    & 'New-FfWpfProductivityWindow' @PSBoundParameters
 }
 
 function global:Show-FfWpfNotionWritePreviewDialog {

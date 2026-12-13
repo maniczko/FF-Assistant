@@ -34,7 +34,8 @@ function Get-FfTranscriptSurface {
         $search = $buckets.search
         $copy = $buckets.copy
         $tabs = $buckets.transcript
-        if ($search.Count -ne 1 -or $copy.Count -ne 1 -or $tabs.Count -ne 1) {
+        $compactLiveView = ($tabs.Count -eq 0 -and $search.Count -eq 1 -and [string]$search[0].Current.Name -eq 'Find in transcript')
+        if ($search.Count -ne 1 -or $copy.Count -ne 1 -or ($tabs.Count -ne 1 -and -not $compactLiveView)) {
             return @{ ok = $false; code = 'source_unconfirmed'; diag = 'v2:anchors' }
         }
         # The transcript panel is the highest common ancestor of Search, Copy and the Transcript tab
@@ -43,22 +44,26 @@ function Get-FfTranscriptSurface {
         if ($null -ne $ExpectedPanel) {
             $searchChain = Get-FfAncestorChain $search[0] $walker $ExpectedPanel
             $copyChain = Get-FfAncestorChain $copy[0] $walker $ExpectedPanel
-            $tabChain = Get-FfAncestorChain $tabs[0] $walker $ExpectedPanel
             if (-not ((Test-FfInChain $searchChain $ExpectedPanel) -and
-                (Test-FfInChain $copyChain $ExpectedPanel) -and
-                (Test-FfInChain $tabChain $ExpectedPanel))) {
+                (Test-FfInChain $copyChain $ExpectedPanel))) {
                 return @{ ok = $false; code = 'source_changed'; diag = 'v2:panel' }
+            }
+            if (-not $compactLiveView) {
+                $tabChain = Get-FfAncestorChain $tabs[0] $walker $ExpectedPanel
+                if (-not (Test-FfInChain $tabChain $ExpectedPanel)) {
+                    return @{ ok = $false; code = 'source_changed'; diag = 'v2:panel' }
+                }
             }
             return @{ ok = $true; diag = 'v2:surface'; panel = $ExpectedPanel; stop = $stops[0]; copy = $copy[0] }
         }
         $searchChain = Get-FfAncestorChain $search[0] $walker $Window
         $copyChain = Get-FfAncestorChain $copy[0] $walker $Window
-        $tabChain = Get-FfAncestorChain $tabs[0] $walker $Window
+        $tabChain = if ($compactLiveView) { $null } else { Get-FfAncestorChain $tabs[0] $walker $Window }
         $stopChain = Get-FfAncestorChain $stops[0] $walker $Window
         $panel = $null
         foreach ($node in $searchChain) {
             if ($node.Equals($Window) -or (Test-FfInChain $stopChain $node)) { break }
-            if ((Test-FfInChain $copyChain $node) -and (Test-FfInChain $tabChain $node)) { $panel = $node }
+            if ((Test-FfInChain $copyChain $node) -and ($compactLiveView -or (Test-FfInChain $tabChain $node))) { $panel = $node }
         }
         if ($null -eq $panel) { return @{ ok = $false; code = 'source_unconfirmed'; diag = 'v2:panel' } }
         return @{ ok = $true; diag = 'v2:surface'; panel = $panel; stop = $stops[0]; copy = $copy[0] }

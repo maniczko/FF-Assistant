@@ -2,12 +2,16 @@
 # Read the supported Live Assist layout. Called only by the isolated desktop reader.
 
 function Get-FfTranscriptAnchors {
-    param($Root, [string]$Name)
+    param($Root, [string]$Name, [switch]$AllowEdit, [switch]$AllowTab, [switch]$AllowDisabled)
     $ae = [System.Windows.Automation.AutomationElement]
     $condition = [System.Windows.Automation.PropertyCondition]::new($ae::NameProperty, $Name)
     foreach ($item in $Root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)) {
-        if ($item.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and
-            !$item.Current.IsOffscreen -and $item.Current.IsEnabled) { $item }
+        $ct = $item.Current.ControlType
+        $ctOk = ($ct -eq [System.Windows.Automation.ControlType]::Button) -or
+            ($AllowEdit -and $ct -eq [System.Windows.Automation.ControlType]::Edit) -or
+            ($AllowTab -and $ct -eq [System.Windows.Automation.ControlType]::TabItem)
+        $enOk = $AllowDisabled -or [bool]$item.Current.IsEnabled
+        if ($ctOk -and !$item.Current.IsOffscreen -and $enOk) { $item }
     }
 }
 
@@ -24,18 +28,33 @@ function Get-FirefliesTranscript {
         $windows = @($ae::RootElement.FindAll($scope::Children,$named) | Where-Object {
             $_.Current.ProcessId -in $processes.Id -and !$_.Current.IsOffscreen
         })
+        if (!$windows.Count) {
+            $mainCond = [System.Windows.Automation.PropertyCondition]::new($ae::NameProperty,'Fireflies.ai')
+            $windows = @($ae::RootElement.FindAll($scope::Children,$mainCond) | Where-Object {
+                $_.Current.ProcessId -in $processes.Id -and !$_.Current.IsOffscreen -and
+                @(Get-FfTranscriptAnchors $_ 'Stop recording').Count -gt 0
+            })
+        }
         if (!$windows.Count) { return (& $failure 'no_active_recording') }
         if ($windows.Count -ne 1) { return (& $failure 'source_unconfirmed') }
         $window = $windows[0]
         $record = @(Get-FfTranscriptAnchors $window 'Stop recording')
         if (!$record.Count) { return (& $failure 'no_active_recording') }
         if ($record.Count -ne 1) { return (& $failure 'source_unconfirmed') }
-        $transcript = @(Get-FfTranscriptAnchors $window 'Transcript')
+        $transcript = @(Get-FfTranscriptAnchors $window 'Transcript' -AllowTab)
         $search = @(Get-FfTranscriptAnchors $window 'Search')
+        $compactLive = $false
+        if (!$search.Count) {
+            $search = @(Get-FfTranscriptAnchors $window 'Find in transcript' -AllowEdit)
+            if ($search.Count -eq 1 -and !$transcript.Count) { $compactLive = $true }
+        }
         $copy = @(Get-FfTranscriptAnchors $window 'Copy')
-        if (!$transcript.Count) { return (& $failure 'transcript_closed') }
+        if (!$copy.Count) {
+            $copy = @(Get-FfTranscriptAnchors $window 'Copy transcript' -AllowDisabled)
+        }
+        if (!$transcript.Count -and -not $compactLive) { return (& $failure 'transcript_closed') }
         if (!$search.Count -or !$copy.Count) { return (& $failure 'transcript_tab_required') }
-        if ($transcript.Count -ne 1 -or $search.Count -ne 1 -or $copy.Count -ne 1) {
+        if ($transcript.Count -gt 1 -or ($transcript.Count -eq 0 -and -not $compactLive) -or $search.Count -ne 1 -or $copy.Count -ne 1) {
             return (& $failure 'source_unconfirmed')
         }
         # Observed Fireflies layout: the first shared group enclosing Transcript,
@@ -43,9 +62,12 @@ function Get-FirefliesTranscript {
         $walker = [System.Windows.Automation.TreeWalker]::RawViewWalker
         $panel = $walker.GetParent($search[0])
         while ($null -ne $panel -and $panel.Current.ControlType -eq $type::Group) {
-            $tabs = @(Get-FfTranscriptAnchors $panel 'Transcript')
-            $copies = @(Get-FfTranscriptAnchors $panel 'Copy')
-            if ($tabs.Count -eq 1 -and $copies.Count -eq 1) { break }
+            $tabs = if ($compactLive) { @() } else { @(Get-FfTranscriptAnchors $panel 'Transcript' -AllowTab) }
+            $copies = @(
+                @(Get-FfTranscriptAnchors $panel 'Copy') +
+                @(Get-FfTranscriptAnchors $panel 'Copy transcript' -AllowDisabled)
+            )
+            if (($compactLive -or $tabs.Count -eq 1) -and $copies.Count -eq 1) { break }
             $panel = $walker.GetParent($panel)
         }
         if ($null -eq $panel -or $panel.Current.ControlType -ne $type::Group -or $panel.Current.IsOffscreen) {

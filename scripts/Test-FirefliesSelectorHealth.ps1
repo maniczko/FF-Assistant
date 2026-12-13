@@ -158,7 +158,8 @@ function Test-FfSelectorSnapshot {
         $canWake = [bool]($Snapshot.hasHoverWakeTarget -or ([int]$controls.notesToggleCapable -eq 1))
         if (-not $canWake) { [void]$missing.Add('HoverWake/NotesToggle') }
     } elseif ($panel -eq 'expanded') {
-        if ([int]$controls.transcriptCount -ne 1) { [void]$missing.Add('Transcript') }
+        $compactLive = [bool]($null -ne $Snapshot.PSObject.Properties['compactNoTabs'] -and $Snapshot.compactNoTabs)
+        if (-not $compactLive -and [int]$controls.transcriptCount -ne 1) { [void]$missing.Add('Transcript') }
         if ([string]$Snapshot.tabState -eq 'transcript') {
             if ([int]$controls.searchCount -ne 1) { [void]$missing.Add('Search') }
             if ([int]$controls.copyCount -ne 1) { [void]$missing.Add('Copy') }
@@ -222,6 +223,22 @@ function Invoke-FfSelectorHealthCheck {
             snapshot = [pscustomobject]@{
                 windowCount = 1; panelState = 'collapsed'; tabState = 'none'; hasClassicRows = $false; hasScrollContainer = $false; hasHoverWakeTarget = $true
                 controls = [pscustomobject]@{ stopRecordingCount = 1; transcriptCount = 0; searchCount = 0; copyCount = 0; notesCount = 1; notesToggleCapable = 1; minimizeCount = 0 }
+            }
+        },
+        [pscustomobject]@{
+            name = 'ff-2.0.13-main-embedded'
+            expectOk = $true
+            snapshot = [pscustomobject]@{
+                windowCount = 1; panelState = 'expanded'; tabState = 'transcript'; hasClassicRows = $false; hasScrollContainer = $true; hasHoverWakeTarget = $false
+                controls = [pscustomobject]@{ stopRecordingCount = 1; transcriptCount = 1; searchCount = 1; copyCount = 1; notesCount = 0; notesToggleCapable = 0; minimizeCount = 0 }
+            }
+        },
+        [pscustomobject]@{
+            name = 'ff-2.0.13-main-compact'
+            expectOk = $true
+            snapshot = [pscustomobject]@{
+                windowCount = 1; panelState = 'expanded'; tabState = 'transcript'; compactNoTabs = $true; hasClassicRows = $false; hasScrollContainer = $true; hasHoverWakeTarget = $false
+                controls = [pscustomobject]@{ stopRecordingCount = 1; transcriptCount = 0; searchCount = 1; copyCount = 1; notesCount = 0; notesToggleCapable = 0; minimizeCount = 0 }
             }
         },
         [pscustomobject]@{

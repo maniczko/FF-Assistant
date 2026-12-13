@@ -238,10 +238,23 @@ function Find-FfImage($rows, $roots) {
         # Limited discovery hints, not a claim about any particular installed release.
         $paths = @(foreach ($root in $roots) {
             if ([IO.Path]::GetFileName($root) -eq 'ai') {
+                $aiBestPath = ''
+                $aiBestVer = $null
                 foreach ($verDir in @(Get-ChildItem -LiteralPath $root -Directory -Filter 'app-*' -ErrorAction SilentlyContinue)) {
                     $p = Join-Path $verDir.FullName 'Fireflies.exe'
-                    if (Test-Path -LiteralPath $p -PathType Leaf) { $p }
+                    if (Test-Path -LiteralPath $p -PathType Leaf) {
+                        $ver = [version]::new(0, 0, 0, 0)
+                        if ($verDir.Name -match '^app-(\d+)\.(\d+)\.(\d+)(?:\.(\d+))?$') {
+                            $rev = if ($matches[4]) { [int]$matches[4] } else { 0 }
+                            $ver = [version]::new([int]$matches[1], [int]$matches[2], [int]$matches[3], $rev)
+                        }
+                        if ($null -eq $aiBestVer -or $ver -gt $aiBestVer) {
+                            $aiBestVer = $ver
+                            $aiBestPath = $p
+                        }
+                    }
                 }
+                if ($aiBestPath) { $aiBestPath }
             } else {
                 $dir = if ([IO.Path]::GetFileName($root) -eq 'Fireflies') { $root } else { Join-Path $root 'Fireflies' }
                 $p = Join-Path $dir 'Fireflies.exe'

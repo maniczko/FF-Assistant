@@ -302,3 +302,44 @@ test('latency stage 1+2 invariants preserve safety while bounding UIA and prewar
   assert.doesNotMatch(hintClient, /'api\.openai\.com:443::'/);
   assert.match(liveManual, /generate\.prewarm\(\);[\s\S]+clearInterval\(prewarmTimer\)/);
 });
+
+
+test('Fireflies 2.0.13 adapters support Fireflies.ai main embed, Copy transcript, Find in transcript and live_panel_closed safely', () => {
+  assert.match(common, /NameProperty, 'Fireflies\.ai'/);
+  assert.match(common, /NameProperty, 'Copy transcript'/);
+  assert.match(common, /NameProperty, 'Find in transcript'/);
+  assert.match(common, /NameProperty, 'Show meeting controls'/);
+  assert.match(common, /return \('live_panel_closed,windows=' \+ \$all\.Count\)/);
+  assert.match(tokens, /\$compactLiveView[\s\S]+Find in transcript/);
+  assert.doesNotMatch(worker, /Invoke-FfOpenLiveSurface/);
+  assert.doesNotMatch(restorer, /Invoke-FfOpenLiveSurface/);
+  assert.match(ui, /obs:live_panel_closed/);
+  assert.match(ui, /open_fireflies_live/);
+});
+
+test('Fireflies UIA discovery uses FindFirst fast-path and live-manual keeps desktopWorkQueue unblocked by notion-sync and memory-refresh', () => {
+  const liveManual = readFileSync(new URL('../live-manual.mjs', import.meta.url), 'utf8');
+  assert.match(common, /\$script:FfStopEnabledCond\b/);
+  assert.match(common, /FindFirst\(\$script:FfScope::Descendants,\s*\$script:FfStopEnabledCond\)/);
+  assert.match(common, /FindFirst\(\$script:FfScope::Descendants,\s*\$script:FfShowControlsBtnCond\)/);
+  assert.match(common, /function Find-FfMainOpenLiveState\b/);
+  assert.match(common, /'Take Notes'/);
+  assert.match(common, /'View Notes'/);
+  assert.match(common, /NameProperty, 'LIVE'/);
+  assert.match(common, /\\d\{1,2\}:\\d\{2\}/);
+  assert.match(common, /Find-FfMainOpenLiveState -Window \$w/);
+  assert.match(liveManual, /enqueueNotionWork\(/);
+  const mrPos = liveManual.indexOf("action === 'memory-refresh'");
+  const qPos = liveManual.indexOf('await enqueueDesktopWork(');
+  assert.ok(mrPos > 0 && qPos > mrPos, 'memory-refresh must dispatch before enqueueDesktopWork so abortSilentRefresh can interrupt it immediately');
+
+  const openScript = read('scripts/Open-FirefliesLiveSurface.ps1');
+  const readerJs = read('integration/capture/desktop-reader.mjs');
+  const requestsJs = read('integration/capture/desktop-requests.mjs');
+  assert.doesNotMatch(openScript, /[^\x00-\x7F]/);
+  assert.match(openScript, /Invoke-FfOpenLiveSurface/);
+  assert.match(readerJs, /Open-FirefliesLiveSurface\.ps1/);
+  assert.match(readerJs, /function openLiveSurface\(/);
+  assert.match(requestsJs, /!automatic[\s\S]{0,160}obs:live_panel_closed[\s\S]{0,160}openLiveSurface/);
+  assert.match(ui, /\$msg\.type -eq 'desktop\.stage'/);
+});

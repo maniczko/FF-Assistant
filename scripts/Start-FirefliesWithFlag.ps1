@@ -57,48 +57,58 @@ function Resolve-FfLatestTrustedImage {
         if ($info.publisher -notmatch '^Fireflies\.ai\b') { throw 'untrusted_publisher' }
         return @{ path = $path; publisher = $info.publisher; version = $info.version; hash = $info.hash }
     }
-    $candidates = New-Object 'System.Collections.Generic.List[object]'
+    $preCandidates = New-Object 'System.Collections.Generic.List[object]'
     foreach ($root in $Roots) {
         if ([string]::IsNullOrWhiteSpace($root) -or -not (Test-Path -LiteralPath $root -PathType Container)) { continue }
         if ([IO.Path]::GetFileName($root) -eq 'ai') {
             foreach ($verDir in @(Get-ChildItem -LiteralPath $root -Directory -Filter 'app-*' -ErrorAction SilentlyContinue)) {
                 $p = Join-Path $verDir.FullName 'Fireflies.exe'
                 if (-not (Test-FfSafeExePath -Path $p -Roots $Roots)) { continue }
-                try {
-                    $info = Get-FfSignedImage $p
-                    if ($info.publisher -notmatch '^Fireflies\.ai\b') { continue }
-                    [void]$candidates.Add(@{
-                        path = $p
-                        ver = (Get-FfVersionTuple -FolderName $verDir.Name -ExePath $p)
-                        publisher = $info.publisher
-                        version = $info.version
-                        hash = $info.hash
-                    })
-                } catch { continue }
+                [void]$preCandidates.Add(@{
+                    path = $p
+                    ver = (Get-FfVersionTuple -FolderName $verDir.Name -ExePath $p)
+                })
             }
         } else {
             $dir = if ([IO.Path]::GetFileName($root) -eq 'Fireflies') { $root } else { Join-Path $root 'Fireflies' }
             $p = Join-Path $dir 'Fireflies.exe'
             if (-not (Test-FfSafeExePath -Path $p -Roots $Roots)) { continue }
-            try {
-                $info = Get-FfSignedImage $p
-                if ($info.publisher -notmatch '^Fireflies\.ai\b') { continue }
-                [void]$candidates.Add(@{
-                    path = $p
-                    ver = (Get-FfVersionTuple -FolderName '' -ExePath $p)
-                    publisher = $info.publisher
-                    version = $info.version
-                    hash = $info.hash
-                })
-            } catch { continue }
+            [void]$preCandidates.Add(@{
+                path = $p
+                ver = (Get-FfVersionTuple -FolderName '' -ExePath $p)
+            })
         }
     }
-    if ($candidates.Count -eq 0) { throw 'image_not_found' }
-    $sorted = @($candidates.ToArray() | Sort-Object -Property @{ Expression = { $_.ver }; Descending = $true })
-    if ($sorted.Count -gt 1 -and $sorted[0].ver -eq $sorted[1].ver -and $sorted[0].path -cne $sorted[1].path) {
-        throw 'ambiguous_image'
+    if ($preCandidates.Count -eq 0) { throw 'image_not_found' }
+    $ordered = @($preCandidates.ToArray() | Sort-Object -Property @{ Expression = { $_.ver }; Descending = $true })
+    $picked = $null
+    for ($idx = 0; $idx -lt $ordered.Count; $idx++) {
+        $cand = $ordered[$idx]
+        try {
+            $info = Get-FfSignedImage $cand.path
+            if ($info.publisher -notmatch '^Fireflies\.ai\b') { continue }
+            $effVer = $cand.ver
+            try {
+                $pv = [version]$info.version
+                if ($pv -gt $effVer) { $effVer = $pv }
+            } catch {}
+            $item = @{
+                path = $cand.path
+                ver = $effVer
+                publisher = $info.publisher
+                version = $info.version
+                hash = $info.hash
+            }
+            if ($null -eq $picked) { $picked = $item }
+            elseif ($item.ver -eq $picked.ver -and $item.path -cne $picked.path) { throw 'ambiguous_image' }
+            if (($idx + 1) -lt $ordered.Count -and $ordered[$idx + 1].ver -lt $cand.ver -and $null -ne $picked) { break }
+        } catch {
+            if ($_.Exception.Message -eq 'ambiguous_image') { throw }
+            continue
+        }
     }
-    return $sorted[0]
+    if ($null -eq $picked) { throw 'image_not_found' }
+    return $picked
 }
 
 function Get-FfRootProcessRow {
@@ -114,18 +124,27 @@ function Get-FfRootProcessRow {
 
 function Start-FfProcessWithFlag {
     param($Picked, [ValidateSet('candidate','accessibility')][string]$Mode = 'candidate')
-    $fresh = Get-FfSignedImage $Picked.path
-    if ($fresh.hash -cne $Picked.hash) { throw 'image_changed' }
-    $launchArgs = @($flag)
-    if ($Mode -eq 'accessibility') { $launchArgs += $accessibilityFlag }
-    $proc = Start-Process -FilePath $Picked.path -ArgumentList $launchArgs -WorkingDirectory ([IO.Path]::GetDirectoryName($Picked.path)) -PassThru
+    $lock = $null
+    $proc = $null
     try {
+        $lock = [IO.File]::Open($Picked.path, 'Open', 'Read', 'Read')
+        if ($Picked.hash) {
+            $hashNow = (Get-FileHash -Algorithm SHA256 -LiteralPath $Picked.path).Hash
+            if ($hashNow -cne $Picked.hash) { throw 'image_changed' }
+        } else {
+            $fresh = Get-FfSignedImage $Picked.path
+            if ($fresh.hash -cne $Picked.hash) { throw 'image_changed' }
+        }
+        $launchArgs = @($flag)
+        if ($Mode -eq 'accessibility') { $launchArgs += $accessibilityFlag }
+        $proc = Start-Process -FilePath $Picked.path -ArgumentList $launchArgs -WorkingDirectory ([IO.Path]::GetDirectoryName($Picked.path)) -PassThru
         Start-Sleep -Milliseconds 400
         if (-not (Test-FfInstance $proc $Picked.path $Mode $proc.Id)) {
             throw 'launch_unconfirmed'
         }
     } finally {
         if ($proc) { $proc.Dispose() }
+        if ($lock) { $lock.Dispose() }
     }
 }
 
@@ -176,12 +195,12 @@ function Invoke-FfEnsureWithFlag {
         $runningPath = Find-FfImage $rows $roots
         $fastVer = Get-FfLightweightVersion -FolderName ([IO.Path]::GetFileName([IO.Path]::GetDirectoryName($runningPath))) -ExePath $runningPath
         $main = Get-FfRootProcessRow -Rows $rows
+        $verNotice = Get-FfVersionStateNotice -CurrentVersion $fastVer
         if ($accessibilityTrial) {
             $confirmed = $null -ne $main -and (Test-FfMainArguments $main.CommandLine $runningPath 'accessibility')
             $status = if ($confirmed) { 'accessibility_confirmed' } else { 'accessibility_pending' }
-            return @{ ok = $true; status = $status; version = $fastVer }
+            return @{ ok = $true; status = $status; version = $fastVer; versionChanged = $verNotice.versionChanged; previousVersion = $verNotice.previousVersion }
         }
-        $verNotice = Get-FfVersionStateNotice -CurrentVersion $fastVer
         if ($null -ne $main -and (Test-FfMainArguments $main.CommandLine $runningPath $restartMode)) {
             return @{ ok = $true; status = 'already_flagged'; version = $fastVer; versionChanged = $verNotice.versionChanged; previousVersion = $verNotice.previousVersion }
         }
@@ -198,12 +217,13 @@ function Invoke-FfEnsureWithFlag {
     }
 
     $picked = Resolve-FfLatestTrustedImage -Rows @() -Roots $roots
+    $verNoticeL = Get-FfVersionStateNotice -CurrentVersion ([string]$picked.version)
     if ($accessibilityTrial) {
         Start-FfProcessWithFlag -Picked $picked -Mode accessibility
-        return @{ ok = $true; status = 'accessibility_confirmed'; version = $picked.version }
+        return @{ ok = $true; status = 'accessibility_confirmed'; version = $picked.version; versionChanged = $verNoticeL.versionChanged; previousVersion = $verNoticeL.previousVersion }
     }
     Start-FfProcessWithFlag -Picked $picked -Mode $restartMode
-    return @{ ok = $true; status = 'launched_with_flag'; version = $picked.version; publisher = $picked.publisher }
+    return @{ ok = $true; status = 'launched_with_flag'; version = $picked.version; publisher = $picked.publisher; versionChanged = $verNoticeL.versionChanged; previousVersion = $verNoticeL.previousVersion }
 }
 
 if ($MyInvocation.InvocationName -ne '.') {

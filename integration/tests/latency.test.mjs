@@ -141,3 +141,33 @@ test('FF-163 / FF-158: ManualHintService supports rerunCooldownMs and external a
   assert.equal(abortedRes.code, 'cancelled');
   assert.equal(service.stats.active, false);
 });
+
+test('Pakiet 1A: summarizeLatency includes retrieval_ms, headers_ms and token counts, and ManualHintService preserves socket_reused', async () => {
+  const rows = [
+    { mode: 'fireflies_desktop', outcome: 'shown', retrieval_ms: 14, headers_ms: 82, input_tokens: 320, output_tokens: 45, reasoning_tokens: 0, api_attempts: 1, obs_count: 3 }
+  ];
+  const report = summarizeLatency(rows);
+  assert.equal(report[0].metrics.retrieval_ms.p50, 14);
+  assert.equal(report[0].metrics.headers_ms.p50, 82);
+  assert.equal(report[0].metrics.input_tokens.p50, 320);
+  assert.equal(report[0].metrics.output_tokens.p50, 45);
+  assert.equal(report[0].metrics.api_attempts.p50, 1);
+  assert.equal(report[0].metrics.obs_count.p50, 3);
+
+  const snapshot = { meetingId: 'm-sock', epoch: 1, changeSequence: 1, latestEndSeconds: 5, chunks: [{ chunkId: 'c1', revision: 1 }], text: 'Pytanie o status.' };
+  const service = new ManualHintService({
+    enabled: true,
+    cooldownMs: 0,
+    session: { safeSnapshot: () => ({ ok: true, snapshot }) },
+    generate: async ({ timings }) => {
+      timings.headers_ms = 31;
+      timings.socket_reused = true;
+      return { text: 'Krótko: status OK.' };
+    }
+  });
+  const latency = { started: performance.now() };
+  const res = await service.request({ commandId: 'answer-short', latency });
+  assert.equal(res.ok, true);
+  assert.equal(latency.headers_ms, 31);
+  assert.equal(latency.socket_reused, true);
+});

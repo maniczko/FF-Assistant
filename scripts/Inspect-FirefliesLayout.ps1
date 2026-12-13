@@ -79,7 +79,7 @@ if ($Preflight) {
 $script:Lines = [Collections.Generic.List[string]]::new()
 function Add-Line { param([string]$Text) $script:Lines.Add($Text) }
 
-$uiNames = @('Live Assist', 'Notes', 'Transcript', 'Search', 'Copy', 'Stop recording', 'Pause recording', 'Resume recording', 'Close', 'AskFred')
+$uiNames = @('Live Assist', 'Fireflies.ai', 'Notes', 'Transcript', 'Search', 'Find in transcript', 'Copy', 'Copy transcript', 'Stop recording', 'Pause recording', 'Resume recording', 'Close', 'AskFred', 'Show meeting controls', 'Show transcript and AskFred')
 $interactive = @('Button', 'TabItem', 'MenuItem', 'CheckBox', 'RadioButton', 'Hyperlink', 'Edit', 'ComboBox', 'Tab', 'ToolBar', 'Window', 'Pane', 'Document', 'SplitButton', 'Menu', 'MenuBar', 'Group', 'List', 'ListItem', 'Custom')
 
 function Get-FfTextKind {

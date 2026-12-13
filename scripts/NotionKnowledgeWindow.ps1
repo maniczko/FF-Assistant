@@ -135,7 +135,22 @@ function global:Save-FfNotionSourcesFile {
         }
     }
     $json = ConvertTo-Json -InputObject ([pscustomobject]$objHt) -Depth 5
-    [IO.File]::WriteAllText($Path, $json, [Text.UTF8Encoding]::new($false))
+    $tmpPath = $Path + '.tmp.' + [Guid]::NewGuid().ToString('N')
+    $bakPath = $Path + '.bak.' + [Guid]::NewGuid().ToString('N')
+    try {
+        [IO.File]::WriteAllText($tmpPath, $json, [Text.UTF8Encoding]::new($false))
+        if ([IO.File]::Exists($Path)) {
+            [IO.File]::Replace($tmpPath, $Path, $bakPath, $true)
+        } else {
+            [IO.File]::Move($tmpPath, $Path)
+        }
+    } finally {
+        foreach ($extra in @($tmpPath, $bakPath)) {
+            if ([IO.File]::Exists($extra)) {
+                try { [IO.File]::Delete($extra) } catch {}
+            }
+        }
+    }
 }
 
 function global:Save-FfNotionWriteTarget {
@@ -163,7 +178,9 @@ function global:New-FfWpfKnowledgeWindow {
         [scriptblock]$OnGetTokenStatus,
         [scriptblock]$OnToggleCtrlAlt7Notion,
         [scriptblock]$OnGetCtrlAlt7Notion,
-        [scriptblock]$OnOpenUrl
+        [scriptblock]$OnOpenUrl,
+        [scriptblock]$OnBuildBrief,
+        [scriptblock]$OnCloseEmbedded
     )
     Initialize-FfWpfRuntime
 
@@ -247,6 +264,7 @@ function global:New-FfWpfKnowledgeWindow {
       <Button x:Name="KnTabSearchBtn" Style="{StaticResource FfKnPrimaryBtn}" Content="Przegladarka notatek"/>
       <Button x:Name="KnTabConfigBtn" Style="{StaticResource FfKnBtn}" Content="Zrodla i bezpieczenstwo"/>
       <Button x:Name="KnToggleCtrl7Btn" Style="{StaticResource FfKnBtn}" Content="Ctrl+Alt+7 + Notion: WYL."/>
+      <Button x:Name="KnBriefBtn" Style="{StaticResource FfKnBtn}" Content="Brief spotkania (FF-179)" Margin="0"/>
     </StackPanel>
 
     <!-- View 1: Search & Browse -->
@@ -451,6 +469,7 @@ function global:New-FfWpfKnowledgeWindow {
     $tabSearchBtn = $win.FindName('KnTabSearchBtn')
     $tabConfigBtn = $win.FindName('KnTabConfigBtn')
     $toggleCtrl7Btn = $win.FindName('KnToggleCtrl7Btn')
+    $briefBtn = $win.FindName('KnBriefBtn')
     $browsePanel = $win.FindName('KnBrowsePanel')
     $configPanel = $win.FindName('KnConfigPanel')
     $searchBox = $win.FindName('KnSearchBox')
@@ -559,6 +578,14 @@ function global:New-FfWpfKnowledgeWindow {
     [void]$newSrcKindBox.Items.Add('database')
     [void]$newSrcKindBox.Items.Add('data_source')
     $newSrcKindBox.SelectedIndex = 0
+    $newSrcIdBox.Add_TextChanged({
+        $rawSrcTxt = ([string]$newSrcIdBox.Text).Trim()
+        if ($rawSrcTxt -match '(?:\?|&)v=[a-fA-F0-9-]{32,36}') {
+            if ($newSrcKindBox.SelectedIndex -eq 0) { $newSrcKindBox.SelectedIndex = 1 }
+        } elseif (-not $rawSrcTxt) {
+            $newSrcKindBox.SelectedIndex = 0
+        }
+    }.GetNewClosure())
     if ($IsDemo) {
         $newSrcIdBox.Text = '416e1de1-f67a-8003-bce0-ff431967e1d3'
         $newSrcLabelBox.Text = 'Fireflies Demo'
@@ -1146,6 +1173,10 @@ function global:New-FfWpfKnowledgeWindow {
     }
 
     $addSrcBtn.Add_Click({
+        if ($ctx.Sources.Count -ge 25) {
+            $footerMsg.Text = ('Osi' + [char]0x0105 + 'gni' + [char]0x0119 + 'to limit 25 ' + [char]0x017A + 'r' + [char]0x00F3 + 'de' + [char]0x0142 + ' na allowli' + [char]0x015B + 'cie (usu' + [char]0x0144 + ' stare lub prze' + [char]0x0142 + [char]0x0105 + 'cz na Ca' + [char]0x0142 + 'e Notion).')
+            return
+        }
         $cid = ConvertTo-FfCanonicalNotionId ([string]$newSrcIdBox.Text)
         if (-not $cid) {
             $footerMsg.Text = 'Podaj poprawne ID lub URL strony/bazy Notion (32 znaki hex).'
@@ -1209,7 +1240,7 @@ function global:New-FfWpfKnowledgeWindow {
     $scopeWorkspaceRadio.Add_Checked($onScopeChecked)
     $scopeAllowlistRadio.Add_Checked($onScopeChecked)
 
-    $closeBtn.Add_Click({ $win.Close() }.GetNewClosure())
+    $closeBtn.Add_Click({ if ($OnCloseEmbedded) { & $OnCloseEmbedded } else { $win.Close() } }.GetNewClosure())
     $win.Add_Closed({ $ctx.IsDisposed = $true }.GetNewClosure())
     $win.Add_PreviewKeyDown({ if ($_.Key -eq [System.Windows.Input.Key]::Escape) { $win.Close(); $_.Handled = $true } }.GetNewClosure())
 
@@ -1233,19 +1264,49 @@ function global:New-FfWpfKnowledgeWindow {
             }
             $parts = @()
             $detectedCols = [Collections.Generic.List[string]]::new()
+            $kindUpdated = $false
             foreach ($p in @($connRes.previews)) {
-                $parts += ([string]$p.label + $(if ($p.accessible) { ' (OK)' } else { ' (brak dostepu)' }))
+                $statusTag = if ($p.accessible) { 'OK' } else {
+                    $ec = if ($null -ne $p.PSObject.Properties['errorCode'] -and $p.errorCode) { [string]$p.errorCode } else { 'brak_dostepu' }
+                    'brak dostepu: ' + $ec
+                }
+                if ($p.accessible -and $null -ne $p.PSObject.Properties['kindMismatch'] -and $p.kindMismatch -eq $true -and $null -ne $p.PSObject.Properties['detectedKind'] -and $p.detectedKind) {
+                    $detK = [string]$p.detectedKind
+                    $statusTag = 'OK - wykryto typ: ' + $detK
+                    $pId = [string]$p.id
+                    foreach ($srcItem in $ctx.Sources) {
+                        if ([string]$srcItem.id -eq $pId -and [string]$srcItem.kind -cne $detK) {
+                            $srcItem.kind = $detK
+                            $kindUpdated = $true
+                        }
+                    }
+                }
+                $parts += ([string]$p.label + ' (' + $statusTag + ')')
                 if ($null -ne $p.PSObject.Properties['schemaFields'] -and $null -ne $p.schemaFields) {
                     foreach ($sf in @($p.schemaFields)) {
                         $sfStr = [string]$sf
                         if ($sfStr -and -not $detectedCols.Contains($sfStr)) { [void]$detectedCols.Add($sfStr) }
                     }
                 }
+                if ($null -ne $p.PSObject.Properties['suggestedMapping'] -and $null -ne $p.suggestedMapping) {
+                    $sm = $p.suggestedMapping
+                    if ($null -ne $mapClientBox -and [string]::IsNullOrWhiteSpace($mapClientBox.Text) -and $null -ne $sm.PSObject.Properties['client'] -and $sm.client) {
+                        $mapClientBox.Text = [string]$sm.client
+                    }
+                    if ($null -ne $mapProjectBox -and [string]::IsNullOrWhiteSpace($mapProjectBox.Text) -and $null -ne $sm.PSObject.Properties['project'] -and $sm.project) {
+                        $mapProjectBox.Text = [string]$sm.project
+                    }
+                    if ($null -ne $mapDateBox -and [string]::IsNullOrWhiteSpace($mapDateBox.Text) -and $null -ne $sm.PSObject.Properties['date'] -and $sm.date) {
+                        $mapDateBox.Text = [string]$sm.date
+                    }
+                }
             }
+            if ($kindUpdated) { & $refreshSourcesList }
             if ($null -ne $schemaHintText -and $detectedCols.Count -gt 0) {
                 $schemaHintText.Text = ('Wykryte kolumny bazy: ' + (($detectedCols | Select-Object -First 12) -join ', '))
             }
-            $footerMsg.Text = 'Po' + [char]0x0142 + [char]0x0105 + 'czenie Notion OK: ' + ($parts -join ', ')
+            $saveNote = if ($kindUpdated) { ' | Zaktualizowano typ na liscie (kliknij Zapisz i przeladuj).' } else { '' }
+            $footerMsg.Text = ('Po' + [char]0x0142 + [char]0x0105 + 'czenie Notion OK: ' + ($parts -join ', ') + $saveNote)
         } else {
             $footerMsg.Text = 'Test po' + [char]0x0142 + [char]0x0105 + 'czenia Notion nieudany: ' + [string]$connRes.code
         }
@@ -1313,13 +1374,92 @@ function global:New-FfWpfKnowledgeWindow {
             $shown++
         }
         $discoveredPanel.Visibility = [System.Windows.Visibility]::Visible
-        $footerMsg.Text = ('Wykryto ' + $shown + ' udost' + [char]0x0119 + 'pnionych pozycji w Notion.')
+        $totalDiscovered = $items.Count
+        $isDiscTrunc = ($totalDiscovered -gt $shown) -or ($null -ne $discRes.PSObject.Properties['complete'] -and $discRes.complete -eq $false)
+        if ($null -ne $discoveredHeader) {
+            $discoveredHeader.Text = if ($isDiscTrunc) {
+                ('Udost' + [char]0x0119 + 'pnione strony i bazy (' + $shown + ' z ' + $totalDiscovered + ' ' + [char]0x2014 + ' kliknij, aby doda' + [char]0x0107 + '):')
+            } else {
+                ('Udost' + [char]0x0119 + 'pnione strony i bazy (' + $shown + ' ' + [char]0x2014 + ' kliknij, aby doda' + [char]0x0107 + '):')
+            }
+        }
+        $footerMsg.Text = if ($isDiscTrunc) {
+            ('Wykryto ' + $totalDiscovered + ' udost' + [char]0x0119 + 'pnionych pozycji w Notion (wy' + [char]0x015B + 'wietlono ' + $shown + '; dla ca' + [char]0x0142 + 'o' + [char]0x015B + 'ci u' + [char]0x017C + 'yj Ca' + [char]0x0142 + 'e Notion).')
+        } else {
+            ('Wykryto ' + $shown + ' udost' + [char]0x0119 + 'pnionych pozycji w Notion.')
+        }
     }.GetNewClosure())
     $ctx | Add-Member -NotePropertyName ShowAmbiguousPrompt -NotePropertyValue ({
         param($candidates)
         $listTxt = (@($candidates) -join ', ')
         $indexStatus.Text = 'Wymagany reczny wybor klienta (niejednoznaczne dopasowanie): ' + $listTxt
         $footerMsg.Text = 'Wybierz klienta na gornej liscie i ponow zapytanie.'
+    }.GetNewClosure())
+
+    if ($null -ne $briefBtn) {
+        if (Get-Command Set-FfWpfBtnIconText -CommandType Function -ErrorAction SilentlyContinue) {
+            Set-FfWpfBtnIconText -Button $briefBtn -IconName 'book' -Text 'Brief spotkania (FF-179)' -IconHex '#DFD6FF' -IconSize 12
+        }
+        $briefBtn.Add_Click({
+            & $setActiveTab 'search'
+            $selCl = if ($filterClientBox.SelectedIndex -gt 0) {
+                [string]$filterClientBox.SelectedItem
+            } elseif ($clientCombo.SelectedIndex -gt 0) {
+                [string]$clientCombo.SelectedItem
+            } else { '' }
+            $qVal = if ($null -ne $searchBox) { ([string]$searchBox.Text).Trim() } else { '' }
+            if ($OnBuildBrief) { & $OnBuildBrief $selCl $qVal }
+        }.GetNewClosure())
+    }
+
+    $ctx | Add-Member -NotePropertyName UpdateBrief -NotePropertyValue ({
+        param($briefRes)
+        & $setActiveTab 'search'
+        $resultsStack.Children.Clear()
+        $conflictBanner.Visibility = [System.Windows.Visibility]::Collapsed
+        if ($null -ne $emptyStateCard) { $emptyStateCard.Visibility = [System.Windows.Visibility]::Collapsed }
+        if ($null -eq $briefRes) { return }
+        if ($briefRes.PSObject.Properties['ok'] -and $briefRes.ok -eq $false) {
+            $errCard = & $newKnNoticeCard 'shield' '#331A24' '#7F1D1D' '#FCA5A5' 'Brief przed spotkaniem niedostepny' ('Kod stanu: ' + [string]$briefRes.code) $false $true $true
+            [void]$resultsStack.Children.Add($errCard)
+            return
+        }
+        if ($briefRes.PSObject.Properties['needsClientPick'] -and $briefRes.needsClientPick -eq $true) {
+            $cList = (@($briefRes.candidates) -join ', ')
+            $pickCard = & $newKnNoticeCard 'shield' '#2E2318' '#6D4B28' '#FBBF24' 'Wybierz konkretnego klienta (izolacja danych)' ('Wykryto wielu lub niejednoznacznego klienta: ' + $cList + '. Wybierz klienta na liscie u gory i kliknij Brief ponownie.') $false $false $false
+            [void]$resultsStack.Children.Add($pickCard)
+            return
+        }
+        $briefMd = if ($briefRes.PSObject.Properties['markdown']) { [string]$briefRes.markdown } else { '' }
+        $card = New-Object System.Windows.Controls.Border
+        $card.Background = New-FfWpfBrush '#1E2038'
+        $card.BorderBrush = New-FfWpfBrush '#4A3F85'
+        $card.BorderThickness = [System.Windows.Thickness]::new(1)
+        $card.CornerRadius = [System.Windows.CornerRadius]::new(9)
+        $card.Padding = [System.Windows.Thickness]::new(14, 12, 14, 12)
+        $sp = New-Object System.Windows.Controls.StackPanel
+        $hdr = New-Object System.Windows.Controls.TextBlock
+        $hdr.Text = ('Brief przed spotkaniem' + $(if ($briefRes.resolvedClient) { (' ' + [char]0x2014 + ' ' + [string]$briefRes.resolvedClient) } else { '' }))
+        $hdr.Foreground = New-FfWpfBrush '#EDE9FE'
+        $hdr.FontSize = 14
+        $hdr.FontWeight = [System.Windows.FontWeights]::SemiBold
+        $hdr.Margin = [System.Windows.Thickness]::new(0, 0, 0, 8)
+        [void]$sp.Children.Add($hdr)
+        $bodyPanel = New-Object System.Windows.Controls.StackPanel
+        if (Get-Command Set-FfWpfFormattedBody -CommandType Function -ErrorAction SilentlyContinue) {
+            Set-FfWpfFormattedBody -Panel $bodyPanel -Text $briefMd -FullDocument
+        } else {
+            $bodyTb = New-Object System.Windows.Controls.TextBlock
+            $bodyTb.Foreground = New-FfWpfBrush '#E2E4F5'
+            $bodyTb.FontSize = 12.5
+            $bodyTb.TextWrapping = [System.Windows.TextWrapping]::Wrap
+            $bodyTb.Text = $briefMd
+            [void]$bodyPanel.Children.Add($bodyTb)
+        }
+        [void]$sp.Children.Add($bodyPanel)
+        $card.Child = $sp
+        [void]$resultsStack.Children.Add($card)
+        $footerMsg.Text = ('Brief FF-179 gotowy | Zrodla: ' + @($briefRes.sources).Count)
     }.GetNewClosure())
 
     return $ctx

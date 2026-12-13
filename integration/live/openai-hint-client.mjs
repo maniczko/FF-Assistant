@@ -155,9 +155,12 @@ export function createPersistentHttpsTransport({
       }, res => {
         if (settled) return;
         settled = true;
+        const reusedSocket = Boolean(req.reusedSocket);
+        if (init.timings && typeof init.timings === 'object') init.timings.socket_reused = reusedSocket;
         resolve({
           ok: res.statusCode >= 200 && res.statusCode < 300,
           status: res.statusCode,
+          reusedSocket,
           headers: {
             get(name) {
               const v = res.headers[String(name).toLowerCase()];
@@ -194,7 +197,10 @@ export function createPersistentHttpsTransport({
         });
       });
 
-      req.on('socket', sock => { markSocketBusy(sock); });
+      req.on('socket', sock => {
+        markSocketBusy(sock);
+        if (init.timings && typeof init.timings === 'object') init.timings.socket_reused = Boolean(req.reusedSocket);
+      });
 
       const onAbort = () => {
         if (settled) return;
@@ -219,18 +225,26 @@ export function createPersistentHttpsTransport({
     });
   }
 
-  function hasFreeKeepAliveSocket() {
+  function hasFreeKeepAliveSocket(maxIdleAgeMs = null) {
     evictStaleSockets();
     const free = agent.freeSockets;
     if (!free) return false;
+    const now = nowFn();
     for (const list of Object.values(free)) {
-      if (Array.isArray(list) && list.some(sock => sock && !sock.destroyed)) return true;
+      if (!Array.isArray(list)) continue;
+      if (list.some(sock => {
+        if (!sock || sock.destroyed) return false;
+        if (typeof maxIdleAgeMs !== 'number' || maxIdleAgeMs <= 0) return true;
+        const meta = socketMeta.get(sock);
+        return !meta || meta.idleAt === null || (now - meta.idleAt) < maxIdleAgeMs;
+      })) return true;
     }
     return false;
   }
 
   function prewarm() {
-    if (closed || prewarmPending || hasFreeKeepAliveSocket()) return;
+    const freshnessWindow = Number.isFinite(idleSocketMs) && idleSocketMs > 30000 ? 25000 : null;
+    if (closed || prewarmPending || hasFreeKeepAliveSocket(freshnessWindow)) return;
     prewarmPending = true;
     const finishPrewarm = () => { prewarmPending = false; };
     try {
@@ -248,7 +262,10 @@ export function createPersistentHttpsTransport({
         res.once('close', finishPrewarm);
         res.once('error', finishPrewarm);
       });
-      req.on('socket', sock => { markSocketBusy(sock); });
+      req.on('socket', sock => {
+        markSocketBusy(sock);
+        if (init.timings && typeof init.timings === 'object') init.timings.socket_reused = Boolean(req.reusedSocket);
+      });
       req.once('close', finishPrewarm);
       req.on('timeout', () => { finishPrewarm(); req.destroy(); });
       req.on('error', finishPrewarm);
@@ -549,8 +566,9 @@ async function readSseResponse(response, { signal, timeoutSignal, userSignal, id
       while ((sep = buffer.indexOf('\n\n')) >= 0) {
         const block = buffer.slice(0, sep);
         buffer = buffer.slice(sep + 2);
-        processBlock(block);
+        if (processBlock(block)) break;
       }
+      if (completedSeen) break;
     }
     buffer += decoder.decode().replace(/\r\n/g, '\n');
     if (!completedSeen && buffer.trim()) {
@@ -558,11 +576,16 @@ async function readSseResponse(response, { signal, timeoutSignal, userSignal, id
         if (processBlock(block)) break;
       }
     }
-    if (idleTimedOut || (timeoutSignal?.aborted && !userSignal?.aborted)) throw Error('openai_timeout');
+    if (!completedSeen && userSignal?.aborted) {
+      const abortErr = Error('The operation was aborted');
+      abortErr.name = 'AbortError';
+      throw abortErr;
+    }
+    if (!completedSeen && (idleTimedOut || (timeoutSignal?.aborted && !userSignal?.aborted))) throw Error('openai_timeout');
     if (!completedSeen) throw Error('incomplete_response');
     return { answer: (outputText(completedResp) || accText).trim(), usage: completedResp?.usage ?? null };
   } catch (err) {
-    if (idleTimedOut || (timeoutSignal?.aborted && !userSignal?.aborted)) throw Error('openai_timeout');
+    if (!completedSeen && (idleTimedOut || (timeoutSignal?.aborted && !userSignal?.aborted))) throw Error('openai_timeout');
     throw err;
   } finally {
     if (idleTimer) clearTimeout(idleTimer);
@@ -574,6 +597,7 @@ export function createOpenAIHintGenerator({apiKey, model='gpt-5.4-mini', fetchIm
   timeoutMs=10000, idleTimeoutMs=null, returnUsage=false, commandRegistry=null, maxOutputTokensCap=null, dualOutput=false,
   reasoningEffort=undefined, keepAliveMsecs=65000, idleSocketMs=55000 }={}) {
   if (typeof apiKey !== 'string' || !apiKey.trim()) throw Error('openai_key_required');
+  let currentApiKey = apiKey.trim();
   if (typeof model !== 'string' || !/^[a-zA-Z0-9._-]{3,60}$/.test(model)) throw Error('invalid_model_name');
   let persistent = null;
   let effectiveFetch = fetchImpl;
@@ -638,6 +662,8 @@ export function createOpenAIHintGenerator({apiKey, model='gpt-5.4-mini', fetchIm
       ? Math.min(baseTokens, maxOutputTokensCap) : baseTokens;
     const maxAnswerChars = Number.isInteger(command.maxAnswerChars) ? command.maxAnswerChars : (isExtended ? 4000 : 500);
     const dualCap = Math.max(maxAnswerChars, 6000);
+    const singlePlainOutput = wantDual && command.dualOutput === false;
+    const effectiveDualCap = singlePlainOutput ? maxAnswerChars : dualCap;
     const timeoutSignal = AbortSignal.timeout(timeoutMs);
     const effectiveSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
     let systemPrompt = isExtended ? extendedInstructions : instructions;
@@ -732,9 +758,9 @@ export function createOpenAIHintGenerator({apiKey, model='gpt-5.4-mini', fetchIm
     let response;
     try {
       response = await effectiveFetch(ENDPOINT, {
-        method: 'POST', signal: effectiveSignal,
+        method: 'POST', signal: effectiveSignal, timings,
         headers: {
-          Authorization: `Bearer ${apiKey}`,
+          Authorization: `Bearer ${currentApiKey}`,
           'Content-Type': 'application/json',
           ...(wantStream ? { Accept: 'text/event-stream' } : {})
         },
@@ -745,7 +771,10 @@ export function createOpenAIHintGenerator({apiKey, model='gpt-5.4-mini', fetchIm
       throw error;
     }
     const headersMs = performance.now() - reqStarted;
-    if (timings && typeof timings === 'object') timings.headers_ms = headersMs;
+    if (timings && typeof timings === 'object') {
+      timings.headers_ms = headersMs;
+      if (typeof response?.reusedSocket === 'boolean') timings.socket_reused = response.reusedSocket;
+    }
     if (!response?.ok) {
       if (response?.status === 401 || response?.status === 403) throw Error('openai_unauthorized');
       if (response?.status === 429) throw Error('openai_rate_limited');
@@ -760,7 +789,7 @@ export function createOpenAIHintGenerator({apiKey, model='gpt-5.4-mini', fetchIm
         timeoutSignal,
         userSignal: signal,
         idleTimeoutMs: effectiveIdleMs,
-        maxTextChars: wantDual ? dualCap : maxAnswerChars,
+        maxTextChars: wantDual ? effectiveDualCap : maxAnswerChars,
         reqStarted,
         timings,
         onDelta
@@ -775,7 +804,7 @@ export function createOpenAIHintGenerator({apiKey, model='gpt-5.4-mini', fetchIm
         if (timeoutSignal.aborted && !signal?.aborted) throw Error('openai_timeout');
         throw error;
       }
-      if (payload.length > 65536) throw Error('oversized_response');
+      if (payload.length > 131072) throw Error('oversized_response');
       const decoded = JSON.parse(payload);
       if (decoded.status !== 'completed') throw Error('incomplete_response');
       answer = outputText(decoded);
@@ -787,8 +816,8 @@ export function createOpenAIHintGenerator({apiKey, model='gpt-5.4-mini', fetchIm
       return returnUsage ? { ...parsedWrapUp, usage: decodedUsage } : parsedWrapUp;
     }
     if (wantDual) {
-      const parsedDual = parseDualResponse(answer, 480, dualCap, command.dualOutput !== false);
-      if (!parsedDual.text || !parsedDual.fullText || parsedDual.fullText.length > dualCap) throw Error('invalid_answer');
+      const parsedDual = parseDualResponse(answer, 480, effectiveDualCap, command.dualOutput !== false);
+      if (!parsedDual.text || !parsedDual.fullText || parsedDual.fullText.length > effectiveDualCap) throw Error('invalid_answer');
       return returnUsage
         ? {
             text: parsedDual.text,
@@ -808,6 +837,47 @@ export function createOpenAIHintGenerator({apiKey, model='gpt-5.4-mini', fetchIm
     return returnUsage ? {text:answer,usage:decodedUsage} : answer;
   };
   runGenerate.prewarm = () => persistent?.prewarm();
+  runGenerate.setApiKey = nextKey => {
+    if (typeof nextKey === 'string' && nextKey.trim()) currentApiKey = nextKey.trim();
+  };
+  runGenerate.postJson = async ({ body, signal, timeoutMs: reqTimeout = timeoutMs, maxBytes = 131072, timings } = {}) => {
+    const toSig = AbortSignal.timeout(reqTimeout);
+    const effSig = signal ? AbortSignal.any([signal, toSig]) : toSig;
+    const reqStarted = performance.now();
+    let res;
+    try {
+      res = await effectiveFetch(ENDPOINT, {
+        method: 'POST',
+        signal: effSig,
+        timings,
+        headers: { Authorization: `Bearer ${currentApiKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+    } catch (error) {
+      if (toSig.aborted && !signal?.aborted) throw Error('openai_timeout');
+      throw error;
+    }
+    const headersMs = performance.now() - reqStarted;
+    if (timings && typeof timings === 'object') {
+      timings.headers_ms = headersMs;
+      if (typeof res?.reusedSocket === 'boolean') timings.socket_reused = res.reusedSocket;
+    }
+    if (!res?.ok) {
+      if (res?.status === 401 || res?.status === 403) throw Error('openai_unauthorized');
+      if (res?.status === 429) throw Error('openai_rate_limited');
+      throw Error('openai_request_failed');
+    }
+    let payload;
+    try { payload = await res.text(); }
+    catch (error) {
+      if (toSig.aborted && !signal?.aborted) throw Error('openai_timeout');
+      throw error;
+    }
+    if (payload.length > maxBytes) throw Error('oversized_response');
+    const decoded = JSON.parse(payload);
+    if (decoded.status && decoded.status !== 'completed') throw Error('incomplete_response');
+    return decoded;
+  };
   runGenerate.close = () => persistent?.close();
   return runGenerate;
 }
