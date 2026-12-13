@@ -42,7 +42,7 @@ async function readFavicon() {
   } catch { return null; }
 }
 
-export async function serveCalendar(archive, ai, {socketPath}={}) {
+export async function serveCalendar(archive, ai, {socketPath, coachHandler = null}={}) {
   const session = randomBytes(32).toString('hex');
   let aiPending = false;
   const server = http.createServer(async (req,res)=>{
@@ -166,6 +166,10 @@ export async function serveCalendar(archive, ai, {socketPath}={}) {
           }
           break;
         }
+        case '/coach':
+          if (typeof coachHandler !== 'function') throw Error('coach_module_not_configured');
+          result = await coachHandler(args);
+          break;
         default: res.writeHead(404).end(); return;
       }
       res.writeHead(200,{'Content-Type':'application/json; charset=utf-8'}).end(JSON.stringify(result));

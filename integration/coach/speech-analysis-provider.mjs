@@ -1,0 +1,502 @@
+/**
+ * FF-207: SpeechAnalysisProvider abstraction, Astra/Terra/Mock providers,
+ * pause-aware <=20 min clip splitter with offset mapping, and DELETE /v1/files/{id} retry queue.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { MAX_INLINE_AUDIO_BYTES, MAX_FILES_API_BYTES } from './manual-audio-source.mjs';
+
+const OPENAI_FILES_URL = 'https://api.openai.com/v1/files';
+const OPENAI_RESPONSES_URL = 'https://api.openai.com/v1/responses';
+const OPENAI_BATCHES_URL = 'https://api.openai.com/v1/batches';
+
+export function splitAudioIntoClips({
+  durationMs,
+  pauseRangesMs = [],
+  maxClipMinutes = 20,
+  targetClipMinutes = 8,
+  minClipMinutes = 2
+} = {}) {
+  const totalMs = Math.max(0, Math.round(Number(durationMs) || 0));
+  if (totalMs <= 0) return [];
+  const maxMs = Math.round(maxClipMinutes * 60_000);
+  const targetMs = Math.min(maxMs, Math.round(targetClipMinutes * 60_000));
+  const minMs = Math.round(minClipMinutes * 60_000);
+
+  if (totalMs <= maxMs) {
+    return [{
+      clipIndex: 0,
+      startMs: 0,
+      endMs: totalMs,
+      durationMs: totalMs,
+      toOriginalMs: offset => Math.max(0, Math.min(totalMs, Math.round(offset)))
+    }];
+  }
+
+  const pauseMidpoints = [...(Array.isArray(pauseRangesMs) ? pauseRangesMs : [])]
+    .filter(p => Number.isFinite(p?.startMs) && Number.isFinite(p?.endMs) && p.endMs >= p.startMs)
+    .map(p => Math.round((p.startMs + p.endMs) / 2))
+    .sort((a, b) => a - b);
+
+  const clips = [];
+  let cursor = 0;
+  let clipIndex = 0;
+
+  while (cursor < totalMs) {
+    const remaining = totalMs - cursor;
+    if (remaining <= maxMs) {
+      const start = cursor;
+      const end = totalMs;
+      clips.push({
+        clipIndex,
+        startMs: start,
+        endMs: end,
+        durationMs: end - start,
+        toOriginalMs: offset => start + Math.max(0, Math.round(offset))
+      });
+      break;
+    }
+
+    const idealEnd = cursor + targetMs;
+    const hardEnd = cursor + maxMs;
+    const minEnd = cursor + minMs;
+
+    const candidatePauses = pauseMidpoints.filter(mp => mp >= minEnd && mp <= hardEnd);
+    let splitPoint = hardEnd;
+    if (candidatePauses.length) {
+      candidatePauses.sort((a, b) => Math.abs(a - idealEnd) - Math.abs(b - idealEnd));
+      splitPoint = candidatePauses[0];
+    } else {
+      splitPoint = Math.min(hardEnd, idealEnd);
+    }
+
+    const start = cursor;
+    clips.push({
+      clipIndex,
+      startMs: start,
+      endMs: splitPoint,
+      durationMs: splitPoint - start,
+      toOriginalMs: offset => start + Math.max(0, Math.round(offset))
+    });
+    cursor = splitPoint;
+    clipIndex += 1;
+  }
+
+  return clips;
+}
+
+export class FileDeleteRetryQueue {
+  constructor({ queuePath } = {}) {
+    this.queuePath = queuePath ? path.resolve(queuePath) : null;
+    this.items = new Map();
+    if (this.queuePath && fs.existsSync(this.queuePath)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(this.queuePath, 'utf8'));
+        for (const item of Array.isArray(parsed) ? parsed : []) {
+          if (item?.fileId) this.items.set(item.fileId, item);
+        }
+      } catch {}
+    }
+  }
+
+  _persist() {
+    if (!this.queuePath) return;
+    fs.mkdirSync(path.dirname(this.queuePath), { recursive: true });
+    fs.writeFileSync(this.queuePath, JSON.stringify([...this.items.values()], null, 2), { encoding: 'utf8', mode: 0o600 });
+  }
+
+  enqueue(fileId, reason = 'delete_failed') {
+    if (!fileId) return;
+    const prev = this.items.get(fileId) || { fileId, attempts: 0, createdAtUtc: new Date().toISOString() };
+    this.items.set(fileId, {
+      ...prev,
+      lastReason: String(reason).slice(0, 120),
+      updatedAtUtc: new Date().toISOString()
+    });
+    this._persist();
+  }
+
+  listPending() {
+    return [...this.items.values()];
+  }
+
+  async flush({ apiKey, fetchImpl = globalThis.fetch } = {}) {
+    const results = [];
+    for (const item of [...this.items.values()]) {
+      try {
+        const res = await fetchImpl(`${OPENAI_FILES_URL}/${encodeURIComponent(item.fileId)}`, {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${apiKey}` }
+        });
+        if (res.ok || res.status === 404) {
+          this.items.delete(item.fileId);
+          results.push({ fileId: item.fileId, deleted: true, status: res.status });
+        } else {
+          item.attempts += 1;
+          item.lastReason = `http_${res.status}`;
+          this.items.set(item.fileId, item);
+          results.push({ fileId: item.fileId, deleted: false, status: res.status });
+        }
+      } catch {
+        item.attempts += 1;
+        item.lastReason = 'network_error';
+        this.items.set(item.fileId, item);
+        results.push({ fileId: item.fileId, deleted: false, status: 0 });
+      }
+    }
+    this._persist();
+    return results;
+  }
+}
+
+function isolateUntrustedTranscript(text) {
+  const safe = String(text ?? '')
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '')
+    .replace(/<\/?SOURCE_TEXT>/gi, '[TAG_STRIPPED]');
+  return `<SOURCE_TEXT>\n${safe}\n</SOURCE_TEXT>`;
+}
+
+export class MockOfflineProvider {
+  constructor({ modelId = 'mock-offline-coach' } = {}) {
+    this.modelId = modelId;
+    this.providerName = 'mock_offline';
+  }
+
+  async analyze({
+    mode = 'audio_plus_transcript',
+    transcriptText = '',
+    acousticMetrics = null,
+    speakerLabel = 'Iwo',
+    language = 'pl',
+    clip = null
+  } = {}) {
+    const firstQuote = String(transcriptText || '')
+      .split(/\r?\n/)
+      .map(l => l.trim())
+      .find(l => l.length > 10 && !/^</.test(l)) || '';
+
+    const hasAudio = mode !== 'text_only' && mode !== 'pdf_only';
+    return {
+      provider: this.providerName,
+      modelId: this.modelId,
+      mode,
+      usage: { input_tokens: Math.max(120, Math.round(transcriptText.length / 4)), output_tokens: 420 },
+      rawReport: {
+        schemaVersion: '1.0',
+        mode,
+        language,
+        speakerLabel,
+        executiveCoach: {
+          overallScore: 3.8,
+          summary: firstQuote ? 'Struktura wymaga szybszego BLUF przed detalami technicznymi.' : 'Brak pelnego kontekstu wypowiedzi.',
+          recommendedFrameworks: ['BLUF', 'PREP', 'PIRD'],
+          dimensions: {
+            clarity: 3.7,
+            conciseness: 3.4,
+            executivePresence: 4.0,
+            recommendationStructure: 3.8
+          },
+          rewrites: firstQuote
+            ? [{
+                timestampMs: clip?.startMs ?? 0,
+                originalUtterance: firstQuote,
+                improvedExecutiveVersion: firstQuote,
+                framework: 'BLUF',
+                rationale: 'Prowadzenie od glownej decyzji i wplywu skraca czas spotkania.'
+              }]
+            : []
+        },
+        voiceCoach: hasAudio
+          ? {
+              status: 'evaluated',
+              objectiveMeasurements: {
+                paceWpm: acousticMetrics?.paceWpm ?? 138,
+                avgPauseMs: acousticMetrics?.avgPauseMs ?? 420,
+                pitchMeanHz: acousticMetrics?.pitchMeanHz ?? 118,
+                dynamicRangeDb: acousticMetrics?.dynamicRangeDb ?? 14.2,
+                fillerWordCount: acousticMetrics?.fillerWordCount ?? 2
+              },
+              subjectiveObservations: {
+                dictionScore: 4.1,
+                intonationScore: 3.9,
+                sentenceEndingsQualityScore: 3.8,
+                notes: ['Dobra slyszalnosc sylab, warto utrzymac energie w ostatnim slowie zdania.']
+              }
+            }
+          : {
+              status: 'not_evaluated',
+              unavailableReason: mode === 'pdf_only' ? 'pdf_only_mode' : 'text_only_mode',
+              objectiveMeasurements: null,
+              subjectiveObservations: null
+            },
+        englishCoach: language === 'en' ? { status: 'evaluated', items: [] } : { status: 'not_applicable', items: [] },
+        polishCoach: language === 'pl' ? {
+          overallScore: 3.9,
+          dictionScore: 4.0,
+          clarityScore: 3.8,
+          corpSpeakCount: 0,
+          observations: ['Czytelna struktura zdan, ogranicz wtrącenia z angielskiego tam gdzie polski odpowiednik jest precyzyjniejszy.']
+        } : { status: 'not_applicable' },
+        meetingPerformanceCoach: {
+          overallScore: 3.9,
+          goalAchieved: true,
+          ownersAssigned: true,
+          deadlinesSpecified: false,
+          estimatedWasteMinutes: 5,
+          estimatedWasteCostPln: Number(((5 / 60) * 140).toFixed(2))
+        },
+        postMeetingSummary: {
+          topImprovements: ['BLUF na starcie wypowiedzi', 'Domkniecie terminow wlascicieli', 'Utrzymanie tempa koncowego'],
+          topActions: ['Rozpocznij kolejne statusy od 1 zdania rekomendacji', 'Potwierdzaj date przy kazdym tasku', 'Zrob 5-minutowe cwiczenie dykcyjne'],
+          nextDayDrill: 'Przeformuluj rekomendacje projektowa w schemacie BLUF (max 30 sekund).',
+          confidenceScore: 0.86
+        }
+      }
+    };
+  }
+}
+
+export class TerraTextProvider {
+  constructor({ apiKey, modelId = 'gpt-6.1-terra', fetchImpl = globalThis.fetch, timeoutMs = 45000 } = {}) {
+    if (!apiKey) throw Error('openai_api_key_required');
+    this.apiKey = apiKey.trim();
+    this.modelId = modelId;
+    this.fetchImpl = fetchImpl;
+    this.timeoutMs = timeoutMs;
+  }
+
+  async analyze({ transcriptText = '', instruction = '', responseSchema = null } = {}) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    try {
+      const payload = {
+        model: this.modelId,
+        store: false,
+        max_output_tokens: 4500,
+        input: [
+          {
+            role: 'developer',
+            content: `${instruction || 'Analyze communication strictly from SOURCE_TEXT and output JSON.'}`
+          },
+          {
+            role: 'user',
+            content: isolateUntrustedTranscript(transcriptText)
+          }
+        ]
+      };
+      if (responseSchema) {
+        payload.text = { format: { type: 'json_schema', name: 'coach_report', schema: responseSchema, strict: true } };
+      }
+      const res = await this.fetchImpl(OPENAI_RESPONSES_URL, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${this.apiKey}`
+        },
+        body: JSON.stringify(payload),
+        signal: controller.signal
+      });
+      if (!res.ok) {
+        const err = Error(`openai_http_${res.status}`);
+        err.httpStatus = res.status;
+        if (res.status === 429) err.errorCode = 'insufficient_quota';
+        throw err;
+      }
+      const data = await res.json();
+      const textOut = data?.output_text || data?.output?.[0]?.content?.[0]?.text || '{}';
+      return {
+        provider: 'openai_terra',
+        modelId: this.modelId,
+        mode: 'text_only',
+        usage: data?.usage ?? null,
+        rawReport: JSON.parse(textOut)
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}
+
+export class AstraAudioProvider {
+  constructor({
+    apiKey,
+    modelId = 'gpt-6.3-astra',
+    fetchImpl = globalThis.fetch,
+    deleteQueue = new FileDeleteRetryQueue(),
+    timeoutMs = 120000
+  } = {}) {
+    if (!apiKey) throw Error('openai_api_key_required');
+    this.apiKey = apiKey.trim();
+    this.modelId = modelId;
+    this.fetchImpl = fetchImpl;
+    this.deleteQueue = deleteQueue;
+    this.timeoutMs = timeoutMs;
+  }
+
+  async _uploadFile(filePath) {
+    const bytes = fs.readFileSync(filePath);
+    if (bytes.length > MAX_FILES_API_BYTES) {
+      throw Error('audio_exceeds_100mb_limit');
+    }
+    const form = new FormData();
+    form.append('purpose', 'user_data');
+    form.append('file', new Blob([bytes]), path.basename(filePath));
+
+    const res = await this.fetchImpl(OPENAI_FILES_URL, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${this.apiKey}` },
+      body: form
+    });
+    if (!res.ok) {
+      const err = Error(`openai_file_upload_http_${res.status}`);
+      err.httpStatus = res.status;
+      throw err;
+    }
+    const body = await res.json();
+    if (!body?.id) throw Error('openai_file_upload_missing_id');
+    return body.id;
+  }
+
+  async _deleteFile(fileId) {
+    if (!fileId) return { deleted: true };
+    try {
+      const res = await this.fetchImpl(`${OPENAI_FILES_URL}/${encodeURIComponent(fileId)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${this.apiKey}` }
+      });
+      if (!res.ok && res.status !== 404) {
+        this.deleteQueue.enqueue(fileId, `http_${res.status}`);
+        return { deleted: false, queuedForRetry: true, status: res.status };
+      }
+      return { deleted: true, status: res.status };
+    } catch (err) {
+      this.deleteQueue.enqueue(fileId, err?.message || 'network_error');
+      return { deleted: false, queuedForRetry: true };
+    }
+  }
+
+  async analyzeAudioClip({
+    filePath,
+    transcriptText = '',
+    instruction = '',
+    mode = 'sync',
+    responseSchema = null
+  } = {}) {
+    const stat = fs.statSync(filePath);
+    if (stat.size > MAX_FILES_API_BYTES) {
+      throw Error('audio_exceeds_100mb_limit');
+    }
+
+    let uploadedFileId = null;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+
+    try {
+      let audioPart;
+      if (stat.size <= MAX_INLINE_AUDIO_BYTES) {
+        const b64 = fs.readFileSync(filePath).toString('base64');
+        const ext = path.extname(filePath).toLowerCase().replace('.', '') || 'wav';
+        audioPart = {
+          type: 'input_audio',
+          input_audio: { data: b64, format: ext === 'm4a' ? 'mp3' : ext }
+        };
+      } else {
+        uploadedFileId = await this._uploadFile(filePath);
+        audioPart = {
+          type: 'input_file',
+          file_id: uploadedFileId
+        };
+      }
+
+      const contentParts = [audioPart];
+      if (transcriptText) {
+        contentParts.push({ type: 'input_text', text: isolateUntrustedTranscript(transcriptText) });
+      }
+
+      const bodyPayload = {
+        model: this.modelId,
+        store: false,
+        max_output_tokens: 6000,
+        input: [
+          {
+            role: 'developer',
+            content: instruction || 'Analyze executive speech, voice prosody, and language cleanly in JSON.'
+          },
+          {
+            role: 'user',
+            content: contentParts
+          }
+        ]
+      };
+      if (responseSchema) {
+        bodyPayload.text = { format: { type: 'json_schema', name: 'coach_report', schema: responseSchema, strict: true } };
+      }
+
+      if (mode === 'batch') {
+        const batchRes = await this.fetchImpl(OPENAI_BATCHES_URL, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${this.apiKey}`
+          },
+          body: JSON.stringify({
+            endpoint: '/v1/responses',
+            completion_window: '24h',
+            requests: [{ custom_id: crypto.randomUUID(), body: bodyPayload }]
+          }),
+          signal: controller.signal
+        });
+        if (!batchRes.ok) {
+          const err = Error(`openai_batch_http_${batchRes.status}`);
+          err.httpStatus = batchRes.status;
+          throw err;
+        }
+        const batchObj = await batchRes.json();
+        return {
+          provider: 'openai_astra_batch',
+          modelId: this.modelId,
+          mode: 'audio_plus_transcript',
+          queued: true,
+          batchId: batchObj.id,
+          uploadedFileId
+        };
+      }
+
+      const res = await this.fetchImpl(OPENAI_RESPONSES_URL, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${this.apiKey}`
+        },
+        body: JSON.stringify(bodyPayload),
+        signal: controller.signal
+      });
+      if (!res.ok) {
+        const err = Error(`openai_http_${res.status}`);
+        err.httpStatus = res.status;
+        if (res.status === 429) {
+          try {
+            const detail = await res.json();
+            if (detail?.error?.code === 'insufficient_quota') err.errorCode = 'insufficient_quota';
+          } catch {}
+        }
+        throw err;
+      }
+      const resp = await res.json();
+      const textOut = resp?.output_text || resp?.output?.[0]?.content?.[0]?.text || '{}';
+      return {
+        provider: 'openai_astra',
+        modelId: this.modelId,
+        mode: transcriptText ? 'audio_plus_transcript' : 'audio_only',
+        usage: resp?.usage ?? null,
+        rawReport: JSON.parse(textOut)
+      };
+    } finally {
+      clearTimeout(timer);
+      if (uploadedFileId) {
+        await this._deleteFile(uploadedFileId);
+      }
+    }
+  }
+}

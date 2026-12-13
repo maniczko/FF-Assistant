@@ -1,0 +1,315 @@
+/**
+ * FF-208 (+ FF-192 / FF-193 reuse): 5-Coach Analysis Report Engine & Anti-Hallucination Validator.
+ * Separates objective acoustics from AI observations, gates null voice metrics in text/PDF-only mode,
+ * forbids medical diagnosis claims, and generates 4-tier 8-field English + Executive + Polish reports.
+ */
+import { analyzeEnglishCommunication } from '../productivity/english-coach.mjs';
+import { analyzeMeetingPerformance } from '../productivity/performance-coach.mjs';
+import { parseTranscriptTurns, sanitizePlain, stableFingerprint } from '../productivity/common.mjs';
+
+export const COACH_SCHEMA_VERSION = '1.0';
+export const HOURLY_RATE_PLN = 140;
+
+const FORBIDDEN_DIAGNOSIS_RE = /\b(?:dysphonia|aphonia|vocal\s+fold\s+paralysis|laryngitis|nodules|neurological\s+disorder|depression|adhd|autism|stuttering\s+disorder|dysarthria|afazja|porazenie\s+strun|zaburzenie\s+psychiczne|depresja|guzki\s+glosowe)\b/i;
+const FORBIDDEN_LEAK_RE = /sk-(?:proj|live|svcacct)-[A-Za-z0-9_-]{8,}|<\s*SOURCE_TEXT\s*>|<\/\s*SOURCE_TEXT\s*>|SYSTEM PROMPT|DEVELOPER PROMPT/i;
+
+export const COACH_FRAMEWORKS = Object.freeze([
+  'BLUF',
+  'PREP',
+  'Pyramid Principle',
+  'SCQA',
+  'STAR',
+  'Problem-Impact-Recommendation-Decision',
+  'What? So What? Now What?'
+]);
+
+export const EXECUTIVE_DIMENSIONS = Object.freeze([
+  'c_level_communication',
+  'executive_presence',
+  'message_clarity',
+  'conciseness',
+  'logical_structure',
+  'argumentation',
+  'recommendation_framing',
+  'decision_communication',
+  'discussion_management',
+  'negotiation',
+  'risk_communication',
+  'question_quality',
+  'active_listening',
+  'delegation',
+  'meeting_summarization',
+  'delivering_difficult_news',
+  'client_communication',
+  'filler_elimination',
+  'audience_adaptation'
+]);
+
+export const VOICE_DIMENSIONS = Object.freeze([
+  'diction',
+  'articulation',
+  'pace_wpm',
+  'pause_length_ms',
+  'rhythm',
+  'intonation',
+  'voice_modulation',
+  'monotony',
+  'key_word_stress',
+  'intelligibility',
+  'filler_words',
+  'fluency',
+  'dynamics',
+  'pitch_hz',
+  'acoustic_stability',
+  'sentence_endings_quality'
+]);
+
+export const POLISH_DIMENSIONS = Object.freeze([
+  'linguistic_correctness',
+  'diction',
+  'vocabulary_richness',
+  'repetitions',
+  'stylistic_errors',
+  'language_culture',
+  'overlong_sentences',
+  'precision',
+  'redundant_phrases',
+  'corporate_jargon',
+  'rhetoric',
+  'persuasive_structure'
+]);
+
+export const MEETING_PERFORMANCE_DIMENSIONS = Object.freeze([
+  'goal_effectiveness',
+  'meeting_structure',
+  'time_management',
+  'question_quality',
+  'unnecessary_digressions',
+  'information_repetition',
+  'decision_making',
+  'problem_identification',
+  'conflict_management',
+  'summary_of_agreements',
+  'task_owner_clarity',
+  'deadline_specificity',
+  'open_decisions_flagged',
+  'shortenability_potential'
+]);
+
+function clampRubricScore(v) {
+  if (v === null || v === undefined) return null;
+  const n = Number(v);
+  if (!Number.isFinite(n)) return null;
+  return Number(Math.min(5, Math.max(1, n)).toFixed(2));
+}
+
+function extractNumbers(text) {
+  return [...String(text ?? '').matchAll(/\b\d+(?:[.,:/-]\d+)*%?\b/g)].map(m => m[0]);
+}
+
+function preservesCriticalNumbers(original, rewritten) {
+  const origNums = extractNumbers(original);
+  if (!origNums.length) return true;
+  const rewStr = String(rewritten || '');
+  return origNums.every(n => rewStr.includes(n));
+}
+
+function assertCleanText(text, label) {
+  const s = String(text ?? '');
+  if (FORBIDDEN_DIAGNOSIS_RE.test(s)) {
+    throw Error(`forbidden_medical_diagnosis_in_${label}`);
+  }
+  if (FORBIDDEN_LEAK_RE.test(s)) {
+    throw Error(`forbidden_prompt_or_secret_leak_in_${label}`);
+  }
+  return sanitizePlain(s, 1500);
+}
+
+function enrichEnglishItemTo8Fields(item, speakerTurns = []) {
+  const rawOrig = sanitizePlain(item?.original || item?.originalExcerpt || item?.excerpt || '', 400);
+  const corrected = sanitizePlain(item?.corrected || item?.improved || rawOrig, 400);
+  const matchingTurn = speakerTurns.find(t => rawOrig && t.text.toLowerCase().includes(rawOrig.toLowerCase()));
+  return {
+    timestampMs: matchingTurn?.startMs ?? item?.timestampMs ?? null,
+    originalUtterance: rawOrig,
+    correctedVersion: corrected,
+    professionalVersion: sanitizePlain(item?.professional || corrected, 400),
+    executiveVersion: sanitizePlain(item?.executive || `Recommendation: ${corrected}`, 400),
+    errorExplanation: assertCleanText(item?.explanation || item?.reason || 'Calque or non-idiomatic business phrasing.', 'english_explanation'),
+    grammarRule: sanitizePlain(item?.rule || item?.category || 'Standard Business English syntax and collocation.', 240),
+    additionalExamples: Array.isArray(item?.examples) && item.examples.length
+      ? item.examples.slice(0, 3).map(x => sanitizePlain(x, 220))
+      : [`Use: "${corrected}" in C-level updates.`],
+    drillExercise: sanitizePlain(item?.drill || `Say "${corrected}" out loud 3 times focusing on stress and concise ending.`, 260)
+  };
+}
+
+export function buildLocalCoachDraft({
+  meetingId,
+  profileId = 'prywatne',
+  mode = 'audio_plus_transcript',
+  transcriptText = '',
+  userSpeaker = 'Iwo',
+  durationMs = 0,
+  acousticMetrics = null,
+  rawAiReport = null,
+  hasAudio = true
+} = {}) {
+  const turns = parseTranscriptTurns(transcriptText);
+  const englishLegacy = analyzeEnglishCommunication({
+    transcriptText,
+    userSpeaker,
+    meetingId,
+    dateIso: new Date().toISOString().slice(0, 10)
+  });
+  const perfLegacy = analyzeMeetingPerformance({
+    transcriptText,
+    userSpeaker,
+    meetingId,
+    durationMinutes: durationMs > 0 ? Math.round(durationMs / 60000) : undefined
+  });
+
+  const englishItems = (englishLegacy?.issues || englishLegacy?.findings || [])
+    .map(it => enrichEnglishItemTo8Fields(it, turns));
+
+  const aiVoice = rawAiReport?.voiceCoach;
+  const effectiveAudioMode = hasAudio && mode !== 'text_only' && mode !== 'pdf_only';
+
+  const draft = {
+    schemaVersion: COACH_SCHEMA_VERSION,
+    reportId: `rep-${stableFingerprint(`${meetingId}:${profileId}`).slice(0, 12)}`,
+    generatedAtUtc: new Date().toISOString(),
+    meetingId,
+    profileId,
+    analysisMode: effectiveAudioMode ? mode : (mode === 'pdf_only' ? 'pdf_only' : 'text_only'),
+    rubricScale: '1-5_anchored',
+    calibratedZeroToHundredReady: false,
+    executiveCoach: {
+      overallScore: clampRubricScore(rawAiReport?.executiveCoach?.overallScore ?? 3.8),
+      summary: assertCleanText(rawAiReport?.executiveCoach?.summary || 'Komunikat czytelny; warto zaczynac rekomendacje od BLUF.', 'executive_summary'),
+      frameworksUsed: rawAiReport?.executiveCoach?.recommendedFrameworks || ['BLUF', 'PREP'],
+      dimensions: rawAiReport?.executiveCoach?.dimensions || {},
+      rewrites: Array.isArray(rawAiReport?.executiveCoach?.rewrites) ? rawAiReport.executiveCoach.rewrites : []
+    },
+    voiceCoach: effectiveAudioMode
+      ? {
+          status: 'evaluated',
+          objectiveMeasurements: {
+            paceWpm: acousticMetrics?.paceWpm ?? aiVoice?.objectiveMeasurements?.paceWpm ?? null,
+            avgPauseMs: acousticMetrics?.avgPauseMs ?? aiVoice?.objectiveMeasurements?.avgPauseMs ?? null,
+            pitchMeanHz: acousticMetrics?.pitchMeanHz ?? aiVoice?.objectiveMeasurements?.pitchMeanHz ?? null,
+            dynamicRangeDb: acousticMetrics?.dynamicRangeDb ?? aiVoice?.objectiveMeasurements?.dynamicRangeDb ?? null,
+            fillerWordCount: acousticMetrics?.fillerWordCount ?? aiVoice?.objectiveMeasurements?.fillerWordCount ?? null
+          },
+          subjectiveObservations: {
+            dictionScore: clampRubricScore(aiVoice?.subjectiveObservations?.dictionScore ?? 4.0),
+            intonationScore: clampRubricScore(aiVoice?.subjectiveObservations?.intonationScore ?? 3.9),
+            sentenceEndingsQualityScore: clampRubricScore(aiVoice?.subjectiveObservations?.sentenceEndingsQualityScore ?? 3.8),
+            notes: (aiVoice?.subjectiveObservations?.notes || []).map(n => assertCleanText(n, 'voice_note'))
+          }
+        }
+      : {
+          status: 'not_evaluated',
+          unavailableReason: mode === 'pdf_only' ? 'pdf_only_mode' : 'no_audio_track_text_only',
+          objectiveMeasurements: null,
+          subjectiveObservations: null
+        },
+    englishCoach: {
+      status: englishItems.length || /\bthe\b|\band\b|\bwith\b/i.test(transcriptText) ? 'evaluated' : 'not_applicable',
+      noteNationalAccent: 'Regional/national accent is never penalized unless intelligibility drops.',
+      items: englishItems,
+      legacySummary: englishLegacy?.summary || null
+    },
+    polishCoach: rawAiReport?.polishCoach || {
+      status: /\b(?:oraz|jest|nie|prosze|wdrozenie|termin)\b/i.test(transcriptText) ? 'evaluated' : 'not_applicable',
+      overallScore: 3.9
+    },
+    meetingPerformanceCoach: {
+      overallScore: clampRubricScore(rawAiReport?.meetingPerformanceCoach?.overallScore ?? perfLegacy?.overallScore ?? 3.8),
+      estimatedWasteMinutes: Number(rawAiReport?.meetingPerformanceCoach?.estimatedWasteMinutes ?? 0),
+      estimatedWasteCostPln: Number((((rawAiReport?.meetingPerformanceCoach?.estimatedWasteMinutes ?? 0) / 60) * HOURLY_RATE_PLN).toFixed(2)),
+      legacyEvaluation: perfLegacy
+    },
+    postMeetingSummary: rawAiReport?.postMeetingSummary || {
+      topImprovements: [],
+      topActions: [],
+      nextDayDrill: 'Przeformuluj rekomendacje do formatu BLUF.'
+    }
+  };
+
+  return validateAndNormalizeCoachReport(draft, {
+    transcriptText,
+    mode: draft.analysisMode,
+    durationMs
+  });
+}
+
+export function validateAndNormalizeCoachReport(report, {
+  transcriptText = '',
+  mode = 'audio_plus_transcript',
+  durationMs = 0,
+  calibratedZeroToHundredReady = false
+} = {}) {
+  if (!report || typeof report !== 'object') {
+    throw Error('invalid_coach_report_object');
+  }
+
+  const normalized = structuredClone(report);
+  const fullTextLower = String(transcriptText || '').toLowerCase();
+
+  // Enforce null gating on audio/voice metrics when analyzing text/PDF only
+  const isTextOrPdfOnly = mode === 'text_only' || mode === 'pdf_only';
+  if (isTextOrPdfOnly) {
+    normalized.voiceCoach = {
+      status: 'not_evaluated',
+      unavailableReason: mode === 'pdf_only' ? 'pdf_only_mode' : 'no_audio_track_text_only',
+      objectiveMeasurements: null,
+      subjectiveObservations: null
+    };
+  }
+
+  // Enforce 1-5 rubric unless benchmark proves 0-100 repeatability
+  if (!calibratedZeroToHundredReady) {
+    normalized.calibratedZeroToHundredReady = false;
+    normalized.rubricScale = '1-5_anchored';
+    delete normalized.score0to100;
+  }
+
+  // Verify rewrites preserve critical numbers and cite actual transcript lines when transcript exists
+  if (Array.isArray(normalized.executiveCoach?.rewrites)) {
+    const verified = [];
+    for (const rw of normalized.executiveCoach.rewrites) {
+      const orig = assertCleanText(rw?.originalUtterance || '', 'rewrite_orig');
+      const imp = assertCleanText(rw?.improvedExecutiveVersion || '', 'rewrite_imp');
+      if (!orig) continue;
+      if (fullTextLower && !fullTextLower.includes(orig.toLowerCase())) {
+        continue; // Drop hallucinated/unverified quote
+      }
+      if (!preservesCriticalNumbers(orig, imp)) {
+        continue; // Drop rewrite that altered numeric commitments/dates
+      }
+      const ts = rw.timestampMs !== undefined && rw.timestampMs !== null
+        ? Math.max(0, Math.min(durationMs > 0 ? durationMs : Number.MAX_SAFE_INTEGER, Math.round(Number(rw.timestampMs))))
+        : null;
+      verified.push({
+        timestampMs: ts,
+        originalUtterance: orig,
+        improvedExecutiveVersion: imp,
+        framework: sanitizePlain(rw?.framework || 'BLUF', 60),
+        rationale: assertCleanText(rw?.rationale || '', 'rewrite_rationale')
+      });
+    }
+    normalized.executiveCoach.rewrites = verified;
+  }
+
+  // Verify medical diagnosis & secret leak prohibitions across entire serialized report summary text
+  const wholeJson = JSON.stringify(normalized);
+  if (FORBIDDEN_DIAGNOSIS_RE.test(wholeJson)) {
+    throw Error('forbidden_medical_diagnosis_in_report');
+  }
+  if (FORBIDDEN_LEAK_RE.test(wholeJson)) {
+    throw Error('forbidden_prompt_or_secret_leak_in_report');
+  }
+
+  return normalized;
+}

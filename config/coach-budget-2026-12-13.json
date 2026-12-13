@@ -1,0 +1,87 @@
+{
+  "schemaVersion": "1.0",
+  "purpose": "Executive Communication Coach pricing and prepaid $10 wallet budget policy (FF-233, FF-238)",
+  "currency": "USD",
+  "source": "https://platform.openai.com/docs/pricing",
+  "updatedAt": "2026-12-13",
+  "validUntil": "2027-01-12",
+  "wallet": {
+    "initialBalanceUsd": 10.0,
+    "hardFloorReserveUsd": 2.5,
+    "pocMaxUsd": 2.0
+  },
+  "limits": {
+    "perMeetingUsd": 1.0,
+    "dailyUsd": 1.5,
+    "monthlyUsd": 7.5,
+    "maxInputTokens": 272000,
+    "maxOutputTokens": 6000,
+    "maxAudioMinutesPerClip": 20,
+    "maxAudioFileMiB": 100,
+    "maxInlineAudioMiB": 50,
+    "backfillMaxAutoFiles": 0
+  },
+  "defaults": {
+    "executionMode": "batch",
+    "batchDiscount": 0.5,
+    "vadSpeechRatio": 0.35,
+    "defaultAudioModelId": "gpt-6.3-astra",
+    "defaultTextModelId": "gpt-6.1-terra",
+    "liveAssistantModelId": "gpt-5.4-mini"
+  },
+  "models": {
+    "gpt-6.3-astra": {
+      "modelId": "gpt-6.3-astra",
+      "supportsAudioInput": true,
+      "supportsStructuredOutputs": true,
+      "inputUsdPerMillionTokens": 8.0,
+      "audioInputUsdPerMillionTokens": 8.0,
+      "outputUsdPerMillionTokens": 40.0,
+      "audioTokensPerMinute": 1200,
+      "batchDiscount": 0.5,
+      "longContextThresholdTokens": 272000,
+      "longContextMultiplier": 2.0,
+      "maxOutputTokens": 6000
+    },
+    "gpt-6.1-terra": {
+      "modelId": "gpt-6.1-terra",
+      "supportsAudioInput": false,
+      "supportsStructuredOutputs": true,
+      "inputUsdPerMillionTokens": 1.0,
+      "audioInputUsdPerMillionTokens": 0.0,
+      "outputUsdPerMillionTokens": 5.0,
+      "audioTokensPerMinute": 0,
+      "batchDiscount": 0.5,
+      "longContextThresholdTokens": 272000,
+      "longContextMultiplier": 2.0,
+      "maxOutputTokens": 6000
+    },
+    "gpt-5.4-mini": {
+      "modelId": "gpt-5.4-mini",
+      "supportsAudioInput": false,
+      "supportsStructuredOutputs": true,
+      "inputUsdPerMillionTokens": 0.75,
+      "audioInputUsdPerMillionTokens": 0.0,
+      "outputUsdPerMillionTokens": 4.5,
+      "audioTokensPerMinute": 0,
+      "batchDiscount": 0.5,
+      "longContextThresholdTokens": 272000,
+      "longContextMultiplier": 2.0,
+      "maxOutputTokens": 4000
+    },
+    "gpt-transcribe": {
+      "modelId": "gpt-transcribe",
+      "supportsAudioInput": true,
+      "supportsStructuredOutputs": false,
+      "inputUsdPerMillionTokens": 2.5,
+      "audioInputUsdPerMillionTokens": 2.5,
+      "outputUsdPerMillionTokens": 10.0,
+      "audioPerMinuteUsd": 0.0045,
+      "audioTokensPerMinute": 1200,
+      "batchDiscount": 1.0,
+      "longContextThresholdTokens": 272000,
+      "longContextMultiplier": 1.0,
+      "maxOutputTokens": 4000
+    }
+  }
+}
