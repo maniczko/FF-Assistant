@@ -39,6 +39,9 @@ Add-Type -AssemblyName System.Runtime.WindowsRuntime
 $asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
     $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'
 })[0]
+$asTaskProgress = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+    $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncActionWithProgress`1'
+})[0]
 
 function Await-WinRtOp {
     param($WinRtTask, [Type]$ResultType)
@@ -77,9 +80,10 @@ if (-not $prep.CanTranscode) {
     throw ("WMF_TRANSCODE_UNSUPPORTED:" + [string]$prep.FailureReason)
 }
 $op = $prep.TranscodeAsync()
-while ($op.Status -eq 'Started') { Start-Sleep -Milliseconds 100 }
-if ($op.Status -ne 'Completed') {
-    throw ("WMF_TRANSCODE_FAILED:" + [string]$op.ErrorCode)
+$transcodeTask = $asTaskProgress.MakeGenericMethod([double]).Invoke($null, @($op))
+$transcodeTask.Wait(-1) | Out-Null
+if ($transcodeTask.Status -ne [System.Threading.Tasks.TaskStatus]::RanToCompletion) {
+    throw ("WMF_TRANSCODE_FAILED:" + [string]$transcodeTask.Status)
 }
 
 $res = [pscustomobject]@{

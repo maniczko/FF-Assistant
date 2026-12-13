@@ -109,6 +109,19 @@ test('FF-206 / FF-210: validates 20 media fixtures (.wav/.mp3/.m4a/.mp4/.ogg/.we
   const fakeMp3 = path.join(dir, 'fake.mp3');
   fs.writeFileSync(fakeMp3, Buffer.from('NOT AN MP3 FILE'));
   assert.throws(() => ingestManualMediaFile({ filePath: fakeMp3 }), /invalid_mp3_frames/);
+
+  // >2 MiB WAV (90 seconds @ 16kHz mono = 2,880,000 bytes) must not clamp duration at 2 MiB slice
+  const bigWav = path.join(dir, 'long-90s.wav');
+  const dataLen = 90 * 16000 * 2;
+  const wavHdr = makeWavBuffer(0).subarray(0, 44);
+  wavHdr.writeUInt32LE(36 + dataLen, 4);
+  wavHdr.writeUInt32LE(dataLen, 40);
+  const wfd = fs.openSync(bigWav, 'w');
+  fs.writeSync(wfd, wavHdr);
+  fs.ftruncateSync(wfd, 44 + dataLen);
+  fs.closeSync(wfd);
+  const bigMeta = ingestManualMediaFile({ filePath: bigWav });
+  assert.equal(bigMeta.durationMs, 90000);
 });
 
 test('FF-207: splits 45m recording on pauses into <=20m clips with exact timestamp mapping & DELETE /v1/files retry queue', async () => {

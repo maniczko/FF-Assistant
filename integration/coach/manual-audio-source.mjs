@@ -16,7 +16,7 @@ export const SUPPORTED_AUDIO_EXTENSIONS = Object.freeze([
 export const MAX_FILES_API_BYTES = 100 * 1024 * 1024;
 export const MAX_INLINE_AUDIO_BYTES = 50 * 1024 * 1024;
 
-function parseWavBuffer(buf) {
+function parseWavBuffer(buf, totalFileSize = buf.length) {
   if (buf.length < 44) return { valid: false, reason: 'wav_header_too_short' };
   if (buf.toString('ascii', 0, 4) !== 'RIFF' || buf.toString('ascii', 8, 12) !== 'WAVE') {
     return { valid: false, reason: 'invalid_wav_magic' };
@@ -40,7 +40,8 @@ function parseWavBuffer(buf) {
       };
     } else if (chunkId === 'data') {
       dataOffset = bodyStart;
-      dataSize = Math.min(chunkSize, Math.max(0, buf.length - bodyStart));
+      const effectiveTotal = Math.max(buf.length, Number(totalFileSize) || buf.length);
+      dataSize = Math.min(chunkSize, Math.max(0, effectiveTotal - bodyStart));
     }
     if (next <= offset) break;
     offset = next;
@@ -159,7 +160,7 @@ export function inspectMediaBuffer(buf, ext, totalFileSize = buf.length) {
     return { valid: false, reason: `unsupported_extension:${normalizedExt || 'none'}` };
   }
 
-  if (normalizedExt === '.wav') return parseWavBuffer(buf);
+  if (normalizedExt === '.wav') return parseWavBuffer(buf, totalFileSize);
   if (normalizedExt === '.mp3') return parseMp3Metadata(buf, totalFileSize);
   if (normalizedExt === '.m4a' || normalizedExt === '.mp4') return parseIsoBmff(buf, normalizedExt);
   if (normalizedExt === '.ogg') {
