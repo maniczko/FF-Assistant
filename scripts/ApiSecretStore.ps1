@@ -225,3 +225,33 @@ function global:Remove-FfNotionApiToken {
     $path = if ([string]::IsNullOrWhiteSpace($SecretPath)) { Get-FfDefaultNotionSecretPath } else { $SecretPath }
     return (Remove-FfProtectedSecret -Path $path)
 }
+
+function global:Get-FfDefaultFirefliesSecretPath {
+    [CmdletBinding()]
+    param([string]$ProfileDirName = 'FfAssistant-P0')
+    return (Get-FfProfileSecretPath -FileName 'fireflies-api-key.dpapi' -ProfileDirName $ProfileDirName)
+}
+function global:Save-FfFirefliesApiKey {
+    [CmdletBinding()]
+    param([Parameter(Mandatory=$true)][string]$ApiKey, [string]$SecretPath = '')
+    $path = if ([string]::IsNullOrWhiteSpace($SecretPath)) { Get-FfDefaultFirefliesSecretPath } else { $SecretPath }
+    return (Save-FfProtectedSecret -Secret $ApiKey -Path $path -InvalidMessage 'Nieprawidlowy format klucza API Fireflies (min. 16 znakow bez spacji).')
+}
+function global:Read-FfFirefliesApiKey {
+    [CmdletBinding()]
+    param([string]$SecretPath = '', [switch]$PreferEnv)
+    $path = if ([string]::IsNullOrWhiteSpace($SecretPath)) { Get-FfDefaultFirefliesSecretPath } else { $SecretPath }
+    return (Read-FfProtectedSecret -Path $path -EnvVarName 'FIREFLIES_API_KEY' -PreferEnv:$PreferEnv)
+}
+function global:Get-FfFirefliesApiKeyStatus {
+    [CmdletBinding()]
+    param([string]$SecretPath = '')
+    $path = if ([string]::IsNullOrWhiteSpace($SecretPath)) { Get-FfDefaultFirefliesSecretPath } else { $SecretPath }
+    return (Get-FfProtectedSecretStatus -Path $path -EnvVarName 'FIREFLIES_API_KEY')
+}
+function global:Remove-FfFirefliesApiKey {
+    [CmdletBinding()]
+    param([string]$SecretPath = '')
+    $path = if ([string]::IsNullOrWhiteSpace($SecretPath)) { Get-FfDefaultFirefliesSecretPath } else { $SecretPath }
+    return (Remove-FfProtectedSecret -Path $path)
+}

@@ -176,4 +176,31 @@ test('FF-238: blocks PoC overrun above $2.00 and freezes cleanly on 429 insuffic
   const bf = guard.checkHistoricalBackfillGuard({ isBackfill: true, candidateCount: 151, explicitUserApproved: false });
   assert.equal(bf.allowed, false);
   assert.equal(bf.reason, 'historical_backfill_blocked');
+
+  // HTTP 400 validation reject refunds reservation to $0.00
+  const r400 = guard.reserve({
+    meetingId: 'mtg-400-test',
+    modelId: 'gpt-6.1-terra',
+    audioMinutes: 0,
+    textInputTokens: 2000,
+    maxOutputTokens: 2000,
+    mode: 'batch',
+    allowDuplicate: true
+  });
+  // Unpause from insufficient_quota earlier to verify 400 settlement
+  guard.topUpWallet(1.0);
+  const r400Ok = guard.reserve({
+    meetingId: 'mtg-400-test-2',
+    modelId: 'gpt-6.1-terra',
+    audioMinutes: 0,
+    textInputTokens: 2000,
+    maxOutputTokens: 2000,
+    mode: 'batch',
+    allowDuplicate: true
+  });
+  assert.equal(r400.allowed, false);
+  assert.equal(r400Ok.allowed, true);
+  const s400 = guard.settle({ reservationId: r400Ok.reservationId, failed: true, httpStatus: 400 });
+  assert.equal(s400.chargedUsd, 0);
+  assert.equal(s400.wallet.pausedReason, null);
 });

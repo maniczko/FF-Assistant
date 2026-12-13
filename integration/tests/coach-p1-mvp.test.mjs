@@ -175,6 +175,25 @@ test('FF-207: splits 45m recording on pauses into <=20m clips with exact timesta
   const flushed = await queue.flush({ apiKey: 'sk-proj-test-key-000001', fetchImpl: mockFetch });
   assert.equal(flushed[0].deleted, true);
   assert.equal(queue.listPending().length, 0);
+
+  // Verify inline <=50 MiB uses live OpenAI /v1/responses schema (type: 'input_audio', audio_url: 'data:audio/wav;base64,...')
+  const smallWav = path.join(qDir, 'small.wav');
+  fs.writeFileSync(smallWav, makeWavBuffer(1));
+  let capturedInlineBody = null;
+  const astraInline = new AstraAudioProvider({
+    apiKey: 'sk-proj-test-key-000001',
+    fetchImpl: async (_url, init) => {
+      capturedInlineBody = JSON.parse(init.body);
+      return {
+        ok: true,
+        status: 200,
+        async json() { return { status: 'completed', output_text: '{"executiveCoach":{"overallScore":4.1}}', usage: { input_tokens: 50, output_tokens: 40 } }; }
+      };
+    }
+  });
+  await astraInline.analyzeAudioClip({ filePath: smallWav, transcriptText: 'Inline check' });
+  assert.equal(capturedInlineBody.input[1].content[0].type, 'input_audio');
+  assert.ok(capturedInlineBody.input[1].content[0].audio_url.startsWith('data:audio/wav;base64,'));
 });
 
 test('FF-208: text_only gates null voice metrics, enforces quote/number/diagnosis safety, and builds 8-field EN rewrites', async () => {

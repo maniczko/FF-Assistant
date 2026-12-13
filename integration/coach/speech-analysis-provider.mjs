@@ -287,6 +287,8 @@ export class TerraTextProvider {
       };
       if (responseSchema) {
         payload.text = { format: { type: 'json_schema', name: 'coach_report', schema: responseSchema, strict: true } };
+      } else {
+        payload.text = { format: { type: 'json_object' } };
       }
       const res = await this.fetchImpl(OPENAI_RESPONSES_URL, {
         method: 'POST',
@@ -304,7 +306,12 @@ export class TerraTextProvider {
         throw err;
       }
       const data = await res.json();
-      const textOut = data?.output_text || data?.output?.[0]?.content?.[0]?.text || '{}';
+      if (data?.status === 'incomplete') {
+        throw Error('incomplete_response');
+      }
+      const textOut = data?.output_text ||
+        data?.output?.flatMap(o => o?.content || []).find(c => typeof c?.text === 'string')?.text ||
+        '{}';
       return {
         provider: 'openai_terra',
         modelId: this.modelId,
@@ -397,9 +404,19 @@ export class AstraAudioProvider {
       if (stat.size <= MAX_INLINE_AUDIO_BYTES) {
         const b64 = fs.readFileSync(filePath).toString('base64');
         const ext = path.extname(filePath).toLowerCase().replace('.', '') || 'wav';
+        const mimeMap = {
+          wav: 'audio/wav',
+          mp3: 'audio/mpeg',
+          mpeg: 'audio/mpeg',
+          ogg: 'audio/ogg',
+          webm: 'audio/webm',
+          m4a: 'audio/mp4',
+          mp4: 'audio/mp4'
+        };
+        const mime = mimeMap[ext] || 'audio/wav';
         audioPart = {
           type: 'input_audio',
-          input_audio: { data: b64, format: ext === 'm4a' ? 'mp3' : ext }
+          audio_url: `data:${mime};base64,${b64}`
         };
       } else {
         uploadedFileId = await this._uploadFile(filePath);
@@ -431,6 +448,8 @@ export class AstraAudioProvider {
       };
       if (responseSchema) {
         bodyPayload.text = { format: { type: 'json_schema', name: 'coach_report', schema: responseSchema, strict: true } };
+      } else {
+        bodyPayload.text = { format: { type: 'json_object' } };
       }
 
       if (mode === 'batch') {
@@ -484,7 +503,14 @@ export class AstraAudioProvider {
         throw err;
       }
       const resp = await res.json();
-      const textOut = resp?.output_text || resp?.output?.[0]?.content?.[0]?.text || '{}';
+      if (resp?.status === 'incomplete') {
+        const err = Error('incomplete_response');
+        err.reason = resp?.incomplete_details?.reason || 'max_output_tokens';
+        throw err;
+      }
+      const textOut = resp?.output_text ||
+        resp?.output?.flatMap(o => o?.content || []).find(c => typeof c?.text === 'string')?.text ||
+        '{}';
       return {
         provider: 'openai_astra',
         modelId: this.modelId,
