@@ -556,6 +556,8 @@ const enqueueNotionWork = fn => {
 rl.on('line',async line=>{
   if(ended) return;
   if (modeDesktop) {
+    // PowerShell 5.1 can prefix redirected stdin with a UTF-8 BOM. Normalize before all routing and consent checks.
+    if (line.charCodeAt(0) === 0xfeff) line = line.slice(1);
     // Keep the acceptance profile allowlisted, including when started without the UI.
     if (technical && !acceptsTechnicalCommand(line)) {
       const operationId = line.trim().split(/\s+/).find(p => /^[a-f0-9]{32}$/.test(p));
@@ -708,7 +710,6 @@ rl.on('line',async line=>{
     }
     await enqueueDesktopWork(async () => {
       if (ended) return;
-    // Windows PowerShell may prefix the first redirected stdin command with a UTF-8 BOM.
     if (trimmed.startsWith('auto-start ')) {
       const startMatch = /^auto-start ([a-f0-9]{32}) (30|60|180) (local|paid|notion) ([a-z,]{1,80})$/.exec(trimmed);
       if (startMatch) {

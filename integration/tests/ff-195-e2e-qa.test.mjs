@@ -217,7 +217,7 @@ test('FF-195 Desktop Demo worker executes notion-brief, closing-check, productiv
   await waitFor(m => m.type === 'session.status' && m.status === 'connected', 'connected');
 
   const op1 = 'a'.repeat(32);
-  child.stdin.write(`notion-brief ${op1} ${Buffer.from(JSON.stringify({ client: 'AcmeLog' }), 'utf8').toString('base64')}\n`);
+  child.stdin.write(`\uFEFFnotion-brief ${op1} ${Buffer.from(JSON.stringify({ client: 'AcmeLog' }), 'utf8').toString('base64')}\n`);
   const briefMsg = await waitFor(m => m.type === 'notion.brief' && m.operationId === op1, 'notion.brief');
   assert.equal(briefMsg.ok, true);
 
