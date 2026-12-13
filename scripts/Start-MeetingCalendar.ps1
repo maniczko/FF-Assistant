@@ -1,0 +1,62 @@
+﻿#requires -Version 5.1
+param([switch]$Offline)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$profileDir = Join-Path $env:LOCALAPPDATA 'FfAssistant-P0'
+$mutex = New-Object Threading.Mutex($false, 'Local\FfAssistantMeetingCalendar')
+$owned = $false
+$worker = $null
+try {
+    try { $owned = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $owned = $true }
+    if (-not $owned) {
+        $shell = New-Object -ComObject WScript.Shell
+        [void]$shell.AppActivate('Kalendarz spotkań')
+        return
+    }
+    . (Join-Path $PSScriptRoot 'ApiSecretStore.ps1')
+    $edge = @(
+        (Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft\Edge\Application\msedge.exe')
+        (Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Microsoft\Edge\Application\msedge.exe')
+    ) | Where-Object { [IO.File]::Exists($_) } | Select-Object -First 1
+    if (-not $edge) { throw 'Nie znaleziono Microsoft Edge.' }
+    $psi = New-Object Diagnostics.ProcessStartInfo
+    $psi.FileName = (Get-Command node.exe -CommandType Application | Select-Object -First 1).Source
+    $psi.Arguments = '"' + (Join-Path $root 'integration\calendar\server.mjs') + '"'
+    $psi.WorkingDirectory = $root
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardInput = $true
+    if ($Offline) {
+        $psi.EnvironmentVariables.Remove('NOTION_API_KEY')
+        $psi.EnvironmentVariables.Remove('OPENAI_API_KEY')
+    } else {
+        $psi.EnvironmentVariables['NOTION_API_KEY'] = [string](Read-FfNotionApiToken -PreferEnv)
+        $psi.EnvironmentVariables['OPENAI_API_KEY'] = [string](Read-FfOpenAiApiKey -PreferEnv)
+    }
+    if (-not $env:FF_LIVE_BUDGET_FILE) {
+        $psi.EnvironmentVariables['FF_LIVE_BUDGET_FILE'] = Join-Path $root 'config\acceptance-budget-2026-11-24.json'
+    }
+    $worker = [Diagnostics.Process]::Start($psi)
+    $startup = $worker.StandardOutput.ReadLineAsync()
+    if (-not $startup.Wait(15000) -or $startup.Result -notmatch '^http://127\.0\.0\.1:\d+/#\w{64}$') {
+        throw 'Nie udało się otworzyć lokalnego kalendarza.'
+    }
+    $edgeInfo = New-Object Diagnostics.ProcessStartInfo
+    $edgeInfo.FileName = $edge
+    $edgeInfo.UseShellExecute = $false
+    $edgeInfo.Arguments = '--no-first-run --disable-background-mode --disable-sync --disable-extensions --user-data-dir="' + (Join-Path $profileDir 'CalendarWindow') + '" --app="' + $startup.Result + '"'
+    foreach ($name in @('NOTION_API_KEY','OPENAI_API_KEY','FIREFLIES_API_KEY')) { $edgeInfo.EnvironmentVariables.Remove($name) }
+    $windowProcess = [Diagnostics.Process]::Start($edgeInfo)
+    $windowProcess.WaitForExit()
+} catch {
+    Add-Type -AssemblyName PresentationFramework
+    [void][Windows.MessageBox]::Show("Nie udało się uruchomić kalendarza. Sprawdź instalację Node.js i Microsoft Edge. " + $_.Exception.Message, 'FF Assistant')
+} finally {
+    if ($worker) {
+        if (-not $worker.HasExited) { $worker.StandardInput.Close(); if (-not $worker.WaitForExit(3000)) { $worker.Kill() } }
+        $worker.Dispose()
+    }
+    if ($owned) { $mutex.ReleaseMutex() }
+    $mutex.Dispose()
+}

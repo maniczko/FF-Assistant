@@ -1,0 +1,11 @@
+﻿FIREFLIES GPT V4 — PROTOTYP TESTOWY, NIE DO PRACY PRODUKCYJNEJ
+
+FirefliesGPT.ps1 zawiera eksperymentalne połączenie kopiowania z otwartego dużego okna, ręcznego sprawdzenia i edycji fragmentu, polecenia oraz OpenAI Responses API. Wysyłanie następuje wyłącznie po kliknięciu Przetwórz. Kopiowanie, przetwarzanie, okno i interakcja nie zostały przetestowane od początku do końca. Nie używaj prywatnych ani firmowych transkrypcji. Wybór całej lub części transkrypcji należy do użytkownika; program nie ma potwierdzonego identyfikatora nagrania i nie wyznacza automatycznie kolejnego fragmentu.
+
+W pakiecie są też edytor poleceń, funkcje zapisu konfiguracji oraz niezależna funkcja porównywania fragmentów. Edytor nie rejestruje skrótów; domyślne skróty są puste. Zapis konfiguracji: %LOCALAPPDATA%\FirefliesGPT-v4\commands.json. Poprzedni plik pozostaje w kopii .bak. Zmiany poleceń wymagają ponownego uruchomienia okna.
+
+Nie skonfigurowano Logitech, autostartu ani skrótów globalnych. Nie sprawdzono interakcji okien ani wyglądu przy różnych skalach. Dodano eksperymentalne rozwijanie zwiniętej pastylki. Po próbie panel może pozostać otwarty: celowo nie jest automatycznie zwijany, ponieważ wcześniejsze próby przywracania powodowały zawieszanie Fireflies. Działanie nie zostało sprawdzone na rzeczywistym aktywnym nagraniu. Nie ma sprawdzonego powiązania z identyfikatorem aktywnego nagrania; funkcja porównania nie jest połączona z interfejsem.
+
+Przeprowadzone w Windows PowerShell 5.1 testy syntetyczne: brak identyfikatora i tekstu, dwie rozmowy z takim samym początkiem, kolejny fragment, wcześniejsza korekta, niepełne słowo, zapis i odczyt polskich znaków, aktualizacja z kopią, duplikaty i błędy konfiguracji, format żądania API i parsowanie przykładowych odpowiedzi. Testy syntetyczne nie są testem rzeczywistego API ani działania interfejsu.
+
+Rzeczywista próba API z krótkim tekstem testowym z obecnego środowiska zakończyła się błędem „brak odpowiedzi”; nie ustalono przyczyny. Nie potwierdzono zatem działania API w tym środowisku. Klucz nie został wypisany. Składnia wszystkich plików PowerShell została sprawdzona w Windows PowerShell 5.1.

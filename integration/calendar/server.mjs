@@ -1,0 +1,192 @@
+import http from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { createHash, randomBytes } from 'node:crypto';
+import { createNotionClient } from '../notion/notion-client.mjs';
+import { loadNotionSourcesConfigFromFile } from '../notion/notion-config.mjs';
+import { createArchive, privateStore } from './archive.mjs';
+import { analyze } from './analysis.mjs';
+import { buildPreMeetingBrief } from '../notion/meeting-brief.mjs';
+import { createProductivitySuite } from '../productivity/suite.mjs';
+
+async function loadCalendarDetails(archive, rows, { full = false, limit = 15 } = {}) {
+  const out = [];
+  for (const row of rows.slice(0, limit)) {
+    try {
+      const detail = await archive.getDetail(row.id, { full });
+      out.push({ ...row, ...detail, id: row.id });
+    } catch {
+      out.push({ ...row });
+    }
+  }
+  return out;
+}
+
+function combineMeetingTranscript(detail) {
+  return [
+    detail.decisions ? `## Decyzje\n${detail.decisions}` : '',
+    detail.tasks ? `## Zadania\n${detail.tasks}` : '',
+    detail.notes ? `## Notatki\n${detail.notes}` : '',
+    detail.transcript ? `## Transkrypcja\n${detail.transcript}` : (detail.summary ? `## Podsumowanie\n${detail.summary}` : '')
+  ].filter(Boolean).join('\n\n');
+}
+
+const assets = new Map([['/',['index.html','text/html']],['/calendar.css',['calendar.css','text/css']],['/ui.mjs',['ui.mjs','text/javascript']],['/dates.mjs',['dates.mjs','text/javascript']]]);
+async function readFavicon() {
+  try {
+    const text=(await readFile(new URL('./web/favicon.ico.b64',import.meta.url),'ascii')).replace(/\s/g,'');
+    if (text.length !== 7984) return null;
+    const bytes=Buffer.from(text,'base64');
+    return createHash('sha256').update(bytes).digest('hex')==='7e4ac0683af5a478660351c4eda6e363735c4be9f96735d18270179bfeb52f69' ? bytes : null;
+  } catch { return null; }
+}
+
+export async function serveCalendar(archive, ai, {socketPath}={}) {
+  const session = randomBytes(32).toString('hex');
+  let aiPending = false;
+  const server = http.createServer(async (req,res)=>{
+    const origin = socketPath ? 'http://127.0.0.1' : 'http://127.0.0.1:'+server.address().port;
+    res.setHeader('Cache-Control','no-store');
+    res.setHeader('X-Content-Type-Options','nosniff');
+    res.setHeader('Referrer-Policy','no-referrer');
+    res.setHeader('Content-Security-Policy',"default-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'");
+    if (req.headers.host !== new URL(origin).host || (req.headers.origin && req.headers.origin !== origin)) { res.writeHead(403).end(); return; }
+    try {
+      if (req.method === 'GET' && req.url === '/favicon.ico') {
+        const icon=await readFavicon();
+        if (!icon) { res.writeHead(404).end(); return; }
+        res.writeHead(200,{'Content-Type':'image/vnd.microsoft.icon'}).end(icon); return;
+      }
+      if (req.method === 'GET' && assets.has(req.url)) {
+        const [file,type] = assets.get(req.url);
+        const bytes = await readFile(new URL('./web/'+file,import.meta.url));
+        res.writeHead(200,{'Content-Type':type+'; charset=utf-8'}).end(bytes); return;
+      }
+      if (req.method !== 'POST' || req.headers['x-ff-calendar'] !== session) { res.writeHead(403).end(); return; }
+      let body='';
+      req.setEncoding('utf8');
+      for await (const chunk of req) {body+=chunk; if(body.length>100000) throw Error('request_too_large');}
+      const args=JSON.parse(body||'{}');
+      let result;
+      switch (req.url) {
+        case '/state': result={...archive.status(),rows:archive.entries(),prefs:await archive.getPrefs()}; break;
+        case '/status': result=archive.status(); break;
+        case '/refresh': void archive.refresh(); result=archive.status(); break;
+        case '/prefs': await archive.savePrefs(args); result={ok:true}; break;
+        case '/search': result=await archive.search(String(args.q||'')); break;
+        case '/detail': {
+          const d=await archive.getDetail(args.id,{full:args.full===true});
+          result={...d, transcript:args.full ? d.transcript : d.transcript.slice(0,480),hasTranscript:Boolean(d.transcript || d.transcriptPage)};
+          break;
+        }
+        case '/analyze':
+          if (aiPending) throw Error('ai_busy');
+          aiPending=true;
+          try {result=await analyze({...ai,archive,ids:args.ids,question:args.question,includeTranscript:args.transcript===true});}
+          finally {aiPending=false;}
+          break;
+        case '/brief': {
+          const allRows = archive.entries();
+          const wantedClient = typeof args.client === 'string' ? args.client.trim() : '';
+          const wantedProject = typeof args.project === 'string' ? args.project.trim() : '';
+          const idSet = Array.isArray(args.ids) && args.ids.length ? new Set(args.ids.map(String)) : null;
+          const matching = allRows.filter(r => {
+            if (idSet && !idSet.has(String(r.id))) return false;
+            if (wantedClient && String(r.client || '').toLowerCase() !== wantedClient.toLowerCase()) return false;
+            if (wantedProject && String(r.project || '').toLowerCase() !== wantedProject.toLowerCase()) return false;
+            return true;
+          });
+          const details = await loadCalendarDetails(archive, matching, { full: false, limit: 12 });
+          const knownClients = Array.from(new Set(allRows.map(r => r.client).filter(c => c && !/nie ustalono|do sprawdzenia/i.test(c))));
+          result = buildPreMeetingBrief({
+            client: wantedClient,
+            project: wantedProject,
+            meetingTitle: typeof args.meetingTitle === 'string' ? args.meetingTitle : '',
+            knownClients,
+            calendarDetails: details
+          });
+          break;
+        }
+        case '/productivity': {
+          const allRows = archive.entries();
+          const prodSuite = createProductivitySuite();
+          const reqMode = args.mode === 'weekly' ? 'weekly' : 'meeting';
+          if (reqMode === 'weekly') {
+            const wantedClient = typeof args.client === 'string' ? args.client.trim() : '';
+            const idSet = Array.isArray(args.ids) && args.ids.length ? new Set(args.ids.map(String)) : null;
+            const matching = allRows.filter(r => {
+              if (idSet && !idSet.has(String(r.id))) return false;
+              if (wantedClient && String(r.client || '').toLowerCase() !== wantedClient.toLowerCase()) return false;
+              return true;
+            });
+            const details = await loadCalendarDetails(archive, matching, { full: false, limit: 15 });
+            const items = [];
+            for (const d of details) {
+              const rep = prodSuite.analyzePostMeeting({
+                transcriptText: combineMeetingTranscript(d),
+                meetingId: d.meetingId || d.id,
+                meetingTitle: d.title,
+                client: d.client || wantedClient,
+                project: d.project || '',
+                sourceUrl: d.notionUrl || '',
+                userSpeaker: typeof args.userSpeaker === 'string' ? args.userSpeaker : '',
+                language: args.language === 'en' ? 'en' : 'pl',
+                dateIso: String(d.start || d.updated || '').slice(0, 10) || undefined
+              });
+              items.push({ id: d.id, title: d.title, client: d.client, dateIso: String(d.start || '').slice(0, 10), averageScore: rep.performance.averageScore });
+            }
+            const view = typeof args.view === 'string' ? args.view : 'all';
+            result = {
+              ok: true,
+              mode: 'weekly',
+              client: wantedClient || null,
+              meetings: items,
+              commitments: prodSuite.commitments.query({ view, client: wantedClient }),
+              ...prodSuite.getWeeklyDigest({ client: wantedClient })
+            };
+          } else {
+            const targetId = String(args.id || '');
+            if (!targetId) throw Error('unknown_meeting');
+            const detail = await archive.getDetail(targetId, { full: true });
+            const row = allRows.find(r => r.id === targetId) || {};
+            const combined = combineMeetingTranscript({ ...row, ...detail });
+            result = prodSuite.analyzePostMeeting({
+              transcriptText: combined,
+              meetingId: detail.meetingId || targetId,
+              meetingTitle: detail.title || row.title || 'Spotkanie',
+              client: detail.client || row.client || '',
+              project: detail.project || row.project || '',
+              sourceUrl: row.notionUrl || '',
+              targetNoteBefore: detail.summary || row.summary || '',
+              userSpeaker: typeof args.userSpeaker === 'string' ? args.userSpeaker : '',
+              language: args.language === 'en' ? 'en' : 'pl',
+              dateIso: String(detail.start || row.start || '').slice(0, 10) || undefined
+            });
+          }
+          break;
+        }
+        default: res.writeHead(404).end(); return;
+      }
+      res.writeHead(200,{'Content-Type':'application/json; charset=utf-8'}).end(JSON.stringify(result));
+    } catch (e) {
+      const code=/^[a-z_]{3,48}$/.test(e.message) ? e.message : 'calendar_failed';
+      res.writeHead(400,{'Content-Type':'application/json'}).end(JSON.stringify({error:code}));
+    }
+  });
+  await new Promise((ok,fail)=>{server.once('error',fail);if (socketPath) server.listen(socketPath,ok); else server.listen(0,'127.0.0.1',ok);});
+  return {server,url:(socketPath ? 'http://127.0.0.1' : 'http://127.0.0.1:'+server.address().port)+'/#'+session};
+}
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const folder=join(process.env.LOCALAPPDATA,'FfAssistant-P0');
+  const config=loadNotionSourcesConfigFromFile(process.env.FF_NOTION_CONFIG_FILE || join(folder,'notion-sources.json'));
+  const token=process.env.NOTION_API_KEY||'';
+  const client=token ? createNotionClient({token,minRequestIntervalMs:550}) : null;
+  const archive=await createArchive({client,config,store:privateStore(join(folder,'Calendar'),token,config)});
+  const {url,server}=await serveCalendar(archive,{key:process.env.OPENAI_API_KEY,budgetPath:process.env.FF_LIVE_BUDGET_FILE,
+    ledgerPath:process.env.FF_LIVE_LEDGER_PATH || join(folder,'acceptance-ledger.json'), model:process.env.FF_OPENAI_MODEL});
+  process.stdout.write(url+'\n');
+  void archive.refresh();
+  process.stdin.resume();
+  process.stdin.on('end',()=>{server.closeAllConnections();process.exit(0);});
+}

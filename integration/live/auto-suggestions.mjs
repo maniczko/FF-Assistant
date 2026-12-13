@@ -1,0 +1,205 @@
+import {createHash} from 'node:crypto';
+import {createMeetingIdentityResolver,extractExternalMeetingId} from '../capture/meeting-identity.mjs';
+import {evaluateNegotiationUtterance} from '../productivity/negotiation-assistant.mjs';
+import {suggestLiveEnglishPhrasing} from '../productivity/english-coach.mjs';
+
+const rules = [
+  ['conflict', /sprzeczn|poprzedni termin|wcze[sś]niej ustal|previously agreed|contradict|contrairement|accord pr[ée]c[ée]dent/iu, 'Sprawdź datę i źródło poprzedniego ustalenia przed potwierdzeniem zmiany.'],
+  ['reply', /(?:iwo|project manager)[, :]+(?:czy|jak|co|can|could|what|peux|pourrais|est-ce)/iu, 'Odpowiedz na pytanie skierowane do Ciebie i wskaż ustalenie wymagające potwierdzenia.'],
+  ['language', /po francusku|po angielsku|en fran[cç]ais|in (?:english|french)|how (?:do|would|can) (?:i|you|we) say|comment (?:dit|dire|formuler)|jak (?:to )?(?:powiedzie[cć]|przetłumaczy[cć])/iu, 'Zaproponuj krótką wersję wypowiedzi w języku wskazanym przez rozmówcę.'],
+  ['risk', /ryzyk|zablok|zagro[zż]|utkn|op[oó]źni|blocked|risk|blocker|delayed|delay|risque|bloqu[ée]|retard/iu, 'Dopytaj, co odblokuje ten temat i kto może podjąć decyzję.'],
+  ['action', /wdro[zż]|termin|właściciel|odpowiada|decyzj[aeę]|deadline|rollout|deploy|go.live|responsable|[ée]ch[ée]ance|d[ée]ploiement|d[ée]cision/iu, 'Potwierdź właściciela działania i termin jego odbioru.'],
+  ['question', /\?\s*$|^(who|what|how|when|why|qui|comment|quand|pourquoi|czy|kto|jak|kiedy|dlaczego)\s/iu, 'Doprecyzuj, jakiej informacji lub decyzji potrzebuje rozmówca.']
+];
+export function classify(line, enabled) {
+  if (/^(thanks|merci|dzięki|how are you|jak się masz|comment ça va)/iu.test(line)) return null;
+  if (enabled.includes('negotiation')) {
+    const neg = evaluateNegotiationUtterance({ utterance: line });
+    if (neg) {
+      const hint = [neg.questions[0], neg.responseOptions[0]].filter(Boolean).join(' ');
+      return ['negotiation', null, hint || neg.uncertaintyNote];
+    }
+  }
+  const baseHit = rules.find(([category,pattern])=>enabled.includes(category) && pattern.test(line));
+  if (baseHit) return baseHit;
+  if (enabled.includes('english')) {
+    const engTip = suggestLiveEnglishPhrasing(line, { enabled: true });
+    if (engTip) return ['english', null, engTip];
+  }
+  return null;
+}
+export const categories=rules.map(rule=>rule[0]);
+export const optInCategories = Object.freeze(['negotiation', 'english']);
+export const allCategories = Object.freeze([...categories, ...optInCategories]);
+const hash=line=>createHash('sha256').update(line.trim().toLowerCase()).digest('hex');
+
+// Keep only hashed tokens in memory. Numbers and named subjects distinguish changes
+// within the same category; common trigger words do not identify a topic.
+const topicStopWords = new Set(`termin terminie terminem deadline wdrozenie wdrozenia wdrozen deployment deploy rollout deploiement echeance ryzyko ryzyka risk risque blocked zablokowany zablokowana bloquee bloque opoznienie delay delayed retard projekt project projet owner wlasciciel responsable decyzja decision jest bedzie jestesmy mamy nowy the is a an of for in on le la les un une de du des est pour avec dans czy kto jak what who when how qui comment quand`.split(' '));
+const months = new Map([
+  ['stycznia','jan'],['january','jan'],['janvier','jan'],['lutego','feb'],['february','feb'],['fevrier','feb'],
+  ['marca','mar'],['march','mar'],['mars','mar'],['kwietnia','apr'],['april','apr'],['avril','apr'],
+  ['maja','may'],['mai','may'],['may','may'],['czerwca','jun'],['june','jun'],['juin','jun'],
+  ['lipca','jul'],['july','jul'],['juillet','jul'],['sierpnia','aug'],['august','aug'],['aout','aug'],
+  ['wrzesnia','sep'],['september','sep'],['septembre','sep'],['pazdziernika','oct'],['october','oct'],['octobre','oct'],
+  ['listopada','nov'],['november','nov'],['novembre','nov'],['grudnia','dec'],['december','dec'],['decembre','dec']
+]);
+function describeTopic(line, category) {
+  const words=line.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+  // Compare ordered facts before fuzzy topic matching. Retain only their digest.
+  const markers = line.normalize('NFKC').replaceAll('−','-').normalize('NFD')
+    .replace(/\p{M}/gu,'').toLowerCase().match(/[+-]?\d+(?:[.,:]\d+)*%?|[\p{L}]+|\?/gu) || [];
+  const facts=markers.filter(w=>months.has(w)||/^(?:[+-]?\d|\?|nie$|no$|not$|never$|ne$|pas$|sans$|jamais$|nigdy$|bez$|wy?[lł]acz|zatwierdz|odrzuc|akcept|zwieksz|zmniejsz|uruch|wstrzym|anuluj|go$|increase|decrease|approv|reject|enable|disable|stop$|start$|dzis|jutro|poniedzia|wtor|srod|czwart|piat|sobot|niedziel|monday|tuesday|wednesday|thursday|friday|saturday|sunday|today|tomorrow|lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)/u.test(w))
+    .map(w=>months.get(w)||w);
+  const subjects=words.filter(word=>word.length>2 && !/^\d/.test(word) && !topicStopWords.has(word)).map(word=>months.get(word)||word);
+  return {category, facts:hash(JSON.stringify(facts)), hasNumbers:words.some(w=>/^\d/.test(w)), subjects:new Set(subjects.map(hash)), exact:hash(line)};
+}
+function sameTopic(a,b) {
+  if(a.category!==b.category)return false;
+  if(a.exact===b.exact)return true;
+  if(a.facts!==b.facts)return false;
+  if(a.hasNumbers && (!a.subjects.size || !b.subjects.size))return true;
+  if(!a.subjects.size || !b.subjects.size)return false;
+  const common=[...a.subjects].filter(word=>b.subjects.has(word)).length;
+  return common/Math.min(a.subjects.size,b.subjects.size)>=0.6;
+}
+
+export function createManualPriority({yieldAutomatic,emit,isEnded}) {
+  let pending=0;
+  let generation=0;
+  return {
+    canRead:()=>pending===0,
+    cancel:()=>{generation++;},
+    async run(operationId,work){
+      const startedGeneration=generation;
+      pending++;
+      try {
+        await yieldAutomatic();
+        if(isEnded())return;
+        if(startedGeneration!==generation){
+          emit({type:'desktop.error',operationId,code:'cancelled'});
+          return;
+        }
+        await work();
+      } finally { pending--; }
+    }
+  };
+}
+
+export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdentity,now=Date.now,setTimer=setTimeout,clearTimer=clearTimeout}) {
+  const identity=meetingIdentity ?? createMeetingIdentityResolver();
+  let run, timer, pending;
+  const status=(r,state,reason)=>emit({type:'auto.status',token:r.token,state,reason});
+  function stop(reason='stopped') {
+    clearTimer(timer);
+    if(run){run.controller.abort();status(run,'off',reason);}
+    run=null;
+    if(!meetingIdentity)identity.reset();
+  }
+  function pause(reason='paused') {
+    if(!run)return;
+    run.resumeRequested=false;
+    if(run.paused)return;
+    run.paused=true;clearTimer(timer);run.controller.abort();status(run,'paused',reason);
+  }
+  function schedule(r,delay){
+    if(run===r&&!r.paused)timer=setTimer(()=>tick(r),delay);
+  }
+  function tick(r){
+    if(run!==r||r.paused||pending)return;
+    if(!canRead()){schedule(r,r.interval);return;}
+    pending=cycle(r,r.controller.signal).catch(()=>{if(run===r)pause('read_error');})
+      .finally(()=>{
+        pending=null;
+        if(run===r && r.paused && r.resumeRequested){
+          r.resumeRequested=false;
+          r.controller=new AbortController();
+          r.paused=false;
+          r.needsBaseline=true;
+          status(r,'active','resumed');
+          schedule(r,0);
+        }else schedule(r,r.interval);
+      });
+    return pending;
+  }
+  async function cycle(r,signal){
+    const frame=await reader.capture({signal,maxChars:12000,maxTokens:600});
+    if(signal.aborted)return;
+    if(!frame.ok||!frame.sourceId||!Number.isFinite(frame.capturedAt)||!['restored','not_needed'].includes(frame.restore?.panel)||
+       frame.effects?.clipboard!=='untouched'||frame.notices?.length){stop('source_or_restore');return;}
+    const input={sourceId:frame.sourceId,text:frame.text,externalMeetingId:frame.meetingHint,nowMs:frame.capturedAt};
+    // Only the foreground path can clear history, invalidate pins and switch budgets.
+    // Do not advance its shared resolver before it can observe a boundary.
+    const manual=meetingIdentity?.current?.();
+    const external=extractExternalMeetingId(frame.meetingHint);
+    if(manual && (manual.sourceId!==frame.sourceId || (external
+        ? manual.meetingId!=='ff-'+external : identity.needsConfirmation(input)))){
+      stop('meeting_changed');return;
+    }
+    const meta=identity.resolve(input);
+    if(r.meeting&&(r.meeting!==meta.meetingId||r.source!==frame.sourceId)){stop('meeting_changed');return;}
+    const current=frame.text.trim().split(/\r?\n/).map(x=>x.trim()).filter(Boolean).slice(-120);
+    if(!current.length)return;
+    const signatures=current.map(hash);
+    if(!r.meeting || r.needsBaseline){
+      r.needsBaseline=false;
+      r.meeting=meta.meetingId;r.source=frame.sourceId;r.previous=signatures;status(r,'active','baseline');return;
+    }
+    let overlap=Math.min(r.previous.length,signatures.length);
+    while(overlap&&!r.previous.slice(-overlap).every((x,i)=>x===signatures[i]))overlap--;
+    r.previous=signatures;
+    if(!overlap){stop('continuity_lost');return;}
+    const fresh=current.slice(overlap);
+    const at=now();
+    r.recent=r.recent.filter(x=>at-x.at<600000);
+    r.seen=r.seen.filter(x=>at-x.at<600000);
+    if(r.recent.length>=3)return;
+    let selected;
+    for(const line of fresh.slice().reverse()){
+      const rule=classify(line,r.enabled);
+      if(!rule || r.muted.has(rule[0]))continue;
+      const topic=describeTopic(line,rule[0]);
+      const duplicate=r.seen.find(item=>sameTopic(item.topic,topic));
+      if(duplicate){duplicate.at=at;continue;}
+      selected={line,rule,topic};
+      break;
+    }
+    if(!selected)return;
+    const {line,rule:[category,,localText],topic}=selected;
+    const valid=()=>!signal.aborted&&run===r&&now()-frame.capturedAt<=120000;
+    if(!valid())return;
+    let result={text:localText,sources:[]};
+    if(r.paid){
+      const checked=await reader.verify({signal,sourceId:r.source});
+      if(!valid())return;
+      if(!checked.ok){stop('source_changed');return;}
+      result=await generate({context:line.slice(-3000),meetingId:r.meeting,epoch:meta.epoch,category,notion:r.notion,signal});
+      if(!valid())return;
+      if(result.attempted)r.requests++;
+      if(result.estimate)emit({type:'auto.usage',token:r.token,requests:r.requests,estimate:result.estimate});
+      if(!result.ok){pause(result.code);return;}
+      if(!result.text||result.text.trim()==='SKIP')return;
+      const final=await reader.verify({signal,sourceId:r.source});
+      if(!valid())return;
+      if(!final.ok){stop('source_changed');return;}
+      if(result.isCurrent&&!result.isCurrent()){pause('stale_notion_index');return;}
+    }
+    r.recent.push({topic,at});r.seen.push({topic,at});r.lastCategory=category;
+    emit({type:'auto.suggestion',token:r.token,category,text:result.text,sources:result.sources||[]});
+  }
+  return {
+    start({token,seconds,paid=false,notion=false,enabled=categories}){
+      if(run||pending||!/^[a-f0-9]{32}$/.test(token)||![30,60,180].includes(seconds)||!enabled.length||enabled.some(x=>!allCategories.includes(x)))return false;
+      run={token,interval:seconds*1000,paid,notion:paid&&notion,enabled,controller:new AbortController(),paused:false,recent:[],seen:[],muted:new Set(),requests:0};
+      status(run,'active','starting');schedule(run,0);return true;
+    },
+    pause,stop,
+    resume(){
+      if(!run?.paused)return false;
+      if(pending){run.resumeRequested=true;return true;}
+      run.controller=new AbortController();run.paused=false;run.needsBaseline=true;status(run,'active','resumed');schedule(run,0);return true;
+    },
+    mute(){if(run?.lastCategory)run.muted.add(run.lastCategory);},
+    async yieldToManual(){if(pending){pause('manual_priority');await pending;}}
+  };
+}

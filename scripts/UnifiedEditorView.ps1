@@ -1,0 +1,183 @@
+#requires -Version 5.1
+# Attaches an editor page alongside an existing main workspace. The caller owns
+# menu and close-event wiring and must route every page transition through Leave.
+function global:New-FfUnifiedEditorView {
+    param(
+        [Parameter(Mandatory=$true)]$Surface,
+        [Parameter(Mandatory=$true)][string]$Root,
+        [Parameter(Mandatory=$true)][string]$ConfigPath,
+        [Parameter(Mandatory=$true)][scriptblock]$AskOnLeave,
+        $OwnerForm = $null,
+        [scriptblock]$OnError,
+        [scriptblock]$OnApply,
+        [scriptblock]$OnTone,
+        [scriptblock]$CalendarFactory,
+        [scriptblock]$CalendarFallback
+    )
+    . (Join-Path $Root 'scripts\EmbeddedCommandEditor.ps1')
+    $workspace = $Surface.Root.FindName('MainWorkspace')
+    $shell = $Surface.Root.FindName('MainShell')
+    if ($null -eq $workspace -or $null -eq $shell) { throw 'Main workspace not found.' }
+    $page = New-Object Windows.Controls.ContentControl
+    $page.Visibility = [Windows.Visibility]::Collapsed
+    [Windows.Controls.Grid]::SetColumn($page, 1)
+    [Windows.Controls.Grid]::SetRow($page, [Windows.Controls.Grid]::GetRow($workspace))
+    [void]$shell.Children.Add($page)
+    $state = [pscustomobject]@{ Editor = $null; IsOpen = $false; IsKnowledge = $false; IsTone = $false; IsCalendar = $false; KnowledgeView = $null; ToneView = $null; Calendar = $null }
+    $navItems = $Surface.Root.FindName('MainNavItems')
+    $markNavigation = {
+        param([string]$active)
+        $entries = @{
+            assistant = if ($navItems -and $navItems.Children.Count -gt 0) { $navItems.Children[0] } else { $null }
+            commands = $Surface.Root.FindName('BtnCommands')
+            calendar = $Surface.Root.FindName('BtnCalendar')
+            knowledge = $Surface.Root.FindName('BtnKnowledge')
+            productivity = $Surface.Root.FindName('BtnProductivity')
+            tone = $Surface.Root.FindName('BtnEmotion')
+        }
+        foreach ($key in $entries.Keys) {
+            $button = $entries[$key]
+            if ($button -isnot [Windows.Controls.Button]) { continue }
+            $button.Background = if ($key -eq $active) { New-FfWpfBrush '#F0EBFF' } else { [Windows.Media.Brushes]::Transparent }
+            $button.FontWeight = if ($key -eq $active) { [Windows.FontWeights]::SemiBold } else { [Windows.FontWeights]::Normal }
+            [Windows.Automation.AutomationProperties]::SetHelpText($button, $(if ($key -eq $active) { 'Biezacy widok' } else { '' }))
+        }
+    }.GetNewClosure()
+    $Surface.Root.Add_SizeChanged({
+        [Windows.Controls.Grid]::SetRow($page, [Windows.Controls.Grid]::GetRow($workspace))
+    }.GetNewClosure())
+    $open = {
+        if ($state.IsOpen) { return $true }
+        try {
+            if ($null -eq $state.Editor) {
+                $state.Editor = New-FfEmbeddedCommandEditor -Root $Root -ConfigPath $ConfigPath -AskOnLeave $AskOnLeave -OwnerForm $OwnerForm -OnError $OnError -OnSaved $OnApply
+            }
+            if ($state.IsKnowledge -or $state.IsTone -or $state.IsCalendar) { $page.Content = $null; $page.ClearValue([Windows.FrameworkElement]::MinHeightProperty); $state.IsKnowledge = $false; $state.IsTone = $false; $state.IsCalendar = $false }
+            $page.Content = $state.Editor.View
+            $workspace.Visibility = [Windows.Visibility]::Collapsed
+            $page.Visibility = [Windows.Visibility]::Visible
+            $state.IsOpen = $true
+            & $markNavigation 'commands'
+            return $true
+        } catch {
+            $page.Content = $null; $page.ClearValue([Windows.FrameworkElement]::MinHeightProperty); $page.Visibility = [Windows.Visibility]::Collapsed
+            $workspace.Visibility = [Windows.Visibility]::Visible; $state.IsOpen = $false; $state.IsKnowledge = $false; $state.IsTone = $false; $state.IsCalendar = $false
+            if ($OnError) { & $OnError ([string]$_.Exception.Message) }; return $false
+        }
+    }.GetNewClosure()
+    $leave = {
+        if ($state.IsKnowledge -or $state.IsTone -or $state.IsCalendar) {
+            $page.Content = $null
+            $page.ClearValue([Windows.FrameworkElement]::MinHeightProperty)
+            $page.Visibility = [Windows.Visibility]::Collapsed
+            $workspace.Visibility = [Windows.Visibility]::Visible
+            $state.IsKnowledge = $false
+            $state.IsTone = $false
+            $state.IsCalendar = $false
+            & $markNavigation 'assistant'
+            return $true
+        }
+        if (-not $state.IsOpen) { return $true }
+        $wasDirty = [bool]$state.Editor.Editor.EditorState.Dirty
+        if (-not (& $state.Editor.CanLeave)) { return $false }
+        if ($wasDirty -and $OnApply) { & $OnApply }
+        $page.ClearValue([Windows.FrameworkElement]::MinHeightProperty)
+        $page.Visibility = [Windows.Visibility]::Collapsed
+        $workspace.Visibility = [Windows.Visibility]::Visible
+        $state.IsOpen = $false
+        & $markNavigation 'assistant'
+        return $true
+    }.GetNewClosure()
+    $showKnowledge = {
+        param($knowledge)
+        if ($state.IsKnowledge) { return $true }
+        if (-not (& $leave)) { return $false }
+        try {
+            if ($null -eq $state.KnowledgeView) {
+                $view = $knowledge.Window.Content
+                if ($null -eq $view) { throw 'Knowledge content unavailable.' }
+                $knowledge.Window.Content = $null
+                $view.Resources.MergedDictionaries.Add($knowledge.Window.Resources)
+                $state.KnowledgeView = $view
+            }
+            $page.Content = $state.KnowledgeView
+            $workspace.Visibility = [Windows.Visibility]::Collapsed
+            $page.Visibility = [Windows.Visibility]::Visible
+            $state.IsKnowledge = $true
+            & $markNavigation 'knowledge'
+            return $true
+        } catch { if ($OnError) { & $OnError ([string]$_.Exception.Message) }; return $false }
+    }.GetNewClosure()
+    $showTone = {
+        if ($state.IsTone) { return $true }
+        if (-not (& $leave)) { return $false }
+        if ($null -eq $state.ToneView) {
+            $panel = New-Object Windows.Controls.StackPanel
+            $panel.Margin = [Windows.Thickness]::new(24)
+            $title = New-Object Windows.Controls.TextBlock
+            $title.Text = 'Analiza tonu wypowiedzi'
+            $title.Foreground = New-FfWpfBrush '#14141C'
+            $title.FontSize = 24
+            $title.FontWeight = [Windows.FontWeights]::SemiBold
+            $title.Margin = [Windows.Thickness]::new(0,0,0,12)
+            $description = New-Object Windows.Controls.TextBlock
+            $description.Text = 'Analiza ocenia obserwowalne cechy wypowiedzi. Uruchomienie wymaga aktywnej sesji i osobnej zgody.'
+            $description.Foreground = New-FfWpfBrush '#55556A'
+            $description.FontSize = 13
+            $description.TextWrapping = [Windows.TextWrapping]::Wrap
+            $description.Margin = [Windows.Thickness]::new(0,0,0,16)
+            $run = New-Object Windows.Controls.Button
+            $primaryStyle = $Surface.Root.TryFindResource('FfPrimaryBtn')
+            if ($primaryStyle) { $run.Style = $primaryStyle }
+            $run.Content = 'Uruchom analize tonu'
+            $run.HorizontalAlignment = [Windows.HorizontalAlignment]::Left
+            if (-not $primaryStyle) { $run.Padding = [Windows.Thickness]::new(12,8,12,8) }
+            $run.Add_Click({ if ($OnTone) { & $OnTone } }.GetNewClosure())
+            [void]$panel.Children.Add($title); [void]$panel.Children.Add($description); [void]$panel.Children.Add($run)
+            $state.ToneView = $panel
+        }
+        $page.Content = $state.ToneView
+        $workspace.Visibility = [Windows.Visibility]::Collapsed
+        $page.Visibility = [Windows.Visibility]::Visible
+        $state.IsTone = $true
+        & $markNavigation 'tone'
+        return $true
+    }.GetNewClosure()
+    $showCalendar = {
+        if ($state.IsCalendar) { return $true }
+        if (-not (& $leave)) { return $false }
+        try {
+            if (-not $CalendarFactory) { throw 'Calendar factory unavailable.' }
+            if ($null -eq $state.Calendar) { $state.Calendar = & $CalendarFactory }
+            $page.Content = $state.Calendar.View
+            $page.MinHeight = 600
+            $workspace.Visibility = [Windows.Visibility]::Collapsed
+            $page.Visibility = [Windows.Visibility]::Visible
+            $state.IsCalendar = $true
+            & $markNavigation 'calendar'
+            & $state.Calendar.Start
+            return $true
+        } catch {
+            $page.Content = $null; $page.ClearValue([Windows.FrameworkElement]::MinHeightProperty); $page.Visibility = [Windows.Visibility]::Collapsed
+            $workspace.Visibility = [Windows.Visibility]::Visible; $state.IsCalendar = $false
+            if ($CalendarFallback) { & $CalendarFallback }
+            elseif ($OnError) { & $OnError ([string]$_.Exception.Message) }; return $false
+        }
+    }.GetNewClosure()
+    $dispose = { if ($state.Calendar) { & $state.Calendar.Dispose; $state.Calendar = $null } }.GetNewClosure()
+    if ($navItems -and $navItems.Children.Count -gt 0) {
+        $previous = $navItems.Children[0]
+        if ($previous -is [Windows.Controls.Border]) {
+            $caption = $previous.Child
+            $previous.Child = $null
+            $assistantBtn = New-Object Windows.Controls.Button
+            $assistantBtn.Content = $caption
+            $assistantBtn.Style = $Surface.Root.TryFindResource('FfMainNavBtn')
+            $assistantBtn.Add_Click({ [void](& $leave) }.GetNewClosure())
+            $navItems.Children.RemoveAt(0)
+            $navItems.Children.Insert(0, $assistantBtn)
+        }
+    }
+    & $markNavigation 'assistant'
+    return [pscustomobject]@{ Open = $open; Leave = $leave; ShowKnowledge = $showKnowledge; ShowTone = $showTone; ShowCalendar = $showCalendar; Dispose = $dispose; Page = $page; State = $state }
+}
