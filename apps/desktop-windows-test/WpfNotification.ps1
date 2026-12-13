@@ -2848,7 +2848,7 @@ function global:New-FfWpfMainSurface {
         if ($IsDesktop -and $OnSuggestions) {
             $suggest.Visibility = [System.Windows.Visibility]::Visible
             $menu = New-Object System.Windows.Controls.ContextMenu
-            $settings = @{ Seconds = 60 }
+            $suggestionSettings = @{ Seconds = 60 }
             $categoryItems = @{}
             $catLabels = [ordered]@{
                 question = 'Pytania'
@@ -2875,7 +2875,7 @@ function global:New-FfWpfMainSurface {
                 $item = New-Object System.Windows.Controls.MenuItem
                 $item.Header = "$s s"
                 $secVal = $s
-                $item.Add_Click({ $settings.Seconds = $secVal; $period.Header = ($periodPrefix + ' (' + $secVal + ' s)') }.GetNewClosure())
+                $item.Add_Click({ $suggestionSettings.Seconds = $secVal; $period.Header = ($periodPrefix + ' (' + $secVal + ' s)') }.GetNewClosure())
                 [void]$period.Items.Add($item)
             }
             [void]$menu.Items.Add($period)
@@ -2894,7 +2894,7 @@ function global:New-FfWpfMainSurface {
                 $action = $entry.Key
                 $item.Add_Click({
                     $enabled = @($categoryItems.Keys | Where-Object { $categoryItems[$_].IsChecked })
-                    & $OnSuggestions $action $settings.Seconds ($enabled -join ',')
+                    & $OnSuggestions $action $suggestionSettings.Seconds ($enabled -join ',')
                 }.GetNewClosure())
                 [void]$menu.Items.Add($item)
             }
@@ -2910,7 +2910,7 @@ function global:New-FfWpfMainSurface {
                 $pAct = $pEntry.Key
                 $pItem.Add_Click({
                     $enabled = @($categoryItems.Keys | Where-Object { $categoryItems[$_].IsChecked })
-                    & $OnSuggestions $pAct $settings.Seconds ($enabled -join ',')
+                    & $OnSuggestions $pAct $suggestionSettings.Seconds ($enabled -join ',')
                 }.GetNewClosure())
                 [void]$menu.Items.Add($pItem)
             }

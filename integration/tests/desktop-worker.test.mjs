@@ -755,3 +755,22 @@ test('createDesktopReader.openLiveSurface spawns Open-FirefliesLiveSurface.ps1 w
   assert.deepEqual(cancelRes, { ok: false, code: 'cancelled' });
   assert.equal(killed, true);
 });
+
+test('FF-178: BOM on the first desktop command preserves the current suggestion baseline', {timeout:8000}, async () => {
+  const child=spawn(process.execPath,[worker,'--desktop-demo'],{
+    env:{...process.env,NODE_OPTIONS:'',OPENAI_API_KEY:'',NOTION_API_KEY:''},stdio:['pipe','pipe','ignore']
+  });
+  const output=createInterface({input:child.stdout});
+  const token='b'.repeat(32);
+  try {
+    child.stdin.write('\uFEFFauto-start '+token+' 30 local negotiation,conflict,action,reply,question,risk,language,english\r\n');
+    for await(const line of output){
+      const msg=JSON.parse(line);
+      if(msg.type!=='auto.status') continue;
+      assert.equal(msg.token,token);
+      assert.equal(msg.state,'active');
+      if(msg.reason==='baseline') return;
+    }
+    assert.fail('Missing suggestion baseline');
+  } finally { output.close(); child.kill(); }
+});

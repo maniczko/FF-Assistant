@@ -708,8 +708,9 @@ rl.on('line',async line=>{
     }
     await enqueueDesktopWork(async () => {
       if (ended) return;
-    if (line.startsWith('auto-start ')) {
-      const startMatch = /^auto-start ([a-f0-9]{32}) (30|60|180) (local|paid|notion) ([a-z,]{1,80})$/.exec(line.trim());
+    // Windows PowerShell may prefix the first redirected stdin command with a UTF-8 BOM.
+    if (trimmed.startsWith('auto-start ')) {
+      const startMatch = /^auto-start ([a-f0-9]{32}) (30|60|180) (local|paid|notion) ([a-z,]{1,80})$/.exec(trimmed);
       if (startMatch) {
         if (modeDesktopDemo) demoTick = 0;
         const ok = automatic?.start({
