@@ -709,7 +709,7 @@ rl.on('line',async line=>{
     await enqueueDesktopWork(async () => {
       if (ended) return;
     if (line.startsWith('auto-start ')) {
-      const startMatch = /^auto-start ([a-f0-9]{32}) (30|60|180) (local|paid|notion) ([a-z,]{1,60})$/.exec(line.trim());
+      const startMatch = /^auto-start ([a-f0-9]{32}) (30|60|180) (local|paid|notion) ([a-z,]{1,80})$/.exec(line.trim());
       if (startMatch) {
         if (modeDesktopDemo) demoTick = 0;
         const ok = automatic?.start({

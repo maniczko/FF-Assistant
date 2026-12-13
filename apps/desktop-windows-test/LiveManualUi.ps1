@@ -92,6 +92,7 @@ function global:Register-FfLiveManualUi {
         ApprovalId = ''
         HasCapturedContext = $false
         FastModeConsented = $false
+        AutoBaselineToken = ''
         AutoToken = ''
         AutoPaused = $false
         OnAutoControl = $null
@@ -3234,7 +3235,8 @@ public static class FfStdoutWakeup {
                 if ([string]::IsNullOrWhiteSpace([string]$msg.type)) { throw 'Missing type' }
                 if ($msg.type -eq 'auto.status') {
                     if ($state.AutoToken -and $msg.token -ceq $state.AutoToken) {
-                        if ($msg.state -eq 'off') { $state.AutoToken = ''; & $state.ClearAutoResult $false }
+                        if ($msg.state -eq 'active' -and $msg.reason -eq 'baseline') { $state.AutoBaselineToken = $msg.token }
+                        if ($msg.state -eq 'off') { $state.AutoBaselineToken = ''; $state.AutoToken = ''; & $state.ClearAutoResult $false }
                         if ($msg.state -eq 'paused') { & $state.ClearAutoResult $true }
                         if ($msg.state -ne 'active' -or $msg.reason -eq 'resumed') { $state.AutoPaused = ($msg.state -ne 'active') }
                         & $wpfNotice.SetAutoPaused $state.AutoPaused

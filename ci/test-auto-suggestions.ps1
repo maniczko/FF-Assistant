@@ -17,7 +17,13 @@ function Wait-State([scriptblock]$Condition,[string]$Step,[int]$Seconds=10) {
         if (& $Condition) { return }
         Start-Sleep -Milliseconds 40
     } while([datetime]::UtcNow -lt $until)
-    throw "Synthetic desktop failed at $Step"
+    $session = & $form.Tag.GetSessionState
+    throw "Synthetic desktop failed at $Step (connected=$($session.Connected), tokenPresent=$([bool]$session.AutoToken), paused=$($session.AutoPaused), baselineReceived=$([bool]$session.AutoBaselineToken))"
+}
+function Test-CurrentBaseline {
+    # The shared status label can be overwritten by unrelated readiness notifications.
+    $session = & $form.Tag.GetSessionState
+    return ($session.Connected -and $session.AutoToken -and $session.AutoBaselineToken -ceq $session.AutoToken -and -not $session.AutoPaused)
 }
 function Invoke-MenuItem($Item) {
     try { $Item.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.MenuItem]::ClickEvent)) }
@@ -35,7 +41,7 @@ try {
     Invoke-MenuItem $interval.Items[0]
     $local=@($menu.Items | Where-Object {$_.Header -like '*lokalnie'})[0]
     Invoke-MenuItem $local
-    Wait-State {$status.Text -like '*baseline*'} 'baseline'
+    Wait-State {Test-CurrentBaseline} 'baseline'
     $seq=[FfLiveHintPopup]::GetClipboardSequenceNumber()
     $card=$form.Tag.WpfNotification
     Wait-State {(& $card.IsShown) -and $card.Context.PlainText -like '*termin*'} 'local card' 38
@@ -52,14 +58,14 @@ try {
     $stopAuto.RaiseEvent([System.Windows.RoutedEventArgs]::new($click))
     Wait-State {$status.Text -like '*zatrzymane*'} 'stop'
     Invoke-MenuItem $local
-    Wait-State {$status.Text -like '*baseline*'} 'second baseline'
+    Wait-State {Test-CurrentBaseline} 'second baseline'
     $stopSession=$form.Controls.Find('FfLiveStopButton',$true)[0]
     $stopSession.PerformClick()
     Wait-State {$start.Enabled} 'stop desktop session'
     $start.PerformClick()
     Wait-State {$hint.Enabled} 'restart desktop session'
     Invoke-MenuItem $local
-    Wait-State {$status.Text -like '*baseline*'} 'start suggestions after restart'
+    Wait-State {Test-CurrentBaseline} 'start suggestions after restart'
     Invoke-MenuItem (@($menu.Items | Where-Object {$_.Header -like 'Zatrzymaj*'})[0])
     Wait-State {$status.Text -like '*zatrzymane*'} 'stop after restart'
     Write-Output 'PASS: WPF card -> Pause -> Resume -> Stop and restart desktop with suggestions. Clipboard unchanged.'
