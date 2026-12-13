@@ -202,6 +202,21 @@ test('FF-220 / FF-224: Coach UI 11 views, 6 Stream Deck commands, and /coach Exp
     const walletRes = await postCoach({ action: 'get_wallet' });
     assert.equal(walletRes.status, 200);
     assert.equal(walletRes.json.wallet.hardFloorReserveUsd, 2.5);
+
+    const estRes = await postCoach({
+      action: 'estimate_cost',
+      profileId: 'prywatne',
+      audioMinutes: 10,
+      speechRatio: 0.35,
+      textInputTokens: 1500
+    });
+    assert.equal(estRes.status, 200);
+    assert.ok(estRes.json.estimate.batchWithVadUsd < estRes.json.estimate.fullSyncUsd);
+
+    const viewRes = await postCoach({ action: 'get_view_data', view: 'api_usage', profileId: 'prywatne' });
+    assert.equal(viewRes.status, 200);
+    assert.ok(viewRes.json.pricingCatalog['gpt-6.3-astra']);
+    assert.ok(Array.isArray(viewRes.json.reportsIndex));
   } finally {
     await new Promise(ok => server.close(ok));
   }

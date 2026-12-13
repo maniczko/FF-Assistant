@@ -20,12 +20,25 @@
 .wallet-card,
 .streamdeck-panel,
 .coach-content,
-.kpi-card {
+.kpi-card,
+.section-card,
+.rewrite-card {
   background: var(--card);
   border: 1px solid var(--line);
   border-radius: 12px;
   padding: 14px;
   box-shadow: var(--shadow);
+}
+.section-card,
+.rewrite-card {
+  margin-bottom: 12px;
+}
+.section-title {
+  margin: 0 0 10px 0;
+  font-size: 14px;
+  color: var(--accent);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
 }
 .wallet-title {
   font-size: 12px;
@@ -39,7 +52,8 @@
   color: var(--accent);
   margin: 4px 0;
 }
-.wallet-meta {
+.wallet-meta,
+.muted-text {
   font-size: 12px;
   color: var(--muted);
 }
@@ -83,6 +97,8 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
   margin-bottom: 14px;
   border-bottom: 1px solid var(--line);
   padding-bottom: 10px;
@@ -119,4 +135,79 @@
   display: flex;
   align-items: center;
   gap: 6px;
+}
+.rewrite-cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin: 8px 0;
+}
+@media (max-width: 780px) {
+  .rewrite-cols {
+    grid-template-columns: 1fr;
+  }
+}
+.quote-box {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px;
+  font-size: 13px;
+}
+.quote-box.after {
+  border-color: var(--accent);
+}
+.clean-list {
+  margin: 0;
+  padding-left: 18px;
+}
+.clean-list li {
+  margin-bottom: 6px;
+}
+.btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.btn-accent {
+  background: var(--tint);
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+.form-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.form-stack label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12.5px;
+}
+.form-inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-direction: row !important;
+}
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.data-table th,
+.data-table td {
+  border-bottom: 1px solid var(--line);
+  padding: 8px;
+  text-align: left;
+}
+.report-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+  flex-wrap: wrap;
 }

@@ -215,7 +215,17 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const provider = process.env.OPENAI_API_KEY
       ? new TerraTextProvider({ apiKey: process.env.OPENAI_API_KEY })
       : new MockOfflineProvider();
-    const orchestrator = budgetGuard ? new CoachOrchestrator({ budgetGuard, vault, provider, stateDir: join(coachRoot, 'jobs') }) : null;
+    const orchestrator = budgetGuard
+      ? new CoachOrchestrator({
+          budgetGuard,
+          vault,
+          provider,
+          stateDir: join(coachRoot, 'jobs'),
+          onProgressUpdated: ({ profileId: pId, report }) => {
+            trainingPlanner.ingestReport({ profileId: pId, report });
+          }
+        })
+      : null;
     coachHandler = createCoachApiHandler({ vault, budgetGuard, trainingPlanner, orchestrator });
   } catch {}
 

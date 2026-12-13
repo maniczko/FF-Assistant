@@ -4,6 +4,8 @@
  */
 import { normalizeProfileId } from './profile-vault.mjs';
 import { summarizeProfileProgress } from './training-planner.mjs';
+import { preEstimateCoachCost } from './coach-budget-guard.mjs';
+import { ingestManualMediaFile } from './manual-audio-source.mjs';
 
 export const COACH_UI_VIEWS = Object.freeze([
   'dashboard',
@@ -64,10 +66,33 @@ export function createCoachApiHandler({
       }
       const progress = summarizeProfileProgress({ vault, profileId });
       const duePlan = trainingPlanner ? trainingPlanner.getDueDailyPlan({ profileId }) : null;
+      const benchmarks = trainingPlanner ? trainingPlanner.listBenchmarks({ profileId }) : [];
       const wallet = budgetGuard ? budgetGuard.getWalletStatus() : null;
+      const pricingCatalog = budgetGuard ? budgetGuard.config.models : null;
       const recordIds = vault.listProfileRecordIds({ profileId, kind: 'reports' });
-      const latestRecord = recordIds.length
-        ? vault.readEncryptedRecord({ profileId, kind: 'reports', recordId: recordIds[recordIds.length - 1] })
+
+      const reportsIndex = [];
+      for (const rid of recordIds) {
+        try {
+          const rec = vault.readEncryptedRecord({ profileId, kind: 'reports', recordId: rid });
+          if (rec?.report) {
+            reportsIndex.push({
+              recordId: rid,
+              reportId: rec.report.reportId,
+              meetingId: rec.report.meetingId,
+              title: rec.title || rec.report.meetingId,
+              generatedAtUtc: rec.report.generatedAtUtc,
+              analysisMode: rec.report.analysisMode,
+              executiveScore: rec.report.executiveCoach?.overallScore ?? null
+            });
+          }
+        } catch {}
+      }
+      reportsIndex.sort((a, b) => String(b.generatedAtUtc || '').localeCompare(String(a.generatedAtUtc || '')));
+
+      const wantedRecordId = args.recordId ? String(args.recordId) : (reportsIndex[0]?.recordId || null);
+      const activeRecord = wantedRecordId
+        ? vault.readEncryptedRecord({ profileId, kind: 'reports', recordId: wantedRecordId })
         : null;
 
       return {
@@ -75,11 +100,59 @@ export function createCoachApiHandler({
         view,
         profileId,
         wallet,
+        pricingCatalog,
         progress,
         duePlan,
-        latestReport: latestRecord?.report || null,
-        reportCount: recordIds.length
+        benchmarks,
+        reportsIndex,
+        activeRecordId: wantedRecordId,
+        latestRecordMeta: activeRecord ? { title: activeRecord.title || null, estimate: activeRecord.estimate || null, speakerMinutesAnalyzed: activeRecord.speakerMinutesAnalyzed ?? null } : null,
+        latestReport: activeRecord?.report || null,
+        reportCount: reportsIndex.length
       };
+    }
+
+    if (action === 'estimate_cost') {
+      if (!budgetGuard) throw Error('coach_budget_not_configured');
+      let audioMinutes = Number(args.audioMinutes ?? 0);
+      let fileMeta = null;
+      if (args.filePath) {
+        fileMeta = ingestManualMediaFile({ filePath: String(args.filePath) });
+        if (fileMeta.durationMinutes > 0) audioMinutes = fileMeta.durationMinutes;
+      }
+      const estimate = preEstimateCoachCost({
+        config: budgetGuard.config,
+        modelId: args.modelId || undefined,
+        audioMinutes,
+        vadSpeechRatio: args.speechRatio !== undefined ? Number(args.speechRatio) : undefined,
+        textInputTokens: Number(args.textInputTokens ?? 2500),
+        expectedOutputTokens: Number(args.expectedOutputTokens ?? 2500),
+        mode: args.mode || undefined
+      });
+      return {
+        ok: true,
+        fileMeta,
+        estimate,
+        wallet: budgetGuard.getWalletStatus()
+      };
+    }
+
+    if (action === 'analyze_local_file') {
+      if (!orchestrator) throw Error('orchestrator_not_attached');
+      const result = await orchestrator.runPipeline({
+        meetingId: args.meetingId || `local-${Date.now()}`,
+        title: args.title || (args.filePath ? String(args.filePath).split(/[\\/]/).pop() : 'Lokalne nagranie'),
+        explicitProfile: profileId,
+        recordingConsent: Boolean(args.recordingConsent),
+        cloudAiAuthorized: Boolean(args.cloudAiAuthorized),
+        audioFilePath: args.filePath ? String(args.filePath) : null,
+        transcriptText: String(args.transcriptText || ''),
+        userSpeaker: String(args.userSpeaker || 'Iwo'),
+        language: args.language === 'en' ? 'en' : 'pl',
+        mode: args.mode || (args.filePath ? 'audio_plus_transcript' : 'text_only'),
+        executionMode: args.executionMode === 'sync' ? 'sync' : 'batch'
+      });
+      return { ok: true, result };
     }
 
     if (action === 'get_training_due') {
