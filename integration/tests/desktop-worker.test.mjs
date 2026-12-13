@@ -541,6 +541,7 @@ test('Pakiet 1A: runWrapUp retains emailDraftMarkdown in follow-up state and get
   const wuEvents = [];
   const followContexts = [];
   let currentClock = 1000;
+  let currentSource = "m-p1a";
   let seq = 1;
   const sess = new DesktopSession();
   const desktop = createDesktopRequests({
@@ -556,6 +557,7 @@ test('Pakiet 1A: runWrapUp retains emailDraftMarkdown in follow-up state and get
           text: 'Ustalono termin 15 stycznia oraz budzet 50000 PLN.'
         };
       },
+      async verify({ sourceId }) { return { ok: sourceId === currentSource }; },
       async stop() {}
     },
     session: sess,
@@ -591,6 +593,11 @@ test('Pakiet 1A: runWrapUp retains emailDraftMarkdown in follow-up state and get
   await desktop.followup('b'.repeat(32), { adHocInstruction: 'Jak brzmi szkic email?' });
   assert.equal(followContexts.length, 1);
   assert.match(followContexts[0].previousAnswer, /Temat: Podsumowanie Q1/);
+
+  currentSource = 'another-meeting';
+  await desktop.followup('d'.repeat(32), { adHocInstruction: 'Repeat the draft' });
+  assert.equal(wuEvents.at(-1).code, 'stale_context');
+  assert.equal(followContexts.length, 1);
 
   // External clipboard capture must replace lastCaptured with clipboard source so getEmotionFallbackContext skips it
   await desktop.runExternalText('answer-short', 'c'.repeat(32), { text: 'Skopiowany obcy tekst ze schowka spoza spotkania.', fast: true });
