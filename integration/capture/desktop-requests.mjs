@@ -1,4 +1,4 @@
-import {createHash} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {createPrivacyGate} from './privacy-gate.mjs';
 import {getCommand, createAdHocCommand, normalizeCommandRole} from '../live/commands.mjs';
 import {createDeltaEmitter} from '../live/manual-hint-service.mjs';
@@ -43,7 +43,7 @@ function resolveDesktopCommand(commandId, commandRegistry, { adHocInstruction = 
   return baseCmd;
 }
 
-export function createDesktopRequests({reader, session, service, emit, demo=false, approvalMs=60000, maxContextAgeMs=90000, now=() => Date.now(), commandRegistry=null, prewarmAi=null, notionService=null, meetingMemory=null, meetingIdentity=createMeetingIdentityResolver()}) {
+export function createDesktopRequests({reader, session, service, emit, demo=false, confirmBoundaries=false, approvalMs=60000, maxContextAgeMs=90000, now=() => Date.now(), commandRegistry=null, prewarmAi=null, notionService=null, meetingMemory=null, meetingIdentity=createMeetingIdentityResolver()}) {
   let active = null;
   let lastCaptured = null;
   let lastAutoContext = null;
@@ -52,6 +52,43 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
   let silentCaptureInFlight = false;
   let silentCaptureJob = null;
   const usedIds = new Set();
+
+  function invalidateConversation() {
+    lastCaptured = lastAutoContext = lastExchange = null;
+    activeWindowTitle = '';
+    meetingMemory?.reset?.();
+    notionService?.setPinnedClient?.('');
+    session.clear();
+  }
+
+  function identify(frame) {
+    const previous = meetingIdentity.current?.();
+    const meta = meetingIdentity.resolve(frame);
+    if (previous && meta.changed) {
+      invalidateConversation();
+      if (confirmBoundaries) emit({type:'desktop.newMeeting', epoch:meta.epoch});
+    }
+    return meta;
+  }
+
+  // This is a local identity decision, never permission to send a prompt.
+  function askBoundary(job, operationId) {
+    return new Promise(resolve => {
+      const id = randomUUID();
+      const signal = job.controller.signal;
+      const finish = answer => {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', abort);
+        job.boundary = null;
+        resolve(answer);
+      };
+      const abort = () => finish('cancel');
+      const timer = setTimeout(abort, approvalMs);
+      job.boundary = {id,finish};
+      signal.addEventListener('abort',abort,{once:true});
+      emit({type:'desktop.boundary',operationId,boundaryId:id});
+    });
+  }
 
   async function abortSilentRefresh(callerSignal = null) {
     const current = silentCaptureJob;
@@ -266,7 +303,9 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         const context = selectTranscriptContext(fullContext, maxContext);
         latency.context_ms = performance.now() - contextStart;
         const capAt = Number.isFinite(frame.capturedAt) ? frame.capturedAt : now();
-        const idInfo = meetingIdentity.resolve({
+        // Wait for verified restoration before asking about an ambiguous identity.
+        if (confirmBoundaries && meetingIdentity.current?.()) return;
+        const idInfo = identify({
           sourceId: frame.sourceId ?? '',
           text: fullContext,
           externalMeetingId: frame.meetingHint ?? '',
@@ -308,14 +347,19 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
       if (!early) latency.capture_ms = performance.now() - started;
       mergeTiming(latency, captured?.timing);
 
-      if (signal.aborted || !captured.ok) {
+      const sourceMismatch = early && captured.ok && (
+        (captured.sourceId && early.sourceId !== captured.sourceId) ||
+        (captured.meetingHint && early.meetingHint && captured.meetingHint !== early.meetingHint) ||
+        (captured.text && selectTranscriptContext(captured.text, fullContextCap) !== early.fullContext)
+      );
+      if (signal.aborted || !captured.ok || sourceMismatch) {
         if (previewPromise) {
           const dec = job.decision;
           if (dec) dec.finish(null);
           await previewPromise.catch(() => {});
         }
         if (signal.aborted) return error('cancelled');
-        return error(captured.code, undefined, captured.diag);
+        return error(sourceMismatch ? 'stale_context' : captured.code, undefined, captured.diag);
       }
 
       let fullContext = early?.fullContext;
@@ -327,12 +371,26 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         context = selectTranscriptContext(fullContext, maxContext);
         latency.context_ms = performance.now() - contextStart;
       }
-      const idInfo = early?.meetingMeta ?? meetingIdentity.resolve({
+      const identityInput = {
         sourceId: captured.sourceId ?? early?.sourceId ?? '',
         text: fullContext,
         externalMeetingId: captured.meetingHint ?? early?.meetingHint ?? '',
         nowMs: capTimestamp
-      });
+      };
+      if (confirmBoundaries && !early && meetingIdentity.needsConfirmation(identityInput)) {
+        // Keep RAM intact on cancel. Never resolve a background capture on behalf of the user.
+        if (automatic) return error('source_unconfirmed');
+        const answer = await askBoundary(job,operationId);
+        if (signal.aborted || answer === 'cancel') return error('cancelled');
+        identityInput.confirmedContinuation = answer === 'continue';
+        fast = false;
+      }
+      const previousIdentity = meetingIdentity.current?.();
+      const idInfo = early?.meetingMeta ?? identify(identityInput);
+      if (confirmBoundaries && !early && previousIdentity && idInfo.changed) {
+        if (automatic) return error('source_unconfirmed');
+        fast = false;
+      }
       const meetingSummary = Object.freeze({
         id: idInfo.meetingId,
         epoch: idInfo.epoch,
@@ -404,6 +462,10 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
           });
           if (signal.aborted && !sliceRes.ok) return error('cancelled');
           if (!sliceRes.ok) return;
+          if (JSON.stringify(notionPreviewMeta) !== JSON.stringify(sliceRes.notionPreviewMeta) ||
+              precomputedNotionContext.promptContextText !== sliceRes.precomputedNotionContext.promptContextText) {
+            return error('stale_notion_index');
+          }
           precomputedNotionContext = sliceRes.precomputedNotionContext;
         }
         if (!demo) {
@@ -433,7 +495,8 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
             capturedAt: capTimestamp
           })
         : null;
-      const memoryContext = buildMemoryForPrompt(contextToSend, cmd);
+      // Never append unseen meeting history to an approved preview or a selected slice.
+      const memoryContext = fast && !automatic ? buildMemoryForPrompt(contextToSend, cmd) : null;
       const deltaEmitter = createDeltaEmitter({ emit, operationId, commandId });
       let result;
       try {
@@ -635,6 +698,13 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     };
     try {
       if (!lastExchange || !lastExchange.fullText) return error('empty_context');
+      if (lastExchange.sourceKind === 'fireflies' && !demo) {
+        await abortSilentRefresh(signal);
+        if (!lastCaptured?.sourceId || lastCaptured.meetingMeta?.meetingId !== lastExchange.meetingId ||
+            now() - lastCaptured.capturedAt > maxContextAgeMs || typeof reader.verify !== 'function') return error('stale_context');
+        const check = await reader.verify({signal,sourceId:lastCaptured.sourceId});
+        if (!check?.ok || signal.aborted) return error('stale_context');
+      }
       const cmd = resolveDesktopCommand('adhoc', commandRegistry, { adHocInstruction, roleOverride, useNotion: Boolean(useNotion) });
       if (!demo && typeof prewarmAi === 'function') prewarmAi();
       const hasSnippet = Boolean(lastCaptured?.text && (now() - lastCaptured.capturedAt) <= Math.max(maxContextAgeMs * 4, 15 * 60 * 1000));
@@ -826,7 +896,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         if (signal.aborted) return error('cancelled');
         if (!cap?.ok || !cap.text?.trim()) return error(cap?.code || 'empty_context', undefined, cap?.diag);
         sourceText = selectTranscriptContext(cap.text, 10000);
-        const capMeta = meetingIdentity.resolve({
+        const capMeta = identify({
           sourceId: cap.sourceId ?? '',
           text: sourceText,
           externalMeetingId: cap.meetingHint ?? '',
@@ -941,12 +1011,17 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         if (!cap?.ok || !cap.text?.trim()) {
           return { ok: false, skipped: cap?.code || 'capture_unavailable' };
         }
-        const idInfo = meetingIdentity.resolve({
+        const identityInput = {
           sourceId: cap.sourceId ?? '',
           text: cap.text,
           externalMeetingId: cap.meetingHint ?? '',
           nowMs: Number.isFinite(cap.capturedAt) ? cap.capturedAt : now()
-        });
+        };
+        if (confirmBoundaries && meetingIdentity.needsConfirmation(identityInput)) {
+          return {ok:false, skipped:'source_unconfirmed'};
+        }
+        const idInfo = identify(identityInput);
+
         if (jobController.signal.aborted) {
           return { ok: false, skipped: 'cancelled' };
         }
@@ -978,8 +1053,10 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     runWrapUp,
     refreshMemorySilently,
     resetMemory() {
-      meetingMemory?.reset?.();
-      lastExchange = null;
+      silentCaptureJob?.controller.abort();
+      cancel();
+      invalidateConversation();
+      meetingIdentity.reset?.();
       emitMemoryStatus();
     },
     setMemoryEnabled(val) {
@@ -1006,6 +1083,10 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     setWindowTitle(title = '') {
       activeWindowTitle = sanitizeTitle(title, 120);
       return activeWindowTitle;
+    },
+    decideBoundary(id, action) {
+      const slot = active?.boundary;
+      if (slot?.id === id && ['new','continue','cancel'].includes(action)) slot.finish(action);
     },
     decide(id, action, slice = null) {
       const decision = active?.decision;

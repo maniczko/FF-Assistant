@@ -193,30 +193,8 @@ function Invoke-FfEnsureWithFlag {
         if ($liveWins.Count -gt 0) {
             return @{ ok = $false; status = 'active_recording' }
         }
-        $picked = Resolve-FfLatestTrustedImage -Rows $rows -Roots $roots
-        # Re-check active UIA state before closing idle tray processes.
-        foreach ($p in @(Get-Process -Id $procIds -ErrorAction SilentlyContinue)) {
-            try { if ($p.MainWindowHandle -ne [IntPtr]::Zero) { [void]$p.CloseMainWindow() } } catch {}
-        }
-        Start-Sleep -Milliseconds 1200
-        $rem = @(Get-FfSessionProcesses)
-        if ($rem.Count -gt 0) {
-            $remIds = @($rem | ForEach-Object { [int]$_.ProcessId })
-            if (@(Get-FfLiveAssistWindows -ProcessIds $remIds).Count -gt 0) {
-                return @{ ok = $false; status = 'active_recording' }
-            }
-            foreach ($id in $remIds) {
-                Stop-Process -Id $id -Force -ErrorAction SilentlyContinue
-            }
-            $end = [DateTime]::UtcNow.AddSeconds(4)
-            while ([DateTime]::UtcNow -lt $end) {
-                if (@(Get-FfSessionProcesses).Count -eq 0) { break }
-                Start-Sleep -Milliseconds 120
-            }
-            if (@(Get-FfSessionProcesses).Count -gt 0) { throw 'still_running' }
-        }
-        Start-FfProcessWithFlag -Picked $picked -Mode $restartMode
-        return @{ ok = $true; status = 'restarted_with_flag'; version = $picked.version; publisher = $picked.publisher }
+        # Absence of Live Assist does not prove that the recording is idle.
+        return @{ ok = $false; status = 'activity_unconfirmed' }
     }
 
     $picked = Resolve-FfLatestTrustedImage -Rows @() -Roots $roots
@@ -241,7 +219,7 @@ if ($MyInvocation.InvocationName -ne '.') {
             'already_flagged' { Write-Output ('Fireflies juz dziala z flaga ' + $flag + ' (' + $res.version + ').') }
             'already_unflagged' { Write-Output ('UWAGA: Fireflies dziala bez flagi ' + $flag + '. Jesli nie wykrywa sesji, miedzy nagraniami zamknij Fireflies w zasobniku lub uruchom START-FIREFLIES-FF011.cmd.') }
             'launched_with_flag' { Write-Output ('Uruchomiono Fireflies ' + $res.version + ' (' + $res.publisher + ') z flaga ' + $flag + '.') }
-            'restarted_with_flag' { Write-Output ('Zrestartowano Fireflies ' + $res.version + ' (' + $res.publisher + ') z flaga ' + $flag + '.') }
+            'activity_unconfirmed' { Write-Output 'Nie potwierdzono bezczynnosci. Pozostawiono Fireflies bez zmian.' }
             'active_recording' {
                 Write-Output 'Wykryto aktywne okno Live Assist - nie restartuje Fireflies podczas spotkania. Dokoncz nagranie i uruchom START-FIREFLIES-FF011.cmd ponownie.'
                 exit 2

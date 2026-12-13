@@ -135,7 +135,7 @@ test('1-click Fireflies FF-011 flag launcher uses CRLF ASCII batch, safe startup
   const flagCmd = read('START-FIREFLIES-FF011.cmd');
   const flagPs = read('scripts/Start-FirefliesWithFlag.ps1');
   assert.doesNotMatch(flagCmd, /[^\x00-\x7F]|(?<!\r)\n|\r(?!\n)|ExecutionPolicy|Unblock-File/i);
-  assert.match(flagCmd, /Start-FirefliesWithFlag\.ps1" -RestartIfIdle/);
+  assert.match(flagCmd, /Start-FirefliesWithFlag\.ps1" -EnsureOnly/);
   assert.doesNotMatch(flagPs, /[^\x00-\x7F]/);
   assert.match(flagPs, /FirefliesLaunchProfile\.ps1/);
   assert.match(flagPs, /\^Fireflies\\\.ai\\b/);
@@ -247,9 +247,11 @@ test('Krok 1 + Krok 2 card follow-up, clipboard assist, meeting memory, wrap-up 
   assert.match(mem, /export function extractSpeakersFromText/);
 });
 
-test('Live Desktop UI auto-restarts idle unflagged Fireflies safely once per session and clears stale fix cards on success', () => {
+test('Live Desktop UI leaves running Fireflies intact and clears stale fix cards on success', () => {
   assert.match(manual, /AutoFirefliesFixAttempted = \$false/);
-  assert.match(manual, /\$argMode = '-RestartIfIdle'/);
+  assert.match(manual, /\$argMode = '-EnsureOnly'/);
+  assert.doesNotMatch(manual, /-RestartIfIdle/);
+  assert.doesNotMatch(read('scripts/Start-FirefliesWithFlag.ps1'), /Stop-Process|CloseMainWindow/);
   assert.match(manual, /\$maybeAutoEnsureFireflies = \{/);
   assert.match(manual, /FF_SKIP_FIREFLIES_FLAG_LAUNCH -eq '1'/);
   assert.match(manual, /if \(\$isDesktop -and \$DesktopMode -eq 'Live'\) \{[\s\S]{1,120}\$maybeAutoEnsureFireflies[\s\S]{1,80}& \$start/);

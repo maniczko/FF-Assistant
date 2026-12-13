@@ -30,7 +30,10 @@ test('FF-060: preserves same meeting across progress & UIA RuntimeId churn, isol
   assert.equal(m1a.stability, 'session_scoped');
 
   // Same recording #1 later, EVEN IF Chromium re-rendered Stop button RuntimeId (42.100.1 -> 42.100.9)
+  // Overlap alone cannot prove continuity across UIA source changes.
+  assert.equal(resolver.needsConfirmation({sourceId:'42.100.9', text:'Ania: Potwierdzam przygotowanie paczki testowej.', nowMs:t+20000}),true);
   const m1b = resolver.resolve({
+    confirmedContinuation: true,
     sourceId: '42.100.9',
     text: 'Ania: Potwierdzam przygotowanie paczki testowej.\nKrzysiek: Testy Playwright startują w Azure DevOps.',
     nowMs: t + 20_000

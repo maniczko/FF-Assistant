@@ -24,6 +24,7 @@ export function createNotionService({
     ? normalizeNotionSourcesConfig(config)
     : (demo ? DEMO_NOTION_SOURCE_CONFIG : loadNotionSourcesConfigFromFile(configPath));
   let pinnedClient = '';
+  let pinRevision = 0;
   let lastErrorCode = '';
   let cachedPageUpdated = new Map();
   let initializedDemo = false;
@@ -70,6 +71,7 @@ export function createNotionService({
     }
     if (!demo) {
       effectiveConfig = loadNotionSourcesConfigFromFile(nextPath || configPath);
+      if (oldToken !== effectiveToken || oldConfig !== JSON.stringify(effectiveConfig)) setPinnedClient();
       const enabledIds = effectiveConfig.sources.filter(s => s.enabled).map(s => s.id);
       index.setAllowedSources(effectiveConfig.accessScope === 'workspace' ? [] : enabledIds);
       if (effectiveConfig.accessScope === 'allowlist' && enabledIds.length === 0) {
@@ -90,19 +92,21 @@ export function createNotionService({
   }
 
   function setPinnedClient(nextClient = '') {
+    const previous = pinnedClient;
     const clean = String(nextClient ?? '').trim();
     if (!clean || clean === 'auto' || clean === 'clear') {
       pinnedClient = '';
     } else {
       pinnedClient = clean.slice(0, 80);
     }
+    if (previous !== pinnedClient) pinRevision++;
     return status();
   }
 
   function clear() {
     generation++;
     syncController?.abort();
-    pinnedClient = '';
+    setPinnedClient();
     lastErrorCode = '';
     cachedPageUpdated.clear();
     initializedDemo = false;
@@ -158,6 +162,7 @@ export function createNotionService({
         syncController?.abort();
         lastErrorCode = 'notion_unauthorized';
         cachedPageUpdated.clear();
+        setPinnedClient();
         index.invalidate('notion_unauthorized');
         indexComplete = null;
         lastSyncIncomplete = true;
@@ -202,6 +207,7 @@ export function createNotionService({
         syncController?.abort();
         lastErrorCode = 'notion_unauthorized';
         cachedPageUpdated.clear();
+        setPinnedClient();
         index.invalidate('notion_unauthorized');
         indexComplete = null;
         lastSyncIncomplete = true;
@@ -290,6 +296,7 @@ export function createNotionService({
       lastErrorCode = code;
       if (code === 'notion_unauthorized') {
         cachedPageUpdated.clear();
+        setPinnedClient();
         index.invalidate('notion_unauthorized');
         indexComplete = null;
       }
@@ -308,6 +315,7 @@ export function createNotionService({
     command = {},
     signal = undefined
   } = {}) {
+    const requestedPinRevision = pinRevision;
     if (signal?.aborted) return { ok: false, code: 'cancelled' };
     if (demo) ensureDemoLoaded();
     if (lastErrorCode === 'notion_unauthorized' || index.status().state === 'invalidated') {
@@ -359,6 +367,7 @@ export function createNotionService({
     }
 
     const resolutionText = [explicitQuery, transcriptText].filter(Boolean).join(' ');
+    if (requestedPinRevision !== pinRevision) return {ok:false,code:'stale_notion_index'};
     const resolution = index.resolveMeetingContext({
       sessionId,
       meetingTitle,
@@ -367,15 +376,13 @@ export function createNotionService({
       pinnedClient
     });
 
-    const allowWorkspaceUntagged = !demo && effectiveConfig.accessScope === 'workspace' &&
-      resolution.status === 'unmatched' && index.hasUntaggedNotes();
-
-    if (resolution.status === 'ambiguous' || (resolution.status === 'unmatched' && !allowWorkspaceUntagged)) {
+    if (resolution.status === 'ambiguous' || resolution.status === 'unmatched' || !resolution.client) {
       const needsPick = resolution.status === 'ambiguous' ||
         (resolution.status === 'unmatched' && Array.isArray(resolution.candidates) && resolution.candidates.length > 0);
       return {
         ok: true,
         status: resolution.status,
+        pinRevision,
         needsClientPick: needsPick,
         notionOnly: Boolean(notionOnly),
         indexVersion: index.status().indexVersion,
@@ -391,11 +398,10 @@ export function createNotionService({
     const searchRes = index.search({
       query: explicitQuery || transcriptText,
       recentText: transcriptText,
-      client: allowWorkspaceUntagged ? null : resolution.client,
+      client: resolution.client,
       mode: command.notionMode || 'auto',
       limit: command.notionLimit || 5,
-      requireClientWhenTagged: true,
-      excludeTaggedClients: allowWorkspaceUntagged
+      requireClientWhenTagged: true
     });
 
     const sanitizedSnippets = searchRes.items
@@ -412,26 +418,10 @@ export function createNotionService({
         score: it.score
       }));
 
-    if (allowWorkspaceUntagged && sanitizedSnippets.length === 0 && Array.isArray(resolution.candidates) && resolution.candidates.length > 0) {
-      return {
-        ok: true,
-        status: 'unmatched',
-        needsClientPick: true,
-        resolutionReason: 'workspace_untagged_no_matches',
-        notionOnly: Boolean(notionOnly),
-        indexVersion: searchRes.indexVersion,
-        resolvedClient: null,
-        candidates: resolution.candidates,
-        snippets: [],
-        conflicts: [],
-        retrievalMs: searchRes.retrievalMs,
-        promptContextText: ''
-      };
-    }
-
     return {
       ok: true,
       status: sanitizedSnippets.length > 0 ? 'ready' : 'no_matches',
+      pinRevision,
       needsClientPick: false,
       notionOnly: Boolean(notionOnly),
       indexVersion: searchRes.indexVersion,
@@ -478,6 +468,7 @@ export function createNotionService({
     resolveContextForPrompt,
     searchManual,
     getIndexVersion: () => index.status().indexVersion,
+    getPinRevision: () => pinRevision,
     clear
   };
 }

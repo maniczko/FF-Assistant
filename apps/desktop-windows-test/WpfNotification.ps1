@@ -446,6 +446,12 @@ function global:Set-FfWpfWindowDarkChrome {
 using System;
 using System.Runtime.InteropServices;
 public static class FfDwmChromeWin32 {
+    [DllImport("user32.dll", SetLastError=true)] public static extern bool SetWindowDisplayAffinity(IntPtr hwnd, uint affinity);
+    [DllImport("user32.dll", SetLastError=true)] public static extern bool GetWindowDisplayAffinity(IntPtr hwnd, out uint affinity);
+    public static bool TryExclude(IntPtr hwnd) {
+        uint actual;
+        return SetWindowDisplayAffinity(hwnd, 0x11) && GetWindowDisplayAffinity(hwnd, out actual) && actual == 0x11;
+    }
     [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int val, int size);
     [DllImport("user32.dll", SetLastError=true)] public static extern bool DestroyIcon(IntPtr hIcon);
 }
@@ -456,6 +462,9 @@ public static class FfDwmChromeWin32 {
             $helper = New-Object System.Windows.Interop.WindowInteropHelper($Window)
             $h = $helper.Handle
             if ($h -eq [IntPtr]::Zero) { return }
+            if ($env:FF_P0_TECHNICAL -eq '1' -and -not [FfDwmChromeWin32]::TryExclude($h)) {
+                $Window.Title = 'P0 - NIE UDOSTEPNIAJ EKRANU'
+            }
             [int]$dark = 1
             [void][FfDwmChromeWin32]::DwmSetWindowAttribute($h, 20, [ref]$dark, 4)
             [void][FfDwmChromeWin32]::DwmSetWindowAttribute($h, 19, [ref]$dark, 4)
@@ -2214,6 +2223,12 @@ function global:Set-FfWindowDarkChrome {
 using System;
 using System.Runtime.InteropServices;
 public static class FfDwmChromeWin32 {
+    [DllImport("user32.dll", SetLastError=true)] public static extern bool SetWindowDisplayAffinity(IntPtr hwnd, uint affinity);
+    [DllImport("user32.dll", SetLastError=true)] public static extern bool GetWindowDisplayAffinity(IntPtr hwnd, out uint affinity);
+    public static bool TryExclude(IntPtr hwnd) {
+        uint actual;
+        return SetWindowDisplayAffinity(hwnd, 0x11) && GetWindowDisplayAffinity(hwnd, out actual) && actual == 0x11;
+    }
     [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int val, int size);
     [DllImport("user32.dll", SetLastError=true)] public static extern bool DestroyIcon(IntPtr hIcon);
 }
@@ -2268,6 +2283,7 @@ public static class FfDwmChromeWin32 {
         try {
             $h = $Form.Handle
             if ($h -eq [IntPtr]::Zero) { return }
+            if ($env:FF_P0_TECHNICAL -eq '1') { [void][FfDwmChromeWin32]::TryExclude($h) }
             [int]$dark = -not $Light
             [void][FfDwmChromeWin32]::DwmSetWindowAttribute($h, 20, [ref]$dark, 4)
             [void][FfDwmChromeWin32]::DwmSetWindowAttribute($h, 19, [ref]$dark, 4)

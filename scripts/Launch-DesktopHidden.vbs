@@ -7,9 +7,8 @@ Set procEnv = shell.Environment("PROCESS")
 
 root = fso.GetParentFolderName(fso.GetParentFolderName(WScript.ScriptFullName))
 
-If Len(Trim(procEnv("FF_FAST_MODE_CONSENT"))) = 0 Then
-    procEnv("FF_FAST_MODE_CONSENT") = "1"
-End If
+procEnv("FF_FAST_MODE_CONSENT") = "0"
+procEnv("FF_P0_TECHNICAL") = "1"
 If Len(Trim(procEnv("FF_DESKTOP_AX_TRIAL"))) = 0 Then
     procEnv("FF_DESKTOP_AX_TRIAL") = "1"
 End If

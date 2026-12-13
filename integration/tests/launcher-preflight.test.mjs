@@ -136,7 +136,7 @@ test('Launch-DesktopHidden.vbs starts desktop host hidden via wscript with accep
   assert.equal(parts[0],'Live');
   assert.equal(parts[1],'STA');
   assert.equal(parts[2],'1');
-  assert.equal(parts[3],'1');
+  assert.equal(parts[3],'0');
   assert.equal(parts[4],'1');
   assert.equal(parts[5],'gpt-5.4-mini');
   assert.match(parts[6],/acceptance-budget-2026-11-24\.json$/);

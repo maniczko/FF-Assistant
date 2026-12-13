@@ -73,6 +73,10 @@ try {
     if ($rActive.ok -or $rActive.status -ne 'active_recording') { throw ('Expected active_recording refusal, got: ' + $rActive.status) }
     if ($script:signedCalls -ne 0) { throw ('active_recording must skip heavy Get-FfSignedImage, got calls: ' + $script:signedCalls) }
 
+    function Get-FfLiveAssistWindows { param([int[]]$ProcessIds, [string]$WindowId = '') return @() }
+    $unknown = Invoke-FfEnsureWithFlag -RestartIfIdle
+    if ($unknown.ok -or $unknown.status -ne 'activity_unconfirmed') { throw 'No UIA window does not imply idle' }
+
     $env:FF_DESKTOP_AX_TRIAL = '1'
     function Start-FfProcessWithFlag($Picked, $Mode) {
         if ($Mode -ne 'accessibility' -or $script:mockRows.Count) { throw 'unexpected_launch' }

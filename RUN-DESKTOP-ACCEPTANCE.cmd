@@ -1,5 +1,7 @@
 @echo off
 setlocal
+set "FF_P0_TECHNICAL=1"
+set "FF_FAST_MODE_CONSENT=0"
 rem Acceptance run of the desktop flow with a separate, short-lived cost limit.
 rem Variables are set for this process only; persistent user settings are not changed.
 set "FF_LIVE_BUDGET_FILE=%~dp0config\acceptance-budget-2026-11-24.json"

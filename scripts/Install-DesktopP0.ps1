@@ -75,6 +75,16 @@ if ($Rollback) {
     }
     $mf.currentTarget = $prev
     $mf.previousTarget = $curr
+    # A previous installation may predate full SHA stamps. Never keep the outgoing SHA.
+    $stamp = Join-Path $prev 'BUILD-SHA.txt'
+    $oldSha = if ([IO.File]::Exists($stamp)) { [IO.File]::ReadAllText($stamp).Trim() } else { '' }
+    if ($oldSha -notmatch '^[a-f0-9]{40}$') { $oldSha = '' }
+    $mf | Add-Member -NotePropertyName fullSha -NotePropertyValue $oldSha -Force
+    $mf.commit = if ($oldSha) { $oldSha.Substring(0,8) } else { 'unknown' }
+    $oldBuild = Join-Path $prev 'BUILD.json'
+    if ([IO.File]::Exists($oldBuild)) { $mf.version = ([IO.File]::ReadAllText($oldBuild) | ConvertFrom-Json).version }
+    $oldSum = Join-Path $prev 'INSTALL-CHECKSUMS.sha256'
+    $mf.checksumCount = if ([IO.File]::Exists($oldSum)) { [IO.File]::ReadAllLines($oldSum).Length } else { 0 }
     $mf | Add-Member -NotePropertyName rolledBackAt -NotePropertyValue ([DateTime]::UtcNow.ToString('o')) -Force
     if (-not [IO.Directory]::Exists($ProfileRoot)) { [void][IO.Directory]::CreateDirectory($ProfileRoot) }
     [IO.File]::WriteAllText($manifestPath, ($mf | ConvertTo-Json -Depth 4), [Text.UTF8Encoding]::new($false))
@@ -94,8 +104,10 @@ if ([string]$build.version -notmatch '^\d+\.\d+\.\d+(-[a-zA-Z0-9.]+)?$') {
     throw ('Invalid FF Assistant P0 build version in BUILD.json: ' + [string]$build.version)
 }
 
+$fullSha = ''
 $commitTag = ''
 if ([string]$build.commit -match '^[a-f0-9]{40}$') {
+    $fullSha = [string]$build.commit
     $commitTag = ([string]$build.commit).Substring(0, 8)
 } else {
     try {
@@ -103,6 +115,9 @@ if ([string]$build.commit -match '^[a-f0-9]{40}$') {
             $gitOut = & git -C $source rev-parse --short=8 HEAD 2>$null
             if ($LASTEXITCODE -eq 0 -and ([string]$gitOut).Trim() -match '^[a-f0-9]{7,12}$') {
                 $commitTag = ([string]$gitOut).Trim()
+                $sha = [string](& git -C $source rev-parse --verify HEAD 2>$null)
+                $delta = & git --no-optional-locks -C $source status --porcelain '--untracked-files=normal' 2>$null
+                if ($sha -match '^[a-f0-9]{40}$' -and $LASTEXITCODE -eq 0 -and -not $delta) { $fullSha = $sha }
             }
         }
     } catch {}
@@ -156,6 +171,9 @@ foreach ($entry in $itemsToCopy) {
     Copy-Item -LiteralPath (Join-Path $source $entry) -Destination $target -Recurse -Force
 }
 
+if ($fullSha) {
+    [IO.File]::WriteAllText((Join-Path $target 'BUILD-SHA.txt'), $fullSha, [Text.Encoding]::ASCII)
+}
 $sumLines = New-Object 'System.Collections.Generic.List[string]'
 $installedFiles = Get-ChildItem -LiteralPath $target -Recurse -File | Sort-Object FullName
 foreach ($f in $installedFiles) {
@@ -170,6 +188,7 @@ if (-not [IO.Directory]::Exists($ProfileRoot)) { [void][IO.Directory]::CreateDir
 $newMf = [ordered]@{
     version = [string]$build.version
     commit = $commitTag
+    fullSha = $fullSha
     currentTarget = $target
     previousTarget = $previousTarget
     profileRoot = $ProfileRoot

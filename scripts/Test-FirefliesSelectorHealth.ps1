@@ -270,11 +270,14 @@ function Invoke-FfSelectorHealthCheck {
         }
     }
 
-    $overallStatus = if (-not $allMatrixPass) { 'contract_failed' } elseif ($state.versionChanged) { 'version_changed_review' } else { 'ok' }
+    $liveReady = $liveCheck.checked -and $liveCheck.status -eq 'ok' -and -not $state.versionChanged
+    $overallStatus = if (-not $allMatrixPass) { 'contract_failed' } elseif ($state.versionChanged)  { 'version_changed_review' } elseif (-not $OfflineOnly -and -not $liveReady) { 'live_unconfirmed' } else { 'ok' }
     return [pscustomobject]@{
         schemaVersion = 1
         check = 'ff_fireflies_selector_health'
-        ok = $allMatrixPass
+        matrixOk = $allMatrixPass
+        liveReady = ($allMatrixPass -and $liveReady)
+        ok = ($allMatrixPass -and ($OfflineOnly -or $liveReady))
         status = $overallStatus
         installed = [pscustomobject]@{
             count = $versions.count

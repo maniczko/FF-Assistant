@@ -189,6 +189,10 @@ export class ManualHintService {
       if (!notionCtx || notionCtx.ok === false) {
         return error(notionCtx?.code || 'notion_unavailable');
       }
+      if (typeof this.#notionService.getPinRevision === 'function' &&
+          this.#notionService.getPinRevision() !== notionCtx.pinRevision) return error('stale_notion_index');
+      if (typeof this.#notionService.getIndexVersion === 'function' &&
+          this.#notionService.getIndexVersion() !== notionCtx.indexVersion) return error('stale_notion_index');
       const needsPick = notionCtx.status === 'ambiguous' ||
         (notionCtx.status === 'unmatched' && notionCtx.needsClientPick === true && Array.isArray(notionCtx.candidates) && notionCtx.candidates.length > 0 && !(notionCtx.snippets?.length));
       if (needsPick) {
@@ -280,7 +284,8 @@ export class ManualHintService {
       }
       if (notionCtx && this.#notionService) {
         const curVersion = this.#notionService.getIndexVersion();
-        if (curVersion !== notionCtx.indexVersion) {
+        if (curVersion !== notionCtx.indexVersion ||
+            (typeof this.#notionService.getPinRevision === 'function' && this.#notionService.getPinRevision() !== notionCtx.pinRevision)) {
           const stNow = this.#notionService.status?.();
           return error(stNow?.errorCode === 'notion_unauthorized' ? 'notion_unauthorized' : 'stale_notion_index', jobId);
         }

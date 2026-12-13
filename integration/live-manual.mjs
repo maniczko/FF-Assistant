@@ -23,6 +23,7 @@ import {createDesktopReader} from './capture/desktop-reader.mjs';
 import {createDesktopRequests} from './capture/desktop-requests.mjs';
 import {buildEmotionRequestPayload,validateAndNormalizeEmotionResult} from './emotion/emotion-analyzer.mjs';
 import {createNotionService} from './notion/notion-service.mjs';
+import {acceptsTechnicalCommand} from './live/technical-profile.mjs';
 import {createMeetingMemory} from './live/meeting-memory.mjs';
 import {commitNotionWrite, inspectNotionWriteTarget} from './notion/notion-writer.mjs';
 
@@ -158,9 +159,10 @@ if (modeDesktopDemo) {
   });
   generate=createOpenAIHintGenerator({apiKey:openaiKey,model:process.env.FF_OPENAI_MODEL || 'gpt-5.4-mini',timeoutMs:20000,returnUsage:true,commandRegistry,maxOutputTokensCap: budgetGuard?.maxOutputTokens,dualOutput:true,reasoningEffort:envReasoningEffort});
 }
+const technical = modeDesktop && !modeDesktopDemo && process.env.FF_P0_TECHNICAL === '1';
 let notionService = null;
-let runtimeNotionToken = modeDesktopDemo ? '' : (process.env.NOTION_API_KEY?.trim() || '');
-if (modeDesktop) {
+let runtimeNotionToken = (technical || modeDesktopDemo) ? '' : (process.env.NOTION_API_KEY?.trim() || '');
+if (modeDesktop && !technical) {
   notionService = createNotionService({
     token: runtimeNotionToken,
     configPath: process.env.FF_NOTION_CONFIG_FILE?.trim() || '',
@@ -247,15 +249,15 @@ if (modeDesktopDemo && typeof generate === 'function') {
 }
 const meetingMemory = modeDesktop ? createMeetingMemory() : null;
 const service=new ManualHintService({session,generate,enabled:true,maxRequests:modeDemoOpenAI?1:(modeDesktop?60:20),cooldownMs:modeDesktop?1200:8000,rerunCooldownMs:modeDesktop?250:undefined,origin:modeDemo||modeDesktopDemo?'synthetic-fixture-only':'openai-manual',budgetGuard,commandRegistry,notionService});
-const desktop = modeDesktop ? createDesktopRequests({session,service,emit,demo:modeDesktopDemo,commandRegistry,notionService,meetingMemory,
-  prewarmAi: modeDesktop && !modeDesktopDemo ? (() => generate?.prewarm?.()) : null,
+const desktop = modeDesktop ? createDesktopRequests({session,service,emit,demo:modeDesktopDemo,confirmBoundaries:!modeDesktopDemo,commandRegistry,notionService,meetingMemory,
+  prewarmAi: !technical && modeDesktop && !modeDesktopDemo ? (() => generate?.prewarm?.()) : null,
   reader:modeDesktopDemo ? {
-    capture:async()=>({ok:true,text:'Testowe wdrożenie jest gotowe.\nJakie są następne kroki?'}),
+    capture:async()=>({ok:true,sourceId:'desktop-demo',text:'Testowe wdrożenie jest gotowe.\nJakie są następne kroki?'}),
     stop() {}
-  } : process.env.FF_CAPTURE_ENGINE === 'p08-clipboard' ? createWindowsTextReader() : createDesktopReader()}) : null;
+  } : !technical && process.env.FF_CAPTURE_ENGINE === 'p08-clipboard' ? createWindowsTextReader() : createDesktopReader()}) : null;
 if (modeDesktop && !modeDesktopDemo && desktop?.warmUp) desktop.warmUp();
 let prewarmTimer = null;
-if (modeDesktop && !modeDesktopDemo && generate?.prewarm) {
+if (!technical && modeDesktop && !modeDesktopDemo && generate?.prewarm) {
   generate.prewarm();
   prewarmTimer = setInterval(() => {
     if (!ended) generate.prewarm();
@@ -386,6 +388,12 @@ const rl=createInterface({input:process.stdin,crlfDelay:Infinity});
 rl.on('line',async line=>{
   if(ended) return;
   if (modeDesktop) {
+    // Keep the acceptance profile allowlisted, including when started without the UI.
+    if (technical && !acceptsTechnicalCommand(line)) {
+      const operationId = line.trim().split(/\s+/).find(p => /^[a-f0-9]{32}$/.test(p));
+      if (operationId) emit({type:'desktop.error',operationId,code:'technical_profile'});
+      return;
+    }
     if (line.startsWith('notion-') && !line.startsWith('notion-write') && line.length <= 1024 && notionService) {
       const [nAct, nArg1, nArg2] = line.trim().split(/\s+/);
       if (nAct === 'notion-status' && !nArg1) {
@@ -579,10 +587,11 @@ rl.on('line',async line=>{
           roleOverride = fourth;
         }
       }
-      await desktop.run(first, second, {fast:third === 'fast' || third === 'auto', automatic:third === 'auto', roleOverride});
+      await desktop.run(first, second, {fast:third === 'fast' || third === 'auto', automatic:third === 'auto', roleOverride, ...(technical ? {useNotion:false} : {})});
     }
     else if (action === 'rerun' && !third) await desktop.rerun(first, second);
     else if (action === 'emotion' && !third) await runEmotionAnalysis({ optIn: first === 'optin', operationId: second || null });
+    else if (action === 'boundary' && !third) desktop.decideBoundary(first,second);
     else if (action === 'decide' && (!third || /^\d{1,5}:\d{1,5}$/.test(third))) {
       let slice = null;
       if (third) {

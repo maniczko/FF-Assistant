@@ -878,14 +878,14 @@ test('Workspace-wide Notion accessScope syncs via read-only POST /search while k
   assert.equal(synced.noteCount, 2); // archived skipped!
   assert.equal(searchBodies.length >= 2, true);
 
-  // General conversation matches untagged workspace page and NEVER leaks tagged Client notes.
+  // Unresolved workspace conversations cannot use untagged or foreign notes.
   const ctxGeneral = await svc.resolveContextForPrompt({
     transcriptText: 'Omówmy roadmapę Q1 i stabilność API.',
     command: { useNotion: true, notionMode: 'auto', notionLimit: 5 }
   });
   assert.equal(ctxGeneral.ok, true);
-  assert.equal(ctxGeneral.snippets.length, 1);
-  assert.equal(ctxGeneral.snippets[0].title, 'Notatka robocza roadmapa Q1');
+  assert.equal(ctxGeneral.snippets.length, 0);
+  assert.equal(ctxGeneral.status, 'unmatched');
   assert.equal(ctxGeneral.snippets.some(s => s.excerpt.includes('999000')), false);
 
   // Hot-clearing token wipes RAM index fail-closed.
@@ -933,7 +933,7 @@ test('question-aware Notion retrieval prioritizes adhoc instruction keywords and
   assert.match(allowed.hint.shortAnswer, /^OK \(/);
 });
 
-test('Workspace unmatched behavior tries untagged pages first and falls back to client picker when tagged clients exist', async () => {
+test('Workspace unmatched requires client selection even on exact untagged hits', async () => {
   const pGeneral = '77777777-7777-4777-8777-777777777701';
   const pAlfa = '77777777-7777-4777-8777-777777777702';
   const pBeta = '77777777-7777-4777-8777-777777777703';
@@ -989,15 +989,15 @@ test('Workspace unmatched behavior tries untagged pages first and falls back to 
   });
   await svc.sync();
 
-  // 1) Query matching untagged page resolves cleanly without touching tagged client notes
+  // 1) An untagged hit does not establish client identity
   const untaggedHit = await svc.resolveContextForPrompt({
     transcriptText: 'Co mamy na temat SDK w roadmapie wewnetrznej?',
     command: { useNotion: true, notionMode: 'auto', notionLimit: 5 }
   });
-  assert.equal(untaggedHit.status, 'ready');
-  assert.equal(untaggedHit.needsClientPick, false);
-  assert.equal(untaggedHit.snippets.length, 1);
-  assert.match(untaggedHit.snippets[0].excerpt, /SDK/);
+  assert.equal(untaggedHit.status, 'unmatched');
+  assert.equal(untaggedHit.needsClientPick, true);
+  assert.deepEqual(untaggedHit.snippets, []);
+  assert.equal(untaggedHit.promptContextText, '');
 
   // 2) Query missing untagged hits returns needsClientPick=true with known candidates
   const fallbackPick = await svc.resolveContextForPrompt({

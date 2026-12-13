@@ -6,7 +6,7 @@
 import { createHash } from 'node:crypto';
 
 const EXTERNAL_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
-const MAX_LINE_HASHES = 400;
+
 
 function sha256Hex(value) {
   return createHash('sha256').update(String(value ?? ''), 'utf8').digest('hex');
@@ -18,24 +18,8 @@ function normalizeSentenceFingerprints(text) {
     .map(line => line.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim())
     .filter(line => line.length >= 6);
 
-  const hashes = [];
-  const seen = new Set();
-  for (const line of lines) {
-    // Also hash 40-char prefix windows so partial tail trims at window boundaries still match.
-    const sig = sha256Hex(line.slice(0, 120)).slice(0, 16);
-    if (!seen.has(sig)) {
-      seen.add(sig);
-      hashes.push(sig);
-    }
-    if (line.length >= 48) {
-      const pfx = sha256Hex(line.slice(0, 48)).slice(0, 16);
-      if (!seen.has(pfx)) {
-        seen.add(pfx);
-        hashes.push(pfx);
-      }
-    }
-  }
-  return hashes;
+  // Compare whole lines. A shared prefix is not evidence of continuity.
+  return lines.map(line => sha256Hex(line));
 }
 
 export function extractExternalMeetingId(hint = null) {
@@ -53,19 +37,23 @@ export function createMeetingIdentityResolver({ maxGapSameSourceMs = 30 * 60 * 1
   let lastSourceId = '';
   let lastExternalId = '';
   let lastCapturedAt = 0;
-  let seenHashes = new Set();
+  let lastLineHash = '';
 
   function rememberHashes(hashes) {
-    for (const h of hashes) {
-      seenHashes.add(h);
-      if (seenHashes.size > MAX_LINE_HASHES) {
-        const oldest = seenHashes.values().next().value;
-        seenHashes.delete(oldest);
-      }
-    }
+    lastLineHash = hashes.at(-1) ?? '';
+  }
+
+  // UIA can recycle a RuntimeId. Only the operator can bridge an ambiguous boundary.
+  function needsConfirmation({sourceId, text, externalMeetingId, nowMs = Date.now()}) {
+    if (!currentMeetingId || extractExternalMeetingId(externalMeetingId)) return false;
+    const source = typeof sourceId === 'string' ? sourceId.trim() : '';
+    if (lastExternalId || !source || source !== lastSourceId ||
+        !Number.isFinite(nowMs) || nowMs < lastCapturedAt || nowMs - lastCapturedAt > maxGapSameSourceMs) return true;
+    return !lastLineHash || !normalizeSentenceFingerprints(text).includes(lastLineHash);
   }
 
   function resolve({
+    confirmedContinuation = false,
     sourceId = '',
     text = '',
     externalMeetingId = '',
@@ -80,7 +68,6 @@ export function createMeetingIdentityResolver({ maxGapSameSourceMs = 30 * 60 * 1
       if (changed) {
         currentEpoch++;
         currentMeetingId = `ff-${cleanExternal}`;
-        seenHashes = new Set();
       }
       currentStability = 'confirmed_cloud_id';
       lastExternalId = cleanExternal;
@@ -96,8 +83,6 @@ export function createMeetingIdentityResolver({ maxGapSameSourceMs = 30 * 60 * 1
         sourceId: lastSourceId || null
       });
     }
-
-    const overlapCount = fingerprints.reduce((acc, h) => acc + (seenHashes.has(h) ? 1 : 0), 0);
 
     if (!currentMeetingId) {
       currentEpoch = 1;
@@ -118,41 +103,19 @@ export function createMeetingIdentityResolver({ maxGapSameSourceMs = 30 * 60 * 1
       });
     }
 
-    const sameSource = Boolean(cleanSource && lastSourceId && cleanSource === lastSourceId);
-    const timeSinceLast = Number.isFinite(nowMs - lastCapturedAt) ? (nowMs - lastCapturedAt) : 0;
-
-    // Confirmed same conversation if normalized utterance fingerprints overlap across captures
-    // (survives Chromium UIA Stop-button RuntimeId churn or panel toggle within the same meeting).
-    if (overlapCount >= 1 && (sameSource || timeSinceLast <= maxGapSameSourceMs)) {
-      currentStability = 'session_scoped';
-      if (cleanSource) lastSourceId = cleanSource;
+    const ambiguous = needsConfirmation({sourceId, text, externalMeetingId, nowMs});
+    if (!ambiguous || (confirmedContinuation === true && cleanSource)) {
+      lastSourceId = cleanSource;
       lastCapturedAt = nowMs;
       rememberHashes(fingerprints);
       return Object.freeze({
-        meetingId: currentMeetingId,
-        epoch: currentEpoch,
-        stability: currentStability,
-        changed: false,
-        reason: sameSource ? 'overlap_confirmed' : 'overlap_across_source_churn',
-        sourceId: lastSourceId || null
+        meetingId: currentMeetingId, epoch: currentEpoch, stability: currentStability,
+        changed: false, reason: ambiguous ? 'operator_confirmed' : 'overlap_confirmed',
+        sourceId: cleanSource
       });
     }
 
-    // Without overlap: same UIA Stop recording ID shortly afterward implies speech progressed past
-    // the visible tail window unless a brand-new recording took over with a different sourceId.
-    if (sameSource && seenHashes.size > 0 && fingerprints.length === 0) {
-      lastCapturedAt = nowMs;
-      return Object.freeze({
-        meetingId: currentMeetingId,
-        epoch: currentEpoch,
-        stability: currentStability,
-        changed: false,
-        reason: 'same_source_continued',
-        sourceId: lastSourceId || null
-      });
-    }
-
-    // Zero overlap with previous session -> treat safely as a distinct recording to prevent cross-meeting leaks.
+    // Unknown boundaries start a separate bucket unless explicitly confirmed.
     currentEpoch++;
     const nextSeed = `${cleanSource || 'nosrc'}|${fingerprints[0] || sha256Hex(text).slice(0, 16)}|${currentEpoch}|${nowMs}`;
     currentMeetingId = `desktop-${sha256Hex(nextSeed).slice(0, 12)}`;
@@ -161,7 +124,6 @@ export function createMeetingIdentityResolver({ maxGapSameSourceMs = 30 * 60 * 1
     lastSourceId = cleanSource;
     lastExternalId = '';
     lastCapturedAt = nowMs;
-    seenHashes = new Set();
     rememberHashes(fingerprints);
     return Object.freeze({
       meetingId: currentMeetingId,
@@ -190,8 +152,8 @@ export function createMeetingIdentityResolver({ maxGapSameSourceMs = 30 * 60 * 1
     lastSourceId = '';
     lastExternalId = '';
     lastCapturedAt = 0;
-    seenHashes = new Set();
+    lastLineHash = '';
   }
 
-  return { resolve, current, reset };
+  return { resolve, current, reset, needsConfirmation };
 }

@@ -5,13 +5,16 @@ const HESITATIONS = new Set(['yyy', 'yyyy', 'eee', 'eeee', 'umm', 'uhh', 'hmm'])
 const NEGATIONS = new Set(['nie', 'not', 'no', 'never', 'ne', 'pas', 'sans', 'jamais']);
 
 function tokens(text) {
-  return (text.normalize('NFKC').toLocaleLowerCase('und').match(/[\p{L}\p{N}]+|\?/gu) || [])
+  return (text.normalize('NFKC').toLocaleLowerCase('und').replaceAll('−', '-').match(/[\p{L}\p{N}]+|[?+%\-]/gu) || [])
     .filter(token => !HESITATIONS.has(token));
 }
 
 function oneCharacterTypo(a, b) {
   if (a.length < 6 || b.length < 6 || Math.abs(a.length - b.length) > 1 ||
       NEGATIONS.has(a) || NEGATIONS.has(b) || /\d/u.test(a + b)) return false;
+  // Opposite Polish decisions can differ by one letter (włączamy / wyłączamy).
+  const decision = /^(?:wy?[lł][aą]cz|zał[aą]cz|odł[aą]cz|zatwierdz|odrzu|akcept|wstrzym|uruch|anulu|zwiększ|zmniejsz|enable|disable|approve|reject|increase|decrease)/u;
+  if (decision.test(a) || decision.test(b)) return false;
   let i = 0, j = 0, edits = 0;
   while (i < a.length && j < b.length) {
     if (a[i] === b[j]) { i++; j++; continue; }

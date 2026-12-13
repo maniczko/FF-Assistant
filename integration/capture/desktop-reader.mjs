@@ -29,7 +29,7 @@ export function createDesktopReader({env = process.env, spawnProcess = spawn, pr
     journal: createCaptureJournal({path: defaultJournalPath(env)}), preserveUnrestored,
     validate: data => validateDesktopCapture(data, { maxChars: 12000 }),
     // Off by default: the plain-text clipboard fallback must be enabled explicitly.
-    allowClipboard: env.FF_CAPTURE_CLIPBOARD_FALLBACK === '1',
+    allowClipboard: env.FF_P0_TECHNICAL !== '1' && env.FF_CAPTURE_CLIPBOARD_FALLBACK === '1',
     timeoutMs: 15000,
     graceMs: 3000,
     restoreTimeoutMs: 8000

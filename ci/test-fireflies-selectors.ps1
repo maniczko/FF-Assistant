@@ -33,7 +33,7 @@ try {
 
     # 2. First run records baseline cleanly; adding app-2.0.12 triggers versionChanged = $true
     $h1 = Invoke-FfSelectorHealthCheck -OfflineOnly -UpdateBaseline -StatePath $statePath -Roots @($fakeRoot)
-    if (-not $h1.ok -or $h1.status -cne 'ok') {
+    if (-not $h1.ok -or -not $h1.matrixOk -or $h1.liveReady -or $h1.status -cne 'ok') {
         throw ('Initial FF-070 matrix health check failed: ' + ($h1 | ConvertTo-Json -Depth 4 -Compress))
     }
     $vNew = Join-Path $fakeRoot 'app-2.0.12'

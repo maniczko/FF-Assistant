@@ -44,6 +44,7 @@ function global:Register-FfLiveManualUi {
     $isLive = [bool]$AllowLive
     $isOpenAITest = [bool]$OpenAITest
     $isDesktop = [bool]$DesktopMode
+    $technical = ($DesktopMode -eq 'Live' -and $env:FF_P0_TECHNICAL -eq '1')
     if ($isDesktop -and ($isLive -or $isOpenAITest -or !$DesktopPreview)) { throw 'Invalid Desktop configuration.' }
     if ($isLive -and $isOpenAITest) { throw 'Choose one test mode.' }
     $measure = $env:FF_LATENCY -eq '1' -or $null -ne $LatencySamples
@@ -90,7 +91,7 @@ function global:Register-FfLiveManualUi {
         DesktopRequest = ''
         ApprovalId = ''
         HasCapturedContext = $false
-        FastModeConsented = ($DesktopMode -eq 'Live' -and $env:FF_FAST_MODE_CONSENT -eq '1')
+        FastModeConsented = $false
         LayoutApplied = $false
         LastAskUtc = [DateTime]::MinValue
         DebounceMs = 350
@@ -616,7 +617,8 @@ public static class FfStdoutWakeup {
     $chkFastMode.Anchor = 'Top, Left'
     $chkFastMode.ForeColor = [Drawing.Color]::FromArgb(215,205,245)
     $chkFastMode.Font = New-Object Drawing.Font('Segoe UI',8.5)
-    $chkFastMode.Checked = ($DesktopMode -eq 'Live')
+    $chkFastMode.Checked = $false
+    $chkFastMode.Enabled = -not $technical
     $chkFastMode.Visible = $isDesktop
     if ($isDesktop) { $Form.Controls.Add($chkFastMode) }
 
@@ -728,6 +730,7 @@ public static class FfStdoutWakeup {
     }.GetNewClosure()
 
     $openCalendar = {
+        if ($technical) { $Status.Text = 'Opcja niedostępna w izolowanym profilu odbioru P0.'; return }
         $file = Join-Path $Root 'scripts\Start-MeetingCalendar.ps1'
         $argsText = '-NoProfile -STA -ExecutionPolicy Bypass -File "' + $file + '"'
         if ($DesktopMode -ne 'Live') { $argsText += ' -Offline' }
@@ -1160,6 +1163,8 @@ public static class FfStdoutWakeup {
 
     $terminate = {
         param([string]$why = 'stopped')
+        $state.FastModeConsented = $false
+        if ($DesktopMode -eq 'Live') { $chkFastMode.Checked = $false }
         & $clearAnswerHistory
         $state.AutoQuestionsEnabled = $false
         $state.AutoQuestionsOperation = ''
@@ -1249,6 +1254,10 @@ public static class FfStdoutWakeup {
 
     $sendCommand = {
         param([string]$command)
+        if ($technical -and $command -notmatch '^(?:stop|cancel|decide|boundary|memory-reset|memory-status|reload-commands)(?: |$)|^hint [^ ]+ [a-f0-9]{32}$|^adhoc [a-f0-9]{32} preview (?!\+notion)') {
+            $Status.Text = 'Odbiór P0 dopuszcza tylko ręczną podpowiedź z podglądem.'
+            return $false
+        }
         if ($state.Stopping -or -not $state.Connected -or $null -eq $state.Process) { return $false }
         $maxCmdLen = if ($command.StartsWith('external ', [StringComparison]::Ordinal)) {
             36800
@@ -1375,6 +1384,11 @@ public static class FfStdoutWakeup {
     $ask = {
         param([string]$ExplicitCommandId = '', [switch]$Rerun, [string]$AdHocInstruction = '', [string]$AdHocRole = '', [switch]$AutomaticQuestions, [switch]$UseNotion, [switch]$NotionOnly, [switch]$FollowUp)
         if (-not $state.Connected -or $state.Stopping) { return }
+        if ($technical -and ($AutomaticQuestions -or $UseNotion -or $NotionOnly -or $FollowUp)) {
+            $Status.Text = 'Profil P0 obsługuje podgląd bieżącej rozmowy bez Notion i automatyki.'
+            return
+        }
+        if ($technical -and $Rerun) { $Rerun = $false }
         if ($state.DesktopRequest -or $state.ActiveHint) {
             $state.SuppressedTriggers++
             $Status.Text = 'LIVE: polecenie już w trakcie realizacji (zajęty) — pominięto zduplikowane żądanie.'
@@ -1427,7 +1441,11 @@ public static class FfStdoutWakeup {
             $state.LastCommandId = $cmdId
             $state.LastCommandTitle = $cmdTitle
         }
-        $useFast = $isDesktop -and ($chkFastMode.Checked -or $AutomaticQuestions) -and (-not $Rerun)
+        if ($DesktopMode -eq 'Live' -and $chkFastMode.Checked -and -not $state.FastModeConsented -and -not $technical) {
+            $state.FastModeConsented = & $showLiveConfirm 'Tryb szybki' 'Po wywołaniu wysyłaj fragment do OpenAI bez podglądu do końca tej sesji?' 'Question' 'Włącz' 'Anuluj'
+            if (-not $state.FastModeConsented) { $chkFastMode.Checked = $false; return }
+        }
+        $useFast = -not $technical -and $isDesktop -and ($chkFastMode.Checked -or $AutomaticQuestions) -and (-not $Rerun)
         $verb = if ($isDesktop -and $Rerun) { 'rerun' } else { 'hint' }
         $command = $verb + ' ' + $cmdId
         $id = ''
@@ -1610,7 +1628,7 @@ public static class FfStdoutWakeup {
             return
         }
         if ($DesktopMode -eq 'Live' -and $chkFastMode.Checked -and -not $state.FastModeConsented) {
-            $fastConsentText = 'Tryb szybki: po użyciu skrótu (np. Ctrl+Alt+1/2/3/7) lub Podpowiedź aplikacja pobierze transkrypcję z Fireflies, wyśle ją bezpośrednio do OpenAI i automatycznie skopiuje wynik do schowka.' + [Environment]::NewLine + [Environment]::NewLine + 'W każdej chwili możesz odznaczyć Tryb szybki, aby włączyć ręczny podgląd przed wysyłką. Uruchomić sesję Desktop?'
+            $fastConsentText = 'Tryb szybki: po użyciu skrótu (np. Ctrl+Alt+1/2/3/7) lub Podpowiedź aplikacja pobierze transkrypcję z Fireflies, wyśle ją bezpośrednio do OpenAI bez podglądu. Kopiowanie wyniku wymaga osobnego kliknięcia.' + [Environment]::NewLine + [Environment]::NewLine + 'W każdej chwili możesz odznaczyć Tryb szybki, aby włączyć ręczny podgląd przed wysyłką. Uruchomić sesję Desktop?'
             if (-not (& $showLiveConfirm 'FF Assistant — zgoda sesyjna' $fastConsentText 'Info' 'Uruchom sesję' 'Anuluj')) {
                 $Status.Text = 'Anulowano uruchomienie sesji Desktop.'
                 return
@@ -1669,7 +1687,7 @@ public static class FfStdoutWakeup {
             } elseif ($psi.EnvironmentVariables.ContainsKey('FF_COMMANDS_FILE')) {
                 $psi.EnvironmentVariables.Remove('FF_COMMANDS_FILE')
             }
-            if ($DesktopMode -eq 'Live') {
+            if ($DesktopMode -eq 'Live' -and -not $technical) {
                 $psi.EnvironmentVariables['FF_NOTION_CONFIG_FILE'] = $notionConfigPath
                 $resolvedNotionTok = if (Get-Command Read-FfNotionApiToken -CommandType Function -ErrorAction SilentlyContinue) {
                     [string](Read-FfNotionApiToken -PreferEnv)
@@ -2180,7 +2198,7 @@ public static class FfStdoutWakeup {
         $cleanWinTitle = ([regex]::Replace([string]$WindowTitle, '[\x00-\x1F\x7F\s]+', ' ')).Trim()
         if ($cleanWinTitle.Length -gt 80) { $cleanWinTitle = $cleanWinTitle.Substring(0, 80).Trim() }
         $state.LastExternalWindowTitle = $cleanWinTitle
-        $useFast = $chkFastMode.Checked
+        $useFast = -not $technical -and $chkFastMode.Checked -and ($DesktopMode -ne 'Live' -or $state.FastModeConsented)
         $id = [Guid]::NewGuid().ToString('N')
         if ($measure -and $traces.Count -lt 32) { $traces[$id] = [Diagnostics.Stopwatch]::StartNew() }
         $modeStr = if ($useFast) { 'fast' } else { 'preview' }
@@ -2268,6 +2286,7 @@ public static class FfStdoutWakeup {
             [string]$AdHocRole = 'auto',
             [switch]$UseNotion
         )
+        if ($technical) { $Status.Text = 'Opcja niedostępna w izolowanym profilu odbioru P0.'; return }
         if (-not $state.Connected -or $state.Stopping) {
             $Status.Text = 'Najpierw uruchom sesję FF Assistant, aby analizować schowek lub zaznaczenie.'
             return
@@ -2352,6 +2371,7 @@ public static class FfStdoutWakeup {
     }.GetNewClosure()
 
     $openClipboardChooser = {
+        if ($technical) { $Status.Text = 'Opcja niedostępna w izolowanym profilu odbioru P0.'; return }
         if (-not $state.Connected -or $state.Stopping -or -not $isDesktop) {
             $Status.Text = 'Najpierw uruchom sesję Desktop, aby wybrać akcję dla tekstu ze schowka.'
             return
@@ -2723,6 +2743,7 @@ public static class FfStdoutWakeup {
         if ($null -ne $state.SyncWpfMainFn) { & $state.SyncWpfMainFn }
     }.GetNewClosure())
     $openKnowledgeWindow = {
+        if ($technical) { $Status.Text = 'Opcja niedostępna w izolowanym profilu odbioru P0.'; return }
         if (-not (Import-FfNotionKnowledgeModule)) {
             $Status.Text = 'Moduł Wiedza (NotionKnowledgeWindow.ps1) nie został załadowany.'
             return
@@ -3016,7 +3037,7 @@ public static class FfStdoutWakeup {
                                 }
                             } catch {}
                         }
-                        if ($isDesktop -and -not $state.NotionPreSyncSent) {
+                        if ($isDesktop -and -not $technical -and -not $state.NotionPreSyncSent) {
                             $state.NotionPreSyncSent = $true
                             try {
                                 if ($DesktopMode -eq 'Live' -and (Get-Command Get-FfNotionApiTokenStatus -CommandType Function -ErrorAction SilentlyContinue)) {
@@ -3024,7 +3045,7 @@ public static class FfStdoutWakeup {
                                     if ($tokSt.HasKey -and [IO.File]::Exists($notionConfigPath) -and (Import-FfNotionKnowledgeModule)) {
                                         $cfgObj = Read-FfNotionSourcesFile -Path $notionConfigPath
                                         $hasAnySrc = ($cfgObj.accessScope -ceq 'workspace') -or (@($cfgObj.sources | Where-Object { $_.enabled }).Count -gt 0)
-                                        if ($hasAnySrc) { [void](& $sendCommand 'notion-sync') }
+                                        if ($hasAnySrc -and -not $technical) { [void](& $sendCommand 'notion-sync') }
                                     }
                                 }
                             } catch {}
@@ -3085,6 +3106,40 @@ public static class FfStdoutWakeup {
                         $Status.Text = 'Brak nowego fragmentu do sugestii pytań.'
                         if (-not $state.LastAnswer) { & $wpfNotice.Dismiss }
                     }
+                } elseif ($isDesktop -and $msg.type -eq 'desktop.boundary') {
+                    if ($state.DesktopRequest -and $msg.operationId -ceq $state.DesktopRequest -and
+                        -not $state.CancelRequested -and -not $state.SessionLocked -and
+                        [string]$msg.boundaryId -match '^[0-9a-f-]{36}$') {
+                        $pick = [Windows.Forms.MessageBox]::Show($Form, 'Nie potwierdzono ciągłości spotkania. Czy to ta sama rozmowa z tym samym klientem? Tak zachowa pamięć. Nie rozpocznie nową rozmowę. Anuluj wycofa próbę.', 'FF Assistant — granica spotkania', [Windows.Forms.MessageBoxButtons]::YesNoCancel, [Windows.Forms.MessageBoxIcon]::Question, [Windows.Forms.MessageBoxDefaultButton]::Button3)
+                        $answer = if ($pick -eq 'Yes') { 'continue' } elseif ($pick -eq 'No') { 'new' } else { 'cancel' }
+                        [void](& $sendCommand ('boundary ' + $msg.boundaryId + ' ' + $answer))
+                    }
+                } elseif ($isDesktop -and $msg.type -eq 'desktop.newMeeting') {
+                    & $clearAnswerHistory
+                    $state.LastAnswer = ''; $state.LastMarkdown = ''; $state.LastWrapUpData = $null
+                    $state.HasCapturedContext = $false
+                    $state.NotionSources = @(); $state.NotionConflicts = @(); $state.NotionClient = ''
+                    $state.LastMemoryStats = $null
+                    $state.LastMemoryLines = @()
+                    $state.PendingPreviewNotion = $null
+                    $state.PendingAmbiguousRetry = $null
+                    $state.LastNotionCandidates = @()
+                    $state.LastPromptSpec = $null
+                    $state.ActiveMeetingWindowTitle = ''
+                    $state.LastExternalWindowTitle = ''
+                    $state.AutoMemoryEnabled = $false
+                    if ($state.AutoMemoryTimer) { $state.AutoMemoryTimer.Stop() }
+                    if ($state.WrapUpForm -and -not $state.WrapUpForm.IsDisposed) { & $state.WrapUpForm.Close; $state.WrapUpForm = $null }
+                    if ($state.MemoryTimelineForm -and -not $state.MemoryTimelineForm.IsDisposed) { & $state.MemoryTimelineForm.Close; $state.MemoryTimelineForm = $null }
+                    if ($state.WpfMainSurface -and $null -ne $state.WpfMainSurface.SetMemoryStats) { & $state.WpfMainSurface.SetMemoryStats $null }
+                    & $wpfNotice.SetAdHocNotion $false
+                    & $wpfNotice.SetNotionCandidates @()
+                    $state.LastAdHocInstruction = ''; $state.LastAdHocUseNotion = $false
+                    $state.FastModeConsented = $false; $chkFastMode.Checked = $false
+                    $state.AutoQuestionsEnabled = $false
+                    if ($state.AutoQuestionsTimer) { $state.AutoQuestionsTimer.Stop() }
+                    if ($state.FullForm -and -not $state.FullForm.IsDisposed) { & $state.FullForm.Close; $state.FullForm = $null }
+                    & $dismissNotice
                 } elseif ($isDesktop -and $msg.type -eq 'desktop.preview') {
                     if ($state.DesktopRequest -and $msg.operationId -ceq $state.DesktopRequest -and
                         !$state.CancelRequested -and !$state.Stopping -and
@@ -3162,6 +3217,7 @@ public static class FfStdoutWakeup {
                             tab_switch_failed='Nie udało się przełączyć Fireflies na Transcript.'
                             clipboard_rich_content='Schowek zawiera obraz lub pliki. Pominięto kopiowanie przez schowek, aby ich nie nadpisać.'
                             journal_unavailable='Nie można zapisać danych odzyskiwania. Niczego w Fireflies nie zmieniono.'
+                            technical_profile='Profil odbioru P0 wymaga ręcznego podglądu bez Notion.'
                             source_unconfirmed='Nie udało się potwierdzić obszaru transkrypcji.'
                             capture_timeout='Fireflies nie odpowiedział w limicie czasu.'
                             capture_unavailable='Nie udało się odczytać transkrypcji.'
@@ -3404,18 +3460,8 @@ public static class FfStdoutWakeup {
                         }
                         $state.LastExternalSource = ''
                         $state.LastSourceLabel = $srcText
-                        $autoCopyProp = if ($null -ne $readyCmd) { $readyCmd.PSObject.Properties['AutoCopy'] } else { $null }
-                        $cmdAutoCopy = ($null -ne $autoCopyProp -and $autoCopyProp.Value -eq $true)
-                        $isShortComplete = if ($null -ne $msg.PSObject.Properties['shortAnswerIsComplete']) { [bool]$msg.shortAnswerIsComplete } else { $true }
+                        # Copy is only performed by the explicit Copy action.
                         $autoCopied = $false
-                        if (-not $isAutoQuestionsResult -and $isShortComplete -and ($isLive -or $isOpenAITest -or $DesktopMode -eq 'Live' -or $cmdAutoCopy)) {
-                            $clipWatch = if ($measure -and $traceId) { [Diagnostics.Stopwatch]::StartNew() } else { $null }
-                            $autoCopied = & $copyAnswerToClipboard $true
-                            if ($null -ne $clipWatch) {
-                                $clipWatch.Stop()
-                                if ($traceMeta.ContainsKey($traceId)) { $traceMeta[$traceId].clipboard_ms = $clipWatch.Elapsed.TotalMilliseconds }
-                            }
-                        }
                         if ($isDesktop) {
                             $isNotionOnlyReady = ($null -ne $msg.PSObject.Properties['notionOnly'] -and $msg.notionOnly -eq $true)
                             if ($isNotionOnlyReady) {
@@ -3733,6 +3779,8 @@ public static class FfStdoutWakeup {
         & $drainStdout
     }.GetNewClosure())
     $handleSessionLock = {
+        $state.FastModeConsented = $false
+        if ($DesktopMode -eq 'Live') { $chkFastMode.Checked = $false }
         if ($state.Connected -or $state.AwaitingConnection -or $null -ne $state.Process) {
             $state.ResumeOnUnlock = $true
         }
@@ -3819,7 +3867,7 @@ public static class FfStdoutWakeup {
             if ($isDesktop) {
                 try { [void](& $maybeAutoEnsureFireflies) } catch {}
                 try { [void](& $sendCommand 'prewarm') } catch {}
-                if ($DesktopMode -eq 'Live' -and -not $state.NotionPreSyncSent) {
+                if (-not $technical -and $DesktopMode -eq 'Live' -and -not $state.NotionPreSyncSent) {
                     $state.NotionPreSyncSent = $true
                     try {
                         if ((Get-Command Get-FfNotionApiTokenStatus -CommandType Function -ErrorAction SilentlyContinue)) {
@@ -3827,7 +3875,7 @@ public static class FfStdoutWakeup {
                             if ($tokSt.HasKey -and [IO.File]::Exists($notionConfigPath) -and (Import-FfNotionKnowledgeModule)) {
                                 $cfgObj = Read-FfNotionSourcesFile -Path $notionConfigPath
                                 $hasAnySrc = ($cfgObj.accessScope -ceq 'workspace') -or (@($cfgObj.sources | Where-Object { $_.enabled }).Count -gt 0)
-                                if ($hasAnySrc) { [void](& $sendCommand 'notion-sync') }
+                                if ($hasAnySrc -and -not $technical) { [void](& $sendCommand 'notion-sync') }
                             }
                         }
                     } catch {}
@@ -4418,7 +4466,7 @@ public static class FfStdoutWakeup {
                     $Status.Text = 'Brak skryptu Start-FirefliesWithFlag.ps1.'
                     return
                 }
-                $argMode = '-RestartIfIdle'
+                $argMode = '-EnsureOnly'
                 try {
                     $psiFf = New-Object Diagnostics.ProcessStartInfo
                     $psiFf.FileName = 'powershell.exe'
@@ -4546,6 +4594,26 @@ public static class FfStdoutWakeup {
         try {
             Set-FfWindowDarkChrome -Form $fForm -Light
             $fForm.Text = 'FF Assistant'
+            if ($fDesktopMode -eq 'Live') {
+                $buildId = 'SHA nieustalone'
+                try {
+                    $stamp = Join-Path $Root 'BUILD-SHA.txt'
+                    if (Test-Path -LiteralPath (Join-Path $Root '.git')) {
+                        $sha = [string](& git -C $Root rev-parse --verify HEAD 2>$null)
+                        if ($sha -match '^[a-f0-9]{40}$') {
+                            $buildId = $sha
+                            $delta = & git --no-optional-locks -C $Root status --porcelain '--untracked-files=normal' 2>$null
+                            if ($LASTEXITCODE -ne 0) { $buildId += ' (stan nieznany)' }
+                            elseif ($delta) { $buildId += ' (zmiany lokalne)' }
+                        }
+                    } elseif ([IO.File]::Exists($stamp)) {
+                        $sha = [IO.File]::ReadAllText($stamp).Trim()
+                        if ($sha -match '^[a-f0-9]{40}$') { $buildId = $sha }
+                    }
+                } catch { $buildId = 'SHA nieustalone' }
+                if ($technical) { $fForm.Text += ' | P0 · podgląd · bez Notion · nie udostępniaj ekranu' }
+                $fForm.Text += ' | ' + $buildId
+            }
             $dpiScale = 1.0
             try {
                 $g = $fForm.CreateGraphics()
@@ -4592,6 +4660,7 @@ public static class FfStdoutWakeup {
                 }
                 $fStatus.Text = 'Moduł dialogu WPF dla własnego polecenia nie został załadowany.'
             }.GetNewClosure()) -OnAutoQuestions ({
+                if ($technical) { $fStatus.Text = 'Automaty wyłączone w profilu odbioru P0.'; return $false }
                 if ($fState.AutoQuestionsEnabled) {
                     $fState.AutoQuestionsEnabled = $false
                     $fState.AutoQuestionsTimer.Stop()
@@ -4642,6 +4711,8 @@ public static class FfStdoutWakeup {
                 $fKnowledge.PerformClick()
             }.GetNewClosure()) -OnToggleFast ({
                 param([bool]$checked)
+                if ($technical) { $fFast.Checked = $false; $fStatus.Text = 'Odbiór P0 wymaga podglądu.'; return }
+                if (-not $checked) { $fState.FastModeConsented = $false }
                 if ($fIsDesktop -and $fFast.Checked -ne $checked) { $fFast.Checked = $checked }
             }.GetNewClosure()) -OnSlice ({
                 param([int]$selStart, [int]$selLen)

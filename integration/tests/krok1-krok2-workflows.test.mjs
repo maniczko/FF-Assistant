@@ -152,7 +152,7 @@ test('Krok 1 + Krok 2 desktop-requests: multi-turn follow-up, external clipboard
   assert.equal(captureCalls, 1);
   assert.equal(memory.getStats().utteranceCount, 2);
 
-  // 3. Two chained follow-ups stay in RAM without calling reader.capture or reader.verify
+  // 3. Two chained follow-ups stay in RAM and verify the active source without reading the transcript again
   await desktop.followup('2'.repeat(32), { adHocInstruction: 'Wypunktuj dla zarządu' });
   const fu1 = events.findLast(e => e.type === 'hint.ready');
   assert.equal(fu1.followUp, true);
@@ -162,7 +162,7 @@ test('Krok 1 + Krok 2 desktop-requests: multi-turn follow-up, external clipboard
   await desktop.followup('3'.repeat(32), { adHocInstruction: 'Dodaj ryzyka' });
   assert.ok(calls.at(-1).followUpContext.turns.length >= 3);
   assert.equal(captureCalls, 1);
-  assert.equal(verifyCalls, 0);
+  assert.equal(verifyCalls, 2);
 
   // 4. External clipboard text in preview mode + rerun without Fireflies verify
   await desktop.runExternalText('summarize', '4'.repeat(32), {
@@ -174,12 +174,12 @@ test('Krok 1 + Krok 2 desktop-requests: multi-turn follow-up, external clipboard
   assert.equal(extReady.externalSource, true);
   assert.equal(extReady.sourceKind, 'selection');
   assert.equal(captureCalls, 1);
-  assert.equal(verifyCalls, 0);
+  assert.equal(verifyCalls, 2);
 
   await desktop.rerun('ask-risk', '5'.repeat(32));
   const rerunExt = events.findLast(e => e.type === 'hint.ready');
   assert.equal(rerunExt.externalSource, true);
-  assert.equal(verifyCalls, 0);
+  assert.equal(verifyCalls, 2);
 
   // 5. Wrap-up uses accumulated Running Context from meetingMemory even after clipboard assist
   await desktop.runWrapUp('6'.repeat(32), {});
