@@ -1,0 +1,122 @@
+.coach-shell {
+  display: grid;
+  grid-template-columns: 270px 1fr;
+  gap: 18px;
+  max-width: 1360px;
+  margin: 0 auto;
+  padding: 18px;
+  min-height: calc(100vh - 64px);
+}
+@media (max-width: 900px) {
+  .coach-shell {
+    grid-template-columns: 1fr;
+  }
+}
+.coach-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.wallet-card,
+.streamdeck-panel,
+.coach-content,
+.kpi-card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px;
+  box-shadow: var(--shadow);
+}
+.wallet-title {
+  font-size: 12px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.wallet-balance {
+  font-size: 24px;
+  font-weight: 700;
+  color: var(--accent);
+  margin: 4px 0;
+}
+.wallet-meta {
+  font-size: 12px;
+  color: var(--muted);
+}
+.coach-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.coach-nav button {
+  text-align: left;
+  border-radius: 8px;
+  padding: 8px 12px;
+  border: 1px solid transparent;
+  background: transparent;
+}
+.coach-nav button:hover {
+  background: var(--hover);
+}
+.coach-nav button.active {
+  background: var(--tint);
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+.streamdeck-panel h2 {
+  margin: 0 0 8px 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.streamdeck-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.streamdeck-grid button {
+  font-size: 12px;
+  padding: 7px 8px;
+  text-align: center;
+}
+.coach-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 10px;
+}
+.coach-header h1 {
+  margin: 0;
+  font-size: 20px;
+}
+.badge-isolated {
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--tint);
+  color: var(--accent);
+}
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.kpi-value {
+  font-size: 22px;
+  font-weight: 700;
+  margin-top: 6px;
+}
+.nav-link {
+  text-decoration: none;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.tenant-picker {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}

@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="pl" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Executive Communication Coach · FF Assistant</title>
+  <link rel="icon" href="/favicon.ico" type="image/vnd.microsoft.icon">
+  <link rel="stylesheet" href="/calendar.css">
+  <link rel="stylesheet" href="/coach.css">
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span class="logo" aria-hidden="true"></span>
+      <strong>FF Assistant · Executive Coach</strong>
+    </div>
+    <div class="tools">
+      <label class="tenant-picker">Profil:
+        <select id="profileSelect" aria-label="Profil klienta">
+          <option value="onedynamics">OneDynamics</option>
+          <option value="alfavox">Alfavox</option>
+          <option value="prywatne">Prywatne</option>
+        </select>
+      </label>
+      <a class="nav-link" href="/">← Kalendarz spotkań</a>
+    </div>
+  </header>
+
+  <main class="coach-shell">
+    <aside class="coach-sidebar" aria-label="Widoki Coach">
+      <div class="wallet-card" id="walletCard">
+        <div class="wallet-title">Portfel OpenAI</div>
+        <div class="wallet-balance" id="walletBalance">$10.00</div>
+        <div class="wallet-meta" id="walletReserve">Rezerwa Live P0: $2.50 · PoC limit: $2.00</div>
+      </div>
+
+      <nav id="coachNav" class="coach-nav" aria-label="Nawigacja modułu Coach">
+        <button data-view="dashboard" class="active">Dashboard</button>
+        <button data-view="meeting_review">Meeting Review</button>
+        <button data-view="voice_coach">Voice Coach</button>
+        <button data-view="executive_coach">Executive Coach</button>
+        <button data-view="english_coach">English Coach</button>
+        <button data-view="polish_coach">Polish Coach</button>
+        <button data-view="training_center">Training Center</button>
+        <button data-view="progress">Progress</button>
+        <button data-view="audio_library">Audio Library</button>
+        <button data-view="settings">Settings</button>
+        <button data-view="api_usage">API Usage</button>
+      </nav>
+
+      <section class="streamdeck-panel" aria-label="Stream Deck MK.2">
+        <h2>Stream Deck MK.2</h2>
+        <div id="streamDeckGrid" class="streamdeck-grid">
+          <button data-sd="start_training">Start treningu</button>
+          <button data-sd="stop_recording">Stop nagrania</button>
+          <button data-sd="analyze_last_meeting">Analizuj spotkanie</button>
+          <button data-sd="analyze_last_utterance">Analizuj wypowiedź</button>
+          <button data-sd="show_top_feedback">Najważniejszy feedback</button>
+          <button data-sd="start_daily_drill">Ćwiczenie dnia</button>
+        </div>
+      </section>
+    </aside>
+
+    <section class="coach-content" id="coachContent" aria-live="polite">
+      <div class="coach-header">
+        <h1 id="viewTitle">Dashboard</h1>
+        <span id="isolationBadge" class="badge-isolated">Izolacja AES-GCM: aktywna</span>
+      </div>
+      <div id="viewBody" class="view-body">Ładowanie widoku...</div>
+    </section>
+  </main>
+
+  <div id="coachToast" role="status" hidden></div>
+  <script type="module" src="/coach.mjs"></script>
+</body>
+</html>
