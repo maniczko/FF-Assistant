@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { spawn } from 'node:child_process';
 import { normalizeProfileId } from './profile-vault.mjs';
 import { summarizeProfileProgress } from './training-planner.mjs';
 import { preEstimateCoachCost } from './coach-budget-guard.mjs';
@@ -16,6 +17,7 @@ import {
   listDriveRecordingsViaCli,
   downloadDriveMp3ViaCli,
   pairSessionsWithDrive,
+  annotateSessionsWithVault,
   sliceWavBySpeakerIntervals
 } from './session-catalog.mjs';
 
@@ -42,18 +44,80 @@ export const STREAM_DECK_ACTIONS = Object.freeze([
   'start_daily_drill'
 ]);
 
+function defaultStartCapture({
+  wavPath,
+  stopFlagPath,
+  maxSeconds = 300,
+  scriptPath = path.resolve('scripts/Start-WasapiCoachCapture.ps1')
+}) {
+  fs.mkdirSync(path.dirname(wavPath), { recursive: true });
+  fs.mkdirSync(path.dirname(stopFlagPath), { recursive: true });
+  try { fs.rmSync(stopFlagPath, { force: true }); } catch {}
+  const child = spawn('powershell.exe', [
+    '-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass',
+    '-File', scriptPath,
+    '-ConsentConfirmed',
+    '-MaxSeconds', String(Math.max(5, Math.min(3600, Math.round(Number(maxSeconds) || 300)))),
+    '-OutputWavPath', path.resolve(wavPath),
+    '-StopFlagPath', path.resolve(stopFlagPath),
+    '-Json'
+  ], { stdio: 'ignore', windowsHide: true });
+  return {
+    pid: child.pid || null,
+    wavPath: path.resolve(wavPath),
+    stopFlagPath: path.resolve(stopFlagPath),
+    stop: async () => {
+      fs.writeFileSync(stopFlagPath, 'stop', 'utf8');
+      await new Promise(resolveStop => {
+        if (child.exitCode !== null || child.killed) {
+          resolveStop();
+          return;
+        }
+        const timer = setTimeout(() => {
+          try { child.kill(); } catch {}
+          resolveStop();
+        }, 5000);
+        child.once('exit', () => {
+          clearTimeout(timer);
+          resolveStop();
+        });
+      });
+      return { wavPath: path.resolve(wavPath), exists: fs.existsSync(wavPath) };
+    }
+  };
+}
+
+function isTargetAllowedForProfile({ source, profileId, allowedTargetsByProfile = {} }) {
+  const allowedId = allowedTargetsByProfile[profileId];
+  if (allowedId) {
+    return String(source.id) === String(allowedId);
+  }
+  const hint = String(source.clientHint || '').toLowerCase();
+  if (profileId === 'prywatne') {
+    return !hint.includes('onedynamics') && !hint.includes('alfavox');
+  }
+  return hint.includes(profileId);
+}
+
 export function createCoachApiHandler({
   vault,
   budgetGuard,
   trainingPlanner,
   orchestrator = null,
   notionSync = null,
+  notionSources = [],
+  notionToken = '',
+  recordingsDir = null,
   firefliesApiKey = '',
   fetchImpl = globalThis.fetch,
   driveListFn = listDriveRecordingsViaCli,
   driveDownloadFn = downloadDriveMp3ViaCli,
-  mediaConvertFn = extractAudioTrackWithWmf
+  mediaConvertFn = extractAudioTrackWithWmf,
+  captureStartFn = defaultStartCapture
 } = {}) {
+  let activeCapture = null;
+  let lastTrainingWavPath = null;
+
   return async function handleCoachRequest(args = {}) {
     const action = String(args.action || 'get_dashboard').trim();
 
@@ -63,6 +127,17 @@ export function createCoachApiHandler({
 
     if (action === 'get_wallet') {
       return { ok: true, wallet: budgetGuard ? budgetGuard.getWalletStatus() : null };
+    }
+
+    if (action === 'get_recording_status') {
+      return {
+        ok: true,
+        recording: Boolean(activeCapture),
+        activeProfileId: activeCapture?.profileId || null,
+        startedAtUtc: activeCapture?.startedAtUtc || null,
+        activeWavPath: activeCapture?.wavPath || null,
+        lastTrainingWavPath
+      };
     }
 
     const profileId = args.profileId ? normalizeProfileId(args.profileId) : 'prywatne';
@@ -125,7 +200,21 @@ export function createCoachApiHandler({
         activeRecordId: wantedRecordId,
         latestRecordMeta: activeRecord ? { title: activeRecord.title || null, estimate: activeRecord.estimate || null, speakerMinutesAnalyzed: activeRecord.speakerMinutesAnalyzed ?? null } : null,
         latestReport: activeRecord?.report || null,
-        reportCount: reportsIndex.length
+        reportCount: reportsIndex.length,
+        notionSyncConfigured: Boolean(notionSync),
+        notionTargets: (Array.isArray(notionSources) ? notionSources : [])
+          .filter(s => s?.enabled !== false && isTargetAllowedForProfile({
+            source: s,
+            profileId,
+            allowedTargetsByProfile: notionSync?.allowedTargetsByProfile || {}
+          }))
+          .map(s => ({ id: s.id, kind: s.kind, label: s.label, clientHint: s.clientHint || '' })),
+        recordingStatus: {
+          recording: Boolean(activeCapture),
+          activeProfileId: activeCapture?.profileId || null,
+          startedAtUtc: activeCapture?.startedAtUtc || null,
+          lastTrainingWavPath
+        }
       };
     }
 
@@ -183,6 +272,9 @@ export function createCoachApiHandler({
         ? { ok: false, errorCode: 'drive_skipped', source: 'none', files: [] }
         : await driveListFn();
       const paired = pairSessionsWithDrive(ffRes.sessions, driveRes.files);
+      const annotated = annotateSessionsWithVault({ sessions: paired, vault, profileId });
+      const pendingCount = annotated.filter(s => s.isNewUnanalyzed).length;
+      const pendingWithAudioCount = annotated.filter(s => s.isNewUnanalyzed && Boolean(s.driveMp3)).length;
       return {
         ok: ffRes.ok || driveRes.ok,
         firefliesOk: ffRes.ok,
@@ -191,7 +283,29 @@ export function createCoachApiHandler({
         driveError: driveRes.errorCode,
         driveSource: driveRes.source || 'none',
         driveFileCount: (driveRes.files || []).length,
-        sessions: paired
+        pendingCount,
+        pendingWithAudioCount,
+        sessions: annotated
+      };
+    }
+
+    if (action === 'scan_pending_sessions') {
+      const ffKey = String(args.firefliesApiKey || firefliesApiKey || '').trim();
+      const ffRes = ffKey
+        ? await fetchRecentFirefliesMetadata({ apiKey: ffKey, limit: Number(args.limit || 50), fetchImpl })
+        : { ok: false, errorCode: 'fireflies_key_missing', sessions: [] };
+      const driveRes = await driveListFn();
+      const paired = pairSessionsWithDrive(ffRes.sessions, driveRes.files);
+      const annotated = annotateSessionsWithVault({ sessions: paired, vault, profileId });
+      const pending = annotated.filter(s => s.isNewUnanalyzed);
+      return {
+        ok: true,
+        profileId,
+        totalCatalogCount: annotated.length,
+        pendingCount: pending.length,
+        pendingWithAudioCount: pending.filter(s => Boolean(s.driveMp3)).length,
+        latestPendingWithAudio: pending.find(s => Boolean(s.driveMp3)) || null,
+        pendingSessions: pending.slice(0, 15)
       };
     }
 
@@ -270,9 +384,71 @@ export function createCoachApiHandler({
       if (!STREAM_DECK_ACTIONS.includes(sdAction)) {
         throw Error(`unknown_stream_deck_action:${sdAction}`);
       }
-      if (sdAction === 'start_daily_drill' || sdAction === 'start_training') {
+      if (sdAction === 'start_daily_drill') {
         const plan = trainingPlanner.getDueDailyPlan({ profileId, maxMinutes: 10 });
         return { ok: true, streamDeckAction: sdAction, routedView: 'training_center', plan };
+      }
+      if (sdAction === 'start_training') {
+        if (!args.recordingConsent) {
+          const plan = trainingPlanner.getDueDailyPlan({ profileId, maxMinutes: 10 });
+          return {
+            ok: false,
+            streamDeckAction: sdAction,
+            reason: 'recording_consent_required',
+            routedView: 'training_center',
+            plan
+          };
+        }
+        if (activeCapture) {
+          return {
+            ok: false,
+            streamDeckAction: sdAction,
+            reason: 'recording_already_active',
+            wavPath: activeCapture.wavPath,
+            routedView: 'training_center'
+          };
+        }
+        const recDir = recordingsDir || path.join(os.tmpdir(), 'ff-coach-training-recordings');
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+        const wavPath = path.join(recDir, `training-${profileId}-${stamp}.wav`);
+        const stopFlagPath = path.join(os.tmpdir(), `ff-coach-stop-${crypto.randomUUID()}.flag`);
+        const cap = captureStartFn({
+          profileId,
+          wavPath,
+          stopFlagPath,
+          maxSeconds: Number(args.maxSeconds || 300)
+        });
+        activeCapture = { ...cap, profileId, startedAtUtc: new Date().toISOString() };
+        return {
+          ok: true,
+          streamDeckAction: sdAction,
+          status: 'recording_started',
+          pid: cap.pid || null,
+          wavPath: cap.wavPath,
+          routedView: 'training_center'
+        };
+      }
+      if (sdAction === 'stop_recording') {
+        if (!activeCapture) {
+          return {
+            ok: false,
+            streamDeckAction: sdAction,
+            reason: 'no_active_recording',
+            routedView: 'training_center'
+          };
+        }
+        const stopped = await activeCapture.stop();
+        const savedWav = stopped?.wavPath || activeCapture.wavPath;
+        lastTrainingWavPath = savedWav;
+        activeCapture = null;
+        return {
+          ok: true,
+          streamDeckAction: sdAction,
+          status: 'recording_stopped',
+          wavPath: savedWav,
+          exists: Boolean(stopped?.exists ?? (savedWav && fs.existsSync(savedWav))),
+          routedView: 'audio_library'
+        };
       }
       if (sdAction === 'show_top_feedback') {
         const ids = vault.listProfileRecordIds({ profileId, kind: 'reports' });
@@ -285,32 +461,130 @@ export function createCoachApiHandler({
           nextDayDrill: latest?.report?.postMeetingSummary?.nextDayDrill || null
         };
       }
-      if (sdAction === 'analyze_last_meeting' || sdAction === 'analyze_last_utterance') {
+      if (sdAction === 'analyze_last_utterance') {
         if (!orchestrator) {
           return { ok: false, streamDeckAction: sdAction, reason: 'orchestrator_not_attached' };
         }
+        const targetWav = args.audioFilePath || lastTrainingWavPath;
+        if (!targetWav && !args.transcriptText) {
+          return {
+            ok: false,
+            streamDeckAction: sdAction,
+            reason: 'no_training_recording_available',
+            routedView: 'training_center'
+          };
+        }
         const runRes = await orchestrator.runPipeline({
-          meetingId: args.meetingId || `sd-${Date.now()}`,
+          meetingId: args.meetingId || `sd-utt-${Date.now()}`,
+          title: args.title || 'Nagranie treningowe (Stream Deck)',
           explicitProfile: profileId,
           recordingConsent: Boolean(args.recordingConsent),
           cloudAiAuthorized: Boolean(args.cloudAiAuthorized),
-          audioFilePath: args.audioFilePath || null,
+          audioFilePath: targetWav || null,
           transcriptText: args.transcriptText || '',
-          mode: args.mode || 'text_only'
+          userSpeaker: String(args.userSpeaker || 'Iwo'),
+          mode: targetWav ? (args.mode || 'audio_plus_transcript') : (args.mode || 'text_only')
         });
-        return { ok: true, streamDeckAction: sdAction, result: runRes };
+        return { ok: runRes.status === 'completed', streamDeckAction: sdAction, routedView: 'voice_coach', result: runRes };
+      }
+      if (sdAction === 'analyze_last_meeting') {
+        if (!orchestrator) {
+          return { ok: false, streamDeckAction: sdAction, reason: 'orchestrator_not_attached' };
+        }
+        if (args.transcriptText || args.audioFilePath) {
+          const runRes = await orchestrator.runPipeline({
+            meetingId: args.meetingId || `sd-${Date.now()}`,
+            title: args.title || 'Ostatnie spotkanie (Stream Deck)',
+            explicitProfile: profileId,
+            recordingConsent: Boolean(args.recordingConsent),
+            cloudAiAuthorized: Boolean(args.cloudAiAuthorized),
+            audioFilePath: args.audioFilePath || null,
+            transcriptText: args.transcriptText || '',
+            mode: args.mode || (args.audioFilePath ? 'audio_plus_transcript' : 'text_only')
+          });
+          return { ok: runRes.status === 'completed', streamDeckAction: sdAction, routedView: 'meeting_review', result: runRes };
+        }
+        const ffKey = String(args.firefliesApiKey || firefliesApiKey || '').trim();
+        const ffRes = ffKey
+          ? await fetchRecentFirefliesMetadata({ apiKey: ffKey, limit: 25, fetchImpl })
+          : { ok: false, sessions: [] };
+        const driveRes = await driveListFn();
+        const paired = pairSessionsWithDrive(ffRes.sessions, driveRes.files);
+        const annotated = annotateSessionsWithVault({ sessions: paired, vault, profileId });
+        const candidate = annotated.find(s => s.isNewUnanalyzed && s.driveMp3) || annotated.find(s => s.isNewUnanalyzed) || null;
+        if (!candidate) {
+          return { ok: false, streamDeckAction: sdAction, reason: 'no_pending_meetings_found', routedView: 'audio_library' };
+        }
+        if (!args.recordingConsent || !args.cloudAiAuthorized) {
+          return {
+            ok: false,
+            streamDeckAction: sdAction,
+            reason: 'consent_confirmation_required',
+            candidateSession: candidate,
+            routedView: 'audio_library'
+          };
+        }
+        return handleCoachRequest({
+          action: 'analyze_fireflies_session',
+          profileId,
+          transcriptId: candidate.id,
+          driveFileId: candidate.driveMp3?.id || null,
+          userSpeaker: String(args.userSpeaker || Object.keys(candidate.speakerSeconds || {})[0] || 'Speaker 1'),
+          recordingConsent: true,
+          cloudAiAuthorized: true,
+          mode: candidate.driveMp3 ? 'audio_plus_transcript' : 'text_only'
+        });
       }
       return { ok: true, streamDeckAction: sdAction, status: 'acknowledged' };
     }
 
-    if (action === 'notion_preview' && notionSync) {
+    if (action === 'list_notion_targets') {
+      const targets = (Array.isArray(notionSources) ? notionSources : [])
+        .filter(s => s?.enabled !== false && isTargetAllowedForProfile({
+          source: s,
+          profileId,
+          allowedTargetsByProfile: notionSync?.allowedTargetsByProfile || {}
+        }))
+        .map(s => ({ id: s.id, kind: s.kind, label: s.label, clientHint: s.clientHint || '' }));
+      return { ok: true, notionSyncConfigured: Boolean(notionSync), targets };
+    }
+
+    if (action === 'notion_preview') {
+      if (!notionSync) throw Error('notion_sync_not_configured');
       const ids = vault.listProfileRecordIds({ profileId, kind: 'reports' });
-      const latest = ids.length ? vault.readEncryptedRecord({ profileId, kind: 'reports', recordId: ids[ids.length - 1] }) : null;
-      if (!latest?.report) throw Error('no_coach_report_available');
+      const recId = args.recordId ? String(args.recordId) : (ids.length ? ids[ids.length - 1] : null);
+      const chosen = recId ? vault.readEncryptedRecord({ profileId, kind: 'reports', recordId: recId }) : null;
+      if (!chosen?.report) throw Error('no_coach_report_available');
       return {
         ok: true,
-        ...notionSync.prepareSyncPreview({ profileId, report: latest.report, target: args.target })
+        recordId: recId,
+        ...notionSync.prepareSyncPreview({
+          profileId,
+          meetingTitle: chosen.title || chosen.report.meetingId,
+          report: chosen.report,
+          target: args.target
+        })
       };
+    }
+
+    if (action === 'notion_commit') {
+      if (!notionSync) throw Error('notion_sync_not_configured');
+      const ids = vault.listProfileRecordIds({ profileId, kind: 'reports' });
+      const recId = args.recordId ? String(args.recordId) : (ids.length ? ids[ids.length - 1] : null);
+      const chosen = recId ? vault.readEncryptedRecord({ profileId, kind: 'reports', recordId: recId }) : null;
+      if (!chosen?.report) throw Error('no_coach_report_available');
+      const commitRes = await notionSync.commitConfirmedSummary({
+        profileId,
+        meetingTitle: chosen.title || chosen.report.meetingId,
+        report: chosen.report,
+        target: args.target,
+        token: String(args.token || notionToken || ''),
+        demo: args.demo !== undefined ? Boolean(args.demo) : !notionToken,
+        userConfirmedPreview: Boolean(args.userConfirmedPreview),
+        recordingConsent: Boolean(args.recordingConsent),
+        cloudAiAuthorized: Boolean(args.cloudAiAuthorized)
+      });
+      return { ok: Boolean(commitRes?.ok), recordId: recId, ...commitRes };
     }
 
     throw Error(`unknown_coach_action:${action}`);

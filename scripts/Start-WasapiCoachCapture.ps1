@@ -7,7 +7,8 @@ param(
     [switch]$Json,
     [switch]$ConsentConfirmed,
     [ValidateRange(5, 3600)][int]$MaxSeconds = 300,
-    [string]$OutputWavPath = ''
+    [string]$OutputWavPath = '',
+    [string]$StopFlagPath = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -57,7 +58,16 @@ try {
     $rcRec = [FfCoachMci.WinMmRecorder]::mciSendString("record $alias", $null, 0, [IntPtr]::Zero)
     if ($rcRec -ne 0) { throw "WINMM_RECORD_FAILED:$rcRec" }
 
-    Start-Sleep -Seconds $MaxSeconds
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    $stoppedEarly = $false
+    while ($sw.Elapsed.TotalSeconds -lt $MaxSeconds) {
+        if (-not [string]::IsNullOrWhiteSpace($StopFlagPath) -and [System.IO.File]::Exists($StopFlagPath)) {
+            $stoppedEarly = $true
+            break
+        }
+        Start-Sleep -Milliseconds 200
+    }
+    $sw.Stop()
     [void][FfCoachMci.WinMmRecorder]::mciSendString("stop $alias", $null, 0, [IntPtr]::Zero)
     $absOut = [System.IO.Path]::GetFullPath($OutputWavPath)
     $dir = [System.IO.Path]::GetDirectoryName($absOut)
@@ -65,8 +75,16 @@ try {
     $rcSave = [FfCoachMci.WinMmRecorder]::mciSendString("save $alias `"$absOut`"", $null, 0, [IntPtr]::Zero)
     if ($rcSave -ne 0) { throw "WINMM_SAVE_FAILED:$rcSave" }
 
-    $out = [pscustomobject]@{ ok = $true; outputPath = $absOut; durationSec = $MaxSeconds }
+    $out = [pscustomobject]@{
+        ok = $true
+        outputPath = $absOut
+        durationSec = [Math]::Round($sw.Elapsed.TotalSeconds, 2)
+        stoppedBySignal = $stoppedEarly
+    }
     if ($Json) { $out | ConvertTo-Json -Compress } else { $out | Format-List }
 } finally {
     [void][FfCoachMci.WinMmRecorder]::mciSendString("close $alias", $null, 0, [IntPtr]::Zero)
+    if (-not [string]::IsNullOrWhiteSpace($StopFlagPath) -and [System.IO.File]::Exists($StopFlagPath)) {
+        try { [System.IO.File]::Delete($StopFlagPath) } catch {}
+    }
 }

@@ -23,6 +23,7 @@ import { MockOfflineProvider } from '../coach/speech-analysis-provider.mjs';
 import {
   parseDriveRecordingTimestampMs,
   pairSessionsWithDrive,
+  annotateSessionsWithVault,
   sliceWavBySpeakerIntervals
 } from '../coach/session-catalog.mjs';
 import { serveCalendar } from '../calendar/server.mjs';
@@ -404,4 +405,249 @@ test('FF-220 / FF-236 / FF-213: pairs Fireflies + Drive timestamps, slices Speak
   } finally {
     await new Promise(ok => server.close(ok));
   }
+});
+
+test('FF-214 / FF-221 / FF-225: Hybrid Terra+Astra orchestrator, Notion preview/commit, pending detection & Stream Deck mic flow', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ff-coach-p3-auto-'));
+  const vault = new CoachProfileVault({ rootDir: dir, masterSecret: 'secret-auto-key-0123456789' });
+  const config = readCoachBudgetConfig(CONFIG_PATH, { today: '2026-12-13' });
+  const guard = new CoachBudgetGuard({ config, ledgerPath: path.join(dir, 'ledger.json') });
+  const planner = new TrainingPlanner({ vault });
+
+  const wavPath = path.join(dir, 'sample-utterance.wav');
+  const sr = 16000;
+  const pcmLen = sr * 2 * 2;
+  const wavBuf = Buffer.alloc(44 + pcmLen);
+  wavBuf.write('RIFF', 0, 'ascii');
+  wavBuf.writeUInt32LE(36 + pcmLen, 4);
+  wavBuf.write('WAVE', 8, 'ascii');
+  wavBuf.write('fmt ', 12, 'ascii');
+  wavBuf.writeUInt32LE(16, 16);
+  wavBuf.writeUInt16LE(1, 20);
+  wavBuf.writeUInt16LE(1, 22);
+  wavBuf.writeUInt32LE(sr, 24);
+  wavBuf.writeUInt32LE(sr * 2, 28);
+  wavBuf.writeUInt16LE(2, 32);
+  wavBuf.writeUInt16LE(16, 34);
+  wavBuf.write('data', 36, 'ascii');
+  wavBuf.writeUInt32LE(pcmLen, 40);
+  for (let i = 0; i < sr * 2; i += 1) wavBuf.writeInt16LE(Math.round(5000 * Math.sin(2 * Math.PI * 195 * (i / sr))), 44 + i * 2);
+  fs.writeFileSync(wavPath, wavBuf);
+
+  let terraCalls = 0;
+  let astraCalls = 0;
+  const terraMock = {
+    providerName: 'openai_terra_test',
+    async analyze() {
+      terraCalls += 1;
+      return {
+        usage: { input_tokens: 500, output_tokens: 400 },
+        rawReport: {
+          executiveCoach: {
+            overallScore: 4,
+            summary: 'Konkretne otwarcie BLUF.',
+            recommendedFrameworks: ['BLUF'],
+            rewrites: [{
+              timestampMs: 0,
+              originalUtterance: 'Rekomenduje wdrozenie',
+              improvedExecutiveVersion: 'Rekomenduje start wdrozenia od poniedzialku.',
+              framework: 'BLUF',
+              rationale: 'Decyzja na poczatku.'
+            }]
+          },
+          polishCoach: { status: 'evaluated', overallScore: 4, dictionScore: 4, clarityScore: 4, corpSpeakCount: 0, observations: ['Dobry rytm.'] },
+          meetingPerformanceCoach: { overallScore: 4, goalAchieved: true, ownersAssigned: true, deadlinesSpecified: true, estimatedWasteMinutes: 0 },
+          postMeetingSummary: {
+            topImprovements: ['Krotsze zdania'],
+            topActions: ['Wyslij plan do zespolu'],
+            nextDayDrill: '5 min cwiczenia BLUF.'
+          }
+        }
+      };
+    }
+  };
+  const astraMock = {
+    providerName: 'openai_astra_test',
+    async analyzeAudioClip() {
+      astraCalls += 1;
+      return {
+        usage: { input_tokens: 800, output_tokens: 200 },
+        rawReport: {
+          voiceCoach: {
+            status: 'evaluated',
+            subjectiveObservations: {
+              dictionScore: 4,
+              intonationScore: 4.2,
+              sentenceEndingsQualityScore: 3.9,
+              notes: ['00:00–00:02 – stabilna intonacja.']
+            }
+          }
+        }
+      };
+    }
+  };
+
+  const orchestrator = new CoachOrchestrator({
+    budgetGuard: guard,
+    vault,
+    provider: terraMock,
+    audioProvider: astraMock,
+    stateDir: path.join(dir, 'jobs'),
+    onProgressUpdated: ({ profileId: pId, report }) => planner.ingestReport({ profileId: pId, report })
+  });
+
+  const notionSync = new CoachNotionSyncService({
+    vault,
+    allowedTargetsByProfile: { prywatne: '11111111-1111-1111-1111-111111111111' }
+  });
+  const notionSources = [
+    { id: '11111111-1111-1111-1111-111111111111', kind: 'page', label: 'Prywatne Notatki Coach', clientHint: 'prywatne', enabled: true },
+    { id: '22222222-2222-2222-2222-222222222222', kind: 'page', label: 'OneDynamics Poufne', clientHint: 'onedynamics', enabled: true }
+  ];
+
+  const driveTs = parseDriveRecordingTimestampMs('Dec 10, 10-00 AM-2026-12-10T09-00-00.000Z.mp3');
+  const coachHandler = createCoachApiHandler({
+    vault,
+    budgetGuard: guard,
+    trainingPlanner: planner,
+    orchestrator,
+    notionSync,
+    notionSources,
+    notionToken: '',
+    recordingsDir: path.join(dir, 'recordings'),
+    firefliesApiKey: 'mock-ff-key',
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      async json() {
+        return {
+          data: {
+            transcripts: [
+              { id: 'ff-analyzed', title: 'Spotkanie z raportem', date: driveTs, duration: 5, sentences: [{ speaker_name: 'Speaker 1', start_time: 0, end_time: 5, text: 'Ok' }] },
+              { id: 'ff-pending', title: 'Nowe spotkanie bez raportu', date: driveTs + 3600_000, duration: 4, sentences: [{ speaker_name: 'Speaker 1', start_time: 0, end_time: 4, text: 'Nowe' }] }
+            ]
+          }
+        };
+      }
+    }),
+    driveListFn: async () => ({
+      ok: true,
+      errorCode: null,
+      source: 'local_folder',
+      files: [{ id: 'drv-new', name: 'Dec 10, 10-00 AM-2026-12-10T09-00-00.000Z.mp3', sizeMiB: 2.1, timestampMs: driveTs }]
+    }),
+    captureStartFn: ({ wavPath: outWav }) => {
+      fs.mkdirSync(path.dirname(outWav), { recursive: true });
+      return {
+        pid: 99999,
+        wavPath: outWav,
+        stopFlagPath: path.join(dir, 'stop.flag'),
+        stop: async () => {
+          fs.copyFileSync(wavPath, outWav);
+          return { wavPath: outWav, exists: true };
+        }
+      };
+    }
+  });
+
+  // 1. Run Hybrid Terra+Astra via Orchestrator & check Vault title + separate spend
+  const runHybrid = await orchestrator.runPipeline({
+    meetingId: 'ff-analyzed',
+    title: 'Spotkanie Hybrydowe Demo',
+    explicitProfile: 'prywatne',
+    recordingConsent: true,
+    cloudAiAuthorized: true,
+    audioFilePath: wavPath,
+    transcriptText: 'Speaker 1 00:00: Rekomenduje wdrozenie zgodnie z planem.'
+  });
+  assert.equal(runHybrid.status, 'completed');
+  assert.equal(terraCalls, 1);
+  assert.equal(astraCalls, 1);
+  assert.equal(runHybrid.report.voiceCoach.subjectiveObservations.intonationScore, 4.2);
+
+  const viewRes = await coachHandler({ action: 'get_view_data', view: 'meeting_review', profileId: 'prywatne' });
+  assert.equal(viewRes.reportsIndex[0].title, 'Spotkanie Hybrydowe Demo');
+  assert.equal(viewRes.notionTargets.length, 1);
+  assert.equal(viewRes.notionTargets[0].label, 'Prywatne Notatki Coach');
+
+  // 2. Pending session annotation (1 analyzed, 1 new)
+  const pendingScan = await coachHandler({ action: 'scan_pending_sessions', profileId: 'prywatne' });
+  assert.equal(pendingScan.pendingCount, 1);
+  assert.equal(pendingScan.pendingSessions[0].id, 'ff-pending');
+
+  const annotated = annotateSessionsWithVault({
+    sessions: [{ id: 'ff-analyzed' }, { id: 'ff-pending' }],
+    vault,
+    profileId: 'prywatne'
+  });
+  assert.equal(annotated[0].isNewUnanalyzed, false);
+  assert.equal(annotated[1].isNewUnanalyzed, true);
+
+  // 3. Notion Preview + Commit gating (allowlist + confirmation)
+  const deniedCross = await coachHandler({
+    action: 'notion_commit',
+    profileId: 'prywatne',
+    target: { id: '22222222-2222-2222-2222-222222222222', kind: 'page' },
+    userConfirmedPreview: true,
+    recordingConsent: true,
+    cloudAiAuthorized: true,
+    demo: true
+  });
+  assert.equal(deniedCross.ok, false);
+  assert.equal(deniedCross.code, 'target_outside_profile_allowlist');
+
+  const needConfirm = await coachHandler({
+    action: 'notion_commit',
+    profileId: 'prywatne',
+    target: { id: '11111111-1111-1111-1111-111111111111', kind: 'page' },
+    userConfirmedPreview: false,
+    recordingConsent: true,
+    cloudAiAuthorized: true,
+    demo: true
+  });
+  assert.equal(needConfirm.ok, false);
+  assert.equal(needConfirm.code, 'user_preview_confirmation_required');
+
+  const okCommit = await coachHandler({
+    action: 'notion_commit',
+    profileId: 'prywatne',
+    target: { id: '11111111-1111-1111-1111-111111111111', kind: 'page' },
+    userConfirmedPreview: true,
+    recordingConsent: true,
+    cloudAiAuthorized: true,
+    demo: true
+  });
+  assert.equal(okCommit.ok, true);
+
+  // 4. Stream Deck MK.2 recording + utterance analysis
+  const blockedRec = await coachHandler({ action: 'stream_deck', streamDeckAction: 'start_training', profileId: 'prywatne' });
+  assert.equal(blockedRec.ok, false);
+  assert.equal(blockedRec.reason, 'recording_consent_required');
+
+  const startedRec = await coachHandler({
+    action: 'stream_deck',
+    streamDeckAction: 'start_training',
+    profileId: 'prywatne',
+    recordingConsent: true
+  });
+  assert.equal(startedRec.ok, true);
+  assert.equal(startedRec.status, 'recording_started');
+
+  const stoppedRec = await coachHandler({ action: 'stream_deck', streamDeckAction: 'stop_recording', profileId: 'prywatne' });
+  assert.equal(stoppedRec.ok, true);
+  assert.equal(stoppedRec.status, 'recording_stopped');
+  assert.equal(stoppedRec.exists, true);
+
+  const uttRes = await coachHandler({
+    action: 'stream_deck',
+    streamDeckAction: 'analyze_last_utterance',
+    profileId: 'prywatne',
+    recordingConsent: true,
+    cloudAiAuthorized: true,
+    transcriptText: 'Speaker 1 00:00: Rekomenduje wdrozenie dzisiaj.'
+  });
+  assert.equal(uttRes.ok, true);
+  assert.equal(uttRes.result.status, 'completed');
+  assert.equal(terraCalls, 2);
+  assert.equal(astraCalls, 2);
 });

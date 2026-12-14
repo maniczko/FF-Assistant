@@ -171,21 +171,29 @@ export class CoachOrchestrator {
       .update(`${audioMeta?.contentSha256 || 'no-audio'}:${crypto.createHash('sha256').update(transcriptText).digest('hex')}`)
       .digest('hex');
 
+    // Stage 10-11: Pre-Estimate & Budget Reservation
+    const isHybridAudioAndText = (
+      effectiveMode !== 'text_only'
+      && effectiveMode !== 'pdf_only'
+      && Boolean(this.audioProvider)
+      && Boolean(this.provider)
+      && this.provider.providerName !== 'mock_offline'
+      && this.audioProvider.providerName !== 'mock_offline'
+    );
     const activeProvider = (effectiveMode !== 'text_only' && effectiveMode !== 'pdf_only' && this.audioProvider)
       ? this.audioProvider
       : this.provider;
 
-    // Stage 10-11: Pre-Estimate & Budget Reservation
+    const textModelId = this.budgetGuard.config.defaults.defaultTextModelId;
+    const audioModelId = this.budgetGuard.config.defaults.defaultAudioModelId;
     const modelId = effectiveMode === 'text_only' || effectiveMode === 'pdf_only' || activeProvider.providerName === 'mock_offline'
-      ? this.budgetGuard.config.defaults.defaultTextModelId
-      : this.budgetGuard.config.defaults.defaultAudioModelId;
+      ? textModelId
+      : audioModelId;
 
     const audioMinutesTotal = audioMeta ? Math.max(0.1, durationMs / 60_000) : 0;
     const est = preEstimateCoachCost({
       config: this.budgetGuard.config,
-      modelId: effectiveMode === 'text_only' || effectiveMode === 'pdf_only'
-        ? this.budgetGuard.config.defaults.defaultTextModelId
-        : this.budgetGuard.config.defaults.defaultAudioModelId,
+      modelId: effectiveMode === 'text_only' || effectiveMode === 'pdf_only' ? textModelId : audioModelId,
       audioMinutes: effectiveMode === 'text_only' || effectiveMode === 'pdf_only' ? 0 : audioMinutesTotal,
       vadSpeechRatio: vad?.speechRatio ?? undefined,
       textInputTokens: Math.max(300, Math.round(transcriptText.length / 4)),
@@ -195,7 +203,55 @@ export class CoachOrchestrator {
 
     const isPaidCloud = activeProvider.providerName !== 'mock_offline';
     let reservationId = null;
-    if (isPaidCloud) {
+    let terraReservationId = null;
+    if (isPaidCloud && isHybridAudioAndText) {
+      const terraResv = this.budgetGuard.reserve({
+        meetingId: `${meetingId}-terra`,
+        contentHash: `${contentHash}:terra`,
+        modelId: textModelId,
+        audioMinutes: 0,
+        textInputTokens: Math.max(400, Math.round(transcriptText.length / 4)),
+        maxOutputTokens: 4500,
+        mode: executionMode,
+        isPoc
+      });
+      if (!terraResv.allowed) {
+        this._saveJobState(jobId, { status: 'paused', reason: terraResv.reason, profileId });
+        return {
+          status: terraResv.reason === 'paused_live_reserve' ? 'paused_live_reserve' : 'blocked_budget',
+          jobId,
+          meetingId,
+          profileId,
+          reason: terraResv.reason,
+          estimate: est
+        };
+      }
+      terraReservationId = terraResv.reservationId;
+
+      const astraResv = this.budgetGuard.reserve({
+        meetingId: `${meetingId}-astra`,
+        contentHash: `${contentHash}:astra`,
+        modelId: audioModelId,
+        audioMinutes: Math.min(20, est.audioMinutesAfterVad),
+        textInputTokens: Math.max(300, Math.round(Math.min(12000, transcriptText.length) / 4)),
+        maxOutputTokens: 3500,
+        mode: executionMode,
+        isPoc
+      });
+      if (!astraResv.allowed) {
+        this.budgetGuard.settle({ reservationId: terraReservationId, failed: true, errorCode: astraResv.reason });
+        this._saveJobState(jobId, { status: 'paused', reason: astraResv.reason, profileId });
+        return {
+          status: astraResv.reason === 'paused_live_reserve' ? 'paused_live_reserve' : 'blocked_budget',
+          jobId,
+          meetingId,
+          profileId,
+          reason: astraResv.reason,
+          estimate: est
+        };
+      }
+      reservationId = astraResv.reservationId;
+    } else if (isPaidCloud) {
       const resv = this.budgetGuard.reserve({
         meetingId,
         contentHash,
@@ -224,8 +280,40 @@ export class CoachOrchestrator {
 
     // Stage 12-13: Analysis + Anti-Hallucination Validation
     let aiResult;
+    let terraUsage = null;
     try {
-      if (activeProvider.providerName === 'mock_offline') {
+      if (isPaidCloud && isHybridAudioAndText) {
+        const terraOut = await this.provider.analyze({
+          transcriptText,
+          instruction: `Analyze the communication of "${userSpeaker}" in this business meeting (language: ${language === 'en' ? 'English' : 'match transcript PL/EN'}).
+Return STRICT JSON with keys:
+- executiveCoach: { overallScore (1-5), summary (Polish executive assessment without exposing private names), recommendedFrameworks (array from BLUF/PREP/Pyramid/SCQA/STAR), dimensions: { clarity, conciseness, executivePresence, decisionCommunication }, rewrites: [{ timestampMs, originalUtterance (EXACT verbatim substring from ${userSpeaker}), improvedExecutiveVersion, framework, rationale }] }
+- polishCoach: { status: "evaluated", overallScore (1-5), dictionScore (1-5), clarityScore (1-5), corpSpeakCount, observations (array in Polish) }
+- meetingPerformanceCoach: { overallScore (1-5), goalAchieved (bool), ownersAssigned (bool), deadlinesSpecified (bool), estimatedWasteMinutes (number) }
+- postMeetingSummary: { topImprovements (array of 3 in Polish), topActions (array of 3 actionable steps in Polish), nextDayDrill (1 concrete 5-min exercise in Polish) }
+Rules: NEVER invent quotes not present verbatim in SOURCE_TEXT; preserve all numbers/dates; NEVER output medical diagnoses.`
+        });
+        terraUsage = terraOut?.usage || null;
+        this.budgetGuard.settle({ reservationId: terraReservationId, usage: terraUsage, failed: false, reportId: `${meetingId}-terra` });
+        terraReservationId = null;
+
+        checkCancel();
+        const astraOut = await this.audioProvider.analyzeAudioClip({
+          filePath: audioMeta.filePath,
+          transcriptText: transcriptText.slice(0, 12000),
+          mode: executionMode,
+          instruction: `Listen carefully to the audio clip of "${userSpeaker}". Focus ONLY on vocal delivery, articulation, pace, pauses, intonation, monotony vs modulation, filler words, and energy at sentence endings.
+Return STRICT JSON with key:
+- voiceCoach: { status: "evaluated", subjectiveObservations: { dictionScore (1-5), intonationScore (1-5), sentenceEndingsQualityScore (1-5), notes (array of 3-5 concrete Polish observations with approximate timestamps or patterns, zero medical diagnosis) } }`
+        });
+        aiResult = {
+          rawReport: {
+            ...(terraOut?.rawReport || {}),
+            voiceCoach: astraOut?.rawReport?.voiceCoach || { status: 'evaluated', subjectiveObservations: { dictionScore: 3.5, intonationScore: 3.5, sentenceEndingsQualityScore: 3.5, notes: [] } }
+          },
+          usage: astraOut?.usage || null
+        };
+      } else if (activeProvider.providerName === 'mock_offline') {
         aiResult = await activeProvider.analyze({
           mode: effectiveMode,
           transcriptText,
@@ -247,6 +335,14 @@ export class CoachOrchestrator {
       }
       checkCancel();
     } catch (err) {
+      if (terraReservationId) {
+        this.budgetGuard.settle({
+          reservationId: terraReservationId,
+          failed: true,
+          httpStatus: err?.httpStatus ?? null,
+          errorCode: err?.errorCode ?? err?.message
+        });
+      }
       if (reservationId) {
         this.budgetGuard.settle({
           reservationId,
@@ -259,6 +355,13 @@ export class CoachOrchestrator {
       throw err;
     }
 
+    const computedPaceWpm = audioMeta && audioMeta.durationMinutes > 0 && transcriptText
+      ? Math.round(String(transcriptText).trim().split(/\s+/).length / Math.max(0.5, audioMeta.durationMinutes))
+      : null;
+    const acousticWithPace = vad?.objectiveMetrics
+      ? { ...vad.objectiveMetrics, ...(computedPaceWpm ? { paceWpm: computedPaceWpm } : {}) }
+      : null;
+
     const validatedReport = buildLocalCoachDraft({
       meetingId,
       profileId,
@@ -266,7 +369,7 @@ export class CoachOrchestrator {
       transcriptText,
       userSpeaker,
       durationMs,
-      acousticMetrics: vad?.objectiveMetrics || null,
+      acousticMetrics: acousticWithPace,
       rawAiReport: aiResult?.rawReport || null,
       hasAudio: Boolean(audioMeta)
     });
@@ -286,7 +389,9 @@ export class CoachOrchestrator {
       kind: 'reports',
       recordId: `${meetingId}_${validatedReport.reportId}`,
       payload: {
+        title: title || meetingId,
         estimate: est,
+        speakerMinutesAnalyzed: audioMeta ? audioMeta.durationMinutes : null,
         clipsCount: clips.length,
         report: validatedReport
       }

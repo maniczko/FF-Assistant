@@ -19,6 +19,8 @@ const VIEW_LABELS = {
 
 let currentView = 'dashboard';
 let selectedRecordId = '';
+let sdSessionConsent = false;
+let sdSessionCloudAi = false;
 
 async function coachApi(payload) {
   const res = await fetch('/coach', {
@@ -120,6 +122,105 @@ function renderDashboard(data, body) {
   }
 }
 
+function buildNotionSyncSection(data, body) {
+  const rep = data.latestReport;
+  if (!rep || !data.notionSyncConfigured) return;
+
+  const box = el('div', '', 'form-stack');
+  const targets = Array.isArray(data.notionTargets) ? data.notionTargets : [];
+  const targetSel = el('select');
+  for (const t of targets) {
+    const o = el('option', `${t.label} (${t.kind})`);
+    o.value = JSON.stringify({ id: t.id, kind: t.kind, label: t.label });
+    targetSel.append(o);
+  }
+  const customOpt = el('option', 'Własne ID strony Notion...');
+  customOpt.value = '__custom__';
+  targetSel.append(customOpt);
+
+  const customInput = el('input');
+  customInput.placeholder = 'Wklej ID lub URL docelowej strony Notion...';
+  customInput.hidden = targets.length > 0;
+  targetSel.onchange = () => {
+    customInput.hidden = targetSel.value !== '__custom__';
+  };
+
+  const previewBox = el('pre', 'Kliknij „Podgląd wpisu”, aby zobaczyć dokładną zanonimizowaną treść bez surowej transkrypcji.', 'quote-box');
+  previewBox.style.whiteSpace = 'pre-wrap';
+
+  const confirmPreviewChk = el('input'); confirmPreviewChk.type = 'checkbox';
+  const consentChk = el('input'); consentChk.type = 'checkbox';
+  const aiChk = el('input'); aiChk.type = 'checkbox';
+  const cPrevLbl = el('label', '', 'form-inline'); cPrevLbl.append(confirmPreviewChk, el('span', 'Potwierdzam podgląd — brak surowej transkrypcji i audio'));
+  const cRecLbl = el('label', '', 'form-inline'); cRecLbl.append(consentChk, el('span', 'Mam zgodę na eksport wyników w tym profilu'));
+  const cAiLbl = el('label', '', 'form-inline'); cAiLbl.append(aiChk, el('span', 'Zezwalam na zapis podsumowania do Notion'));
+
+  const getSelectedTarget = () => {
+    if (targetSel.value && targetSel.value !== '__custom__') {
+      return JSON.parse(targetSel.value);
+    }
+    const raw = customInput.value.trim();
+    return raw ? { id: raw, kind: 'page', label: 'Wybrana strona Notion' } : null;
+  };
+
+  const btnRow = el('div', '', 'btn-row');
+  const prevBtn = el('button', 'Podgląd wpisu do Notion');
+  const commitBtn = el('button', 'Wyślij podsumowanie do Notion', 'btn-accent');
+  btnRow.append(prevBtn, commitBtn);
+
+  prevBtn.onclick = async () => {
+    const target = getSelectedTarget();
+    if (!target) {
+      previewBox.textContent = 'Wybierz cel z listy lub podaj ID strony Notion.';
+      return;
+    }
+    try {
+      const res = await coachApi({
+        action: 'notion_preview',
+        profileId: $('profileSelect').value,
+        recordId: data.activeRecordId || undefined,
+        target
+      });
+      if (!res.allowed) {
+        previewBox.textContent = `Zablokowano przez izolację profilu: ${res.reason}`;
+      } else {
+        previewBox.textContent = `${res.preview.title}\n\n${res.preview.previewMarkdown}`;
+      }
+    } catch (err) {
+      previewBox.textContent = `Błąd podglądu: ${err.message}`;
+    }
+  };
+
+  commitBtn.onclick = async () => {
+    const target = getSelectedTarget();
+    if (!target) {
+      showToast('Wybierz docelową stronę Notion.');
+      return;
+    }
+    try {
+      const res = await coachApi({
+        action: 'notion_commit',
+        profileId: $('profileSelect').value,
+        recordId: data.activeRecordId || undefined,
+        target,
+        userConfirmedPreview: confirmPreviewChk.checked,
+        recordingConsent: consentChk.checked,
+        cloudAiAuthorized: aiChk.checked
+      });
+      if (res.ok) {
+        showToast(res.demo ? 'Zapisano podsumowanie w trybie testowym (brak tokenu Notion).' : 'Wysłano zanonimizowane podsumowanie do Notion!');
+      } else {
+        showToast(`Wstrzymano zapis do Notion: ${res.code || res.reason || 'sprawdź zgody'}`);
+      }
+    } catch (err) {
+      showToast(`Błąd zapisu do Notion: ${err.message}`);
+    }
+  };
+
+  box.append(el('label', 'Docelowa strona / baza Notion (izolowana per profil):'), targetSel, customInput, btnRow, previewBox, cPrevLbl, cRecLbl, cAiLbl);
+  body.append(cardSection('Opcjonalna synchronizacja podsumowania z Notion (FF-221)', box));
+}
+
 function renderMeetingReview(data, body) {
   const rep = data.latestReport;
   if (!rep) {
@@ -133,6 +234,7 @@ function renderMeetingReview(data, body) {
     el('p', `Ocena spotkania: ${perf.overallScore ?? 'brak'}/5 · Szacowany koszt strat czasu (140 PLN/h): ${perf.estimatedWasteCostPln ?? 0} PLN`, 'muted-text')
   ));
   body.append(cardSection('Działania i ustalenia', bulletList(rep.postMeetingSummary?.topActions, 'Brak listy działań.')));
+  buildNotionSyncSection(data, body);
 }
 
 function renderVoiceCoach(data, body) {
@@ -281,9 +383,15 @@ function renderProgress(data, body) {
 function renderAudioLibrary(data, body) {
   // 1. Fireflies Pro + Google Drive Cloud Session Catalog
   const ffWrap = el('div', '', 'form-stack');
+  const topBar = el('div', '', 'btn-row');
   const fetchBtn = el('button', 'Pobierz ostatnie spotkania (Fireflies + Drive MP3)', 'btn-accent');
-  const ffStatus = el('div', 'Kliknij powyżej, aby wczytać metadane (bez pobierania plików ani kosztów AI).', 'muted-text');
+  const onlyNewChk = el('input'); onlyNewChk.type = 'checkbox'; onlyNewChk.checked = false;
+  const onlyNewLbl = el('label', '', 'form-inline'); onlyNewLbl.append(onlyNewChk, el('span', 'Tylko nowe (bez raportu w tym profilu)'));
+  topBar.append(fetchBtn, onlyNewLbl);
+
+  const ffStatus = el('div', 'Kliknij powyżej, aby wczytać metadane i porównać z Twoimi raportami Vault.', 'muted-text');
   const sessionList = el('div', '', 'form-stack');
+  let cachedSessions = [];
 
   let pickedSession = null;
   const spkPicker = el('select');
@@ -308,6 +416,57 @@ function renderAudioLibrary(data, body) {
   const c2 = el('label', '', 'form-inline'); c2.append(ffAiChk, el('span', 'Zezwalam na wysyłkę do chmury OpenAI'));
   const pickedTitle = el('div', '', 'wallet-title');
   ffSelectedBox.append(pickedTitle, spkLabel, modeLabel, c1, c2, ffActionRow, ffEstBox);
+
+  const renderSessionTable = () => {
+    sessionList.replaceChildren();
+    const filtered = onlyNewChk.checked ? cachedSessions.filter(s => s.isNewUnanalyzed) : cachedSessions;
+    const tbl = el('table', '', 'data-table');
+    const thead = el('thead');
+    const hr = el('tr');
+    for (const h of ['Data', 'Tytuł', 'Czas', 'Źródło audio', 'Status Vault', 'Akcja']) hr.append(el('th', h));
+    thead.append(hr);
+    const tbody = el('tbody');
+    for (const s of filtered) {
+      const tr = el('tr');
+      const pickBtn = el('button', s.analyzedRecordId ? 'Ponów' : 'Wybierz', s.driveMp3 && s.isNewUnanalyzed ? 'btn-accent' : '');
+      pickBtn.onclick = () => {
+        pickedSession = s;
+        ffSelectedBox.hidden = false;
+        pickedTitle.textContent = `Wybrano: ${s.title} (${s.durationMinutes} min, ${s.sentenceCount} zdań)`;
+        spkPicker.replaceChildren();
+        const entries = Object.entries(s.speakerSeconds || {});
+        for (const [name, sec] of (entries.length ? entries : [['Speaker 1', s.durationMinutes * 60]])) {
+          const o = el('option', `${name} (${(sec / 60).toFixed(1)} min)`);
+          o.value = name;
+          spkPicker.append(o);
+        }
+        ffEstBox.textContent = 'Zaznacz zgody i kliknij „Estymuj koszt spotkania” lub uruchom analizę.';
+      };
+      const tdBtn = el('td');
+      if (s.analyzedRecordId) {
+        const openBtn = el('button', 'Raport');
+        openBtn.onclick = () => {
+          selectedRecordId = s.analyzedRecordId;
+          void loadView('dashboard');
+        };
+        tdBtn.append(openBtn, ' ', pickBtn);
+      } else {
+        tdBtn.append(pickBtn);
+      }
+      tr.append(
+        el('td', String(s.dateIso || '').slice(0, 16).replace('T', ' ')),
+        el('td', s.title),
+        el('td', `${s.durationMinutes} min`),
+        el('td', s.driveMp3 ? `MP3 (${s.driveMp3.sizeMiB} MB) + Zdania` : 'Take Notes (Tylko tekst)'),
+        el('td', s.analyzedRecordId ? `Raport (${s.analyzedScore ?? '?'}/5)` : 'Nowe'),
+        tdBtn
+      );
+      tbody.append(tr);
+    }
+    tbl.append(thead, tbody);
+    sessionList.append(tbl);
+  };
+  onlyNewChk.onchange = () => renderSessionTable();
 
   ffEstBtn.onclick = async () => {
     if (!pickedSession) return;
@@ -366,42 +525,9 @@ function renderAudioLibrary(data, body) {
       const driveInfo = res.driveOk
         ? `OK (${res.driveSource}, ${res.driveFileCount} MP3)`
         : res.driveError;
-      ffStatus.textContent = `Fireflies: ${res.firefliesOk ? 'OK' : res.firefliesError} · Google Drive MP3: ${driveInfo} · Załadowano: ${(res.sessions || []).length} sesji.`;
-      sessionList.replaceChildren();
-      const tbl = el('table', '', 'data-table');
-      const thead = el('thead');
-      const hr = el('tr');
-      for (const h of ['Data', 'Tytuł', 'Czas', 'Źródło audio', 'Akcja']) hr.append(el('th', h));
-      thead.append(hr);
-      const tbody = el('tbody');
-      for (const s of (res.sessions || [])) {
-        const tr = el('tr');
-        const pickBtn = el('button', 'Wybierz', s.driveMp3 ? 'btn-accent' : '');
-        pickBtn.onclick = () => {
-          pickedSession = s;
-          ffSelectedBox.hidden = false;
-          pickedTitle.textContent = `Wybrano: ${s.title} (${s.durationMinutes} min, ${s.sentenceCount} zdań)`;
-          spkPicker.replaceChildren();
-          const entries = Object.entries(s.speakerSeconds || {});
-          for (const [name, sec] of (entries.length ? entries : [['Speaker 1', s.durationMinutes * 60]])) {
-            const o = el('option', `${name} (${(sec / 60).toFixed(1)} min)`);
-            o.value = name;
-            spkPicker.append(o);
-          }
-          ffEstBox.textContent = 'Zaznacz zgody i kliknij „Estymuj koszt spotkania” lub uruchom analizę.';
-        };
-        const tdBtn = el('td'); tdBtn.append(pickBtn);
-        tr.append(
-          el('td', String(s.dateIso || '').slice(0, 16).replace('T', ' ')),
-          el('td', s.title),
-          el('td', `${s.durationMinutes} min`),
-          el('td', s.driveMp3 ? `MP3 (${s.driveMp3.sizeMiB} MB) + Zdania` : 'Take Notes (Tylko tekst)'),
-          tdBtn
-        );
-        tbody.append(tr);
-      }
-      tbl.append(thead, tbody);
-      sessionList.append(tbl);
+      cachedSessions = Array.isArray(res.sessions) ? res.sessions : [];
+      ffStatus.textContent = `Fireflies: ${res.firefliesOk ? 'OK' : res.firefliesError} · Google Drive MP3: ${driveInfo} · Załadowano: ${cachedSessions.length} sesji · Nowych bez raportu: ${res.pendingCount ?? 0} (z audio: ${res.pendingWithAudioCount ?? 0}).`;
+      renderSessionTable();
     } catch (err) {
       ffStatus.textContent = `Błąd wczytywania listy: ${err.message}`;
     } finally {
@@ -409,7 +535,7 @@ function renderAudioLibrary(data, body) {
     }
   };
 
-  ffWrap.append(fetchBtn, ffStatus, sessionList, ffSelectedBox);
+  ffWrap.append(topBar, ffStatus, sessionList, ffSelectedBox);
   body.append(cardSection('Spotkania z Fireflies Pro i Google Drive', ffWrap));
 
   // 2. Local File Manual Import
@@ -496,6 +622,22 @@ function renderSettings(data, body) {
       'Ochrona portfela: rezerwa $2.50 zastrzeżona dla Live Assistant P0, automatyczny backfill 151 MP3 z Drive wyłączony.'
     ], '')
   ));
+
+  const sdBox = el('div', '', 'form-stack');
+  const recToggle = el('input'); recToggle.type = 'checkbox'; recToggle.checked = sdSessionConsent;
+  const aiToggle = el('input'); aiToggle.type = 'checkbox'; aiToggle.checked = sdSessionCloudAi;
+  recToggle.onchange = () => { sdSessionConsent = recToggle.checked; };
+  aiToggle.onchange = () => { sdSessionCloudAi = aiToggle.checked; };
+  const l1 = el('label', '', 'form-inline'); l1.append(recToggle, el('span', 'Zgoda na nagrywanie mikrofonu / analizę w tej sesji (Stream Deck w panelu bocznym)'));
+  const l2 = el('label', '', 'form-inline'); l2.append(aiToggle, el('span', 'Zgoda na wysyłkę do OpenAI przy akcjach Stream Deck w tej sesji'));
+  const recState = data.recordingStatus?.recording
+    ? `Aktywne nagrywanie (profil: ${data.recordingStatus.activeProfileId})`
+    : (data.recordingStatus?.lastTrainingWavPath ? `Ostatnie nagranie gotowe: ${data.recordingStatus.lastTrainingWavPath}` : 'Brak aktywnego nagrania treningowego.');
+  const cliCmd = `powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -File "C:\\workspace\\FF-Coach-work\\scripts\\Invoke-CoachStreamDeck.ps1" -Action start_daily_drill -Profile ${data.profileId}`;
+  const cliBox = el('pre', `Komenda dla Elgato Stream Deck MK.2 (System -> Open):\n${cliCmd}\n\nDostępne -Action: start_training | stop_recording | analyze_last_meeting | analyze_last_utterance | show_top_feedback | start_daily_drill\n(Dla nagrywania/analizy dopisz: -Consent -CloudAiAuthorized)`, 'quote-box');
+  cliBox.style.whiteSpace = 'pre-wrap';
+  sdBox.append(el('p', `Stan mikrofonu WASAPI: ${recState}`, 'muted-text'), l1, l2, cliBox);
+  body.append(cardSection('Elgato Stream Deck MK.2 i mikrofon WASAPI (FF-225 / FF-212)', sdBox));
 }
 
 function renderApiUsage(data, body) {
@@ -578,9 +720,16 @@ $('streamDeckGrid').addEventListener('click', async evt => {
     const res = await coachApi({
       action: 'stream_deck',
       streamDeckAction: btn.dataset.sd,
-      profileId: $('profileSelect').value
+      profileId: $('profileSelect').value,
+      recordingConsent: sdSessionConsent,
+      cloudAiAuthorized: sdSessionCloudAi
     });
-    showToast(`Stream Deck: ${btn.dataset.sd}`);
+    if (res.ok) {
+      const extra = res.status ? ` (${res.status})` : '';
+      showToast(`Stream Deck: ${btn.dataset.sd}${extra}`);
+    } else {
+      showToast(`Stream Deck wstrzymany: ${res.reason || 'wymagana zgoda w Settings'}`);
+    }
     if (res.routedView) await loadView(res.routedView);
   } catch (err) {
     showToast(`Błąd Stream Deck: ${err.message}`);

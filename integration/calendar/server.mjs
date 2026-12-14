@@ -16,6 +16,7 @@ import { TrainingPlanner } from '../coach/training-planner.mjs';
 import { CoachOrchestrator } from '../coach/coach-orchestrator.mjs';
 import { MockOfflineProvider, TerraTextProvider, AstraAudioProvider } from '../coach/speech-analysis-provider.mjs';
 import { createCoachApiHandler } from '../coach/explorer-coach-routes.mjs';
+import { CoachNotionSyncService } from '../coach/notion-coach-sync.mjs';
 import { listDriveRecordingsViaCli } from '../coach/session-catalog.mjs';
 
 async function loadCalendarDetails(archive, rows, { full = false, limit = 15 } = {}) {
@@ -234,11 +235,25 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const indexCachePath = join(coachRoot, 'drive-recordings-index.json');
     const localRecDir = join(coachRoot, 'Recordings');
     const downloadsDir = join(process.env.USERPROFILE || '', 'Downloads');
+    const notionSources = Array.isArray(config?.sources) ? config.sources : [];
+    const allowedTargetsByProfile = {};
+    for (const src of notionSources) {
+      if (src?.enabled === false) continue;
+      const hint = String(src.clientHint || '').toLowerCase();
+      if (hint.includes('onedynamics') && !allowedTargetsByProfile.onedynamics) allowedTargetsByProfile.onedynamics = src.id;
+      if (hint.includes('alfavox') && !allowedTargetsByProfile.alfavox) allowedTargetsByProfile.alfavox = src.id;
+      if (hint.includes('prywatne') && !allowedTargetsByProfile.prywatne) allowedTargetsByProfile.prywatne = src.id;
+    }
+    const notionSync = new CoachNotionSyncService({ vault, allowedTargetsByProfile });
     coachHandler = createCoachApiHandler({
       vault,
       budgetGuard,
       trainingPlanner,
       orchestrator,
+      notionSync,
+      notionSources,
+      notionToken: token,
+      recordingsDir: localRecDir,
       firefliesApiKey: process.env.FIREFLIES_API_KEY || '',
       driveListFn: () => listDriveRecordingsViaCli({
         indexCachePath,

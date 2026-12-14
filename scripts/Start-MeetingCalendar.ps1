@@ -45,9 +45,19 @@ try {
     }
     $worker = [Diagnostics.Process]::Start($psi)
     $startup = $worker.StandardOutput.ReadLineAsync()
-    if (-not $startup.Wait(15000) -or $startup.Result -notmatch '^http://127\.0\.0\.1:\d+/#\w{64}$') {
+    if (-not $startup.Wait(15000) -or $startup.Result -notmatch '^(http://127\.0\.0\.1:\d+)/#(\w{64})$') {
         throw 'Nie udało się otworzyć lokalnego kalendarza.'
     }
+    $calDir = Join-Path $profileDir 'Calendar'
+    [void][IO.Directory]::CreateDirectory($calDir)
+    $runtimePath = Join-Path $calDir 'coach-runtime.json'
+    $runtimeObj = [pscustomobject]@{
+        origin = $Matches[1]
+        session = $Matches[2]
+        pid = $worker.Id
+        updatedAtUtc = [DateTime]::UtcNow.ToString('o')
+    }
+    [IO.File]::WriteAllText($runtimePath, ($runtimeObj | ConvertTo-Json -Compress), [Text.UTF8Encoding]::new($false))
     $launchUrl = if ($Coach) { $startup.Result -replace '/#', '/coach-ui#' } else { $startup.Result }
     $edgeInfo = New-Object Diagnostics.ProcessStartInfo
     $edgeInfo.FileName = $edge
@@ -60,6 +70,7 @@ try {
     Add-Type -AssemblyName PresentationFramework
     [void][Windows.MessageBox]::Show("Nie udało się uruchomić kalendarza. Sprawdź instalację Node.js i Microsoft Edge. " + $_.Exception.Message, 'FF Assistant')
 } finally {
+    if ($runtimePath -and [IO.File]::Exists($runtimePath)) { try { [IO.File]::Delete($runtimePath) } catch {} }
     if ($worker) {
         if (-not $worker.HasExited) { $worker.StandardInput.Close(); if (-not $worker.WaitForExit(3000)) { $worker.Kill() } }
         $worker.Dispose()

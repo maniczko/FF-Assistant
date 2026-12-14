@@ -74,6 +74,82 @@ export async function fetchRecentFirefliesMetadata({
   return { ok: true, errorCode: null, sessions };
 }
 
+export function discoverLocalAudioDirectories({
+  baseLocalDirs = [],
+  env = process.env
+} = {}) {
+  const candidates = [...(Array.isArray(baseLocalDirs) ? baseLocalDirs : [])];
+  const userProfile = String(env.USERPROFILE || '').trim();
+  const oneDrive = String(env.OneDriveCommercial || env.OneDrive || '').trim();
+  if (userProfile) {
+    candidates.push(
+      path.join(userProfile, 'Google Drive', 'Fireflies Meetings', 'Recordings'),
+      path.join(userProfile, 'Mój dysk', 'Fireflies Meetings', 'Recordings'),
+      path.join(userProfile, 'My Drive', 'Fireflies Meetings', 'Recordings')
+    );
+  }
+  for (const driveLetter of ['G:', 'D:', 'E:']) {
+    candidates.push(
+      `${driveLetter}\\Mój dysk\\Fireflies Meetings\\Recordings`,
+      `${driveLetter}\\My Drive\\Fireflies Meetings\\Recordings`
+    );
+  }
+  if (oneDrive) {
+    candidates.push(
+      path.join(oneDrive, 'Recordings'),
+      path.join(oneDrive, 'Nagrania')
+    );
+  }
+  const seen = new Set();
+  const out = [];
+  for (const dir of candidates) {
+    if (!dir) continue;
+    const norm = path.resolve(dir);
+    if (seen.has(norm.toLowerCase())) continue;
+    seen.add(norm.toLowerCase());
+    if (fs.existsSync(norm)) out.push(norm);
+  }
+  return out;
+}
+
+export function annotateSessionsWithVault({
+  sessions = [],
+  vault = null,
+  profileId = 'prywatne'
+} = {}) {
+  const byMeetingId = new Map();
+  if (vault) {
+    for (const rid of vault.listProfileRecordIds({ profileId, kind: 'reports' })) {
+      try {
+        const rec = vault.readEncryptedRecord({ profileId, kind: 'reports', recordId: rid });
+        const mid = rec?.report?.meetingId;
+        if (mid) {
+          const prev = byMeetingId.get(mid);
+          if (!prev || String(rec.report.generatedAtUtc || '') > String(prev.analyzedAtUtc || '')) {
+            byMeetingId.set(mid, {
+              analyzedRecordId: rid,
+              analyzedReportId: rec.report.reportId,
+              analyzedAtUtc: rec.report.generatedAtUtc || null,
+              analyzedScore: rec.report.executiveCoach?.overallScore ?? null
+            });
+          }
+        }
+      } catch {}
+    }
+  }
+  return (Array.isArray(sessions) ? sessions : []).map(s => {
+    const hit = byMeetingId.get(String(s.id || '')) || null;
+    return {
+      ...s,
+      analyzedRecordId: hit?.analyzedRecordId || null,
+      analyzedReportId: hit?.analyzedReportId || null,
+      analyzedAtUtc: hit?.analyzedAtUtc || null,
+      analyzedScore: hit?.analyzedScore ?? null,
+      isNewUnanalyzed: !hit
+    };
+  });
+}
+
 export async function listDriveRecordingsViaCli({
   folderId = DRIVE_RECORDINGS_FOLDER_ID,
   accountEmail = 'iwo.czajka@gmail.com',
@@ -103,8 +179,8 @@ export async function listDriveRecordingsViaCli({
   };
 
   const localFound = [];
-  for (const dir of (Array.isArray(localDirs) ? localDirs : [])) {
-    if (!dir || !fs.existsSync(dir)) continue;
+  const effectiveDirs = discoverLocalAudioDirectories({ baseLocalDirs: localDirs });
+  for (const dir of effectiveDirs) {
     try {
       for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
         if (!entry.isFile() || !/\.(?:mp3|wav|m4a)$/i.test(entry.name)) continue;
