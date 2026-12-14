@@ -170,8 +170,21 @@ function buildReportPicker(data, body) {
     selectedRecordId = sel.value;
     void loadView(currentView);
   };
+  const activeItem = data.reportsIndex.find(r => r.recordId === data.activeRecordId) || data.reportsIndex[0];
+  if (activeItem?.analysisMode) {
+    const modeLabel = activeItem.analysisMode === 'audio_plus_transcript' ? 'Audio + Transkrypcja' : activeItem.analysisMode;
+    bar.append(el('span', modeLabel, 'badge-isolated'));
+  }
   bar.append(sel);
   body.append(bar);
+}
+
+function scoreColorClass(score) {
+  const n = Number(score);
+  if (!Number.isFinite(n)) return '';
+  if (n >= 4) return 'score-good';
+  if (n >= 3) return 'score-mid';
+  return 'score-low';
 }
 
 function parseDim(raw) {
@@ -232,7 +245,7 @@ function renderDashboard(data, body) {
   // KPI 1: Executive + Delta
   const k1 = el('div', '', 'kpi-card');
   k1.append(el('div', 'Werdykt Executive (1–5)', 'wallet-title'));
-  const k1Val = el('div', Number.isFinite(curExec) ? `${curExec} / 5` : 'n/a', 'kpi-value');
+  const k1Val = el('div', Number.isFinite(curExec) ? `${curExec} / 5` : 'n/a', `kpi-value ${scoreColorClass(curExec)}`);
   if (delta !== null) {
     const cls = delta > 0 ? 'delta-up' : (delta < 0 ? 'delta-down' : 'delta-flat');
     k1Val.append(el('span', `${delta >= 0 ? '+' : ''}${delta} vs poprz.`, `delta-pill ${cls}`));
@@ -288,10 +301,10 @@ function renderDashboard(data, body) {
       const hRow = el('div', '', 'bench-row');
       hRow.append(
         el('div', `GŁÓWNY WZORZEC NAWYKOWY${habit.count ? ` (${habit.count}x na spotkaniu)` : ''}`, 'wallet-title'),
-        el('p', habit.name),
-        habit.businessImpact ? el('div', `Skutek biznesowy: ${habit.businessImpact}`, 'diag-box') : el('span'),
-        habit.weeklyRule ? el('div', `Zasada na kolejny tydzień: ${habit.weeklyRule}`, 'quote-box after') : el('span')
+        el('p', habit.name)
       );
+      if (habit.businessImpact) hRow.append(el('div', `Skutek biznesowy: ${habit.businessImpact}`, 'diag-box'));
+      if (habit.weeklyRule) hRow.append(el('div', `Zasada na kolejny tydzień: ${habit.weeklyRule}`, 'tip-box'));
       coachBox.append(hRow);
     }
     body.append(cardSection('Lekcja 1:1 — diagnoza nawyku i ciągłość postępów', coachBox));
@@ -304,7 +317,7 @@ function renderDashboard(data, body) {
     const tsLabel = fmtMs(topRewrite.timestampMs);
     lev.append(
       el('p', `${tsLabel ? `[${tsLabel}] ` : ''}${topRewrite.weaknessReason || topRewrite.rationale || (rep.postMeetingSummary?.topImprovements || [])[0] || 'Przeformuluj wypowiedź do zasady BLUF.'}`),
-      el('div', `Co powiedziałeś: "${topRewrite.originalUtterance}"`, 'quote-box'),
+      el('div', `Co powiedziałeś: "${topRewrite.originalUtterance}"`, 'quote-box before'),
       el('div', `Wersja Executive (${topRewrite.framework || 'BLUF'}): "${topRewrite.improvedExecutiveVersion}"`, 'quote-box after')
     );
     const lBtns = el('div', '', 'btn-row');
@@ -592,16 +605,14 @@ function renderVoiceCoach(data, body) {
   if (subj.strengthToKeep || (subj.motorFixes || []).length) {
     const lessonWrap = el('div', '', 'form-stack');
     if (subj.strengthToKeep) {
-      lessonWrap.append(el('div', `Mocna strona do utrzymania: ${subj.strengthToKeep}`, 'quote-box after'));
+      lessonWrap.append(el('div', `Mocna strona do utrzymania: ${subj.strengthToKeep}`, 'tip-box'));
     }
     for (const fx of (subj.motorFixes || [])) {
       const fxCard = el('div', '', 'rewrite-card');
-      fxCard.append(
-        el('div', `Korekta motoryczno-oddechowa: ${fx.title}`, 'wallet-title'),
-        fx.rootCause ? el('div', `Przyczyna fizyczna/rytmiczna: ${fx.rootCause}`, 'diag-box') : el('span'),
-        fx.drill ? el('p', `Ćwiczenie (1 min): ${fx.drill}`) : el('span'),
-        fx.targetCue ? el('div', `Kotwica przed odpowiedzią: „${fx.targetCue}”`, 'quote-box after') : el('span')
-      );
+      fxCard.append(el('div', `Korekta motoryczno-oddechowa: ${fx.title}`, 'wallet-title'));
+      if (fx.rootCause) fxCard.append(el('div', `Przyczyna fizyczna/rytmiczna: ${fx.rootCause}`, 'diag-box'));
+      if (fx.drill) fxCard.append(el('p', `Ćwiczenie (1 min): ${fx.drill}`));
+      if (fx.targetCue) fxCard.append(el('div', `Kotwica przed odpowiedzią: „${fx.targetCue}”`, 'tip-box'));
       lessonWrap.append(fxCard);
     }
     body.append(cardSection('Lekcja trenera głosu — przyczyna i ćwiczenie', lessonWrap));
@@ -712,7 +723,7 @@ function renderExecutiveCoach(data, body) {
 
     const cols = el('div', '', 'rewrite-cols');
     cols.append(
-      el('div', `Co powiedziałeś (verbatim):\n"${rw.originalUtterance}"`, 'quote-box'),
+      el('div', `Co powiedziałeś (verbatim):\n"${rw.originalUtterance}"`, 'quote-box before'),
       el('div', `Wersja Executive:\n"${rw.improvedExecutiveVersion}"`, 'quote-box after')
     );
     card.append(hdr, cols);
@@ -727,7 +738,7 @@ function renderExecutiveCoach(data, body) {
       );
       card.append(varCols);
     }
-    if (rw.powerPhrase) card.append(el('div', `Kotwica przed spotkaniem (Power-Phrase): „${rw.powerPhrase}”`, 'quote-box after'));
+    if (rw.powerPhrase) card.append(el('div', `Kotwica przed spotkaniem (Power-Phrase): „${rw.powerPhrase}”`, 'tip-box'));
     rwContainer.append(card);
   });
   body.append(cardSection(`Konkretne przykłady z nagrania (${shown.length}/${rewrites.length})`, filterRow, rwContainer));
@@ -756,7 +767,7 @@ function renderEnglishCoach(data, body) {
     hdr.append(sBtn);
     card.append(
       hdr,
-      el('div', `Oryginał: "${it.originalUtterance}"`, 'quote-box'),
+      el('div', `Oryginał: "${it.originalUtterance}"`, 'quote-box before'),
       el('p', `Poprawnie: ${it.correctedVersion}`),
       el('p', `Profesjonalnie: ${it.professionalVersion}`),
       el('div', `Wersja Executive: "${it.executiveVersion}"`, 'quote-box after'),
@@ -917,12 +928,16 @@ function renderAudioLibrary(data, body) {
       } else {
         tdBtn.append(pickBtn);
       }
+      const tdStatus = el('td');
+      tdStatus.append(el('span', s.analyzedRecordId ? `Raport (${s.analyzedScore ?? '?'}/5)` : 'Nowe', `gate-badge ${s.analyzedRecordId ? 'gate-ok' : 'gate-na'}`));
+      const tdMedia = el('td');
+      tdMedia.append(el('span', s.driveMp3 ? `MP3 (${s.driveMp3.sizeMiB} MB)` : 'Tylko tekst', `gate-badge ${s.driveMp3 ? 'gate-ok' : 'gate-na'}`));
       tr.append(
         el('td', String(s.dateIso || '').slice(0, 16).replace('T', ' ')),
         el('td', s.title),
         el('td', `${s.durationMinutes} min`),
-        el('td', s.driveMp3 ? `MP3 (${s.driveMp3.sizeMiB} MB) + Zdania` : 'Take Notes (Tylko tekst)'),
-        el('td', s.analyzedRecordId ? `Raport (${s.analyzedScore ?? '?'}/5)` : 'Nowe'),
+        tdMedia,
+        tdStatus,
         tdBtn
       );
       tbody.append(tr);
