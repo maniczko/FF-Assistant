@@ -30,6 +30,11 @@ try {
     $shimPath = Join-Path $startupDir 'FfAssistantP0.cmd'
     if (-not (Test-Path -LiteralPath $shimPath)) { throw 'Missing autostart startup shim' }
     if (([IO.File]::ReadAllText($shimPath, [Text.Encoding]::UTF8)) -notmatch 'RUN-DESKTOP') { throw 'Autostart shim missing launcher' }
+    $currShim = Join-Path $profileRoot 'Launch-Current.cmd'
+    if (-not (Test-Path -LiteralPath $currShim)) { throw 'Missing persistent Launch-Current.cmd shim' }
+    if (([IO.File]::ReadAllText($currShim, [Text.Encoding]::UTF8)) -notmatch [regex]::Escape([string]$mf1.currentTarget)) {
+        throw 'Launch-Current.cmd does not point to currentTarget on install'
+    }
 
     # 2. Update preserves user config and creates rollback backup target
     $out2 = & $installer -InstallRoot $installRoot -ProfileRoot $profileRoot -Update -AutostartStartupDir $startupDir
@@ -46,6 +51,9 @@ try {
     if ([IO.File]::ReadAllText($userCmdFile, [Text.Encoding]::UTF8) -cne $sentinel) { throw 'Rollback modified user commands.json' }
     if (([IO.File]::ReadAllText($shimPath, [Text.Encoding]::UTF8)) -notmatch [regex]::Escape([string]$mf3.currentTarget)) {
         throw 'Rollback did not point autostart shim back to previous target'
+    }
+    if (([IO.File]::ReadAllText($currShim, [Text.Encoding]::UTF8)) -notmatch [regex]::Escape([string]$mf3.currentTarget)) {
+        throw 'Rollback did not update Launch-Current.cmd back to previous target'
     }
 
     # 4. DisableAutostart removes startup shim

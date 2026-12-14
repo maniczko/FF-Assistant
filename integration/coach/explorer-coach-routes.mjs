@@ -822,6 +822,18 @@ export function createCoachApiHandler({
       return { ok: Boolean(commitRes?.ok), recordId: recId, ...commitRes };
     }
 
+    if (action === 'record_comparison_benchmark') {
+      if (!trainingPlanner) throw Error('training_planner_required');
+      const rec = trainingPlanner.recordComparisonBenchmark({
+        profileId,
+        skillArea: String(args.skillArea || 'voice_ab_rehearsal'),
+        preScore: Number(args.preScore ?? 0),
+        postScore: Number(args.postScore ?? 0),
+        notes: String(args.notes || '')
+      });
+      return { ok: true, benchmark: rec };
+    }
+
     if (action === 'update_coach_settings') {
       if (args.retentionDays !== undefined) {
         settings.retentionDays = Math.max(0, Math.min(365, Math.round(Number(args.retentionDays))));

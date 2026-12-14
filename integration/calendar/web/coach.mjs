@@ -863,6 +863,30 @@ function renderVoiceCoach(data, body) {
     for (const w of (abSaved.comparison.watchouts || [])) {
       abBox.append(el('div', `Uwaga: ${w}`, 'diag-box'));
     }
+    const saveProgBtn = el('button', 'Zapisz wynik A/B do historii Progress', 'mini-btn btn-accent');
+    saveProgBtn.onclick = async () => {
+      const scoreFn = m => {
+        if (!m) return 2.5;
+        let s = 3.0;
+        if ((m.pitchStdDevHz ?? 0) >= 22) s += 0.6;
+        if ((m.rhetoricalPauseRatioPct ?? 0) >= 40) s += 0.6;
+        if ((m.endingFadeCount ?? 0) === 0) s += 0.6;
+        else s -= Math.min(1.0, (m.endingFadeCount ?? 0) * 0.25);
+        return Number(Math.max(1, Math.min(5, s)).toFixed(2));
+      };
+      const pre = scoreFn(abSaved.baseline);
+      const post = scoreFn(abSaved.practice);
+      const res = await coachApi({
+        action: 'record_comparison_benchmark',
+        profileId: $('profileSelect').value,
+        skillArea: 'Emisja głosu A/B',
+        preScore: pre,
+        postScore: post,
+        notes: (abSaved.comparison.improvements || [])[0] || 'Próba B po korekcie oddechowo-rytmicznej'
+      });
+      if (res.ok) showToast(`Zapisano postęp A/B (${pre} -> ${post}) w Progress.`);
+    };
+    abBox.append(saveProgBtn);
   }
   body.append(cardSection('Trening A/B — nagraj poprawkę i porównaj z oryginałem ($0.00)', abBox));
 
@@ -1126,20 +1150,141 @@ function renderTrainingCenter(data, body) {
   body.append(cardSection('Codzienny plan treningowy (5–15 min)', wrap));
 }
 
+function buildProgressTrendCanvas(series = []) {
+  const wrap = el('div', '', 'rewrite-card');
+  if (!Array.isArray(series) || series.length < 2) {
+    wrap.append(el('p', 'Wykres trendu pojawi się po przeanalizowaniu co najmniej 2 spotkań w tym profilu.', 'muted-text'));
+    return wrap;
+  }
+  wrap.append(el('p', 'Trendy spotkań: fioletowa = Ocena Executive (1–5) · zielona = Tempo mowy (WPM) · pomarańczowe słupki = błędy EN', 'muted-text'));
+  const canvas = document.createElement('canvas');
+  canvas.width = 760;
+  canvas.height = 190;
+  canvas.style.width = '100%';
+  canvas.style.height = '190px';
+  canvas.style.display = 'block';
+  canvas.style.borderRadius = '8px';
+  canvas.style.background = '#131420';
+  canvas.setAttribute('aria-label', 'Wykres trendów komunikacji Executive, WPM oraz błędów EN');
+
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+    ctx.strokeStyle = 'rgba(198,169,255,0.12)';
+    ctx.lineWidth = 1;
+    for (let g = 1; g < 5; g += 1) {
+      const y = Math.round((h / 5) * g);
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(w, y);
+      ctx.stroke();
+    }
+    const padX = 24;
+    const spanX = w - padX * 2;
+    const xAt = idx => padX + (idx / Math.max(1, series.length - 1)) * spanX;
+
+    // 1. EN error bars
+    for (let i = 0; i < series.length; i += 1) {
+      const enCnt = Number(series[i].englishErrorCount || 0);
+      if (enCnt <= 0) continue;
+      const bh = Math.min(h * 0.45, (enCnt / 8) * (h * 0.45));
+      ctx.fillStyle = 'rgba(251, 191, 36, 0.25)';
+      ctx.fillRect(xAt(i) - 6, h - bh, 12, bh);
+    }
+
+    // 2. Pace WPM curve (80-220 mapped across height)
+    ctx.beginPath();
+    let startedWpm = false;
+    for (let i = 0; i < series.length; i += 1) {
+      const wpm = series[i].paceWpm;
+      if (wpm === null || wpm === undefined) { startedWpm = false; continue; }
+      const norm = Math.max(0, Math.min(1, (Number(wpm) - 80) / 140));
+      const y = h - 14 - norm * (h - 28);
+      if (!startedWpm) { ctx.moveTo(xAt(i), y); startedWpm = true; }
+      else ctx.lineTo(xAt(i), y);
+    }
+    ctx.strokeStyle = '#4ade80';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // 3. Executive Score 1-5 curve + dots
+    ctx.beginPath();
+    let startedEx = false;
+    for (let i = 0; i < series.length; i += 1) {
+      const sc = series[i].executiveScore;
+      if (sc === null || sc === undefined) { startedEx = false; continue; }
+      const norm = Math.max(0, Math.min(1, (Number(sc) - 1) / 4));
+      const y = h - 14 - norm * (h - 28);
+      if (!startedEx) { ctx.moveTo(xAt(i), y); startedEx = true; }
+      else ctx.lineTo(xAt(i), y);
+    }
+    ctx.strokeStyle = '#c6a9ff';
+    ctx.lineWidth = 2.6;
+    ctx.stroke();
+
+    for (let i = 0; i < series.length; i += 1) {
+      const sc = series[i].executiveScore;
+      if (sc === null || sc === undefined) continue;
+      const norm = Math.max(0, Math.min(1, (Number(sc) - 1) / 4));
+      const y = h - 14 - norm * (h - 28);
+      ctx.fillStyle = '#c6a9ff';
+      ctx.beginPath();
+      ctx.arc(xAt(i), y, 3.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  wrap.append(canvas);
+  return wrap;
+}
+
 function renderProgress(data, body) {
   const p = data.progress || {};
   const kpis = el('div', '', 'kpi-grid');
+  const enDeltaTxt = p.englishErrorTrendDelta !== null && p.englishErrorTrendDelta !== undefined
+    ? ` · Błędy EN: ${p.englishErrorTrendDelta >= 0 ? '+' : ''}${p.englishErrorTrendDelta}`
+    : '';
   for (const [lbl, val] of [
     ['Średnia tygodniowa', p.weeklyAvgExecutiveScore ?? 'n/a'],
     ['Średnia miesięczna', p.monthlyAvgExecutiveScore ?? 'n/a'],
-    ['Zmiana trendu', p.executiveTrendDelta !== null && p.executiveTrendDelta !== undefined ? `${p.executiveTrendDelta >= 0 ? '+' : ''}${p.executiveTrendDelta}` : 'min. 2 raporty'],
+    ['Zmiana trendu', (p.executiveTrendDelta !== null && p.executiveTrendDelta !== undefined ? `${p.executiveTrendDelta >= 0 ? '+' : ''}${p.executiveTrendDelta}` : 'min. 2 raporty') + enDeltaTxt],
     ['Szac. koszt strat', `${p.estimatedTotalWasteCostPln ?? 0} PLN`]
   ]) {
     const c = el('div', '', 'kpi-card');
     c.append(el('div', lbl, 'wallet-title'), el('div', String(val), 'kpi-value'));
     kpis.append(c);
   }
-  body.append(cardSection('Postępy w czasie (izolowane per profil)', kpis));
+  body.append(cardSection('Postępy w czasie (izolowane per profil)', kpis, buildProgressTrendCanvas(p.series || [])));
+
+  const bms = Array.isArray(data.benchmarks) ? [...data.benchmarks].reverse() : [];
+  if (bms.length) {
+    const tbl = el('table', '', 'data-table');
+    const thead = el('thead');
+    const hr = el('tr');
+    for (const h of ['Data', 'Obszar', 'Przed', 'Po', 'Delta', 'Uwagi']) hr.append(el('th', h));
+    thead.append(hr);
+    const tbody = el('tbody');
+    for (const b of bms.slice(0, 15)) {
+      const tr = el('tr');
+      const d = Number(b.delta ?? (b.postScore - b.preScore));
+      tr.append(
+        el('td', String(b.recordedAtUtc || '').slice(0, 16).replace('T', ' ')),
+        el('td', b.skillArea || 'Voice A/B'),
+        el('td', String(b.preScore ?? 'n/a')),
+        el('td', String(b.postScore ?? 'n/a')),
+        el('td', `${d > 0 ? '+' : ''}${d.toFixed(2)}`),
+        el('td', b.notes || '')
+      );
+      tbody.append(tr);
+    }
+    tbl.append(thead, tbody);
+    body.append(cardSection('Historia porównań treningowych A/B (przed vs po)', tbl));
+  }
+
+  body.append(cardSection('Najczęstsze reguły Business English wymagające korekty',
+    bulletList((p.recurringEnglishRules || []).map(x => `${x.rule} (${x.count}x)`), 'Brak powtarzających się błędów EN.')
+  ));
   body.append(cardSection('Najczęstsze obszary rozwojowe',
     bulletList((p.recurringImprovements || []).map(x => `${x.area} (${x.count}x)`), 'Brak powtarzających się wzorców.')
   ));

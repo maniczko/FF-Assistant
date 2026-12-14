@@ -57,8 +57,9 @@ export function summarizeProfileProgress({
   const recordIds = vault.listProfileRecordIds({ profileId, kind: 'reports' });
   const reports = [];
   for (const id of recordIds) {
+    if (String(id).startsWith('__')) continue;
     const rec = vault.readEncryptedRecord({ profileId, kind: 'reports', recordId: id });
-    if (rec?.report) reports.push(rec.report);
+    if (rec?.report?.meetingId) reports.push(rec.report);
   }
   reports.sort((a, b) => String(a.generatedAtUtc || '').localeCompare(String(b.generatedAtUtc || '')));
 
@@ -69,6 +70,8 @@ export function summarizeProfileProgress({
   const weeklyExecScores = [];
   const monthlyExecScores = [];
   const paceWpmSeries = [];
+  const enCountsSeries = [];
+  const series = [];
   const englishErrorCounts = new Map();
   const topImprovementCounts = new Map();
   let totalWasteMinutes = 0;
@@ -82,9 +85,12 @@ export function summarizeProfileProgress({
       if (ts >= monthAgoMs) monthlyExecScores.push(execScore);
     }
     const wpm = Number(r.voiceCoach?.objectiveMeasurements?.paceWpm);
-    if (r.voiceCoach?.status === 'evaluated' && Number.isFinite(wpm)) {
-      paceWpmSeries.push(wpm);
+    const validWpm = r.voiceCoach?.status === 'evaluated' && Number.isFinite(wpm) ? wpm : null;
+    if (validWpm !== null) {
+      paceWpmSeries.push(validWpm);
     }
+    const enCount = Array.isArray(r.englishCoach?.items) ? r.englishCoach.items.length : 0;
+    enCountsSeries.push(enCount);
     for (const err of r.englishCoach?.items || []) {
       const rule = String(err.grammarRule || 'general');
       englishErrorCounts.set(rule, (englishErrorCounts.get(rule) || 0) + 1);
@@ -93,7 +99,19 @@ export function summarizeProfileProgress({
       const key = String(imp);
       topImprovementCounts.set(key, (topImprovementCounts.get(key) || 0) + 1);
     }
-    totalWasteMinutes += Number(r.meetingPerformanceCoach?.estimatedWasteMinutes ?? 0);
+    const wasteMin = Number(r.meetingPerformanceCoach?.estimatedWasteMinutes ?? 0);
+    totalWasteMinutes += wasteMin;
+    const rhetPct = Number(r.voiceCoach?.objectiveMeasurements?.rhetoricalPauseRatioPct);
+    series.push({
+      reportId: r.reportId,
+      meetingId: r.meetingId,
+      dateIso: r.generatedAtUtc || null,
+      executiveScore: Number.isFinite(execScore) ? execScore : null,
+      paceWpm: validWpm,
+      rhetoricalPauseRatioPct: r.voiceCoach?.status === 'evaluated' && Number.isFinite(rhetPct) ? rhetPct : null,
+      englishErrorCount: enCount,
+      wasteMinutes: wasteMin
+    });
   }
 
   const avg = arr => (arr.length ? Number((arr.reduce((a, b) => a + b, 0) / arr.length).toFixed(2)) : null);
@@ -101,6 +119,11 @@ export function summarizeProfileProgress({
   const secondHalf = execScores.slice(Math.floor(execScores.length / 2));
   const execDelta = firstHalf.length && secondHalf.length
     ? Number((avg(secondHalf) - avg(firstHalf)).toFixed(2))
+    : null;
+  const enFirst = enCountsSeries.slice(0, Math.floor(enCountsSeries.length / 2));
+  const enSecond = enCountsSeries.slice(Math.floor(enCountsSeries.length / 2));
+  const englishErrorTrendDelta = enFirst.length && enSecond.length
+    ? Number((avg(enSecond) - avg(enFirst)).toFixed(2))
     : null;
 
   return {
@@ -110,7 +133,9 @@ export function summarizeProfileProgress({
     monthlyAvgExecutiveScore: avg(monthlyExecScores),
     overallAvgExecutiveScore: avg(execScores),
     executiveTrendDelta: execDelta,
+    englishErrorTrendDelta,
     avgPaceWpm: avg(paceWpmSeries),
+    series: series.slice(-30),
     recurringEnglishRules: [...englishErrorCounts.entries()]
       .sort((a, b) => b[1] - a[1])
       .slice(0, 5)

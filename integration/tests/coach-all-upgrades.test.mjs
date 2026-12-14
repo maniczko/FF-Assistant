@@ -195,3 +195,71 @@ test('English Pronunciation & Stress Engine detects Polish-L1 phoneme targets an
   assert.equal(noCfg.ok, false);
   assert.equal(noCfg.reason, 'azure_speech_not_configured');
 });
+
+test('Progress Tracker returns chronological trend series, EN error delta & saves A/B comparison benchmarks', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ff-coach-prog-'));
+  const vault = new CoachProfileVault({
+    rootDir: path.join(dir, 'vault'),
+    masterSecret: 'test-progress-series-0123456789'
+  });
+  const guard = new CoachBudgetGuard({
+    config: readCoachBudgetConfig(path.resolve('config/coach-budget-2026-12-13.json'), { today: '2026-12-14' }),
+    ledgerPath: path.join(dir, 'ledger.json')
+  });
+  const trainingPlanner = new TrainingPlanner({ vault });
+  vault.saveEncryptedRecord({
+    profileId: 'prywatne',
+    kind: 'reports',
+    recordId: 'r1',
+    payload: {
+      report: {
+        reportId: 'r1',
+        meetingId: 'm1',
+        generatedAtUtc: '2026-12-10T10:00:00.000Z',
+        executiveCoach: { overallScore: 3.4 },
+        voiceCoach: { status: 'evaluated', objectiveMeasurements: { paceWpm: 168, rhetoricalPauseRatioPct: 25 } },
+        englishCoach: { items: [{ grammarRule: 'Articles' }, { grammarRule: 'Prepositions' }] },
+        meetingPerformanceCoach: { estimatedWasteMinutes: 10 },
+        postMeetingSummary: { topImprovements: ['Skróć wstęp BLUF'] }
+      }
+    }
+  });
+  vault.saveEncryptedRecord({
+    profileId: 'prywatne',
+    kind: 'reports',
+    recordId: 'r2',
+    payload: {
+      report: {
+        reportId: 'r2',
+        meetingId: 'm2',
+        generatedAtUtc: '2026-12-14T10:00:00.000Z',
+        executiveCoach: { overallScore: 4.3 },
+        voiceCoach: { status: 'evaluated', objectiveMeasurements: { paceWpm: 146, rhetoricalPauseRatioPct: 55 } },
+        englishCoach: { items: [{ grammarRule: 'Articles' }] },
+        meetingPerformanceCoach: { estimatedWasteMinutes: 4 },
+        postMeetingSummary: { topImprovements: ['Skróć wstęp BLUF'] }
+      }
+    }
+  });
+
+  const api = createCoachApiHandler({ vault, budgetGuard: guard, trainingPlanner });
+  const bmRes = await api({
+    action: 'record_comparison_benchmark',
+    profileId: 'prywatne',
+    skillArea: 'Emisja głosu A/B',
+    preScore: 3.1,
+    postScore: 4.2,
+    notes: 'Większy udział pauz retorycznych'
+  });
+  assert.equal(bmRes.ok, true);
+  assert.equal(bmRes.benchmark.delta, 1.1);
+
+  const progData = await api({ action: 'get_view_data', view: 'progress', profileId: 'prywatne' });
+  assert.equal(progData.progress.series.length, 2);
+  assert.equal(progData.progress.series[0].reportId, 'r1');
+  assert.equal(progData.progress.series[1].paceWpm, 146);
+  assert.equal(progData.progress.executiveTrendDelta, 0.9);
+  assert.equal(progData.progress.englishErrorTrendDelta, -1);
+  assert.equal(progData.benchmarks.length, 1);
+  assert.equal(progData.benchmarks[0].skillArea, 'Emisja głosu A/B');
+});

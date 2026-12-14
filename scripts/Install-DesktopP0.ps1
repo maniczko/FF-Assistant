@@ -15,6 +15,16 @@ param(
 $ErrorActionPreference = 'Stop'
 $autostartEntryName = 'FfAssistantP0'
 
+function Set-FfCurrentLauncherShim {
+    param([string]$ProfileRoot, [string]$MainLauncher)
+    if ([string]::IsNullOrWhiteSpace($ProfileRoot) -or [string]::IsNullOrWhiteSpace($MainLauncher)) { return '' }
+    if (-not [IO.Directory]::Exists($ProfileRoot)) { [void][IO.Directory]::CreateDirectory($ProfileRoot) }
+    $currentShim = Join-Path $ProfileRoot 'Launch-Current.cmd'
+    $body = "@echo off`r`nchcp 65001 >nul`r`ncall `"$MainLauncher`" %*`r`n"
+    [IO.File]::WriteAllText($currentShim, $body, [Text.UTF8Encoding]::new($false))
+    return $currentShim
+}
+
 function Set-FfAutostartState {
     param([bool]$Enable, [string]$RegPath, [string]$StartupDir, [string]$LauncherCmd)
     if (-not [string]::IsNullOrWhiteSpace($StartupDir)) {
@@ -88,8 +98,9 @@ if ($Rollback) {
     $mf | Add-Member -NotePropertyName rolledBackAt -NotePropertyValue ([DateTime]::UtcNow.ToString('o')) -Force
     if (-not [IO.Directory]::Exists($ProfileRoot)) { [void][IO.Directory]::CreateDirectory($ProfileRoot) }
     [IO.File]::WriteAllText($manifestPath, ($mf | ConvertTo-Json -Depth 4), [Text.UTF8Encoding]::new($false))
+    $rbLauncher = if (Test-Path -LiteralPath (Join-Path $prev 'RUN-DESKTOP-ACCEPTANCE.cmd')) { Join-Path $prev 'RUN-DESKTOP-ACCEPTANCE.cmd' } else { Join-Path $prev 'RUN-DESKTOP-P0.cmd' }
+    $null = Set-FfCurrentLauncherShim -ProfileRoot $ProfileRoot -MainLauncher $rbLauncher
     if ($Autostart -or ($null -ne $mf.autostartEnabled -and [bool]$mf.autostartEnabled)) {
-        $rbLauncher = if (Test-Path -LiteralPath (Join-Path $prev 'RUN-DESKTOP-ACCEPTANCE.cmd')) { Join-Path $prev 'RUN-DESKTOP-ACCEPTANCE.cmd' } else { Join-Path $prev 'RUN-DESKTOP-P0.cmd' }
         Set-FfAutostartState -Enable $true -RegPath $AutostartRegistryPath -StartupDir $AutostartStartupDir -LauncherCmd $rbLauncher
     }
     Write-Output ('Rolled back active FF Assistant P0 target to: ' + $prev)
@@ -203,6 +214,26 @@ $mainLauncher = if (Test-Path -LiteralPath (Join-Path $target 'RUN-DESKTOP-ACCEP
 } else {
     Join-Path $target 'RUN-DESKTOP-P0.cmd'
 }
+$currentShim = Set-FfCurrentLauncherShim -ProfileRoot $ProfileRoot -MainLauncher $mainLauncher
+
+$defaultProfileRoot = Join-Path $env:LOCALAPPDATA 'FfAssistant-P0'
+if ($currentShim -and ($ProfileRoot.TrimEnd('\','/') -ieq $defaultProfileRoot.TrimEnd('\','/'))) {
+    try {
+        $desktopDir = [Environment]::GetFolderPath('Desktop')
+        if ($desktopDir -and [IO.Directory]::Exists($desktopDir)) {
+            $wsh = New-Object -ComObject WScript.Shell
+            foreach ($lnkName in @('FF Assistant.lnk', 'FF.lnk')) {
+                $lnkPath = Join-Path $desktopDir $lnkName
+                if ([IO.File]::Exists($lnkPath)) {
+                    $sc = $wsh.CreateShortcut($lnkPath)
+                    $sc.TargetPath = $currentShim
+                    $sc.WorkingDirectory = $target
+                    $sc.Save()
+                }
+            }
+        }
+    } catch {}
+}
 
 if ($effectiveAutostart) {
     Set-FfAutostartState -Enable $true -RegPath $AutostartRegistryPath -StartupDir $AutostartStartupDir -LauncherCmd $mainLauncher
@@ -214,3 +245,4 @@ Write-Output ('FF Assistant P0 installed: ' + $target)
 Write-Output ('Checksums recorded: ' + $sumLines.Count + ' files -> INSTALL-CHECKSUMS.sha256')
 Write-Output ('User config preserved at: ' + $ProfileRoot + ' (commands.json / v4 untouched)')
 Write-Output ('Launcher: ' + $mainLauncher)
+if ($currentShim) { Write-Output ('Current shim: ' + $currentShim) }
