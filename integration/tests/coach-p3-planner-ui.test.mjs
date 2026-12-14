@@ -18,6 +18,13 @@ import {
 } from '../coach/explorer-coach-routes.mjs';
 import { readCoachBudgetConfig, CoachBudgetGuard } from '../coach/coach-budget-guard.mjs';
 import { buildLocalCoachDraft } from '../coach/coach-report-engine.mjs';
+import { CoachOrchestrator } from '../coach/coach-orchestrator.mjs';
+import { MockOfflineProvider } from '../coach/speech-analysis-provider.mjs';
+import {
+  parseDriveRecordingTimestampMs,
+  pairSessionsWithDrive,
+  sliceWavBySpeakerIntervals
+} from '../coach/session-catalog.mjs';
 import { serveCalendar } from '../calendar/server.mjs';
 
 const CONFIG_PATH = path.resolve('config/coach-budget-2026-12-13.json');
@@ -217,6 +224,183 @@ test('FF-220 / FF-224: Coach UI 11 views, 6 Stream Deck commands, and /coach Exp
     assert.equal(viewRes.status, 200);
     assert.ok(viewRes.json.pricingCatalog['gpt-6.3-astra']);
     assert.ok(Array.isArray(viewRes.json.reportsIndex));
+  } finally {
+    await new Promise(ok => server.close(ok));
+  }
+});
+
+test('FF-220 / FF-236 / FF-213: pairs Fireflies + Drive timestamps, slices Speaker 1 PCM16, and executes 1-click UI session analysis', async () => {
+  const driveTs = parseDriveRecordingTimestampMs('Dec 09, 10-33 AM-2026-12-09T09-33-26.000Z.mp3');
+  assert.equal(new Date(driveTs).toISOString(), '2026-12-09T09:33:26.000Z');
+
+  const paired = pairSessionsWithDrive(
+    [
+      { id: 's-dec09', title: 'Dec 09, 10:33 AM', dateMs: Date.parse('2026-12-09T09:35:00.000Z'), durationMinutes: 32.7 },
+      { id: 's-takenotes', title: 'Google Chrome', dateMs: Date.parse('2026-12-13T13:00:00.000Z'), durationMinutes: 55.4 }
+    ],
+    [
+      { id: 'drv-1', name: 'Dec 09, 10-33 AM-2026-12-09T09-33-26.000Z.mp3', sizeMiB: 14.95, timestampMs: driveTs }
+    ]
+  );
+  assert.equal(paired[0].mediaAvailability, 'mp3_plus_sentences');
+  assert.equal(paired[0].driveMp3.id, 'drv-1');
+  assert.equal(paired[1].mediaAvailability, 'take_notes_text_only');
+  assert.equal(paired[1].driveMp3, null);
+
+  // Build synthetic 3-second 16kHz PCM16 WAV and verify exact Speaker 1 slicing
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ff-coach-ui-e2e-'));
+  const rawWav = path.join(dir, 'raw.wav');
+  const slicedWav = path.join(dir, 'sliced.wav');
+  const sr = 16000;
+  const pcmLen = sr * 3 * 2;
+  const hdr = Buffer.alloc(44);
+  hdr.write('RIFF', 0, 'ascii');
+  hdr.writeUInt32LE(36 + pcmLen, 4);
+  hdr.write('WAVE', 8, 'ascii');
+  hdr.write('fmt ', 12, 'ascii');
+  hdr.writeUInt32LE(16, 16);
+  hdr.writeUInt16LE(1, 20);
+  hdr.writeUInt16LE(1, 22);
+  hdr.writeUInt32LE(sr, 24);
+  hdr.writeUInt32LE(sr * 2, 28);
+  hdr.writeUInt16LE(2, 32);
+  hdr.writeUInt16LE(16, 34);
+  hdr.write('data', 36, 'ascii');
+  hdr.writeUInt32LE(pcmLen, 40);
+  fs.writeFileSync(rawWav, Buffer.concat([hdr, Buffer.alloc(pcmLen)]));
+
+  const sliced = sliceWavBySpeakerIntervals({
+    wavPath: rawWav,
+    outWavPath: slicedWav,
+    userSpeaker: 'Speaker 1',
+    sentences: [
+      { speaker_name: 'Speaker 1', start_time: 0.2, end_time: 1.0 },
+      { speaker_name: 'Speaker 2', start_time: 1.1, end_time: 2.5 }
+    ]
+  });
+  assert.equal(sliced.spanCount, 1);
+  assert.ok(sliced.slicedDurationMs >= 1000 && sliced.slicedDurationMs <= 1300);
+
+  // Test HTTP /coach endpoints for list_fireflies_and_drive + analyze_fireflies_session
+  const vault = new CoachProfileVault({ rootDir: path.join(dir, 'vault'), masterSecret: 'secret-ui-e2e-0123456789' });
+  const config = readCoachBudgetConfig(CONFIG_PATH, { today: '2026-12-13' });
+  const guard = new CoachBudgetGuard({ config, ledgerPath: path.join(dir, 'ledger.json') });
+  const planner = new TrainingPlanner({ vault });
+  const orchestrator = new CoachOrchestrator({
+    budgetGuard: guard,
+    vault,
+    provider: new MockOfflineProvider(),
+    onProgressUpdated: ({ profileId, report }) => planner.ingestReport({ profileId, report })
+  });
+
+  const mockFetch = async (_url, init) => {
+    const q = JSON.parse(init.body);
+    if (q.variables?.limit) {
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            data: {
+              transcripts: [
+                {
+                  id: 'ff-dec09',
+                  title: 'Dec 09, 10:33 AM',
+                  date: String(Date.parse('2026-12-09T09:35:00.000Z')),
+                  duration: 32.7,
+                  sentences: [{ speaker_name: 'Speaker 1', start_time: 0.2, end_time: 1.0 }]
+                }
+              ]
+            }
+          };
+        }
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      async json() {
+        return {
+          data: {
+            transcript: {
+              id: 'ff-dec09',
+              title: 'Dec 09, 10:33 AM',
+              duration: 32.7,
+              audio_url: null,
+              speakers: [{ id: '1', name: 'Speaker 1' }],
+              sentences: [
+                { index: 0, speaker_name: 'Speaker 1', start_time: 0.2, end_time: 1.0, text: 'Rekomenduje start projektu od piatku za 140 PLN.' }
+              ]
+            }
+          }
+        };
+      }
+    };
+  };
+
+  const coachHandler = createCoachApiHandler({
+    vault,
+    budgetGuard: guard,
+    trainingPlanner: planner,
+    orchestrator,
+    firefliesApiKey: 'ff-test-key-0123456789',
+    fetchImpl: mockFetch,
+    driveListFn: async () => ({
+      ok: true,
+      errorCode: null,
+      files: [{ id: 'drv-1', name: 'Dec 09, 10-33 AM-2026-12-09T09-33-26.000Z.mp3', sizeMiB: 15.0, timestampMs: driveTs }]
+    }),
+    driveDownloadFn: async ({ destPath }) => {
+      fs.writeFileSync(destPath, Buffer.from([0xff, 0xfb, 0x90, 0x00, 0x00, 0x00]));
+      return { destPath, sizeBytes: 6 };
+    },
+    mediaConvertFn: async ({ outputWavPath }) => {
+      fs.copyFileSync(rawWav, outputWavPath);
+      return { ok: true, outputPath: outputWavPath };
+    }
+  });
+
+  const mockArchive = { status: () => ({ ready: true }), entries: () => [], getPrefs: async () => ({}) };
+  const { server, url } = await serveCalendar(mockArchive, {}, { coachHandler });
+  const parsedUrl = new URL(url);
+  const sessionToken = parsedUrl.hash.slice(1);
+  const origin = `${parsedUrl.protocol}//${parsedUrl.host}`;
+
+  const postCoach = payload => new Promise((resolve, reject) => {
+    const req = http.request(`${origin}/coach`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: origin, 'x-ff-calendar': sessionToken }
+    }, res => {
+      let body = '';
+      res.on('data', chunk => { body += chunk; });
+      res.on('end', () => resolve({ status: res.statusCode, json: JSON.parse(body) }));
+    });
+    req.on('error', reject);
+    req.write(JSON.stringify(payload));
+    req.end();
+  });
+
+  try {
+    const listed = await postCoach({ action: 'list_fireflies_and_drive', profileId: 'onedynamics' });
+    assert.equal(listed.status, 200);
+    assert.equal(listed.json.firefliesOk, true);
+    assert.equal(listed.json.driveOk, true);
+    assert.equal(listed.json.sessions[0].driveMp3.id, 'drv-1');
+
+    const analyzed = await postCoach({
+      action: 'analyze_fireflies_session',
+      profileId: 'onedynamics',
+      transcriptId: 'ff-dec09',
+      driveFileId: 'drv-1',
+      userSpeaker: 'Speaker 1',
+      recordingConsent: true,
+      cloudAiAuthorized: true
+    });
+    assert.equal(analyzed.status, 200);
+    assert.equal(analyzed.json.result.status, 'completed');
+    assert.equal(analyzed.json.result.effectiveMode, 'audio_plus_transcript');
+    assert.equal(vault.listProfileRecordIds({ profileId: 'onedynamics', kind: 'reports' }).length, 1);
+    assert.equal(vault.listProfileRecordIds({ profileId: 'prywatne', kind: 'reports' }).length, 0);
   } finally {
     await new Promise(ok => server.close(ok));
   }

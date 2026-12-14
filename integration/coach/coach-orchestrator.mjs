@@ -60,6 +60,7 @@ export class CoachOrchestrator {
     budgetGuard,
     vault,
     provider = new MockOfflineProvider(),
+    audioProvider = null,
     stateDir,
     notionSyncFn = null,
     onProgressUpdated = null
@@ -69,6 +70,7 @@ export class CoachOrchestrator {
     this.budgetGuard = budgetGuard;
     this.vault = vault;
     this.provider = provider;
+    this.audioProvider = audioProvider;
     this.stateDir = stateDir ? path.resolve(stateDir) : null;
     this.notionSyncFn = notionSyncFn;
     this.onProgressUpdated = onProgressUpdated;
@@ -169,8 +171,12 @@ export class CoachOrchestrator {
       .update(`${audioMeta?.contentSha256 || 'no-audio'}:${crypto.createHash('sha256').update(transcriptText).digest('hex')}`)
       .digest('hex');
 
+    const activeProvider = (effectiveMode !== 'text_only' && effectiveMode !== 'pdf_only' && this.audioProvider)
+      ? this.audioProvider
+      : this.provider;
+
     // Stage 10-11: Pre-Estimate & Budget Reservation
-    const modelId = effectiveMode === 'text_only' || effectiveMode === 'pdf_only' || this.provider.providerName === 'mock_offline'
+    const modelId = effectiveMode === 'text_only' || effectiveMode === 'pdf_only' || activeProvider.providerName === 'mock_offline'
       ? this.budgetGuard.config.defaults.defaultTextModelId
       : this.budgetGuard.config.defaults.defaultAudioModelId;
 
@@ -187,7 +193,7 @@ export class CoachOrchestrator {
       mode: executionMode
     });
 
-    const isPaidCloud = this.provider.providerName !== 'mock_offline';
+    const isPaidCloud = activeProvider.providerName !== 'mock_offline';
     let reservationId = null;
     if (isPaidCloud) {
       const resv = this.budgetGuard.reserve({
@@ -219,8 +225,8 @@ export class CoachOrchestrator {
     // Stage 12-13: Analysis + Anti-Hallucination Validation
     let aiResult;
     try {
-      if (this.provider.providerName === 'mock_offline') {
-        aiResult = await this.provider.analyze({
+      if (activeProvider.providerName === 'mock_offline') {
+        aiResult = await activeProvider.analyze({
           mode: effectiveMode,
           transcriptText,
           speakerLabel: userSpeaker,
@@ -229,11 +235,11 @@ export class CoachOrchestrator {
           acousticMetrics: vad?.objectiveMetrics || null
         });
       } else if (effectiveMode === 'text_only' || effectiveMode === 'pdf_only') {
-        aiResult = await this.provider.analyze({
+        aiResult = await activeProvider.analyze({
           transcriptText
         });
       } else {
-        aiResult = await this.provider.analyzeAudioClip({
+        aiResult = await activeProvider.analyzeAudioClip({
           filePath: audioMeta.filePath,
           transcriptText,
           mode: executionMode

@@ -279,6 +279,137 @@ function renderProgress(data, body) {
 }
 
 function renderAudioLibrary(data, body) {
+  // 1. Fireflies Pro + Google Drive Cloud Session Catalog
+  const ffWrap = el('div', '', 'form-stack');
+  const fetchBtn = el('button', 'Pobierz ostatnie spotkania (Fireflies + Drive MP3)', 'btn-accent');
+  const ffStatus = el('div', 'Kliknij powyżej, aby wczytać metadane (bez pobierania plików ani kosztów AI).', 'muted-text');
+  const sessionList = el('div', '', 'form-stack');
+
+  let pickedSession = null;
+  const spkPicker = el('select');
+  const modePicker = el('select');
+  for (const [val, txt] of [['auto', 'Automatycznie (MP3+Tekst jeśli dostępne, inaczej tekst)'], ['text_only', 'Tylko tekst (gpt-6.1-terra, najtańsze)']]) {
+    const o = el('option', txt); o.value = val; modePicker.append(o);
+  }
+  const ffRecChk = el('input'); ffRecChk.type = 'checkbox';
+  const ffAiChk = el('input'); ffAiChk.type = 'checkbox';
+  const ffEstBox = el('div', 'Wybierz spotkanie z listy poniżej, aby oszacować koszt.', 'quote-box');
+  const ffSelectedBox = el('div', '', 'rewrite-card');
+  ffSelectedBox.hidden = true;
+
+  const ffActionRow = el('div', '', 'btn-row');
+  const ffEstBtn = el('button', 'Estymuj koszt spotkania');
+  const ffRunBtn = el('button', 'Analizuj wybrane spotkanie', 'btn-accent');
+  ffActionRow.append(ffEstBtn, ffRunBtn);
+
+  const spkLabel = el('label', 'Twój mówca (wycięcie tylko Twoich minut):'); spkLabel.append(spkPicker);
+  const modeLabel = el('label', 'Tryb analizy:'); modeLabel.append(modePicker);
+  const c1 = el('label', '', 'form-inline'); c1.append(ffRecChk, el('span', 'Mam zgodę na nagrywanie/przetwarzanie w wybranym profilu'));
+  const c2 = el('label', '', 'form-inline'); c2.append(ffAiChk, el('span', 'Zezwalam na wysyłkę do chmury OpenAI'));
+  const pickedTitle = el('div', '', 'wallet-title');
+  ffSelectedBox.append(pickedTitle, spkLabel, modeLabel, c1, c2, ffActionRow, ffEstBox);
+
+  ffEstBtn.onclick = async () => {
+    if (!pickedSession) return;
+    const spkSec = pickedSession.speakerSeconds?.[spkPicker.value] || (pickedSession.durationMinutes * 60 * 0.35);
+    const hasAudio = Boolean(pickedSession.driveMp3) && modePicker.value !== 'text_only';
+    try {
+      const res = await coachApi({
+        action: 'estimate_cost',
+        profileId: $('profileSelect').value,
+        modelId: hasAudio ? 'gpt-6.3-astra' : 'gpt-6.1-terra',
+        audioMinutes: hasAudio ? pickedSession.durationMinutes : 0,
+        speechRatio: hasAudio ? Math.min(1, Math.max(0.05, spkSec / Math.max(30, pickedSession.durationMinutes * 60))) : 1,
+        textInputTokens: Math.max(500, pickedSession.sentenceCount * 24)
+      });
+      const e = res.estimate;
+      ffEstBox.textContent = `Wycięcie mówcy: ~${(spkSec / 60).toFixed(1)} min · Szacunek: $${e.selectedUsd.toFixed(4)} (Batch+VAD) | Full Sync: $${e.fullSyncUsd.toFixed(4)}`;
+    } catch (err) {
+      ffEstBox.textContent = `Błąd estymacji: ${err.message}`;
+    }
+  };
+
+  ffRunBtn.onclick = async () => {
+    if (!pickedSession) return;
+    ffRunBtn.disabled = true;
+    ffEstBox.textContent = 'Przetwarzanie spotkania (pobieranie + DSP + AI)...';
+    try {
+      const res = await coachApi({
+        action: 'analyze_fireflies_session',
+        profileId: $('profileSelect').value,
+        transcriptId: pickedSession.id,
+        driveFileId: pickedSession.driveMp3?.id || null,
+        userSpeaker: spkPicker.value || 'Speaker 1',
+        mode: modePicker.value === 'text_only' ? 'text_only' : 'audio_plus_transcript',
+        recordingConsent: ffRecChk.checked,
+        cloudAiAuthorized: ffAiChk.checked
+      });
+      if (res.result?.status === 'completed') {
+        selectedRecordId = '';
+        showToast('Raport spotkania wygenerowany i zapisany w Vault!');
+        void loadView('dashboard');
+      } else {
+        ffEstBox.textContent = `Wstrzymano: ${res.result?.reason || res.result?.status}`;
+      }
+    } catch (err) {
+      ffEstBox.textContent = `Błąd analizy: ${err.message}`;
+    } finally {
+      ffRunBtn.disabled = false;
+    }
+  };
+
+  fetchBtn.onclick = async () => {
+    fetchBtn.disabled = true;
+    ffStatus.textContent = 'Ładowanie metadanych z Fireflies Pro i Google Drive...';
+    try {
+      const res = await coachApi({ action: 'list_fireflies_and_drive', profileId: $('profileSelect').value, limit: 15 });
+      ffStatus.textContent = `Fireflies: ${res.firefliesOk ? 'OK' : res.firefliesError} · Google Drive MP3: ${res.driveOk ? 'OK' : res.driveError} · Załadowano: ${(res.sessions || []).length} sesji.`;
+      sessionList.replaceChildren();
+      const tbl = el('table', '', 'data-table');
+      const thead = el('thead');
+      const hr = el('tr');
+      for (const h of ['Data', 'Tytuł', 'Czas', 'Źródło audio', 'Akcja']) hr.append(el('th', h));
+      thead.append(hr);
+      const tbody = el('tbody');
+      for (const s of (res.sessions || [])) {
+        const tr = el('tr');
+        const pickBtn = el('button', 'Wybierz', s.driveMp3 ? 'btn-accent' : '');
+        pickBtn.onclick = () => {
+          pickedSession = s;
+          ffSelectedBox.hidden = false;
+          pickedTitle.textContent = `Wybrano: ${s.title} (${s.durationMinutes} min, ${s.sentenceCount} zdań)`;
+          spkPicker.replaceChildren();
+          const entries = Object.entries(s.speakerSeconds || {});
+          for (const [name, sec] of (entries.length ? entries : [['Speaker 1', s.durationMinutes * 60]])) {
+            const o = el('option', `${name} (${(sec / 60).toFixed(1)} min)`);
+            o.value = name;
+            spkPicker.append(o);
+          }
+          ffEstBox.textContent = 'Zaznacz zgody i kliknij „Estymuj koszt spotkania” lub uruchom analizę.';
+        };
+        const tdBtn = el('td'); tdBtn.append(pickBtn);
+        tr.append(
+          el('td', String(s.dateIso || '').slice(0, 16).replace('T', ' ')),
+          el('td', s.title),
+          el('td', `${s.durationMinutes} min`),
+          el('td', s.driveMp3 ? `MP3 (${s.driveMp3.sizeMiB} MB) + Zdania` : 'Take Notes (Tylko tekst)'),
+          tdBtn
+        );
+        tbody.append(tr);
+      }
+      tbl.append(thead, tbody);
+      sessionList.append(tbl);
+    } catch (err) {
+      ffStatus.textContent = `Błąd wczytywania listy: ${err.message}`;
+    } finally {
+      fetchBtn.disabled = false;
+    }
+  };
+
+  ffWrap.append(fetchBtn, ffStatus, sessionList, ffSelectedBox);
+  body.append(cardSection('Spotkania z Fireflies Pro i Google Drive', ffWrap));
+
+  // 2. Local File Manual Import
   const form = el('div', '', 'form-stack');
   const pathInput = el('input');
   pathInput.placeholder = 'Np. C:\\nagrania\\spotkanie.mp3 (lub zostaw puste dla tekstu)';
@@ -349,7 +480,7 @@ function renderAudioLibrary(data, body) {
   const row = el('div', '', 'btn-row');
   row.append(estBtn, runBtn);
   form.append(fpLabel, spLabel, lnLabel, txLabel, recLbl, aiLbl, row, estBox);
-  body.append(cardSection('Import pliku i pre-estymator kosztów', form));
+  body.append(cardSection('Import pliku lokalnego i pre-estymator', form));
 }
 
 function renderSettings(data, body) {

@@ -14,7 +14,7 @@ import { readCoachBudgetConfig, CoachBudgetGuard } from '../coach/coach-budget-g
 import { CoachProfileVault } from '../coach/profile-vault.mjs';
 import { TrainingPlanner } from '../coach/training-planner.mjs';
 import { CoachOrchestrator } from '../coach/coach-orchestrator.mjs';
-import { MockOfflineProvider, TerraTextProvider } from '../coach/speech-analysis-provider.mjs';
+import { MockOfflineProvider, TerraTextProvider, AstraAudioProvider } from '../coach/speech-analysis-provider.mjs';
 import { createCoachApiHandler } from '../coach/explorer-coach-routes.mjs';
 
 async function loadCalendarDetails(archive, rows, { full = false, limit = 15 } = {}) {
@@ -215,18 +215,28 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const provider = process.env.OPENAI_API_KEY
       ? new TerraTextProvider({ apiKey: process.env.OPENAI_API_KEY })
       : new MockOfflineProvider();
+    const audioProvider = process.env.OPENAI_API_KEY
+      ? new AstraAudioProvider({ apiKey: process.env.OPENAI_API_KEY })
+      : null;
     const orchestrator = budgetGuard
       ? new CoachOrchestrator({
           budgetGuard,
           vault,
           provider,
+          audioProvider,
           stateDir: join(coachRoot, 'jobs'),
           onProgressUpdated: ({ profileId: pId, report }) => {
             trainingPlanner.ingestReport({ profileId: pId, report });
           }
         })
       : null;
-    coachHandler = createCoachApiHandler({ vault, budgetGuard, trainingPlanner, orchestrator });
+    coachHandler = createCoachApiHandler({
+      vault,
+      budgetGuard,
+      trainingPlanner,
+      orchestrator,
+      firefliesApiKey: process.env.FIREFLIES_API_KEY || ''
+    });
   } catch {}
 
   const {url,server}=await serveCalendar(archive,{key:process.env.OPENAI_API_KEY,budgetPath:process.env.FF_LIVE_BUDGET_FILE,

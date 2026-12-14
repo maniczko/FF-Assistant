@@ -2,10 +2,22 @@
  * FF-220 / FF-224: Coach UI Views Registry (11 views) & Stream Deck Command Handler (6 actions).
  * Mounted alongside Calendar Explorer /productivity & /brief endpoints without altering Live P0 UI.
  */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
 import { normalizeProfileId } from './profile-vault.mjs';
 import { summarizeProfileProgress } from './training-planner.mjs';
 import { preEstimateCoachCost } from './coach-budget-guard.mjs';
-import { ingestManualMediaFile } from './manual-audio-source.mjs';
+import { ingestManualMediaFile, extractAudioTrackWithWmf } from './manual-audio-source.mjs';
+import { fetchFirefliesTranscriptDetail } from './fireflies-api-source.mjs';
+import {
+  fetchRecentFirefliesMetadata,
+  listDriveRecordingsViaCli,
+  downloadDriveMp3ViaCli,
+  pairSessionsWithDrive,
+  sliceWavBySpeakerIntervals
+} from './session-catalog.mjs';
 
 export const COACH_UI_VIEWS = Object.freeze([
   'dashboard',
@@ -35,7 +47,12 @@ export function createCoachApiHandler({
   budgetGuard,
   trainingPlanner,
   orchestrator = null,
-  notionSync = null
+  notionSync = null,
+  firefliesApiKey = '',
+  fetchImpl = globalThis.fetch,
+  driveListFn = listDriveRecordingsViaCli,
+  driveDownloadFn = downloadDriveMp3ViaCli,
+  mediaConvertFn = extractAudioTrackWithWmf
 } = {}) {
   return async function handleCoachRequest(args = {}) {
     const action = String(args.action || 'get_dashboard').trim();
@@ -153,6 +170,75 @@ export function createCoachApiHandler({
         executionMode: args.executionMode === 'sync' ? 'sync' : 'batch'
       });
       return { ok: true, result };
+    }
+
+    if (action === 'list_fireflies_and_drive') {
+      const ffKey = String(args.firefliesApiKey || firefliesApiKey || '').trim();
+      const ffRes = await fetchRecentFirefliesMetadata({
+        apiKey: ffKey,
+        limit: Number(args.limit || 15),
+        fetchImpl
+      });
+      const driveRes = args.includeDrive === false
+        ? { ok: false, errorCode: 'drive_skipped', files: [] }
+        : await driveListFn();
+      const paired = pairSessionsWithDrive(ffRes.sessions, driveRes.files);
+      return {
+        ok: ffRes.ok || driveRes.ok,
+        firefliesOk: ffRes.ok,
+        firefliesError: ffRes.errorCode,
+        driveOk: driveRes.ok,
+        driveError: driveRes.errorCode,
+        sessions: paired
+      };
+    }
+
+    if (action === 'analyze_fireflies_session') {
+      if (!orchestrator) throw Error('orchestrator_not_attached');
+      const ffKey = String(args.firefliesApiKey || firefliesApiKey || '').trim();
+      const transcriptId = String(args.transcriptId || '').trim();
+      if (!transcriptId) throw Error('fireflies_transcript_id_required');
+      if (!ffKey) throw Error('fireflies_key_missing');
+
+      const detail = await fetchFirefliesTranscriptDetail({ transcriptId, apiKey: ffKey, fetchImpl });
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ff-coach-ui-run-'));
+      let audioFilePath = null;
+      let slicedDurationMin = null;
+
+      try {
+        if (args.driveFileId && args.mode !== 'text_only') {
+          const mp3Path = path.join(tmpDir, `${crypto.randomUUID()}.mp3`);
+          const wavPath = path.join(tmpDir, `${crypto.randomUUID()}.wav`);
+          const spkWavPath = path.join(tmpDir, `${crypto.randomUUID()}-speaker.wav`);
+          await driveDownloadFn({ fileId: String(args.driveFileId), destPath: mp3Path });
+          await mediaConvertFn({ inputPath: mp3Path, outputWavPath: wavPath });
+          const sliced = sliceWavBySpeakerIntervals({
+            wavPath,
+            outWavPath: spkWavPath,
+            sentences: detail.sentences,
+            userSpeaker: String(args.userSpeaker || 'Speaker 1')
+          });
+          audioFilePath = sliced.outWavPath;
+          slicedDurationMin = Number((sliced.slicedDurationMs / 60_000).toFixed(2));
+        }
+
+        const result = await orchestrator.runPipeline({
+          meetingId: detail.id,
+          title: detail.title || detail.id,
+          explicitProfile: profileId,
+          recordingConsent: Boolean(args.recordingConsent),
+          cloudAiAuthorized: Boolean(args.cloudAiAuthorized),
+          audioFilePath,
+          transcriptText: detail.transcriptText,
+          userSpeaker: String(args.userSpeaker || 'Speaker 1'),
+          language: args.language === 'en' ? 'en' : 'pl',
+          mode: audioFilePath ? 'audio_plus_transcript' : 'text_only',
+          executionMode: args.executionMode === 'sync' ? 'sync' : 'batch'
+        });
+        return { ok: true, slicedDurationMin, result };
+      } finally {
+        try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+      }
     }
 
     if (action === 'get_training_due') {
