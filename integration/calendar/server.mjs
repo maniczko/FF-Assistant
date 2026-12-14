@@ -15,9 +15,18 @@ import { CoachProfileVault } from '../coach/profile-vault.mjs';
 import { TrainingPlanner } from '../coach/training-planner.mjs';
 import { CoachOrchestrator } from '../coach/coach-orchestrator.mjs';
 import { MockOfflineProvider, TerraTextProvider, AstraAudioProvider } from '../coach/speech-analysis-provider.mjs';
-import { createCoachApiHandler } from '../coach/explorer-coach-routes.mjs';
+import {
+  createCoachApiHandler,
+  readCoachSettings,
+  purgeExpiredCoachMedia
+} from '../coach/explorer-coach-routes.mjs';
 import { CoachNotionSyncService } from '../coach/notion-coach-sync.mjs';
-import { listDriveRecordingsViaCli, resolveLocalAudioForReport } from '../coach/session-catalog.mjs';
+import {
+  listDriveRecordingsViaCli,
+  downloadDriveMp3ViaCli,
+  resolveLocalAudioForReport,
+  discoverLocalAudioDirectories
+} from '../coach/session-catalog.mjs';
 
 async function loadCalendarDetails(archive, rows, { full = false, limit = 15 } = {}) {
   const out = [];
@@ -267,10 +276,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
           }
         })
       : null;
+    const settingsPath = join(coachRoot, 'coach-settings.json');
+    const initialSettings = readCoachSettings(settingsPath);
     const indexCachePath = join(coachRoot, 'drive-recordings-index.json');
     const localRecDir = join(coachRoot, 'Recordings');
     const downloadsDir = join(process.env.USERPROFILE || '', 'Downloads');
-    const localAudioDirs = [localRecDir, downloadsDir];
+    const localAudioDirs = discoverLocalAudioDirectories({
+      baseLocalDirs: [localRecDir, downloadsDir, ...(initialSettings.customAudioDirs || [])]
+    });
+    const driveTokenRef = { value: String(process.env.GOOGLE_DRIVE_ACCESS_TOKEN || '') };
     const notionSources = Array.isArray(config?.sources) ? config.sources : [];
     const allowedTargetsByProfile = {};
     for (const src of notionSources) {
@@ -291,15 +305,39 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       notionToken: token,
       recordingsDir: localRecDir,
       localAudioDirs,
+      settingsPath,
+      driveTokenRef,
       firefliesApiKey: process.env.FIREFLIES_API_KEY || '',
       driveListFn: () => listDriveRecordingsViaCli({
         indexCachePath,
-        localDirs: localAudioDirs
+        localDirs: [...localAudioDirs, ...(readCoachSettings(settingsPath).customAudioDirs || [])],
+        driveAccessToken: driveTokenRef.value
+      }),
+      driveDownloadFn: (opts) => downloadDriveMp3ViaCli({
+        ...opts,
+        driveAccessToken: driveTokenRef.value
       })
     });
+    try {
+      purgeExpiredCoachMedia({ vault, recordingsDir: localRecDir, retentionDays: initialSettings.retentionDays });
+      const purgeTimer = setInterval(() => {
+        try {
+          const st = readCoachSettings(settingsPath);
+          purgeExpiredCoachMedia({ vault, recordingsDir: localRecDir, retentionDays: st.retentionDays });
+        } catch {}
+      }, 6 * 3600_000);
+      if (typeof purgeTimer.unref === 'function') purgeTimer.unref();
+    } catch {}
   } catch {}
 
-  const mainLocalAudioDirs = [join(folder, 'Coach', 'Recordings'), join(process.env.USERPROFILE || '', 'Downloads')];
+  const coachSettingsForServer = readCoachSettings(join(folder, 'Coach', 'coach-settings.json'));
+  const mainLocalAudioDirs = discoverLocalAudioDirectories({
+    baseLocalDirs: [
+      join(folder, 'Coach', 'Recordings'),
+      join(process.env.USERPROFILE || '', 'Downloads'),
+      ...(coachSettingsForServer.customAudioDirs || [])
+    ]
+  });
   const {url,server}=await serveCalendar(archive,{key:process.env.OPENAI_API_KEY,budgetPath:process.env.FF_LIVE_BUDGET_FILE,
     ledgerPath:process.env.FF_LIVE_LEDGER_PATH || join(folder,'acceptance-ledger.json'), model:process.env.FF_OPENAI_MODEL},{coachHandler, localAudioDirs: mainLocalAudioDirs});
   process.stdout.write(url+'\n');

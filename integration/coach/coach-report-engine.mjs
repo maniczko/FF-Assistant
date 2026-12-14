@@ -6,6 +6,7 @@
 import { analyzeEnglishCommunication } from '../productivity/english-coach.mjs';
 import { analyzeMeetingPerformance } from '../productivity/performance-coach.mjs';
 import { parseTranscriptTurns, sanitizePlain, stableFingerprint } from '../productivity/common.mjs';
+import { analyzeEnglishPronunciationLocal } from './pronunciation-engine.mjs';
 
 export const COACH_SCHEMA_VERSION = '1.0';
 export const HOURLY_RATE_PLN = 140;
@@ -174,7 +175,8 @@ export function buildLocalCoachDraft({
   durationMs = 0,
   acousticMetrics = null,
   rawAiReport = null,
-  hasAudio = true
+  hasAudio = true,
+  pronunciationProfile = null
 } = {}) {
   const turns = extractSpeakerTurnSpans(transcriptText);
   const englishLegacy = analyzeEnglishCommunication({
@@ -251,6 +253,12 @@ export function buildLocalCoachDraft({
             syllableRateHz: acousticMetrics?.syllableRateHz ?? null,
             syllableRateStdDev: acousticMetrics?.syllableRateStdDev ?? null,
             paceVariabilityPct: acousticMetrics?.paceVariabilityPct ?? null,
+            noiseFloorDb: acousticMetrics?.noiseFloorDb ?? null,
+            snrDb: acousticMetrics?.snrDb ?? null,
+            clippingRatioPct: acousticMetrics?.clippingRatioPct ?? null,
+            qualityGrade: acousticMetrics?.qualityGrade ?? null,
+            qualityWarnings: Array.isArray(acousticMetrics?.qualityWarnings) ? acousticMetrics.qualityWarnings : [],
+            contour: acousticMetrics?.contour || null,
             fillerWordCount: acousticMetrics?.fillerWordCount ?? aiVoice?.objectiveMeasurements?.fillerWordCount ?? aiVoice?.fillerWordCount ?? null
           },
           subjectiveObservations: {
@@ -281,6 +289,11 @@ export function buildLocalCoachDraft({
       status: englishItems.length || /\bthe\b|\band\b|\bwith\b/i.test(transcriptText) ? 'evaluated' : 'not_applicable',
       noteNationalAccent: 'Regional/national accent is never penalized unless intelligibility drops.',
       items: englishItems,
+      pronunciationProfile: pronunciationProfile || analyzeEnglishPronunciationLocal({
+        transcriptText,
+        userSpeaker,
+        acousticMetrics
+      }),
       legacySummary: englishLegacy?.summary || null
     },
     polishCoach: rawAiReport?.polishCoach || {

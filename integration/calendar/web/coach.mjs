@@ -43,6 +43,93 @@ const VOICE_PRESETS = {
   }
 };
 
+function buildProsodyCanvas(baseContour, practiceContour = null) {
+  const wrap = el('div', '', 'rewrite-card');
+  const ptsA = Array.isArray(baseContour?.points) ? baseContour.points : [];
+  const ptsB = Array.isArray(practiceContour?.points) ? practiceContour.points : [];
+  if (!ptsA.length && !ptsB.length) {
+    wrap.append(el('p', 'Brak konturu F0/dB (wymagany tor PCM16).', 'muted-text'));
+    return wrap;
+  }
+  const legend = el('p', ptsB.length
+    ? 'Krzywa F0 (Hz) + energia (dB): fioletowa = Baza (przed) · zielona = Próba B (po ćwiczeniu)'
+    : 'Krzywa F0 (Hz, fioletowa) na tle energii głosu (dB, obszar)', 'muted-text');
+  const canvas = document.createElement('canvas');
+  canvas.width = 760;
+  canvas.height = 180;
+  canvas.style.width = '100%';
+  canvas.style.height = '180px';
+  canvas.style.display = 'block';
+  canvas.style.borderRadius = '8px';
+  canvas.style.background = '#131420';
+  canvas.setAttribute('aria-label', 'Wykres konturu intonacji F0 i głośności dB');
+
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+    ctx.strokeStyle = 'rgba(198,169,255,0.12)';
+    ctx.lineWidth = 1;
+    for (let g = 1; g < 4; g += 1) {
+      const y = Math.round((h / 4) * g);
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(w, y);
+      ctx.stroke();
+    }
+
+    const drawEnergy = (pts, fillStyle) => {
+      if (pts.length < 2) return;
+      ctx.beginPath();
+      ctx.moveTo(0, h);
+      for (let i = 0; i < pts.length; i += 1) {
+        const x = (i / Math.max(1, pts.length - 1)) * w;
+        const dbClamped = Math.max(-75, Math.min(-5, Number(pts[i].db ?? -75)));
+        const y = h - ((dbClamped + 75) / 70) * (h * 0.45);
+        ctx.lineTo(x, y);
+      }
+      ctx.lineTo(w, h);
+      ctx.closePath();
+      ctx.fillStyle = fillStyle;
+      ctx.fill();
+    };
+
+    const drawPitch = (pts, strokeStyle) => {
+      if (pts.length < 2) return;
+      ctx.beginPath();
+      let started = false;
+      for (let i = 0; i < pts.length; i += 1) {
+        const f0 = pts[i].f0;
+        if (!f0 || f0 < 65 || f0 > 380) {
+          started = false;
+          continue;
+        }
+        const x = (i / Math.max(1, pts.length - 1)) * w;
+        const y = h - ((f0 - 65) / 315) * (h - 24) - 12;
+        if (!started) {
+          ctx.moveTo(x, y);
+          started = true;
+        } else {
+          ctx.lineTo(x, y);
+        }
+      }
+      ctx.strokeStyle = strokeStyle;
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+    };
+
+    drawEnergy(ptsA, 'rgba(198, 169, 255, 0.14)');
+    drawPitch(ptsA, '#c6a9ff');
+    if (ptsB.length) {
+      drawEnergy(ptsB, 'rgba(74, 222, 128, 0.14)');
+      drawPitch(ptsB, '#4ade80');
+    }
+  }
+  wrap.append(legend, canvas);
+  return wrap;
+}
+
 function fmtMs(ms) {
   if (ms === null || ms === undefined || !Number.isFinite(Number(ms))) return '';
   const totalSec = Math.max(0, Math.round(Number(ms) / 1000));
@@ -597,7 +684,15 @@ function renderVoiceCoach(data, body) {
     buildBenchmarkRow({ title: 'Zmienność intonacji (F0 stdDev)', value: obj.pitchStdDevHz, unit: 'Hz', minOk: preset.f0Std[0], maxOk: preset.f0Std[1], maxScale: preset.f0Std[2] }),
     buildBenchmarkRow({ title: 'Zakres dynamiki głosu', value: obj.dynamicRangeDb, unit: 'dB', minOk: preset.dynDb[0], maxOk: preset.dynDb[1], maxScale: preset.dynDb[2] })
   );
+  const qualCls = !obj.qualityGrade ? 'gate-na' : (obj.qualityGrade === 'good' ? 'gate-ok' : 'gate-warn');
+  const qualTxt = !obj.qualityGrade
+    ? 'Jakość toru PCM: brak danych (użyto samego metrażu/AI)'
+    : (obj.qualityGrade === 'good'
+        ? `Jakość nagrania OK · SNR: ${obj.snrDb ?? 'n/a'} dB · Kliping: ${obj.clippingRatioPct ?? 0}%`
+        : `Uwaga na jakość audio (${(obj.qualityWarnings || []).join(', ')}) · SNR: ${obj.snrDb ?? 'n/a'} dB · Kliping: ${obj.clippingRatioPct ?? 0}% — wyniki F0/dB mogą wymagać powtórzenia w cichszym otoczeniu.`);
+
   body.append(cardSection('Pomiary obiektywne DSP ($0.00) na tle normy biznesowej',
+    el('div', el('span', qualTxt, `gate-badge ${qualCls}`)),
     modeBar,
     benchList,
     el('p', `Średnia wysokość głosu F0: ${obj.pitchMeanHz ? `${obj.pitchMeanHz} Hz` : 'n/a'}${obj.fillerWordCount !== null && obj.fillerWordCount !== undefined ? ` · Wykryte wypełniacze (audio): ${obj.fillerWordCount}` : ''} · brak diagnoz medycznych.`, 'muted-text')
@@ -654,7 +749,10 @@ function renderVoiceCoach(data, body) {
   );
   phraseGrid.append(paceSpreadCard);
 
-  body.append(cardSection('Emisja głosu, oddech i kadencja (DSP $0.00)', phraseGrid));
+  body.append(cardSection('Emisja głosu, oddech i kadencja (DSP $0.00)',
+    phraseGrid,
+    buildProsodyCanvas(obj.contour, abPracticeByRecord.get(data.activeRecordId || 'latest')?.practice?.contour || null)
+  ));
 
   // Zero-cost A/B Rehearsal Lab
   const recKey = data.activeRecordId || 'latest';
@@ -943,6 +1041,32 @@ function renderEnglishCoach(data, body) {
     box.append(card);
   }
   body.append(cardSection('English Coach (8-polowa poprawa · bez karania akcentu)', box));
+
+  const pron = en.pronunciationProfile;
+  if (pron && pron.status === 'evaluated') {
+    const pronBox = el('div', '', 'form-stack');
+    const meta = `Silnik: ${pron.providerUsed === 'azure_plus_local' ? 'Azure Pronunciation + L1 Phonetics' : 'Lokalny analizator fonetyczny PL->EN ($0.00)'}`;
+    pronBox.append(el('p', meta, 'muted-text'));
+    if (pron.azureScores) {
+      pronBox.append(el('div', `Azure Pronunciation: Accuracy ${pron.azureScores.accuracyScore} · Fluency ${pron.azureScores.fluencyScore} · Prosody ${pron.azureScores.prosodyScore}`, 'tip-box'));
+    }
+    if (pron.paceHint) pronBox.append(el('div', pron.paceHint, 'diag-box'));
+    for (const t of (pron.focusTargets || [])) {
+      const card = el('div', '', 'rewrite-card');
+      card.append(
+        el('div', `${t.label} (${t.occurrences} wyst.)`, 'wallet-title'),
+        el('p', `Słowa z nagrania: ${(t.sampleWords || []).join(', ')}`),
+        el('div', t.tip, 'diag-box'),
+        el('p', `Ćwiczenie: ${t.drill}`, 'muted-text')
+      );
+      pronBox.append(card);
+    }
+    if ((pron.stressWords || []).length) {
+      pronBox.append(el('div', 'Akcent wyrazowy kluczowych słów C-level:', 'wallet-title'));
+      pronBox.append(bulletList(pron.stressWords.map(w => `${w.word} -> ${w.guide}`), ''));
+    }
+    body.append(cardSection('Wymowa EN, akcent wyrazowy i pary minimalne', pronBox));
+  }
 }
 
 function renderPolishCoach(data, body) {
@@ -1268,6 +1392,78 @@ function renderSettings(data, body) {
     ], '')
   ));
 
+  const cs = data.coachSettings || {};
+  const driveBox = el('div', '', 'form-stack');
+  const detectedList = (cs.detectedAudioDirs || []).length
+    ? bulletList(cs.detectedAudioDirs, '')
+    : el('p', 'Brak wykrytych lokalnych folderów nagrań.', 'muted-text');
+  const dirInput = el('input');
+  dirInput.type = 'text';
+  dirInput.placeholder = 'Np. G:\\Mój dysk\\Fireflies Meetings\\Recordings';
+  const addDirBtn = el('button', 'Dodaj folder audio', 'btn-accent');
+  addDirBtn.onclick = async () => {
+    if (!dirInput.value.trim()) return;
+    const res = await coachApi({ action: 'update_coach_settings', profileId: $('profileSelect').value, addAudioDir: dirInput.value.trim() });
+    if (res.ok) {
+      showToast('Dodano folder nagrań.');
+      void loadView('settings');
+    } else {
+      showToast(`Nie znaleziono folderu: ${res.reason}`);
+    }
+  };
+  const customWrap = el('div', '', 'btn-row');
+  for (const cd of (cs.customAudioDirs || [])) {
+    const rb = el('button', `✕ Usuń: ${cd}`, 'mini-btn');
+    rb.onclick = async () => {
+      await coachApi({ action: 'update_coach_settings', profileId: $('profileSelect').value, removeAudioDir: cd });
+      showToast('Usunięto własny folder.');
+      void loadView('settings');
+    };
+    customWrap.append(rb);
+  }
+  const tokInput = el('input');
+  tokInput.type = 'password';
+  tokInput.placeholder = cs.driveTokenConfigured ? 'Token Google Drive aktywny w sesji (wklej nowy aby nadpisać)' : 'Opcjonalny sesyjny Bearer token Google Drive (tylko RAM)';
+  const saveTokBtn = el('button', 'Zapisz token sesyjny Drive');
+  saveTokBtn.onclick = async () => {
+    const res = await coachApi({ action: 'update_coach_settings', profileId: $('profileSelect').value, driveAccessToken: tokInput.value.trim() });
+    if (res.ok) {
+      tokInput.value = '';
+      showToast('Token Drive zapisany w pamięci sesji.');
+      void loadView('settings');
+    }
+  };
+  const retSel = el('select');
+  for (const d of [0, 7, 30]) {
+    const o = el('option', d === 0 ? '0 dni (usuwaj przeterminowane od razu)' : `${d} dni`);
+    o.value = String(d);
+    if (Number(cs.retentionDays ?? 7) === d) o.selected = true;
+    retSel.append(o);
+  }
+  retSel.onchange = async () => {
+    await coachApi({ action: 'update_coach_settings', profileId: $('profileSelect').value, retentionDays: Number(retSel.value) });
+    showToast(`Zapisano retencję: ${retSel.value} dni.`);
+  };
+  const purgeNowBtn = el('button', 'Wyczyść przeterminowane nagrania teraz');
+  purgeNowBtn.onclick = async () => {
+    const res = await coachApi({ action: 'purge_media_now', profileId: $('profileSelect').value, retentionDays: Number(retSel.value) });
+    showToast(`Usunięto plików: ${res.deletedCount ?? 0}`);
+    void loadView('settings');
+  };
+  const rowDir = el('div', '', 'btn-row'); rowDir.append(addDirBtn, saveTokBtn);
+  const rowRet = el('div', '', 'btn-row'); rowRet.append(retSel, purgeNowBtn);
+  driveBox.append(
+    el('div', 'Aktywnie skanowane foldery MP3/WAV:', 'wallet-title'),
+    detectedList,
+    customWrap,
+    dirInput,
+    tokInput,
+    rowDir,
+    el('div', `Polityka retencji lokalnych nagrań${cs.lastPurgeAtUtc ? ` (ostatnie czyszczenie: ${cs.lastPurgeAtUtc.slice(0, 16)})` : ''}:`, 'wallet-title'),
+    rowRet
+  );
+  body.append(cardSection('Synchronizacja Google Drive / foldery lokalne i retencja', driveBox));
+
   const sdBox = el('div', '', 'form-stack');
   const recToggle = el('input'); recToggle.type = 'checkbox'; recToggle.checked = sdSessionConsent;
   const aiToggle = el('input'); aiToggle.type = 'checkbox'; aiToggle.checked = sdSessionCloudAi;
@@ -1281,8 +1477,18 @@ function renderSettings(data, body) {
   const cliCmd = `powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -File "C:\\workspace\\FF-Coach-work\\scripts\\Invoke-CoachStreamDeck.ps1" -Action start_daily_drill -Profile ${data.profileId}`;
   const cliBox = el('pre', `Komenda dla Elgato Stream Deck MK.2 (System -> Open):\n${cliCmd}\n\nDostępne -Action: start_training | stop_recording | analyze_last_meeting | analyze_last_utterance | show_top_feedback | start_daily_drill\n(Dla nagrywania/analizy dopisz: -Consent -CloudAiAuthorized)`, 'quote-box');
   cliBox.style.whiteSpace = 'pre-wrap';
-  sdBox.append(el('p', `Stan mikrofonu WASAPI: ${recState}`, 'muted-text'), l1, l2, cliBox);
-  body.append(cardSection('Elgato Stream Deck MK.2 i mikrofon WASAPI (FF-225 / FF-212)', sdBox));
+  const genSdBtn = el('button', 'Wygeneruj 6 gotowych skrótów .cmd dla Stream Decka', 'btn-accent');
+  const sdPackInfo = el('p', cs.streamDeckOutDir ? `Folder docelowy skrótów .cmd: ${cs.streamDeckOutDir}` : '', 'muted-text');
+  genSdBtn.onclick = async () => {
+    const res = await coachApi({ action: 'generate_stream_deck_pack', profileId: $('profileSelect').value });
+    if (res.ok) {
+      sdPackInfo.textContent = `Wygenerowano ${(res.files || []).length} skrótów .cmd w: ${res.outDir}`;
+      showToast('Wygenerowano paczkę przycisków dla Elgato Stream Deck MK.2!');
+    }
+  };
+  const azText = `Azure Pronunciation Assessment: ${cs.azureSpeechConfigured ? 'SKONFIGUROWANE (AZURE_SPEECH_KEY aktywny)' : 'nieaktywne (działa lokalny analizator PL->EN $0.00)'}`;
+  sdBox.append(el('p', `Stan mikrofonu WASAPI: ${recState}`, 'muted-text'), el('p', azText, 'muted-text'), l1, l2, genSdBtn, sdPackInfo, cliBox);
+  body.append(cardSection('Elgato Stream Deck MK.2, mikrofon WASAPI i Azure Speech', sdBox));
 }
 
 function renderApiUsage(data, body) {
@@ -1311,6 +1517,79 @@ function renderApiUsage(data, body) {
     el('p', `Zarezerwowane w locie: $${Number(w.heldUsd ?? 0).toFixed(4)} · Pozostały limit PoC ($2.00): $${Number(w.pocRemainingUsd ?? 2).toFixed(4)}`)
   ));
   body.append(cardSection('Katalog modeli i stawek OpenAI', tbl));
+
+  // FF-234 20-Sample Benchmark & Calibration Gate
+  const bWrap = el('div', '', 'form-stack');
+  const bCloudChk = el('input'); bCloudChk.type = 'checkbox';
+  const bCloudLbl = el('label', '', 'form-inline');
+  bCloudLbl.append(bCloudChk, el('span', 'Zgoda na płatny benchmark PoC w chmurze (20 próbek, limit twardy $2.00)'));
+  const bBtns = el('div', '', 'btn-row');
+  const bOfflineBtn = el('button', 'Uruchom benchmark offline 20 próbek ($0.00)', 'btn-accent');
+  const bCloudBtn = el('button', 'Kalibracja PoC w chmurze (max $2.00)');
+  bOfflineBtn.onclick = async () => {
+    bOfflineBtn.disabled = true;
+    try {
+      const res = await coachApi({ action: 'run_benchmark', profileId: $('profileSelect').value, useCloudAi: false });
+      if (res.ok) {
+        showToast('Benchmark offline (20 próbek PL/EN) zakończony.');
+        void loadView('api_usage');
+      }
+    } finally { bOfflineBtn.disabled = false; }
+  };
+  bCloudBtn.onclick = async () => {
+    if (!bCloudChk.checked) {
+      showToast('Zaznacz zgodę na płatny benchmark PoC w chmurze.');
+      return;
+    }
+    bCloudBtn.disabled = true;
+    try {
+      const res = await coachApi({ action: 'run_benchmark', profileId: $('profileSelect').value, useCloudAi: true, cloudAiAuthorized: true });
+      if (res.ok) {
+        showToast('Kalibracja PoC w chmurze zakończona.');
+        void loadView('api_usage');
+      } else {
+        showToast(`Wstrzymano: ${res.reason}`);
+      }
+    } catch (err) {
+      showToast(`Błąd kalibracji: ${err.message}`);
+    } finally { bCloudBtn.disabled = false; }
+  };
+  bBtns.append(bOfflineBtn, bCloudBtn);
+  bWrap.append(bCloudLbl, bBtns);
+
+  const lb = data.latestBenchmark;
+  if (lb && lb.variants) {
+    const badgeCls = lb.calibratedZeroToHundredReady ? 'gate-ok' : 'gate-warn';
+    const badgeTxt = lb.calibratedZeroToHundredReady
+      ? 'SKALA 0–100 SKALIBROWANA (Go/No-Go PASS w chmurze)'
+      : `Skala tymczasowa 1–5 (${lb.mode} · rekomendowany wariant: ${lb.recommendedVariant || 'brak'})`;
+    bWrap.append(el('div', el('span', badgeTxt, `gate-badge ${badgeCls}`)));
+    const bTbl = el('table', '', 'data-table');
+    const btHead = el('thead');
+    const bhr = el('tr');
+    for (const h of ['Wariant', 'Próbki', 'Accuracy', 'Cytaty', 'Halucynacje', 'StdDev', 'Koszt', 'Go/No-Go']) bhr.append(el('th', h));
+    btHead.append(bhr);
+    const btBody = el('tbody');
+    for (const v of Object.values(lb.variants)) {
+      const tr = el('tr');
+      for (const val of [
+        v.variant,
+        `${v.evaluatedCount}/${v.targetCount}`,
+        v.avgAccuracy,
+        `${Math.round((v.quoteMatchRate || 0) * 100)}%`,
+        `${Math.round((v.hallucinationRate || 0) * 100)}%`,
+        v.repeatabilityStdDev,
+        `$${Number(v.totalCostUsd || 0).toFixed(4)}`,
+        v.goNoGo
+      ]) {
+        tr.append(el('td', String(val)));
+      }
+      btBody.append(tr);
+    }
+    bTbl.append(btHead, btBody);
+    bWrap.append(bTbl);
+  }
+  body.append(cardSection('Kalibracja jakości i bramki Go/No-Go (FF-234 · 20 próbek PL/EN)', bWrap));
 }
 
 const RENDERERS = {

@@ -1,0 +1,197 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { computeVadAndAcoustics } from '../coach/vad-segmenter.mjs';
+import { listDriveRecordingsViaCli, downloadDriveMp3ViaCli } from '../coach/session-catalog.mjs';
+import { CoachProfileVault } from '../coach/profile-vault.mjs';
+import { readCoachBudgetConfig, CoachBudgetGuard } from '../coach/coach-budget-guard.mjs';
+import { TrainingPlanner } from '../coach/training-planner.mjs';
+import { createCoachApiHandler, readCoachSettings } from '../coach/explorer-coach-routes.mjs';
+import { analyzeEnglishPronunciationLocal, assessWithAzureSpeech } from '../coach/pronunciation-engine.mjs';
+
+test('Audio Quality Gate detects clean SNR + contour vs clipping distortion and low SNR', () => {
+  const sr = 16000;
+  // 1. Clean clip: 0.6s quiet silence (-60 dB) + 1.4s 180 Hz speech (~-10 dB)
+  const clean = new Int16Array(sr * 2);
+  for (let i = Math.round(0.6 * sr); i < sr * 2; i += 1) {
+    clean[i] = Math.round(10000 * Math.sin((2 * Math.PI * 180 * i) / sr));
+  }
+  const cleanRes = computeVadAndAcoustics({ pcm16Samples: clean, sampleRateHz: sr });
+  assert.equal(cleanRes.objectiveMetrics.qualityGrade, 'good');
+  assert.ok(cleanRes.objectiveMetrics.snrDb > 20, `Expected SNR > 20 dB, got ${cleanRes.objectiveMetrics.snrDb}`);
+  assert.equal(cleanRes.objectiveMetrics.clippingRatioPct, 0);
+  assert.ok(cleanRes.objectiveMetrics.contour && cleanRes.objectiveMetrics.contour.points.length >= 12);
+
+  // 2. Clipped clip: saturating amplitude +/- 32767
+  const clipped = new Int16Array(sr * 1);
+  for (let i = 0; i < clipped.length; i += 1) {
+    clipped[i] = i % 2 === 0 ? 32767 : -32767;
+  }
+  const clipRes = computeVadAndAcoustics({ pcm16Samples: clipped, sampleRateHz: sr });
+  assert.ok(clipRes.objectiveMetrics.qualityWarnings.includes('clipping_detected'));
+  assert.equal(clipRes.objectiveMetrics.qualityGrade, 'poor');
+
+  // 3. Low SNR clip: 0.6s loud noise floor (-14 dB) + 1.4s quiet speech (-10 dB)
+  const noisy = new Int16Array(sr * 2);
+  for (let i = 0; i < Math.round(0.6 * sr); i += 1) {
+    noisy[i] = Math.round(4500 * Math.sin((2 * Math.PI * 60 * i) / sr));
+  }
+  for (let i = Math.round(0.6 * sr); i < sr * 2; i += 1) {
+    noisy[i] = Math.round(8000 * Math.sin((2 * Math.PI * 180 * i) / sr));
+  }
+  const noisyRes = computeVadAndAcoustics({ pcm16Samples: noisy, sampleRateHz: sr });
+  assert.ok(noisyRes.objectiveMetrics.qualityWarnings.includes('low_snr'), `Expected low_snr, got ${noisyRes.objectiveMetrics.qualityWarnings}`);
+});
+
+test('Native Google Drive API adapter lists & downloads MP3 without external gdrive CLI', async () => {
+  const mp3Payload = Buffer.from([0xff, 0xfb, 0x90, 0x00, 1, 2, 3, 4]);
+  const mockFetch = async url => {
+    const u = String(url);
+    if (u.includes('alt=media')) {
+      return {
+        ok: true,
+        status: 200,
+        async arrayBuffer() { return mp3Payload.buffer.slice(mp3Payload.byteOffset, mp3Payload.byteOffset + mp3Payload.byteLength); }
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      async json() {
+        return {
+          files: [
+            { id: 'drv-1', name: 'Dec 10, 12-06 PM-2026-12-10T11-06-02.000Z.mp3', mimeType: 'audio/mpeg', size: '1048576' }
+          ]
+        };
+      }
+    };
+  };
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ff-coach-drvapi-'));
+  const lsRes = await listDriveRecordingsViaCli({
+    driveAccessToken: 'tok-test',
+    fetchImpl: mockFetch,
+    indexCachePath: path.join(dir, 'cache.json')
+  });
+  assert.equal(lsRes.ok, true);
+  assert.equal(lsRes.source, 'gdrive_api');
+  assert.equal(lsRes.files.length, 1);
+
+  const outMp3 = path.join(dir, 'dl.mp3');
+  const dlRes = await downloadDriveMp3ViaCli({
+    fileId: 'drv-1',
+    destPath: outMp3,
+    driveAccessToken: 'tok-test',
+    fetchImpl: mockFetch
+  });
+  assert.equal(dlRes.sizeBytes, mp3Payload.length);
+  assert.ok(fs.existsSync(outMp3));
+});
+
+test('Settings, retention purge, Stream Deck .cmd generator & 20-sample Go/No-Go benchmark work offline without secret leaks', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ff-coach-upg-'));
+  const customSyncDir = path.join(dir, 'MyDriveSync');
+  const recDir = path.join(dir, 'Recordings');
+  const sdDir = path.join(dir, 'StreamDeck');
+  const settingsPath = path.join(dir, 'coach-settings.json');
+  fs.mkdirSync(customSyncDir, { recursive: true });
+  fs.mkdirSync(recDir, { recursive: true });
+
+  // Expired WAV (>10 days old) + fresh WAV
+  const oldWav = path.join(recDir, 'old.wav');
+  const newWav = path.join(recDir, 'new.wav');
+  fs.writeFileSync(oldWav, Buffer.alloc(64));
+  fs.writeFileSync(newWav, Buffer.alloc(64));
+  const oldTime = new Date(Date.now() - 12 * 86_400_000);
+  fs.utimesSync(oldWav, oldTime, oldTime);
+
+  const vault = new CoachProfileVault({
+    rootDir: path.join(dir, 'vault'),
+    masterSecret: 'test-upgrades-secret-0123456789'
+  });
+  const guard = new CoachBudgetGuard({
+    config: readCoachBudgetConfig(path.resolve('config/coach-budget-2026-12-13.json'), { today: '2026-12-14' }),
+    ledgerPath: path.join(dir, 'ledger.json')
+  });
+  const trainingPlanner = new TrainingPlanner({ vault });
+  const api = createCoachApiHandler({
+    vault,
+    budgetGuard: guard,
+    trainingPlanner,
+    recordingsDir: recDir,
+    settingsPath
+  });
+
+  // 1. Custom directory + secret-free settings + session Drive token
+  const missingRes = await api({ action: 'update_coach_settings', profileId: 'prywatne', addAudioDir: path.join(dir, 'DoesNotExist') });
+  assert.equal(missingRes.ok, false);
+
+  const updRes = await api({
+    action: 'update_coach_settings',
+    profileId: 'prywatne',
+    addAudioDir: customSyncDir,
+    retentionDays: 7,
+    driveAccessToken: 'ya29.super-secret-oauth-token'
+  });
+  assert.equal(updRes.ok, true);
+  assert.equal(updRes.coachSettings.driveTokenConfigured, true);
+  assert.ok(updRes.coachSettings.detectedAudioDirs.some(d => d.toLowerCase() === customSyncDir.toLowerCase()));
+  const rawSettingsText = fs.readFileSync(settingsPath, 'utf8');
+  assert.ok(!rawSettingsText.includes('ya29.super-secret-oauth-token'), 'Bearer token must NEVER be persisted in plain JSON');
+
+  // 2. Purge expired media
+  const purgeRes = await api({ action: 'purge_media_now', profileId: 'prywatne', retentionDays: 7 });
+  assert.equal(purgeRes.ok, true);
+  assert.equal(purgeRes.deletedCount, 1);
+  assert.equal(fs.existsSync(oldWav), false);
+  assert.equal(fs.existsSync(newWav), true);
+
+  // 3. Stream Deck 6-button .cmd pack
+  const sdRes = await api({ action: 'generate_stream_deck_pack', profileId: 'prywatne', outDir: sdDir });
+  assert.equal(sdRes.ok, true);
+  assert.equal(sdRes.files.length, 6);
+  for (const f of sdRes.files) {
+    assert.ok(fs.existsSync(f.path), `Missing .cmd launcher: ${f.path}`);
+  }
+  assert.equal(readCoachSettings(settingsPath).streamDeckOutDir, sdDir);
+
+  // 4. FF-234 20-sample Benchmark (offline $0.00 + cloud gate check)
+  const blockedCloud = await api({ action: 'run_benchmark', profileId: 'prywatne', useCloudAi: true, cloudAiAuthorized: false });
+  assert.equal(blockedCloud.ok, false);
+  assert.equal(blockedCloud.reason, 'cloud_ai_authorization_required');
+
+  const benchRes = await api({ action: 'run_benchmark', profileId: 'prywatne', useCloudAi: false });
+  assert.equal(benchRes.ok, true);
+  assert.equal(benchRes.benchmark.datasetCount, 20);
+  assert.equal(benchRes.benchmark.calibratedZeroToHundredReady, false, 'Offline benchmark must never unlock 0-100 scale');
+  assert.equal(benchRes.benchmark.variants.transcript_only.goNoGo, 'GO');
+  assert.equal(benchRes.benchmark.variants.specialist_acoustics.goNoGo, 'GO');
+
+  const viewData = await api({ action: 'get_view_data', view: 'api_usage', profileId: 'prywatne' });
+  assert.ok(viewData.latestBenchmark && viewData.latestBenchmark.variants);
+  assert.equal(guard.getWalletStatus().spentUsd, 0, 'Offline benchmark costs $0.00');
+});
+
+test('English Pronunciation & Stress Engine detects Polish-L1 phoneme targets and keeps Azure opt-in fail-closed', async () => {
+  const enText = 'Iwo 00:04: We think this priority strategy and weekly workflow schedule need executive monitoring today.';
+  const plOnly = 'Iwo 00:04: Zamykamy dzisiejsze spotkanie i potwierdzamy termin wdrożenia.';
+
+  assert.equal(analyzeEnglishPronunciationLocal({ transcriptText: plOnly, userSpeaker: 'Iwo' }).status, 'not_applicable');
+
+  const pron = analyzeEnglishPronunciationLocal({
+    transcriptText: enText,
+    userSpeaker: 'Iwo',
+    acousticMetrics: { syllableRateHz: 5.8 }
+  });
+  assert.equal(pron.status, 'evaluated');
+  assert.ok(pron.focusTargets.some(t => t.id === 'th_dental'));
+  assert.ok(pron.focusTargets.some(t => t.id === 'velar_ng'));
+  assert.ok(pron.stressWords.some(w => w.word === 'strategy'));
+  assert.ok(pron.paceHint && pron.paceHint.includes('syl/s'));
+
+  const noCfg = await assessWithAzureSpeech({ wavPath: 'none.wav', speechKey: '', region: '' });
+  assert.equal(noCfg.ok, false);
+  assert.equal(noCfg.reason, 'azure_speech_not_configured');
+});

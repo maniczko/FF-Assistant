@@ -103,7 +103,13 @@ export function computeVadAndAcoustics({
         rhetoricalPauseRatioPct: 0,
         syllableRateHz: null,
         syllableRateStdDev: null,
-        paceVariabilityPct: null
+        paceVariabilityPct: null,
+        noiseFloorDb: null,
+        snrDb: null,
+        clippingRatioPct: 0,
+        qualityGrade: 'poor',
+        qualityWarnings: ['empty_audio'],
+        contour: null
       }
     };
   }
@@ -112,12 +118,15 @@ export function computeVadAndAcoustics({
   const totalFrames = Math.floor(pcm16Samples.length / samplesPerFrame);
   const frameDb = [];
   const rawActive = [];
+  let clippingCount = 0;
 
   for (let f = 0; f < totalFrames; f += 1) {
     const start = f * samplesPerFrame;
     let sumSq = 0;
     for (let i = start; i < start + samplesPerFrame; i += 1) {
-      const s = pcm16Samples[i] / 32768;
+      const raw = pcm16Samples[i];
+      if (Math.abs(raw) >= 32400) clippingCount += 1;
+      const s = raw / 32768;
       sumSq += s * s;
     }
     const rms = Math.sqrt(sumSq / samplesPerFrame);
@@ -369,6 +378,51 @@ export function computeVadAndAcoustics({
     paceVariabilityPct = rateMean > 0 ? Math.round((rateStd / rateMean) * 100) : 0;
   }
 
+  // Audio Quality / SNR / Clipping Gate
+  const silenceDbs = frameDb.filter((_, idx) => !active[idx]);
+  const speechMeanDbVal = speechDbs.length ? meanOf(speechDbs) : -90;
+  const noiseFloorDbVal = silenceDbs.length
+    ? Math.max(-90, meanOf(silenceDbs))
+    : Math.max(-90, minSpeechDb - 6);
+  const snrDb = speechDbs.length ? Number(Math.max(0, speechMeanDbVal - noiseFloorDbVal).toFixed(1)) : null;
+  const noiseFloorDb = Number(noiseFloorDbVal.toFixed(1));
+  const totalAnalyzedSamples = Math.max(1, totalFrames * samplesPerFrame);
+  const clippingRatioPct = Number(((clippingCount / totalAnalyzedSamples) * 100).toFixed(3));
+  const qualityWarnings = [];
+  if (snrDb !== null && snrDb < 12) qualityWarnings.push('low_snr');
+  if (clippingRatioPct > 0.5) qualityWarnings.push('clipping_detected');
+  if (speechMs < 1200) qualityWarnings.push('short_clip');
+  const qualityGrade = (clippingRatioPct > 1.5 || (snrDb !== null && snrDb < 8) || speechDbs.length === 0)
+    ? 'poor'
+    : (qualityWarnings.length ? 'warn' : 'good');
+
+  // Compact prosody contour (<= 100 bins) for Canvas visualization
+  let contour = null;
+  if (totalFrames > 0) {
+    const targetBins = Math.min(100, Math.max(12, totalFrames));
+    const binSize = totalFrames / targetBins;
+    const points = [];
+    for (let b = 0; b < targetBins; b += 1) {
+      const f0Idx = Math.floor(b * binSize);
+      const fEnd = Math.min(totalFrames, Math.max(f0Idx + 1, Math.floor((b + 1) * binSize)));
+      const dbs = [];
+      const f0s = [];
+      for (let f = f0Idx; f < fEnd; f += 1) {
+        dbs.push(frameDb[f]);
+        if (framePitchHz[f] !== null) f0s.push(framePitchHz[f]);
+      }
+      points.push({
+        tSec: Number((((f0Idx + fEnd) * 0.5 * frameMs) / 1000).toFixed(2)),
+        db: Number(Math.max(-90, meanOf(dbs)).toFixed(1)),
+        f0: f0s.length ? Math.round(meanOf(f0s)) : null
+      });
+    }
+    contour = {
+      stepMs: Math.round(binSize * frameMs),
+      points
+    };
+  }
+
   return {
     durationMs: totalMs,
     speechMs,
@@ -397,7 +451,13 @@ export function computeVadAndAcoustics({
       rhetoricalPauseRatioPct,
       syllableRateHz,
       syllableRateStdDev,
-      paceVariabilityPct
+      paceVariabilityPct,
+      noiseFloorDb,
+      snrDb,
+      clippingRatioPct,
+      qualityGrade,
+      qualityWarnings,
+      contour
     }
   };
 }

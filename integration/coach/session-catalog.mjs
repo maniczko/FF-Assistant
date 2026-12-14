@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { listDriveFolderFiles, driveFetchWithBackoff } from './google-drive-source.mjs';
 
 const execFileAsync = promisify(execFile);
 const FIREFLIES_GRAPHQL_URL = 'https://api.fireflies.ai/graphql';
@@ -88,16 +89,19 @@ export function discoverLocalAudioDirectories({
       path.join(userProfile, 'My Drive', 'Fireflies Meetings', 'Recordings')
     );
   }
-  for (const driveLetter of ['G:', 'D:', 'E:']) {
+  for (const driveLetter of ['G:', 'H:', 'D:', 'E:', 'F:']) {
     candidates.push(
       `${driveLetter}\\Mój dysk\\Fireflies Meetings\\Recordings`,
-      `${driveLetter}\\My Drive\\Fireflies Meetings\\Recordings`
+      `${driveLetter}\\My Drive\\Fireflies Meetings\\Recordings`,
+      `${driveLetter}\\Mój dysk`,
+      `${driveLetter}\\My Drive`
     );
   }
   if (oneDrive) {
     candidates.push(
       path.join(oneDrive, 'Recordings'),
-      path.join(oneDrive, 'Nagrania')
+      path.join(oneDrive, 'Nagrania'),
+      path.join(oneDrive, 'Fireflies Meetings', 'Recordings')
     );
   }
   const seen = new Set();
@@ -181,6 +185,8 @@ export async function listDriveRecordingsViaCli({
   accountEmail = 'iwo.czajka@gmail.com',
   indexCachePath = null,
   localDirs = [],
+  driveAccessToken = '',
+  fetchImpl = globalThis.fetch,
   execFileImpl = execFileAsync
 } = {}) {
   const normalizeList = items => {
@@ -224,6 +230,18 @@ export async function listDriveRecordingsViaCli({
   }
 
   try {
+    const token = String(driveAccessToken || process.env.GOOGLE_DRIVE_ACCESS_TOKEN || '').trim();
+    if (token) {
+      const apiFiles = await listDriveFolderFiles({ folderId, accessToken: token, fetchImpl });
+      const mp3s = normalizeList([...localFound, ...(Array.isArray(apiFiles) ? apiFiles : [])]);
+      if (indexCachePath) {
+        try {
+          fs.mkdirSync(path.dirname(indexCachePath), { recursive: true });
+          fs.writeFileSync(indexCachePath, JSON.stringify(mp3s), 'utf8');
+        } catch {}
+      }
+      return { ok: true, errorCode: null, source: 'gdrive_api', files: mp3s };
+    }
     const { stdout } = await execFileImpl('gdrive', ['readonly', 'ls', folderId, '--max', '0', '--json'], {
       env: { ...process.env, AGY_ACCOUNT: accountEmail },
       encoding: 'utf8',
@@ -233,6 +251,9 @@ export async function listDriveRecordingsViaCli({
     const mp3s = normalizeList([...localFound, ...(Array.isArray(parsed) ? parsed : [])]);
     return { ok: true, errorCode: null, source: 'gdrive_cli', files: mp3s };
   } catch (err) {
+    if (localFound.length > 0) {
+      return { ok: true, errorCode: null, source: 'local_folder', files: normalizeList(localFound) };
+    }
     if (indexCachePath && fs.existsSync(indexCachePath)) {
       try {
         const cached = JSON.parse(fs.readFileSync(indexCachePath, 'utf8'));
@@ -240,14 +261,12 @@ export async function listDriveRecordingsViaCli({
         return { ok: true, errorCode: null, source: 'drive_index_cache', files: mp3s };
       } catch {}
     }
-    if (localFound.length > 0) {
-      return { ok: true, errorCode: null, source: 'local_folder', files: normalizeList(localFound) };
-    }
     const msg = String(err?.stderr || err?.message || '');
-    const isQuota = /403|rateLimitExceeded/i.test(msg);
+    const isQuota = /403|rateLimitExceeded|gdrive_http_(?:403|429)/i.test(msg);
+    const isAuth = /gdrive_http_401/i.test(msg);
     return {
       ok: false,
-      errorCode: isQuota ? 'gdrive_rate_limited' : 'gdrive_unavailable',
+      errorCode: isQuota ? 'gdrive_rate_limited' : (isAuth ? 'gdrive_unauthorized' : 'gdrive_unavailable'),
       source: 'none',
       files: []
     };
@@ -258,9 +277,21 @@ export async function downloadDriveMp3ViaCli({
   fileId,
   destPath,
   accountEmail = 'iwo.czajka@gmail.com',
+  driveAccessToken = '',
+  fetchImpl = globalThis.fetch,
   execFileImpl = execFileAsync
 } = {}) {
   fs.mkdirSync(path.dirname(destPath), { recursive: true });
+  const token = String(driveAccessToken || process.env.GOOGLE_DRIVE_ACCESS_TOKEN || '').trim();
+  if (token) {
+    const url = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(String(fileId))}?alt=media`;
+    const res = await driveFetchWithBackoff(url, { accessToken: token, fetchImpl });
+    const ab = await res.arrayBuffer();
+    const buf = Buffer.from(ab);
+    if (!buf.length) throw Error('gdrive_download_empty');
+    fs.writeFileSync(destPath, buf);
+    return { destPath: path.resolve(destPath), sizeBytes: buf.length };
+  }
   await execFileImpl('gdrive', ['readonly', 'download', String(fileId), '--out', path.resolve(destPath)], {
     env: { ...process.env, AGY_ACCOUNT: accountEmail },
     encoding: 'utf8',

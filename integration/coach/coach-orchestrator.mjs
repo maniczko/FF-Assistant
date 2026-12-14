@@ -12,6 +12,7 @@ import { splitAudioIntoClips, MockOfflineProvider } from './speech-analysis-prov
 import { preEstimateCoachCost } from './coach-budget-guard.mjs';
 import { buildLocalCoachDraft, extractSpeakerTurnSpans } from './coach-report-engine.mjs';
 import { remapSlicedNotesToOriginal } from './session-catalog.mjs';
+import { analyzeEnglishPronunciationLocal, assessWithAzureSpeech } from './pronunciation-engine.mjs';
 
 export function buildHybridTerraInstruction({
   userSpeaker = 'Speaker 1',
@@ -483,6 +484,27 @@ export class CoachOrchestrator {
         }
       : (computedPaceWpm ? { paceWpm: computedPaceWpm, ...(paceWpmStdDev !== null ? { paceWpmStdDev } : {}) } : null);
 
+    let azureAssessment = null;
+    if (audioMeta?.format === 'wav' && process.env.AZURE_SPEECH_KEY && process.env.AZURE_SPEECH_REGION && cloudAiAuthorized) {
+      try {
+        const refSample = wordsText.slice(0, 900);
+        if (/\b(?:the|and|we|with|for)\b/i.test(refSample)) {
+          azureAssessment = await assessWithAzureSpeech({
+            wavPath: audioMeta.filePath,
+            referenceText: refSample,
+            speechKey: process.env.AZURE_SPEECH_KEY,
+            region: process.env.AZURE_SPEECH_REGION
+          });
+        }
+      } catch {}
+    }
+    const pronunciationProfile = analyzeEnglishPronunciationLocal({
+      transcriptText,
+      userSpeaker,
+      acousticMetrics: acousticWithPace,
+      azureAssessment
+    });
+
     const validatedReport = buildLocalCoachDraft({
       meetingId,
       profileId,
@@ -492,7 +514,8 @@ export class CoachOrchestrator {
       durationMs,
       acousticMetrics: acousticWithPace,
       rawAiReport: aiResult?.rawReport || null,
-      hasAudio: Boolean(audioMeta)
+      hasAudio: Boolean(audioMeta),
+      pronunciationProfile
     });
 
     if (reservationId) {

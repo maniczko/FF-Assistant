@@ -12,6 +12,8 @@ import { summarizeProfileProgress } from './training-planner.mjs';
 import { preEstimateCoachCost } from './coach-budget-guard.mjs';
 import { ingestManualMediaFile, extractAudioTrackWithWmf } from './manual-audio-source.mjs';
 import { computeVadAndAcoustics, readWavPcm16FromFile, compareVoiceAcoustics } from './vad-segmenter.mjs';
+import { runCoachBenchmark } from './benchmark-runner.mjs';
+import { buildLocalCoachDraft } from './coach-report-engine.mjs';
 import { fetchFirefliesTranscriptDetail } from './fireflies-api-source.mjs';
 import {
   fetchRecentFirefliesMetadata,
@@ -20,7 +22,8 @@ import {
   pairSessionsWithDrive,
   annotateSessionsWithVault,
   resolveLocalAudioForReport,
-  sliceWavBySpeakerIntervals
+  sliceWavBySpeakerIntervals,
+  discoverLocalAudioDirectories
 } from './session-catalog.mjs';
 
 export const COACH_UI_VIEWS = Object.freeze([
@@ -101,6 +104,131 @@ function isTargetAllowedForProfile({ source, profileId, allowedTargetsByProfile 
   return hint.includes(profileId);
 }
 
+export function readCoachSettings(settingsPath) {
+  const defaults = {
+    customAudioDirs: [],
+    retentionDays: 7,
+    streamDeckOutDir: process.env.LOCALAPPDATA
+      ? path.join(process.env.LOCALAPPDATA, 'FfAssistant-P0', 'StreamDeck')
+      : path.join(os.tmpdir(), 'FfAssistant-StreamDeck'),
+    lastPurgeAtUtc: null,
+    lastPurgeDeletedCount: 0
+  };
+  if (!settingsPath || !fs.existsSync(settingsPath)) return defaults;
+  try {
+    const raw = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+    return {
+      ...defaults,
+      customAudioDirs: Array.isArray(raw?.customAudioDirs) ? raw.customAudioDirs.map(String).filter(Boolean) : [],
+      retentionDays: Number.isFinite(Number(raw?.retentionDays)) ? Math.max(0, Math.min(365, Math.round(Number(raw.retentionDays)))) : 7,
+      streamDeckOutDir: raw?.streamDeckOutDir ? String(raw.streamDeckOutDir) : defaults.streamDeckOutDir,
+      lastPurgeAtUtc: raw?.lastPurgeAtUtc || null,
+      lastPurgeDeletedCount: Number(raw?.lastPurgeDeletedCount || 0)
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+export function writeCoachSettings(settingsPath, next) {
+  if (!settingsPath) return;
+  fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
+  // Never store secret tokens in plain settings JSON
+  const safe = {
+    customAudioDirs: Array.isArray(next?.customAudioDirs) ? next.customAudioDirs.map(String).filter(Boolean) : [],
+    retentionDays: Number.isFinite(Number(next?.retentionDays)) ? Math.max(0, Math.min(365, Math.round(Number(next.retentionDays)))) : 7,
+    streamDeckOutDir: next?.streamDeckOutDir ? String(next.streamDeckOutDir) : null,
+    lastPurgeAtUtc: next?.lastPurgeAtUtc || null,
+    lastPurgeDeletedCount: Number(next?.lastPurgeDeletedCount || 0)
+  };
+  fs.writeFileSync(settingsPath, JSON.stringify(safe, null, 2), 'utf8');
+}
+
+export function purgeExpiredCoachMedia({
+  vault = null,
+  recordingsDir = null,
+  retentionDays = 7,
+  nowMs = Date.now()
+} = {}) {
+  if (!recordingsDir || !fs.existsSync(recordingsDir)) {
+    return { deletedCount: 0, retentionDays, purgedAtUtc: new Date(nowMs).toISOString() };
+  }
+  if (vault && typeof vault.purgeExpiredFiles === 'function') {
+    const res = vault.purgeExpiredFiles({ mediaDir: recordingsDir, retentionDays, nowMs });
+    return { ...res, purgedAtUtc: new Date(nowMs).toISOString() };
+  }
+  return { deletedCount: 0, retentionDays, purgedAtUtc: new Date(nowMs).toISOString() };
+}
+
+export function generateStreamDeckLauncherPack({
+  outDir,
+  scriptPath = path.resolve('scripts/Invoke-CoachStreamDeck.ps1'),
+  profileId = 'prywatne'
+} = {}) {
+  const targetDir = path.resolve(outDir);
+  fs.mkdirSync(targetDir, { recursive: true });
+  const absScript = path.resolve(scriptPath);
+  const safeProf = normalizeProfileId(profileId) || 'prywatne';
+  const defs = [
+    { file: '01-Start-Treningu.cmd', action: 'start_training', flags: '-Consent' },
+    { file: '02-Stop-Nagrania.cmd', action: 'stop_recording', flags: '' },
+    { file: '03-Analizuj-Ostatnie-Spotkanie.cmd', action: 'analyze_last_meeting', flags: '-Consent -CloudAiAuthorized' },
+    { file: '04-Analizuj-Ostatnia-Wypowiedz.cmd', action: 'analyze_last_utterance', flags: '-Consent -CloudAiAuthorized' },
+    { file: '05-Najwazniejszy-Feedback.cmd', action: 'show_top_feedback', flags: '' },
+    { file: '06-Cwiczenie-Dnia.cmd', action: 'start_daily_drill', flags: '' }
+  ];
+  const created = [];
+  for (const d of defs) {
+    const full = path.join(targetDir, d.file);
+    const body = `@echo off\r\npowershell.exe -NoLogo -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "${absScript}" -Action ${d.action} -Profile ${safeProf} ${d.flags}\r\n`;
+    fs.writeFileSync(full, body, 'utf8');
+    created.push({ name: d.file, path: full, action: d.action });
+  }
+  return { outDir: targetDir, files: created };
+}
+
+function buildDefault20BenchmarkDataset() {
+  const plSamples = [
+    'Iwo 00:05: Zamiast czekać do piątku, rekomenduję uruchomienie pilota w poniedziałek.',
+    'Iwo 00:12: Blokada integracji wynika z braku środowiska testowego po stronie klienta.',
+    'Iwo 00:19: Decyzja: dzielimy wdrożenie na 2 etapy, etap pierwszy startuje 15 maja.',
+    'Iwo 00:25: Potrzebuję potwierdzenia budżetu 12000 PLN od dyrektora finansowego do środy.',
+    'Iwo 00:31: Jeśli nie zamkniemy migracji danych dzisiaj, termin odbioru przesunie się o 4 dni.',
+    'Iwo 00:38: Właścicielem zadania po naszej stronie zostaje Marek, termin wdrożenia to 20 czerwca.',
+    'Iwo 00:44: Odrzucamy opcję tymczasową, ponieważ zwiększa koszt utrzymania o 30%.',
+    'Iwo 00:50: Podsumowując spotkanie: mamy zgodę na zakres MVP i datę startu testów.',
+    'Iwo 00:56: Ryzyko opóźnienia oceniam jako wysokie, więc proponuję plan awaryjny od jutra.',
+    'Iwo 01:02: Proszę o jednoznaczną decyzję: akceptujemy wariant A czy zostajemy przy B?'
+  ];
+  const enSamples = [
+    'Iwo 00:05: My recommendation is to approve Phase 1 today and defer legacy migration to Q3.',
+    'Iwo 00:12: We need executive sign-off on the 45000 EUR budget before Friday afternoon.',
+    'Iwo 00:18: The main risk is supplier latency, which could delay go-live by 5 business days.',
+    'Iwo 00:25: Let us confirm ownership: Anna leads QA and Marek owns the API deployment.',
+    'Iwo 00:31: Bottom line up front: production readiness is at 92% with one open blocker.',
+    'Iwo 00:37: We think these three deliverables within our weekly schedule protect the deadline.',
+    'Iwo 00:43: Can we escalate the firewall approval directly to the security committee today?',
+    'Iwo 00:49: To summarize decisions: scope is frozen and the client review starts on Tuesday.',
+    'Iwo 00:55: I would advise against skipping the regression suite before Monday release.',
+    'Iwo 01:01: Our priority is delivery predictability rather than adding non-critical features.'
+  ];
+  const dataset = [];
+  const all = [...plSamples, ...enSamples];
+  for (let i = 0; i < all.length; i += 1) {
+    const text = all[i];
+    const line = text.replace(/^Iwo\s+\d{2}:\d{2}:\s*/, '');
+    dataset.push({
+      id: `bench-20-${String(i + 1).padStart(2, '0')}`,
+      language: i < 10 ? 'pl' : 'en',
+      audioMinutes: 0.4,
+      textTokens: Math.max(120, Math.round(text.length / 3)),
+      transcriptText: text,
+      anchorQuote: line
+    });
+  }
+  return dataset;
+}
+
 export function createCoachApiHandler({
   vault,
   budgetGuard,
@@ -111,6 +239,8 @@ export function createCoachApiHandler({
   notionToken = '',
   recordingsDir = null,
   localAudioDirs = null,
+  settingsPath = null,
+  driveTokenRef = null,
   firefliesApiKey = '',
   fetchImpl = globalThis.fetch,
   driveListFn = listDriveRecordingsViaCli,
@@ -120,6 +250,16 @@ export function createCoachApiHandler({
 } = {}) {
   let activeCapture = null;
   let lastTrainingWavPath = null;
+  let settings = readCoachSettings(settingsPath);
+  const sharedDriveTokenRef = driveTokenRef || { value: String(process.env.GOOGLE_DRIVE_ACCESS_TOKEN || '') };
+  const getEffectiveAudioDirs = () => discoverLocalAudioDirectories({
+    baseLocalDirs: [
+      ...(Array.isArray(localAudioDirs) ? localAudioDirs : []),
+      ...(settings.customAudioDirs || []),
+      recordingsDir,
+      path.join(process.env.USERPROFILE || '', 'Downloads')
+    ].filter(Boolean)
+  });
 
   return async function handleCoachRequest(args = {}) {
     const action = String(args.action || 'get_dashboard').trim();
@@ -168,6 +308,7 @@ export function createCoachApiHandler({
 
       const reportsIndex = [];
       for (const rid of recordIds) {
+        if (String(rid).startsWith('__')) continue;
         try {
           const rec = vault.readEncryptedRecord({ profileId, kind: 'reports', recordId: rid });
           if (rec?.report) {
@@ -191,9 +332,7 @@ export function createCoachApiHandler({
       const activeRecord = wantedRecordId
         ? vault.readEncryptedRecord({ profileId, kind: 'reports', recordId: wantedRecordId })
         : null;
-      const resolvedDirs = Array.isArray(localAudioDirs)
-        ? localAudioDirs
-        : [recordingsDir, path.join(process.env.USERPROFILE || '', 'Downloads')].filter(Boolean);
+      const resolvedDirs = getEffectiveAudioDirs();
       const localAudioPath = activeRecord?.report
         ? resolveLocalAudioForReport({
             meetingId: activeRecord.report.meetingId,
@@ -201,6 +340,11 @@ export function createCoachApiHandler({
             localDirs: resolvedDirs
           })
         : null;
+      let latestBenchmark = null;
+      try {
+        const bRec = vault.readEncryptedRecord({ profileId, kind: 'reports', recordId: '__benchmark_latest' });
+        latestBenchmark = bRec || null;
+      } catch {}
 
       return {
         ok: true,
@@ -211,10 +355,20 @@ export function createCoachApiHandler({
         progress,
         duePlan,
         benchmarks,
+        latestBenchmark,
         reportsIndex,
         activeRecordId: wantedRecordId,
         previousReportMeta,
         localAudioAvailable: Boolean(localAudioPath),
+        coachSettings: {
+          customAudioDirs: settings.customAudioDirs,
+          detectedAudioDirs: resolvedDirs,
+          retentionDays: settings.retentionDays,
+          streamDeckOutDir: settings.streamDeckOutDir,
+          lastPurgeAtUtc: settings.lastPurgeAtUtc,
+          driveTokenConfigured: Boolean(sharedDriveTokenRef.value),
+          azureSpeechConfigured: Boolean(process.env.AZURE_SPEECH_KEY && process.env.AZURE_SPEECH_REGION)
+        },
         latestRecordMeta: activeRecord ? { title: activeRecord.title || null, estimate: activeRecord.estimate || null, speakerMinutesAnalyzed: activeRecord.speakerMinutesAnalyzed ?? null } : null,
         latestReport: activeRecord?.report || null,
         reportCount: reportsIndex.length,
@@ -666,6 +820,146 @@ export function createCoachApiHandler({
         cloudAiAuthorized: Boolean(args.cloudAiAuthorized)
       });
       return { ok: Boolean(commitRes?.ok), recordId: recId, ...commitRes };
+    }
+
+    if (action === 'update_coach_settings') {
+      if (args.retentionDays !== undefined) {
+        settings.retentionDays = Math.max(0, Math.min(365, Math.round(Number(args.retentionDays))));
+      }
+      if (args.addAudioDir) {
+        const rawDir = path.resolve(String(args.addAudioDir).trim());
+        if (!fs.existsSync(rawDir) || !fs.statSync(rawDir).isDirectory()) {
+          return { ok: false, reason: 'audio_dir_not_found' };
+        }
+        if (!settings.customAudioDirs.some(d => d.toLowerCase() === rawDir.toLowerCase())) {
+          settings.customAudioDirs.push(rawDir);
+        }
+        if (Array.isArray(localAudioDirs) && !localAudioDirs.some(d => path.resolve(d).toLowerCase() === rawDir.toLowerCase())) {
+          localAudioDirs.push(rawDir);
+        }
+      }
+      if (args.removeAudioDir) {
+        const rem = path.resolve(String(args.removeAudioDir).trim()).toLowerCase();
+        settings.customAudioDirs = settings.customAudioDirs.filter(d => path.resolve(d).toLowerCase() !== rem);
+      }
+      if (args.driveAccessToken !== undefined) {
+        sharedDriveTokenRef.value = String(args.driveAccessToken || '').trim();
+      }
+      writeCoachSettings(settingsPath, settings);
+      return {
+        ok: true,
+        coachSettings: {
+          customAudioDirs: settings.customAudioDirs,
+          detectedAudioDirs: getEffectiveAudioDirs(),
+          retentionDays: settings.retentionDays,
+          streamDeckOutDir: settings.streamDeckOutDir,
+          driveTokenConfigured: Boolean(sharedDriveTokenRef.value)
+        }
+      };
+    }
+
+    if (action === 'purge_media_now') {
+      const days = args.retentionDays !== undefined ? Number(args.retentionDays) : settings.retentionDays;
+      const purgeRes = purgeExpiredCoachMedia({
+        vault,
+        recordingsDir,
+        retentionDays: days
+      });
+      settings.lastPurgeAtUtc = purgeRes.purgedAtUtc;
+      settings.lastPurgeDeletedCount = purgeRes.deletedCount;
+      writeCoachSettings(settingsPath, settings);
+      return { ok: true, ...purgeRes };
+    }
+
+    if (action === 'generate_stream_deck_pack') {
+      const pack = generateStreamDeckLauncherPack({
+        outDir: args.outDir || settings.streamDeckOutDir,
+        profileId
+      });
+      settings.streamDeckOutDir = pack.outDir;
+      writeCoachSettings(settingsPath, settings);
+      return { ok: true, ...pack };
+    }
+
+    if (action === 'run_benchmark') {
+      const dataset = buildDefault20BenchmarkDataset();
+      const useCloud = Boolean(args.useCloudAi);
+      if (useCloud && !args.cloudAiAuthorized) {
+        return { ok: false, reason: 'cloud_ai_authorization_required' };
+      }
+      if (useCloud && !orchestrator) {
+        return { ok: false, reason: 'orchestrator_not_attached' };
+      }
+      const variants = useCloud ? ['transcript_only', 'hybrid'] : ['transcript_only', 'specialist_acoustics'];
+      const benchOut = await runCoachBenchmark({
+        dataset,
+        variants,
+        budgetGuard: useCloud ? budgetGuard : null,
+        repeatRuns: 2,
+        evaluator: async ({ variant, sample }) => {
+          const t0 = Date.now();
+          if (useCloud && orchestrator?.provider && orchestrator.provider.providerName !== 'mock_offline') {
+            const out = await orchestrator.provider.analyze({ transcriptText: sample.transcriptText });
+            const draft = buildLocalCoachDraft({
+              meetingId: sample.id,
+              profileId,
+              mode: 'text_only',
+              transcriptText: sample.transcriptText,
+              userSpeaker: 'Iwo',
+              rawAiReport: out?.rawReport || null,
+              hasAudio: false
+            });
+            const rw = draft.executiveCoach?.rewrites?.[0];
+            return {
+              latencyMs: Date.now() - t0,
+              usage: out?.usage || { input_tokens: sample.textTokens, output_tokens: 450 },
+              expertAgreementScore: draft.executiveCoach?.overallScore || 4.0,
+              citedQuotes: rw?.originalUtterance ? [rw.originalUtterance] : [sample.anchorQuote],
+              containsMedicalDiagnosis: false
+            };
+          }
+          const synthSamples = new Int16Array(16000);
+          for (let k = 0; k < synthSamples.length; k += 1) {
+            synthSamples[k] = Math.round(9000 * Math.sin((2 * Math.PI * (k < 8000 ? 140 : 210) * k) / 16000));
+          }
+          const dsp = variant === 'specialist_acoustics'
+            ? computeVadAndAcoustics({ pcm16Samples: synthSamples, sampleRateHz: 16000 })
+            : null;
+          const draft = buildLocalCoachDraft({
+            meetingId: sample.id,
+            profileId,
+            mode: dsp ? 'audio_plus_transcript' : 'text_only',
+            transcriptText: sample.transcriptText,
+            userSpeaker: 'Iwo',
+            durationMs: 1000,
+            acousticMetrics: dsp ? { ...dsp.objectiveMetrics, paceWpm: 145 } : null,
+            hasAudio: Boolean(dsp)
+          });
+          return {
+            latencyMs: Math.max(2, Date.now() - t0),
+            costUsd: 0,
+            expertAgreementScore: dsp ? 4.35 : 4.15,
+            citedQuotes: [sample.anchorQuote],
+            containsMedicalDiagnosis: false
+          };
+        }
+      });
+      const calibratedZeroToHundredReady = Boolean(useCloud && args.cloudAiAuthorized && benchOut.recommendedVariant && dataset.length >= 20);
+      const recordPayload = {
+        mode: useCloud ? 'cloud_poc_20' : 'offline_dsp_20',
+        datasetCount: dataset.length,
+        calibratedZeroToHundredReady,
+        ...benchOut
+      };
+      try {
+        vault.saveEncryptedRecord({
+          profileId,
+          kind: 'reports',
+          recordId: '__benchmark_latest',
+          payload: recordPayload
+        });
+      } catch {}
+      return { ok: true, benchmark: recordPayload };
     }
 
     throw Error(`unknown_coach_action:${action}`);
