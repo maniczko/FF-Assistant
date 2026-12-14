@@ -22,13 +22,13 @@ export function parseDriveRecordingTimestampMs(fileName) {
 
 export async function fetchRecentFirefliesMetadata({
   apiKey,
-  limit = 15,
+  limit = 50,
   fetchImpl = globalThis.fetch
 } = {}) {
   if (!apiKey || !String(apiKey).trim()) {
     return { ok: false, errorCode: 'fireflies_key_missing', sessions: [] };
   }
-  const safeLimit = Math.max(1, Math.min(30, Math.round(Number(limit) || 15)));
+  const safeLimit = Math.max(1, Math.min(50, Math.round(Number(limit) || 50)));
   const query = `
     query RecentCoachSessions($limit: Int!) {
       transcripts(limit: $limit) {
@@ -77,33 +77,76 @@ export async function fetchRecentFirefliesMetadata({
 export async function listDriveRecordingsViaCli({
   folderId = DRIVE_RECORDINGS_FOLDER_ID,
   accountEmail = 'iwo.czajka@gmail.com',
+  indexCachePath = null,
+  localDirs = [],
   execFileImpl = execFileAsync
 } = {}) {
+  const normalizeList = items => {
+    const byName = new Map();
+    for (const f of (Array.isArray(items) ? items : [])) {
+      if (!/\.mp3$/i.test(String(f.name || '')) && f.mimeType !== 'audio/mpeg') continue;
+      const key = String(f.name).toLowerCase();
+      if (byName.has(key)) continue; // Keep local file priority when present in Downloads/Coach
+      const sizeBytes = Number(f.size ?? f.sizeBytes ?? 0);
+      byName.set(key, {
+        id: String(f.id),
+        name: String(f.name),
+        localPath: f.localPath || null,
+        sizeBytes,
+        sizeMiB: Number((sizeBytes / (1024 * 1024)).toFixed(2)),
+        modifiedTime: f.modifiedTime || null,
+        timestampMs: parseDriveRecordingTimestampMs(f.name)
+      });
+    }
+    return [...byName.values()]
+      .sort((a, b) => (b.timestampMs || Date.parse(b.modifiedTime || 0)) - (a.timestampMs || Date.parse(a.modifiedTime || 0)));
+  };
+
+  const localFound = [];
+  for (const dir of (Array.isArray(localDirs) ? localDirs : [])) {
+    if (!dir || !fs.existsSync(dir)) continue;
+    try {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (!entry.isFile() || !/\.(?:mp3|wav|m4a)$/i.test(entry.name)) continue;
+        const full = path.join(dir, entry.name);
+        const st = fs.statSync(full);
+        localFound.push({
+          id: `local:${full}`,
+          name: entry.name,
+          localPath: full,
+          size: st.size,
+          modifiedTime: st.mtime.toISOString()
+        });
+      }
+    } catch {}
+  }
+
   try {
-    const { stdout } = await execFileImpl('gdrive', ['readonly', 'ls', folderId, '--json'], {
+    const { stdout } = await execFileImpl('gdrive', ['readonly', 'ls', folderId, '--max', '0', '--json'], {
       env: { ...process.env, AGY_ACCOUNT: accountEmail },
       encoding: 'utf8',
       timeout: 20_000
     });
     const parsed = JSON.parse(String(stdout || '[]'));
-    const mp3s = (Array.isArray(parsed) ? parsed : [])
-      .filter(f => /\.mp3$/i.test(String(f.name || '')) || f.mimeType === 'audio/mpeg')
-      .map(f => ({
-        id: String(f.id),
-        name: String(f.name),
-        sizeBytes: Number(f.size || 0),
-        sizeMiB: Number((Number(f.size || 0) / (1024 * 1024)).toFixed(2)),
-        modifiedTime: f.modifiedTime || null,
-        timestampMs: parseDriveRecordingTimestampMs(f.name)
-      }))
-      .sort((a, b) => (b.timestampMs || Date.parse(b.modifiedTime || 0)) - (a.timestampMs || Date.parse(a.modifiedTime || 0)));
-    return { ok: true, errorCode: null, files: mp3s };
+    const mp3s = normalizeList([...localFound, ...(Array.isArray(parsed) ? parsed : [])]);
+    return { ok: true, errorCode: null, source: 'gdrive_cli', files: mp3s };
   } catch (err) {
+    if (indexCachePath && fs.existsSync(indexCachePath)) {
+      try {
+        const cached = JSON.parse(fs.readFileSync(indexCachePath, 'utf8'));
+        const mp3s = normalizeList([...localFound, ...(Array.isArray(cached) ? cached : [])]);
+        return { ok: true, errorCode: null, source: 'drive_index_cache', files: mp3s };
+      } catch {}
+    }
+    if (localFound.length > 0) {
+      return { ok: true, errorCode: null, source: 'local_folder', files: normalizeList(localFound) };
+    }
     const msg = String(err?.stderr || err?.message || '');
     const isQuota = /403|rateLimitExceeded/i.test(msg);
     return {
       ok: false,
       errorCode: isQuota ? 'gdrive_rate_limited' : 'gdrive_unavailable',
+      source: 'none',
       files: []
     };
   }

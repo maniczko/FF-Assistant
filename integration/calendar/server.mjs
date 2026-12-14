@@ -16,6 +16,7 @@ import { TrainingPlanner } from '../coach/training-planner.mjs';
 import { CoachOrchestrator } from '../coach/coach-orchestrator.mjs';
 import { MockOfflineProvider, TerraTextProvider, AstraAudioProvider } from '../coach/speech-analysis-provider.mjs';
 import { createCoachApiHandler } from '../coach/explorer-coach-routes.mjs';
+import { listDriveRecordingsViaCli } from '../coach/session-catalog.mjs';
 
 async function loadCalendarDetails(archive, rows, { full = false, limit = 15 } = {}) {
   const out = [];
@@ -230,12 +231,19 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
           }
         })
       : null;
+    const indexCachePath = join(coachRoot, 'drive-recordings-index.json');
+    const localRecDir = join(coachRoot, 'Recordings');
+    const downloadsDir = join(process.env.USERPROFILE || '', 'Downloads');
     coachHandler = createCoachApiHandler({
       vault,
       budgetGuard,
       trainingPlanner,
       orchestrator,
-      firefliesApiKey: process.env.FIREFLIES_API_KEY || ''
+      firefliesApiKey: process.env.FIREFLIES_API_KEY || '',
+      driveListFn: () => listDriveRecordingsViaCli({
+        indexCachePath,
+        localDirs: [localRecDir, downloadsDir]
+      })
     });
   } catch {}
 

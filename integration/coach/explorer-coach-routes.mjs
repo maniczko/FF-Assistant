@@ -176,11 +176,11 @@ export function createCoachApiHandler({
       const ffKey = String(args.firefliesApiKey || firefliesApiKey || '').trim();
       const ffRes = await fetchRecentFirefliesMetadata({
         apiKey: ffKey,
-        limit: Number(args.limit || 15),
+        limit: Number(args.limit || 50),
         fetchImpl
       });
       const driveRes = args.includeDrive === false
-        ? { ok: false, errorCode: 'drive_skipped', files: [] }
+        ? { ok: false, errorCode: 'drive_skipped', source: 'none', files: [] }
         : await driveListFn();
       const paired = pairSessionsWithDrive(ffRes.sessions, driveRes.files);
       return {
@@ -189,6 +189,8 @@ export function createCoachApiHandler({
         firefliesError: ffRes.errorCode,
         driveOk: driveRes.ok,
         driveError: driveRes.errorCode,
+        driveSource: driveRes.source || 'none',
+        driveFileCount: (driveRes.files || []).length,
         sessions: paired
       };
     }
@@ -207,10 +209,16 @@ export function createCoachApiHandler({
 
       try {
         if (args.driveFileId && args.mode !== 'text_only') {
-          const mp3Path = path.join(tmpDir, `${crypto.randomUUID()}.mp3`);
+          const idStr = String(args.driveFileId);
+          let mp3Path;
+          if (idStr.startsWith('local:')) {
+            mp3Path = idStr.slice(6);
+          } else {
+            mp3Path = path.join(tmpDir, `${crypto.randomUUID()}.mp3`);
+            await driveDownloadFn({ fileId: idStr, destPath: mp3Path });
+          }
           const wavPath = path.join(tmpDir, `${crypto.randomUUID()}.wav`);
           const spkWavPath = path.join(tmpDir, `${crypto.randomUUID()}-speaker.wav`);
-          await driveDownloadFn({ fileId: String(args.driveFileId), destPath: mp3Path });
           await mediaConvertFn({ inputPath: mp3Path, outputWavPath: wavPath });
           const sliced = sliceWavBySpeakerIntervals({
             wavPath,

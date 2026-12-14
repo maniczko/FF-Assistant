@@ -16,6 +16,15 @@
   display: flex;
   flex-direction: column;
   gap: 14px;
+  width: auto;
+  max-height: none;
+  position: static;
+  overflow: visible;
+  padding: 0;
+}
+.coach-content {
+  min-width: 0;
+  overflow-x: auto;
 }
 .wallet-card,
 .streamdeck-panel,

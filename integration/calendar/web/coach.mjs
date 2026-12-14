@@ -362,8 +362,11 @@ function renderAudioLibrary(data, body) {
     fetchBtn.disabled = true;
     ffStatus.textContent = 'Ładowanie metadanych z Fireflies Pro i Google Drive...';
     try {
-      const res = await coachApi({ action: 'list_fireflies_and_drive', profileId: $('profileSelect').value, limit: 15 });
-      ffStatus.textContent = `Fireflies: ${res.firefliesOk ? 'OK' : res.firefliesError} · Google Drive MP3: ${res.driveOk ? 'OK' : res.driveError} · Załadowano: ${(res.sessions || []).length} sesji.`;
+      const res = await coachApi({ action: 'list_fireflies_and_drive', profileId: $('profileSelect').value, limit: 50 });
+      const driveInfo = res.driveOk
+        ? `OK (${res.driveSource}, ${res.driveFileCount} MP3)`
+        : res.driveError;
+      ffStatus.textContent = `Fireflies: ${res.firefliesOk ? 'OK' : res.firefliesError} · Google Drive MP3: ${driveInfo} · Załadowano: ${(res.sessions || []).length} sesji.`;
       sessionList.replaceChildren();
       const tbl = el('table', '', 'data-table');
       const thead = el('thead');
