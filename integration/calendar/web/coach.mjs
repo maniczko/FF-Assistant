@@ -174,6 +174,19 @@ function buildReportPicker(data, body) {
   body.append(bar);
 }
 
+function parseDim(raw) {
+  if (raw === null || raw === undefined) return { score: null, assessment: '' };
+  if (typeof raw === 'object') {
+    const s = Number(raw.score);
+    return {
+      score: Number.isFinite(s) ? s : null,
+      assessment: raw.assessment ? String(raw.assessment) : ''
+    };
+  }
+  const n = Number(raw);
+  return { score: Number.isFinite(n) ? n : null, assessment: '' };
+}
+
 function renderDashboard(data, body) {
   const rep = data.latestReport;
   if (!rep) {
@@ -207,8 +220,9 @@ function renderDashboard(data, body) {
     decisionCommunication: 'Decyzje'
   };
   const lowestDim = Object.entries(dims)
-    .filter(([, v]) => Number.isFinite(Number(v)))
-    .sort((a, b) => Number(a[1]) - Number(b[1]))[0] || null;
+    .map(([k, v]) => [k, parseDim(v).score])
+    .filter(([, s]) => s !== null)
+    .sort((a, b) => a[1] - b[1])[0] || null;
 
   const wpm = rep.voiceCoach?.objectiveMeasurements?.paceWpm;
   const perf = rep.meetingPerformanceCoach || {};
@@ -255,6 +269,33 @@ function renderDashboard(data, body) {
   );
   kpis.append(k4);
   body.append(kpis);
+
+  // Rozliczenie z poprzednich lekcji + Główny wzorzec nawykowy (1-on-1 Coaching)
+  const cont = rep.executiveCoach?.continuityCheck;
+  const habit = rep.executiveCoach?.dominantHabit;
+  if (cont || habit) {
+    const coachBox = el('div', '', 'form-stack');
+    if (cont?.previousFocus) {
+      const verdictCls = cont.verdict === 'Poprawa' ? 'gate-ok' : (cont.verdict === 'Regres' ? 'gate-warn' : 'gate-na');
+      const row = el('div', '', 'bench-row');
+      const hdr = el('div', '', 'bench-hdr');
+      hdr.append(el('strong', `Kontynuacja lekcji: ${cont.previousFocus}`), el('span', cont.verdict || 'Sprawdzenie', `gate-badge ${verdictCls}`));
+      row.append(hdr);
+      if (cont.observedOnThisMeeting) row.append(el('p', cont.observedOnThisMeeting, 'muted-text'));
+      coachBox.append(row);
+    }
+    if (habit?.name) {
+      const hRow = el('div', '', 'bench-row');
+      hRow.append(
+        el('div', `GŁÓWNY WZORZEC NAWYKOWY${habit.count ? ` (${habit.count}x na spotkaniu)` : ''}`, 'wallet-title'),
+        el('p', habit.name),
+        habit.businessImpact ? el('div', `Skutek biznesowy: ${habit.businessImpact}`, 'diag-box') : el('span'),
+        habit.weeklyRule ? el('div', `Zasada na kolejny tydzień: ${habit.weeklyRule}`, 'quote-box after') : el('span')
+      );
+      coachBox.append(hRow);
+    }
+    body.append(cardSection('Lekcja 1:1 — diagnoza nawyku i ciągłość postępów', coachBox));
+  }
 
   // Największa dźwignia komunikacyjna
   const topRewrite = (rep.executiveCoach?.rewrites || [])[0] || null;
@@ -545,8 +586,26 @@ function renderVoiceCoach(data, body) {
   body.append(cardSection('Pomiary obiektywne DSP ($0.00) na tle normy biznesowej',
     modeBar,
     benchList,
-    el('p', `Średnia wysokość głosu F0: ${obj.pitchMeanHz ? `${obj.pitchMeanHz} Hz` : 'n/a'} (parametr indywidualny, bez normy „dobry/zły”).`, 'muted-text')
+    el('p', `Średnia wysokość głosu F0: ${obj.pitchMeanHz ? `${obj.pitchMeanHz} Hz` : 'n/a'}${obj.fillerWordCount !== null && obj.fillerWordCount !== undefined ? ` · Wykryte wypełniacze (audio): ${obj.fillerWordCount}` : ''} · brak diagnoz medycznych.`, 'muted-text')
   ));
+
+  if (subj.strengthToKeep || (subj.motorFixes || []).length) {
+    const lessonWrap = el('div', '', 'form-stack');
+    if (subj.strengthToKeep) {
+      lessonWrap.append(el('div', `Mocna strona do utrzymania: ${subj.strengthToKeep}`, 'quote-box after'));
+    }
+    for (const fx of (subj.motorFixes || [])) {
+      const fxCard = el('div', '', 'rewrite-card');
+      fxCard.append(
+        el('div', `Korekta motoryczno-oddechowa: ${fx.title}`, 'wallet-title'),
+        fx.rootCause ? el('div', `Przyczyna fizyczna/rytmiczna: ${fx.rootCause}`, 'diag-box') : el('span'),
+        fx.drill ? el('p', `Ćwiczenie (1 min): ${fx.drill}`) : el('span'),
+        fx.targetCue ? el('div', `Kotwica przed odpowiedzią: „${fx.targetCue}”`, 'quote-box after') : el('span')
+      );
+      lessonWrap.append(fxCard);
+    }
+    body.append(cardSection('Lekcja trenera głosu — przyczyna i ćwiczenie', lessonWrap));
+  }
 
   const notesWrap = el('div', '', 'form-stack');
   const notes = subj.notes || [];
@@ -590,23 +649,25 @@ function renderExecutiveCoach(data, body) {
     ['executivePresence', 'Executive Presence'],
     ['decisionCommunication', 'Komunikacja decyzji']
   ]) {
-    const val = dims[key];
-    const has = val !== undefined && val !== null && Number.isFinite(Number(val));
+    const parsed = parseDim(dims[key]);
+    const has = parsed.score !== null;
     const item = el('div', '', 'dim-item');
     const hdr = el('div', '', 'dim-hdr');
-    hdr.append(el('span', label), el('strong', has ? `${val} / 5` : 'n/a'));
+    hdr.append(el('span', label), el('strong', has ? `${parsed.score} / 5` : 'n/a'));
     const track = el('div', '', 'dim-track');
     const fill = el('div', '', 'dim-fill');
-    fill.style.width = `${has ? Math.max(0, Math.min(100, (Number(val) / 5) * 100)) : 0}%`;
+    fill.style.width = `${has ? Math.max(0, Math.min(100, (parsed.score / 5) * 100)) : 0}%`;
     track.append(fill);
     item.append(hdr, track);
+    if (parsed.assessment) item.append(el('p', parsed.assessment, 'muted-text'));
     dimGrid.append(item);
   }
 
-  body.append(cardSection(`Executive Presence (ocena ${ex.overallScore ?? 'n/a'}/5)`,
-    el('p', ex.summary || ''),
-    dimGrid
-  ));
+  const execHeaderChildren = [el('p', ex.summary || ''), dimGrid];
+  if (ex.dominantHabit?.name) {
+    execHeaderChildren.push(el('div', `Główny nawyk do przepracowania${ex.dominantHabit.count ? ` (${ex.dominantHabit.count}x)` : ''}: ${ex.dominantHabit.name}${ex.dominantHabit.weeklyRule ? ` — Reguła: ${ex.dominantHabit.weeklyRule}` : ''}`, 'diag-box'));
+  }
+  body.append(cardSection(`Executive Presence (ocena ${ex.overallScore ?? 'n/a'}/5)`, ...execHeaderChildren));
 
   const rewrites = ex.rewrites || [];
   const frameworks = ['ALL', ...Array.from(new Set(rewrites.map(r => String(r.framework || 'BLUF').toUpperCase())))];
@@ -657,6 +718,16 @@ function renderExecutiveCoach(data, body) {
     card.append(hdr, cols);
     const diagText = rw.weaknessReason || rw.rationale;
     if (diagText) card.append(el('div', `Dlaczego to osłabia / uzasadnienie: ${diagText}`, 'diag-box'));
+    if (rw.interlocutorEffect) card.append(el('p', `Co się stało potem w rozmowie: ${rw.interlocutorEffect}`, 'muted-text'));
+    if (rw.directiveVersion || rw.collaborativeVersion) {
+      const varCols = el('div', '', 'rewrite-cols');
+      varCols.append(
+        el('div', rw.directiveVersion ? `Wariant dyrektywny (Zarząd):\n"${rw.directiveVersion}"` : 'Wariant dyrektywny: n/a', 'quote-box'),
+        el('div', rw.collaborativeVersion ? `Wariant partnerski (Klient):\n"${rw.collaborativeVersion}"` : 'Wariant partnerski: n/a', 'quote-box')
+      );
+      card.append(varCols);
+    }
+    if (rw.powerPhrase) card.append(el('div', `Kotwica przed spotkaniem (Power-Phrase): „${rw.powerPhrase}”`, 'quote-box after'));
     rwContainer.append(card);
   });
   body.append(cardSection(`Konkretne przykłady z nagrania (${shown.length}/${rewrites.length})`, filterRow, rwContainer));
@@ -706,7 +777,7 @@ function renderPolishCoach(data, body) {
   const kpis = el('div', '', 'kpi-grid');
   for (const [l, v] of [
     ['Ocena ogólna', `${pl.overallScore ?? 'n/a'} / 5`],
-    ['Dykcja', `${pl.dictionScore ?? 'n/a'} / 5`],
+    ['Dykcja (tor)', pl.dictionScore !== null && pl.dictionScore !== undefined ? `${pl.dictionScore} / 5` : 'w Voice Coach (audio)'],
     ['Klarowność', `${pl.clarityScore ?? 'n/a'} / 5`],
     ['Korpomowa', `${pl.corpSpeakCount ?? 0} wykryć`]
   ]) {

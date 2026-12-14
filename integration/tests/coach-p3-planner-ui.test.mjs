@@ -24,6 +24,8 @@ import {
   parseDriveRecordingTimestampMs,
   pairSessionsWithDrive,
   annotateSessionsWithVault,
+  mapSlicedMsToOriginalMs,
+  remapSlicedNotesToOriginal,
   sliceWavBySpeakerIntervals
 } from '../coach/session-catalog.mjs';
 import { serveCalendar } from '../calendar/server.mjs';
@@ -786,4 +788,162 @@ test('REQ-UI-01..10: preserves pitchStdDevHz, meeting gates, weaknessReason, add
   } finally {
     await new Promise(ok => server.close(ok));
   }
+});
+
+test('1-on-1 Coach precision: remaps sliced WAV timestamps to original MP3, anchors rewrites to Fireflies turns, passes continuity & computes speaker-only WPM', async () => {
+  // 1. Span remapping (speaker speaks at 60s..65s -> clip 0s..5s; note 00:02-00:04 -> 01:02-01:04)
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ff-coach-1on1-'));
+  const spans = [{ slicedStartMs: 0, slicedEndMs: 5000, originalStartMs: 60_000, originalEndMs: 65_000 }];
+  assert.equal(mapSlicedMsToOriginalMs(2500, spans), 62_500);
+  const remapped = remapSlicedNotesToOriginal(['00:02–00:04 – spadek energii na koncowce'], spans);
+  assert.equal(remapped[0], '01:02–01:04 – spadek energii na koncowce');
+
+  // 2. Turn-anchored rewrite timestamps (e.g. 31:37 = 1897000ms must NOT clamp to 65535ms)
+  const longTurnTranscript = [
+    'Speaker 2 00:10: Omowmy szczegoly sieciowe.',
+    'Speaker 1 31:37: Prosimy o wstrzymanie VPN na okres testow w styczniu.'
+  ].join('\n');
+  const rep = buildLocalCoachDraft({
+    meetingId: 'mtg-long',
+    profileId: 'prywatne',
+    mode: 'audio_plus_transcript',
+    transcriptText: longTurnTranscript,
+    userSpeaker: 'Speaker 1',
+    durationMs: 65_535,
+    hasAudio: true,
+    rawAiReport: {
+      executiveCoach: {
+        overallScore: 3,
+        dimensions: { clarity: { score: 3, assessment: 'Dobra struktura.' } },
+        dominantHabit: { name: 'Tryb proszacy', count: 3, businessImpact: 'Obniza pewnosc siebie.', weeklyRule: 'Zacznij od decyzji.' },
+        continuityCheck: { previousFocus: 'BLUF', observedOnThisMeeting: 'Lepsze otwarcie', verdict: 'Poprawa' },
+        rewrites: [{
+          timestampMs: 65535,
+          originalUtterance: 'Prosimy o wstrzymanie VPN na okres testow w styczniu.',
+          improvedExecutiveVersion: 'Rekomendacja: wstrzymujemy VPN na okres testow w styczniu.',
+          directiveVersion: 'Wstrzymujemy VPN na styczen.',
+          collaborativeVersion: 'Proponujemy wstrzymac VPN do stycznia — czy akceptujecie?',
+          powerPhrase: 'Rekomendacja na dzis: decyzja X.',
+          interlocutorEffect: 'Rozmowca potwierdzil brak blokady.',
+          framework: 'BLUF'
+        }]
+      },
+      voiceCoach: {
+        status: 'evaluated',
+        objectiveMeasurements: { fillerWordCount: 4 },
+        subjectiveObservations: {
+          dictionScore: 4,
+          intonationScore: 4,
+          sentenceEndingsQualityScore: 3,
+          strengthToKeep: 'Pewne akcenty w pytaniach.',
+          motorFixes: [{
+            title: 'Wygasanie koncowek',
+            rootCause: 'Brak oddechu przed puenta.',
+            drill: 'Wdech nosem na przecinku.',
+            targetCue: 'Kropka glosem'
+          }],
+          notes: remapped
+        }
+      }
+    }
+  });
+  assert.equal(rep.executiveCoach.rewrites[0].timestampMs, 1897_000);
+  assert.equal(rep.executiveCoach.dominantHabit.count, 3);
+  assert.equal(rep.executiveCoach.rewrites[0].directiveVersion, 'Wstrzymujemy VPN na styczen.');
+  assert.equal(rep.voiceCoach.objectiveMeasurements.fillerWordCount, 4);
+  assert.equal(rep.voiceCoach.subjectiveObservations.motorFixes[0].title, 'Wygasanie koncowek');
+
+  // 3. Continuity injection & speaker-only WPM inside CoachOrchestrator
+  const vault = new CoachProfileVault({ rootDir: dir, masterSecret: 'secret-1on1-key-0123456789' });
+  const config = readCoachBudgetConfig(CONFIG_PATH, { today: '2026-12-13' });
+  const guard = new CoachBudgetGuard({ config, ledgerPath: path.join(dir, 'ledger.json') });
+
+  vault.saveEncryptedRecord({
+    profileId: 'prywatne',
+    kind: 'reports',
+    recordId: 'prior_1',
+    payload: {
+      title: 'Prior',
+      report: {
+        ...rep,
+        reportId: 'rep-prior',
+        generatedAtUtc: '2026-12-01T10:00:00.000Z',
+        postMeetingSummary: { topImprovements: ['Ustalac termin na starcie'], nextDayDrill: 'BLUF 3x' }
+      }
+    }
+  });
+
+  const wavPath = path.join(dir, 'spk1.wav');
+  const sr = 16000;
+  const sec = 60; // 1.0 min
+  const pcmLen = sr * sec * 2;
+  const hdr = Buffer.alloc(44);
+  hdr.write('RIFF', 0, 'ascii');
+  hdr.writeUInt32LE(36 + pcmLen, 4);
+  hdr.write('WAVE', 8, 'ascii');
+  hdr.write('fmt ', 12, 'ascii');
+  hdr.writeUInt32LE(16, 16);
+  hdr.writeUInt16LE(1, 20);
+  hdr.writeUInt16LE(1, 22);
+  hdr.writeUInt32LE(sr, 24);
+  hdr.writeUInt32LE(sr * 2, 28);
+  hdr.writeUInt16LE(2, 32);
+  hdr.writeUInt16LE(16, 34);
+  hdr.write('data', 36, 'ascii');
+  hdr.writeUInt32LE(pcmLen, 40);
+  const body = Buffer.alloc(pcmLen);
+  for (let i = 0; i < sr * sec; i += 1) body.writeInt16LE(Math.round(4000 * Math.sin(2 * Math.PI * 180 * (i / sr))), i * 2);
+  fs.writeFileSync(wavPath, Buffer.concat([hdr, body]));
+
+  let capturedInstruction = '';
+  const terraSpy = {
+    providerName: 'openai_terra_spy',
+    async analyze({ instruction }) {
+      capturedInstruction = instruction;
+      return {
+        usage: { input_tokens: 400, output_tokens: 300 },
+        rawReport: { executiveCoach: { overallScore: 4, rewrites: [] } }
+      };
+    }
+  };
+  const astraSpy = {
+    providerName: 'openai_astra_spy',
+    async analyzeAudioClip() {
+      return {
+        usage: { input_tokens: 600, output_tokens: 150 },
+        rawReport: { voiceCoach: { status: 'evaluated', subjectiveObservations: { notes: ['00:02–00:04 – dobrze'] } } }
+      };
+    }
+  };
+
+  const orch = new CoachOrchestrator({
+    budgetGuard: guard,
+    vault,
+    provider: terraSpy,
+    audioProvider: astraSpy,
+    stateDir: path.join(dir, 'jobs')
+  });
+
+  // Other speaker has 200 words, Speaker 1 has exactly 10 words over 1.0 min -> paceWpm must be ~10 (not 210!)
+  const mixedText = [
+    `Speaker 2 00:01: ${Array(200).fill('kontekst').join(' ')}`,
+    'Speaker 1 01:02: Decyzja dzis to dziesiec krotkich slow dla testu predkosci mowy.'
+  ].join('\n');
+
+  const out = await orch.runPipeline({
+    meetingId: 'mtg-wpm-check',
+    title: 'Test WPM',
+    explicitProfile: 'prywatne',
+    recordingConsent: true,
+    cloudAiAuthorized: true,
+    audioFilePath: wavPath,
+    spanMappings: spans,
+    transcriptText: mixedText,
+    userSpeaker: 'Speaker 1'
+  });
+
+  assert.ok(capturedInstruction.includes('PREVIOUS_LESSON_GOALS'), 'Previous goals passed for continuity');
+  assert.ok(capturedInstruction.includes('Tryb proszacy'), 'Previous dominant habit included in continuity');
+  assert.equal(out.report.voiceCoach.objectiveMeasurements.paceWpm, 10);
+  assert.equal(out.report.voiceCoach.subjectiveObservations.notes[0], '01:02–01:04 – dobrze');
 });

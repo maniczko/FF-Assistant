@@ -336,6 +336,7 @@ export function createCoachApiHandler({
       const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ff-coach-ui-run-'));
       let audioFilePath = null;
       let slicedDurationMin = null;
+      let spanMappings = null;
 
       try {
         if (args.driveFileId && args.mode !== 'text_only') {
@@ -358,6 +359,7 @@ export function createCoachApiHandler({
           });
           audioFilePath = sliced.outWavPath;
           slicedDurationMin = Number((sliced.slicedDurationMs / 60_000).toFixed(2));
+          spanMappings = sliced.spanMappings || null;
         }
 
         const result = await orchestrator.runPipeline({
@@ -367,6 +369,7 @@ export function createCoachApiHandler({
           recordingConsent: Boolean(args.recordingConsent),
           cloudAiAuthorized: Boolean(args.cloudAiAuthorized),
           audioFilePath,
+          spanMappings,
           transcriptText: detail.transcriptText,
           userSpeaker: String(args.userSpeaker || 'Speaker 1'),
           language: args.language === 'en' ? 'en' : 'pl',

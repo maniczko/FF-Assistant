@@ -334,12 +334,29 @@ export function sliceWavBySpeakerIntervals({
 
   const bytesPerMs = 32; // 16kHz * 1ch * 16-bit
   const chunks = [];
+  const spanMappings = [];
+  let slicedCursorMs = 0;
   for (const sp of merged) {
     const bStart = Math.max(0, Math.floor(sp.startMs * bytesPerMs) & ~1);
     const bEnd = Math.min(pcmFull.length, Math.floor(sp.endMs * bytesPerMs) & ~1);
-    if (bEnd > bStart) chunks.push(pcmFull.subarray(bStart, bEnd));
+    if (bEnd > bStart) {
+      const sliceBuf = pcmFull.subarray(bStart, bEnd);
+      const chunkMs = Math.round(sliceBuf.length / bytesPerMs);
+      chunks.push(sliceBuf);
+      spanMappings.push({
+        slicedStartMs: slicedCursorMs,
+        slicedEndMs: slicedCursorMs + chunkMs,
+        originalStartMs: Math.round(bStart / bytesPerMs),
+        originalEndMs: Math.round(bEnd / bytesPerMs)
+      });
+      slicedCursorMs += chunkMs;
+    }
   }
   const slicedPcm = chunks.length ? Buffer.concat(chunks) : pcmFull;
+  if (!spanMappings.length) {
+    const totalMs = Math.round(pcmFull.length / bytesPerMs);
+    spanMappings.push({ slicedStartMs: 0, slicedEndMs: totalMs, originalStartMs: 0, originalEndMs: totalMs });
+  }
 
   const hdr = Buffer.alloc(44);
   hdr.write('RIFF', 0, 'ascii');
@@ -361,6 +378,41 @@ export function sliceWavBySpeakerIntervals({
   return {
     outWavPath: path.resolve(outWavPath),
     spanCount: merged.length,
-    slicedDurationMs: Math.round(slicedPcm.length / bytesPerMs)
+    slicedDurationMs: Math.round(slicedPcm.length / bytesPerMs),
+    spanMappings
   };
+}
+
+export function mapSlicedMsToOriginalMs(slicedMs, spanMappings = []) {
+  const ms = Math.max(0, Number(slicedMs) || 0);
+  if (!Array.isArray(spanMappings) || !spanMappings.length) return Math.round(ms);
+  for (const sp of spanMappings) {
+    if (ms >= sp.slicedStartMs && ms <= sp.slicedEndMs) {
+      return Math.round(sp.originalStartMs + Math.min(sp.originalEndMs - sp.originalStartMs, ms - sp.slicedStartMs));
+    }
+  }
+  const last = spanMappings[spanMappings.length - 1];
+  return Math.round(last.originalEndMs);
+}
+
+function fmtMmSs(ms) {
+  const total = Math.max(0, Math.round(Number(ms || 0) / 1000));
+  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+}
+
+export function remapSlicedNotesToOriginal(notes = [], spanMappings = []) {
+  if (!Array.isArray(notes) || !Array.isArray(spanMappings) || !spanMappings.length) return notes;
+  return notes.map(raw => {
+    const str = String(raw || '');
+    const m = /^(\d{2}):(\d{2})(?:\s*[–-]\s*(\d{2}):(\d{2}))?(.*)$/.exec(str.trim());
+    if (!m) return str;
+    const s1 = (Number(m[1]) * 60 + Number(m[2])) * 1000;
+    const orig1 = mapSlicedMsToOriginalMs(s1, spanMappings);
+    if (m[3] && m[4]) {
+      const s2 = (Number(m[3]) * 60 + Number(m[4])) * 1000;
+      const orig2 = Math.max(orig1, mapSlicedMsToOriginalMs(s2, spanMappings));
+      return `${fmtMmSs(orig1)}–${fmtMmSs(orig2)}${m[5]}`;
+    }
+    return `${fmtMmSs(orig1)}${m[5]}`;
+  });
 }

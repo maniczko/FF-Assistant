@@ -9,7 +9,67 @@ import { ingestManualMediaFile } from './manual-audio-source.mjs';
 import { computeVadAndAcoustics } from './vad-segmenter.mjs';
 import { splitAudioIntoClips, MockOfflineProvider } from './speech-analysis-provider.mjs';
 import { preEstimateCoachCost } from './coach-budget-guard.mjs';
-import { buildLocalCoachDraft } from './coach-report-engine.mjs';
+import { buildLocalCoachDraft, extractSpeakerTurnSpans } from './coach-report-engine.mjs';
+import { remapSlicedNotesToOriginal } from './session-catalog.mjs';
+
+export function buildHybridTerraInstruction({
+  userSpeaker = 'Speaker 1',
+  language = 'pl',
+  continuityHint = ''
+} = {}) {
+  const prevLine = continuityHint
+    ? `\nPREVIOUS_LESSON_GOALS: ${continuityHint}\nCheck whether those goals improved in this meeting and fill executiveCoach.continuityCheck.`
+    : '';
+  return `Act as a senior 1-on-1 C-level Executive Communication Coach analyzing ONLY "${userSpeaker}" in this business meeting (language: ${language === 'en' ? 'English' : 'Polish/English matching transcript'}).${prevLine}
+Return STRICT JSON with keys:
+- executiveCoach: {
+    overallScore (1-5),
+    summary (Polish 1-on-1 verdict without exposing private names),
+    recommendedFrameworks (array from BLUF/PREP/Pyramid/SCQA/STAR),
+    dimensions: { clarity, conciseness, executivePresence, decisionCommunication } (1-5 each),
+    dominantHabit: { name (e.g. "Miekki tryb proszacy / hedging"), count (integer occurrences across ${userSpeaker} turns), businessImpact (Polish), weeklyRule (1 concrete rule to break the habit) },
+    continuityCheck: { previousFocus, observedOnThisMeeting, verdict ("Poprawa"|"Bez zmian"|"Regres"|"Brak danych") },
+    rewrites: [{
+      timestampMs,
+      originalUtterance (EXACT verbatim substring from ${userSpeaker}),
+      improvedExecutiveVersion,
+      directiveVersion (short C-level assertive option),
+      collaborativeVersion (short client-partner option),
+      powerPhrase (1 short reusable anchor phrase <=12 words),
+      interlocutorEffect (what happened right after this utterance in conversation),
+      framework,
+      category,
+      weaknessReason (1 short Polish sentence why original weakens C-level authority),
+      rationale
+    }]
+  }
+- polishCoach: { status: "evaluated", overallScore (1-5), dictionScore: null, clarityScore (1-5), corpSpeakCount, observations (array of rhetorical/stylistic/hedging findings in Polish — NEVER rate ASR transcription typos as diction errors!) }
+- meetingPerformanceCoach: { overallScore (1-5), goalAchieved (bool), ownersAssigned (bool), deadlinesSpecified (bool), openDecisions (array of 0-4 unclosed decisions in Polish), estimatedWasteMinutes (number) }
+- postMeetingSummary: { topImprovements (array of 3 in Polish), topActions (array of 3 actionable steps in Polish), nextDayDrill (1 concrete 5-min exercise in Polish) }
+Rules: NEVER invent quotes not present verbatim in SOURCE_TEXT; preserve all numbers/dates; NEVER output medical diagnoses; do not expose personal or client names.`;
+}
+
+export function buildHybridAstraInstruction({ userSpeaker = 'Speaker 1' } = {}) {
+  return `Act as an experienced 1-on-1 Voice & Executive Presence Coach listening carefully to "${userSpeaker}". Focus ONLY on vocal delivery, breathing support, articulation, pace, pauses, intonation, monotony vs modulation, audible filler words ("yyy", "eee", "no", word repeats), and energy at sentence endings.
+Return STRICT JSON with key:
+- voiceCoach: {
+    status: "evaluated",
+    objectiveMeasurements: { fillerWordCount (integer count of audible filler words/hesitations heard in audio) },
+    subjectiveObservations: {
+      dictionScore (1-5),
+      intonationScore (1-5),
+      sentenceEndingsQualityScore (1-5),
+      strengthToKeep (1 concise Polish strength the speaker should preserve),
+      motorFixes: [{
+        title (Polish vocal/breathing issue name),
+        rootCause (physical/breathing/tempo cause, zero medical diagnosis),
+        drill (concrete 1-minute vocal/breathing exercise),
+        targetCue (short verbal anchor before speaking)
+      }] (at most 2 top fixes),
+      notes (array of 3-5 concrete Polish observations formatted strictly as "MM:SS–MM:SS – observation" relative to this clip)
+    }
+  }`;
+}
 
 export function inferProfileFromMetadata({
   explicitProfile = null,
@@ -86,6 +146,32 @@ export class CoachOrchestrator {
     }, null, 2), { encoding: 'utf8', mode: 0o600 });
   }
 
+  _loadPreviousCoachContext(profileId) {
+    try {
+      const ids = this.vault.listProfileRecordIds({ profileId, kind: 'reports' });
+      const recs = [];
+      for (const id of ids) {
+        try {
+          const rec = this.vault.readEncryptedRecord({ profileId, kind: 'reports', recordId: id });
+          if (rec?.report) recs.push(rec.report);
+        } catch {}
+      }
+      if (!recs.length) return '';
+      recs.sort((a, b) => String(a.generatedAtUtc || '').localeCompare(String(b.generatedAtUtc || '')));
+      const latest = recs[recs.length - 1];
+      const parts = [];
+      if (latest.executiveCoach?.dominantHabit?.name) {
+        parts.push(`Main habit=${latest.executiveCoach.dominantHabit.name}`);
+      }
+      const imps = (latest.postMeetingSummary?.topImprovements || []).slice(0, 3);
+      if (imps.length) parts.push(`Goals=${imps.join('; ')}`);
+      if (latest.postMeetingSummary?.nextDayDrill) parts.push(`Drill=${latest.postMeetingSummary.nextDayDrill}`);
+      return parts.join(' | ').slice(0, 500);
+    } catch {
+      return '';
+    }
+  }
+
   async runPipeline({
     jobId = crypto.randomUUID(),
     meetingId,
@@ -96,6 +182,7 @@ export class CoachOrchestrator {
     cloudAiAuthorized = false,
     allowNotionSync = false,
     audioFilePath = null,
+    spanMappings = null,
     transcriptText = '',
     userSpeaker = 'Iwo',
     language = 'pl',
@@ -283,15 +370,10 @@ export class CoachOrchestrator {
     let terraUsage = null;
     try {
       if (isPaidCloud && isHybridAudioAndText) {
+        const continuityHint = this._loadPreviousCoachContext(profileId);
         const terraOut = await this.provider.analyze({
           transcriptText,
-          instruction: `Analyze the communication of "${userSpeaker}" in this business meeting (language: ${language === 'en' ? 'English' : 'match transcript PL/EN'}).
-Return STRICT JSON with keys:
-- executiveCoach: { overallScore (1-5), summary (Polish executive assessment without exposing private names), recommendedFrameworks (array from BLUF/PREP/Pyramid/SCQA/STAR), dimensions: { clarity, conciseness, executivePresence, decisionCommunication }, rewrites: [{ timestampMs, originalUtterance (EXACT verbatim substring from ${userSpeaker}), improvedExecutiveVersion, framework, category, weaknessReason (1 short Polish sentence why original weakens C-level authority), rationale }] }
-- polishCoach: { status: "evaluated", overallScore (1-5), dictionScore (1-5), clarityScore (1-5), corpSpeakCount, observations (array in Polish) }
-- meetingPerformanceCoach: { overallScore (1-5), goalAchieved (bool), ownersAssigned (bool), deadlinesSpecified (bool), openDecisions (array of 0-4 unclosed decisions in Polish), estimatedWasteMinutes (number) }
-- postMeetingSummary: { topImprovements (array of 3 in Polish), topActions (array of 3 actionable steps in Polish), nextDayDrill (1 concrete 5-min exercise in Polish) }
-Rules: NEVER invent quotes not present verbatim in SOURCE_TEXT; preserve all numbers/dates; NEVER output medical diagnoses.`
+          instruction: buildHybridTerraInstruction({ userSpeaker, language, continuityHint })
         });
         terraUsage = terraOut?.usage || null;
         this.budgetGuard.settle({ reservationId: terraReservationId, usage: terraUsage, failed: false, reportId: `${meetingId}-terra` });
@@ -302,14 +384,16 @@ Rules: NEVER invent quotes not present verbatim in SOURCE_TEXT; preserve all num
           filePath: audioMeta.filePath,
           transcriptText: transcriptText.slice(0, 12000),
           mode: executionMode,
-          instruction: `Listen carefully to the audio clip of "${userSpeaker}". Focus ONLY on vocal delivery, articulation, pace, pauses, intonation, monotony vs modulation, filler words, and energy at sentence endings.
-Return STRICT JSON with key:
-- voiceCoach: { status: "evaluated", subjectiveObservations: { dictionScore (1-5), intonationScore (1-5), sentenceEndingsQualityScore (1-5), notes (array of 3-5 concrete Polish observations with approximate timestamps or patterns, zero medical diagnosis) } }`
+          instruction: buildHybridAstraInstruction({ userSpeaker })
         });
+        const rawVc = structuredClone(astraOut?.rawReport?.voiceCoach || { status: 'evaluated', subjectiveObservations: { dictionScore: 3.5, intonationScore: 3.5, sentenceEndingsQualityScore: 3.5, notes: [] } });
+        if (Array.isArray(spanMappings) && spanMappings.length && Array.isArray(rawVc?.subjectiveObservations?.notes)) {
+          rawVc.subjectiveObservations.notes = remapSlicedNotesToOriginal(rawVc.subjectiveObservations.notes, spanMappings);
+        }
         aiResult = {
           rawReport: {
             ...(terraOut?.rawReport || {}),
-            voiceCoach: astraOut?.rawReport?.voiceCoach || { status: 'evaluated', subjectiveObservations: { dictionScore: 3.5, intonationScore: 3.5, sentenceEndingsQualityScore: 3.5, notes: [] } }
+            voiceCoach: rawVc
           },
           usage: astraOut?.usage || null
         };
@@ -355,8 +439,15 @@ Return STRICT JSON with key:
       throw err;
     }
 
-    const computedPaceWpm = audioMeta && audioMeta.durationMinutes > 0 && transcriptText
-      ? Math.round(String(transcriptText).trim().split(/\s+/).length / Math.max(0.5, audioMeta.durationMinutes))
+    const turnsForWpm = transcriptText ? extractSpeakerTurnSpans(transcriptText) : [];
+    const speakerWantedLower = String(userSpeaker || '').trim().toLowerCase();
+    const userTurnsForWpm = turnsForWpm.filter(t => !speakerWantedLower || String(t.speaker || '').trim().toLowerCase() === speakerWantedLower);
+    const wordsText = userTurnsForWpm.length
+      ? userTurnsForWpm.map(t => t.text).join(' ')
+      : transcriptText;
+    const wordCount = wordsText ? wordsText.trim().split(/\s+/).filter(Boolean).length : 0;
+    const computedPaceWpm = audioMeta && audioMeta.durationMinutes > 0 && wordCount > 0
+      ? Math.round(wordCount / Math.max(0.5, audioMeta.durationMinutes))
       : null;
     const acousticWithPace = vad?.objectiveMetrics
       ? { ...vad.objectiveMetrics, ...(computedPaceWpm ? { paceWpm: computedPaceWpm } : {}) }

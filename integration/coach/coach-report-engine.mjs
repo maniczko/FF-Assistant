@@ -125,10 +125,31 @@ function assertCleanText(text, label) {
   return sanitizePlain(s, 1500);
 }
 
+export function extractSpeakerTurnSpans(transcriptText) {
+  const parsed = parseTranscriptTurns(transcriptText);
+  const rawTurns = Array.isArray(parsed?.turns) ? parsed.turns : [];
+  return rawTurns.map(t => {
+    let speaker = t.speaker || '';
+    let text = t.text || '';
+    let startMs = Number.isFinite(t.timestampSeconds) ? Math.round(t.timestampSeconds * 1000) : null;
+    // Also parse "Speaker 1 31:37: tekst" (Fireflies Pro format)
+    const mFf = /^(.+?)\s+(\d{1,2}:\d{2}(?::\d{2})?):\s*(.+)$/.exec(String(t.raw || ''));
+    if (mFf) {
+      speaker = sanitizePlain(mFf[1], 40);
+      const parts = mFf[2].split(':').map(n => Number.parseInt(n, 10));
+      const sec = parts.length === 3 ? (parts[0] * 3600 + parts[1] * 60 + parts[2]) : (parts[0] * 60 + parts[1]);
+      if (Number.isFinite(sec)) startMs = sec * 1000;
+      text = sanitizePlain(mFf[3], 1000);
+    }
+    return { speaker, startMs, text };
+  });
+}
+
 function enrichEnglishItemTo8Fields(item, speakerTurns = []) {
   const rawOrig = sanitizePlain(item?.original || item?.originalExcerpt || item?.excerpt || '', 400);
   const corrected = sanitizePlain(item?.corrected || item?.improved || rawOrig, 400);
-  const matchingTurn = speakerTurns.find(t => rawOrig && t.text.toLowerCase().includes(rawOrig.toLowerCase()));
+  const turnsArr = Array.isArray(speakerTurns) ? speakerTurns : [];
+  const matchingTurn = turnsArr.find(t => rawOrig && String(t.text || '').toLowerCase().includes(rawOrig.toLowerCase()));
   return {
     timestampMs: matchingTurn?.startMs ?? item?.timestampMs ?? null,
     originalUtterance: rawOrig,
@@ -155,7 +176,7 @@ export function buildLocalCoachDraft({
   rawAiReport = null,
   hasAudio = true
 } = {}) {
-  const turns = parseTranscriptTurns(transcriptText);
+  const turns = extractSpeakerTurnSpans(transcriptText);
   const englishLegacy = analyzeEnglishCommunication({
     transcriptText,
     userSpeaker,
@@ -189,6 +210,21 @@ export function buildLocalCoachDraft({
       summary: assertCleanText(rawAiReport?.executiveCoach?.summary || 'Komunikat czytelny; warto zaczynac rekomendacje od BLUF.', 'executive_summary'),
       frameworksUsed: rawAiReport?.executiveCoach?.recommendedFrameworks || ['BLUF', 'PREP'],
       dimensions: rawAiReport?.executiveCoach?.dimensions || {},
+      dominantHabit: rawAiReport?.executiveCoach?.dominantHabit
+        ? {
+            name: assertCleanText(rawAiReport.executiveCoach.dominantHabit.name || '', 'habit_name'),
+            count: Number(rawAiReport.executiveCoach.dominantHabit.count ?? 0) || null,
+            businessImpact: assertCleanText(rawAiReport.executiveCoach.dominantHabit.businessImpact || '', 'habit_impact'),
+            weeklyRule: assertCleanText(rawAiReport.executiveCoach.dominantHabit.weeklyRule || '', 'habit_rule')
+          }
+        : null,
+      continuityCheck: rawAiReport?.executiveCoach?.continuityCheck
+        ? {
+            previousFocus: assertCleanText(rawAiReport.executiveCoach.continuityCheck.previousFocus || '', 'cont_prev'),
+            observedOnThisMeeting: assertCleanText(rawAiReport.executiveCoach.continuityCheck.observedOnThisMeeting || '', 'cont_obs'),
+            verdict: sanitizePlain(rawAiReport.executiveCoach.continuityCheck.verdict || '', 60)
+          }
+        : null,
       rewrites: Array.isArray(rawAiReport?.executiveCoach?.rewrites) ? rawAiReport.executiveCoach.rewrites : []
     },
     voiceCoach: effectiveAudioMode
@@ -200,12 +236,23 @@ export function buildLocalCoachDraft({
             pitchMeanHz: acousticMetrics?.pitchMeanHz ?? aiVoice?.objectiveMeasurements?.pitchMeanHz ?? null,
             pitchStdDevHz: acousticMetrics?.pitchStdDevHz ?? aiVoice?.objectiveMeasurements?.pitchStdDevHz ?? null,
             dynamicRangeDb: acousticMetrics?.dynamicRangeDb ?? aiVoice?.objectiveMeasurements?.dynamicRangeDb ?? null,
-            fillerWordCount: acousticMetrics?.fillerWordCount ?? aiVoice?.objectiveMeasurements?.fillerWordCount ?? null
+            fillerWordCount: acousticMetrics?.fillerWordCount ?? aiVoice?.objectiveMeasurements?.fillerWordCount ?? aiVoice?.fillerWordCount ?? null
           },
           subjectiveObservations: {
             dictionScore: clampRubricScore(aiVoice?.subjectiveObservations?.dictionScore ?? 4.0),
             intonationScore: clampRubricScore(aiVoice?.subjectiveObservations?.intonationScore ?? 3.9),
             sentenceEndingsQualityScore: clampRubricScore(aiVoice?.subjectiveObservations?.sentenceEndingsQualityScore ?? 3.8),
+            strengthToKeep: aiVoice?.subjectiveObservations?.strengthToKeep
+              ? assertCleanText(aiVoice.subjectiveObservations.strengthToKeep, 'voice_strength')
+              : null,
+            motorFixes: Array.isArray(aiVoice?.subjectiveObservations?.motorFixes)
+              ? aiVoice.subjectiveObservations.motorFixes.slice(0, 2).map(fx => ({
+                  title: assertCleanText(fx?.title || '', 'motor_title'),
+                  rootCause: assertCleanText(fx?.rootCause || '', 'motor_cause'),
+                  drill: assertCleanText(fx?.drill || '', 'motor_drill'),
+                  targetCue: assertCleanText(fx?.targetCue || '', 'motor_cue')
+                }))
+              : [],
             notes: (aiVoice?.subjectiveObservations?.notes || []).map(n => assertCleanText(n, 'voice_note'))
           }
         }
@@ -283,6 +330,7 @@ export function validateAndNormalizeCoachReport(report, {
   }
 
   // Verify rewrites preserve critical numbers and cite actual transcript lines when transcript exists
+  const parsedTurns = transcriptText ? extractSpeakerTurnSpans(transcriptText) : [];
   if (Array.isArray(normalized.executiveCoach?.rewrites)) {
     const verified = [];
     for (const rw of normalized.executiveCoach.rewrites) {
@@ -295,13 +343,28 @@ export function validateAndNormalizeCoachReport(report, {
       if (!preservesCriticalNumbers(orig, imp)) {
         continue; // Drop rewrite that altered numeric commitments/dates
       }
-      const ts = rw.timestampMs !== undefined && rw.timestampMs !== null
-        ? Math.max(0, Math.min(durationMs > 0 ? durationMs : Number.MAX_SAFE_INTEGER, Math.round(Number(rw.timestampMs))))
-        : null;
+      const origLow = orig.toLowerCase();
+      const matchedTurn = parsedTurns.find(t => {
+        const tl = String(t.text || '').toLowerCase();
+        return tl.includes(origLow) || (origLow.length >= 24 && tl.includes(origLow.slice(0, 24)));
+      });
+      let ts = null;
+      if (matchedTurn && matchedTurn.startMs !== null && matchedTurn.startMs !== undefined) {
+        ts = Math.max(0, Math.round(Number(matchedTurn.startMs)));
+      } else if (rw.timestampMs !== undefined && rw.timestampMs !== null && Number.isFinite(Number(rw.timestampMs))) {
+        const rawTs = Math.max(0, Math.round(Number(rw.timestampMs)));
+        const maxTurnMs = parsedTurns.reduce((mx, t) => Math.max(mx, Number(t.startMs || 0)), 0);
+        const capMs = Math.max(durationMs > 0 ? durationMs : 0, maxTurnMs);
+        ts = capMs > 0 ? Math.min(capMs, rawTs) : rawTs;
+      }
       verified.push({
         timestampMs: ts,
         originalUtterance: orig,
         improvedExecutiveVersion: imp,
+        directiveVersion: rw?.directiveVersion ? assertCleanText(rw.directiveVersion, 'rewrite_directive') : null,
+        collaborativeVersion: rw?.collaborativeVersion ? assertCleanText(rw.collaborativeVersion, 'rewrite_collab') : null,
+        powerPhrase: rw?.powerPhrase ? assertCleanText(rw.powerPhrase, 'rewrite_power') : null,
+        interlocutorEffect: rw?.interlocutorEffect ? assertCleanText(rw.interlocutorEffect, 'rewrite_effect') : null,
         framework: sanitizePlain(rw?.framework || 'BLUF', 60),
         category: rw?.category ? sanitizePlain(rw.category, 60) : null,
         weaknessReason: rw?.weaknessReason ? assertCleanText(rw.weaknessReason, 'rewrite_weakness') : null,
