@@ -18,6 +18,7 @@ import {
   downloadDriveMp3ViaCli,
   pairSessionsWithDrive,
   annotateSessionsWithVault,
+  resolveLocalAudioForReport,
   sliceWavBySpeakerIntervals
 } from './session-catalog.mjs';
 
@@ -108,6 +109,7 @@ export function createCoachApiHandler({
   notionSources = [],
   notionToken = '',
   recordingsDir = null,
+  localAudioDirs = null,
   firefliesApiKey = '',
   fetchImpl = globalThis.fetch,
   driveListFn = listDriveRecordingsViaCli,
@@ -183,8 +185,20 @@ export function createCoachApiHandler({
       reportsIndex.sort((a, b) => String(b.generatedAtUtc || '').localeCompare(String(a.generatedAtUtc || '')));
 
       const wantedRecordId = args.recordId ? String(args.recordId) : (reportsIndex[0]?.recordId || null);
+      const activeIdx = wantedRecordId ? reportsIndex.findIndex(r => r.recordId === wantedRecordId) : -1;
+      const previousReportMeta = activeIdx >= 0 && reportsIndex[activeIdx + 1] ? reportsIndex[activeIdx + 1] : null;
       const activeRecord = wantedRecordId
         ? vault.readEncryptedRecord({ profileId, kind: 'reports', recordId: wantedRecordId })
+        : null;
+      const resolvedDirs = Array.isArray(localAudioDirs)
+        ? localAudioDirs
+        : [recordingsDir, path.join(process.env.USERPROFILE || '', 'Downloads')].filter(Boolean);
+      const localAudioPath = activeRecord?.report
+        ? resolveLocalAudioForReport({
+            meetingId: activeRecord.report.meetingId,
+            title: activeRecord.title || activeRecord.report.meetingId,
+            localDirs: resolvedDirs
+          })
         : null;
 
       return {
@@ -198,6 +212,8 @@ export function createCoachApiHandler({
         benchmarks,
         reportsIndex,
         activeRecordId: wantedRecordId,
+        previousReportMeta,
+        localAudioAvailable: Boolean(localAudioPath),
         latestRecordMeta: activeRecord ? { title: activeRecord.title || null, estimate: activeRecord.estimate || null, speakerMinutesAnalyzed: activeRecord.speakerMinutesAnalyzed ?? null } : null,
         latestReport: activeRecord?.report || null,
         reportCount: reportsIndex.length,
@@ -377,6 +393,18 @@ export function createCoachApiHandler({
         quality: Number(args.quality ?? 0)
       });
       return { ok: true, card: updated };
+    }
+
+    if (action === 'add_training_card') {
+      const added = trainingPlanner.addCustomCard({
+        profileId,
+        category: String(args.category || 'client_simulation'),
+        prompt: String(args.prompt || ''),
+        referenceAnswer: args.referenceAnswer ? String(args.referenceAnswer) : null,
+        estimatedMinutes: Number(args.estimatedMinutes || 4),
+        sourceReportId: args.sourceReportId ? String(args.sourceReportId) : null
+      });
+      return { ok: true, ...added };
     }
 
     if (action === 'stream_deck') {

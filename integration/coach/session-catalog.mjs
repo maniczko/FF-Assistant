@@ -112,6 +112,32 @@ export function discoverLocalAudioDirectories({
   return out;
 }
 
+export function resolveLocalAudioForReport({
+  meetingId = '',
+  title = '',
+  localDirs = [],
+  env = process.env
+} = {}) {
+  const dirs = discoverLocalAudioDirectories({ baseLocalDirs: localDirs, env });
+  const cleanTitle = String(title || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const cleanMeeting = String(meetingId || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (cleanTitle.length < 4 && cleanMeeting.length < 6) return null;
+
+  for (const dir of dirs) {
+    try {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (!entry.isFile() || !/\.(?:mp3|wav|m4a)$/i.test(entry.name)) continue;
+        const cleanName = entry.name.toLowerCase().replace(/[^a-z0-9]/g, '');
+        if ((cleanTitle.length >= 4 && cleanName.includes(cleanTitle))
+          || (cleanMeeting.length >= 6 && cleanName.includes(cleanMeeting))) {
+          return path.join(dir, entry.name);
+        }
+      }
+    } catch {}
+  }
+  return null;
+}
+
 export function annotateSessionsWithVault({
   sessions = [],
   vault = null,

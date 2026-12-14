@@ -651,3 +651,139 @@ test('FF-214 / FF-221 / FF-225: Hybrid Terra+Astra orchestrator, Notion preview/
   assert.equal(terraCalls, 2);
   assert.equal(astraCalls, 2);
 });
+
+test('REQ-UI-01..10: preserves pitchStdDevHz, meeting gates, weaknessReason, add_training_card, delta & GET /coach-audio Range streaming', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ff-coach-v2-ui-'));
+  const vault = new CoachProfileVault({ rootDir: dir, masterSecret: 'secret-v2-ui-key-0123456789' });
+  const config = readCoachBudgetConfig(CONFIG_PATH, { today: '2026-12-13' });
+  const guard = new CoachBudgetGuard({ config, ledgerPath: path.join(dir, 'ledger.json') });
+  const planner = new TrainingPlanner({ vault });
+  const recDir = path.join(dir, 'Recordings');
+  fs.mkdirSync(recDir, { recursive: true });
+
+  const localMp3 = path.join(recDir, 'Nov 05, 02-24 PM-2026-11-05T13-24-27.000Z.mp3');
+  const mp3Bytes = Buffer.concat([Buffer.from([0xff, 0xfb, 0x90, 0x00]), Buffer.alloc(1020, 0x41)]);
+  fs.writeFileSync(localMp3, mp3Bytes);
+
+  const r1 = buildLocalCoachDraft({
+    meetingId: 'mtg-prev',
+    profileId: 'prywatne',
+    mode: 'text_only',
+    transcriptText: 'Speaker 1 00:00: Pierwsze spotkanie.',
+    hasAudio: false,
+    rawAiReport: { executiveCoach: { overallScore: 4 } }
+  });
+  r1.generatedAtUtc = '2026-11-01T10:00:00.000Z';
+  vault.saveEncryptedRecord({ profileId: 'prywatne', kind: 'reports', recordId: 'mtg-prev_1', payload: { title: 'Prev Meeting', report: r1 } });
+
+  const r2 = buildLocalCoachDraft({
+    meetingId: '01M6NY3Q9DSF1ZE1E0SRXWPN19',
+    profileId: 'prywatne',
+    mode: 'audio_plus_transcript',
+    transcriptText: 'Speaker 1 00:00: Potrzebujemy decyzji o archiwizacji w poniedzialek.',
+    durationMs: 120_000,
+    acousticMetrics: { paceWpm: 163, avgPauseMs: 1527, pitchMeanHz: 192.9, pitchStdDevHz: 69.29, dynamicRangeDb: 47.99 },
+    hasAudio: true,
+    rawAiReport: {
+      executiveCoach: {
+        overallScore: 3,
+        dimensions: { clarity: 2, conciseness: 3, executivePresence: 3, decisionCommunication: 3 },
+        rewrites: [{
+          timestampMs: 0,
+          originalUtterance: 'Potrzebujemy decyzji o archiwizacji w poniedzialek.',
+          improvedExecutiveVersion: 'Prosimy o decyzje w poniedzialek: czy archiwizujemy?',
+          framework: 'BLUF',
+          category: 'Clarowosc decyzji',
+          weaknessReason: 'Tlo operacyjne przed pytaniem decyzyjnym.',
+          rationale: 'Decyzja na poczatku.'
+        }]
+      },
+      meetingPerformanceCoach: {
+        overallScore: 3,
+        goalAchieved: true,
+        ownersAssigned: true,
+        deadlinesSpecified: false,
+        openDecisions: ['Brak godziny granicznej w poniedzialek'],
+        estimatedWasteMinutes: 5
+      }
+    }
+  });
+  r2.generatedAtUtc = '2026-11-05T14:00:00.000Z';
+  vault.saveEncryptedRecord({ profileId: 'prywatne', kind: 'reports', recordId: 'nov05_2', payload: { title: 'Nov 05, 02:24 PM', report: r2 } });
+
+  assert.equal(r2.voiceCoach.objectiveMeasurements.pitchStdDevHz, 69.29);
+  assert.equal(r2.meetingPerformanceCoach.deadlinesSpecified, false);
+  assert.equal(r2.meetingPerformanceCoach.openDecisions[0], 'Brak godziny granicznej w poniedzialek');
+  assert.equal(r2.executiveCoach.rewrites[0].weaknessReason, 'Tlo operacyjne przed pytaniem decyzyjnym.');
+
+  const coachHandler = createCoachApiHandler({
+    vault,
+    budgetGuard: guard,
+    trainingPlanner: planner,
+    localAudioDirs: [recDir]
+  });
+
+  const mockArchive = { status: () => ({ ready: true }), entries: () => [], getPrefs: async () => ({}) };
+  const { server, url } = await serveCalendar(mockArchive, {}, { coachHandler, localAudioDirs: [recDir] });
+  const parsedUrl = new URL(url);
+  const sessionToken = parsedUrl.hash.slice(1);
+  const origin = `${parsedUrl.protocol}//${parsedUrl.host}`;
+
+  const postCoach = payload => new Promise((resolve, reject) => {
+    const req = http.request(`${origin}/coach`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: origin, 'x-ff-calendar': sessionToken }
+    }, res => {
+      let body = '';
+      res.on('data', chunk => { body += chunk; });
+      res.on('end', () => resolve({ status: res.statusCode, json: JSON.parse(body) }));
+    });
+    req.on('error', reject);
+    req.write(JSON.stringify(payload));
+    req.end();
+  });
+
+  try {
+    const vd = await postCoach({ action: 'get_view_data', view: 'dashboard', profileId: 'prywatne' });
+    assert.equal(vd.status, 200);
+    assert.equal(vd.json.activeRecordId, 'nov05_2');
+    assert.equal(vd.json.previousReportMeta.recordId, 'mtg-prev_1');
+    assert.equal(vd.json.previousReportMeta.executiveScore, 4);
+    assert.equal(vd.json.localAudioAvailable, true);
+
+    const addCard = await postCoach({
+      action: 'add_training_card',
+      profileId: 'prywatne',
+      category: 'bluf_summary',
+      prompt: 'Powiedz decyzje na poczatku zdania.',
+      referenceAnswer: 'Prosimy o decyzje w poniedzialek.',
+      sourceReportId: r2.reportId
+    });
+    assert.equal(addCard.status, 200);
+    assert.equal(addCard.json.added, true);
+    const dupCard = await postCoach({
+      action: 'add_training_card',
+      profileId: 'prywatne',
+      category: 'bluf_summary',
+      prompt: 'Powiedz decyzje na poczatku zdania.'
+    });
+    assert.equal(dupCard.json.added, false);
+
+    // Unauthorized audio request rejected (403)
+    const unauthAudio = await fetch(`${origin}/coach-audio?meetingId=01M6NY3Q9DSF1ZE1E0SRXWPN19&title=Nov+05,+02:24+PM`);
+    assert.equal(unauthAudio.status, 403);
+
+    // Authorized HTTP 206 Range audio streaming
+    const audioRes = await fetch(
+      `${origin}/coach-audio?t=${encodeURIComponent(sessionToken)}&meetingId=01M6NY3Q9DSF1ZE1E0SRXWPN19&title=${encodeURIComponent('Nov 05, 02:24 PM')}`,
+      { headers: { Range: 'bytes=0-15' } }
+    );
+    assert.equal(audioRes.status, 206);
+    assert.equal(audioRes.headers.get('content-range'), `bytes 0-15/${mp3Bytes.length}`);
+    const chunk = Buffer.from(await audioRes.arrayBuffer());
+    assert.equal(chunk.length, 16);
+    assert.equal(chunk[0], 0xff);
+  } finally {
+    await new Promise(ok => server.close(ok));
+  }
+});

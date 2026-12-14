@@ -198,6 +198,7 @@ export function buildLocalCoachDraft({
             paceWpm: acousticMetrics?.paceWpm ?? aiVoice?.objectiveMeasurements?.paceWpm ?? null,
             avgPauseMs: acousticMetrics?.avgPauseMs ?? aiVoice?.objectiveMeasurements?.avgPauseMs ?? null,
             pitchMeanHz: acousticMetrics?.pitchMeanHz ?? aiVoice?.objectiveMeasurements?.pitchMeanHz ?? null,
+            pitchStdDevHz: acousticMetrics?.pitchStdDevHz ?? aiVoice?.objectiveMeasurements?.pitchStdDevHz ?? null,
             dynamicRangeDb: acousticMetrics?.dynamicRangeDb ?? aiVoice?.objectiveMeasurements?.dynamicRangeDb ?? null,
             fillerWordCount: acousticMetrics?.fillerWordCount ?? aiVoice?.objectiveMeasurements?.fillerWordCount ?? null
           },
@@ -226,6 +227,12 @@ export function buildLocalCoachDraft({
     },
     meetingPerformanceCoach: {
       overallScore: clampRubricScore(rawAiReport?.meetingPerformanceCoach?.overallScore ?? perfLegacy?.overallScore ?? 3.8),
+      goalAchieved: rawAiReport?.meetingPerformanceCoach?.goalAchieved ?? null,
+      ownersAssigned: rawAiReport?.meetingPerformanceCoach?.ownersAssigned ?? null,
+      deadlinesSpecified: rawAiReport?.meetingPerformanceCoach?.deadlinesSpecified ?? null,
+      openDecisions: Array.isArray(rawAiReport?.meetingPerformanceCoach?.openDecisions)
+        ? rawAiReport.meetingPerformanceCoach.openDecisions.slice(0, 6).map(x => assertCleanText(x, 'open_decision'))
+        : [],
       estimatedWasteMinutes: Number(rawAiReport?.meetingPerformanceCoach?.estimatedWasteMinutes ?? 0),
       estimatedWasteCostPln: Number((((rawAiReport?.meetingPerformanceCoach?.estimatedWasteMinutes ?? 0) / 60) * HOURLY_RATE_PLN).toFixed(2)),
       legacyEvaluation: perfLegacy
@@ -296,6 +303,8 @@ export function validateAndNormalizeCoachReport(report, {
         originalUtterance: orig,
         improvedExecutiveVersion: imp,
         framework: sanitizePlain(rw?.framework || 'BLUF', 60),
+        category: rw?.category ? sanitizePlain(rw.category, 60) : null,
+        weaknessReason: rw?.weaknessReason ? assertCleanText(rw.weaknessReason, 'rewrite_weakness') : null,
         rationale: assertCleanText(rw?.rationale || '', 'rewrite_rationale')
       });
     }

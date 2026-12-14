@@ -214,6 +214,43 @@ export class TrainingPlanner {
     return { addedCount: added.length, totalCards: deck.cards.length, added };
   }
 
+  addCustomCard({
+    profileId,
+    category = 'client_simulation',
+    prompt,
+    referenceAnswer = null,
+    estimatedMinutes = 4,
+    sourceReportId = null
+  } = {}) {
+    if (!prompt || !String(prompt).trim()) throw Error('training_card_prompt_required');
+    const now = this.nowFn();
+    const deck = this._loadDeck(profileId);
+    const cleanCategory = EXERCISE_CATEGORIES.includes(category) ? category : 'client_simulation';
+    const cleanPrompt = String(prompt).trim().slice(0, 600);
+    const fingerprint = crypto.createHash('sha256').update(`${cleanCategory}:${cleanPrompt}`).digest('hex').slice(0, 12);
+    const existing = deck.cards.find(c => c.fingerprint === fingerprint);
+    if (existing) {
+      return { added: false, card: existing, totalCards: deck.cards.length };
+    }
+    const card = {
+      cardId: `card-${fingerprint}`,
+      fingerprint,
+      category: cleanCategory,
+      estimatedMinutes: Math.max(1, Math.min(15, Number(estimatedMinutes) || 4)),
+      prompt: cleanPrompt,
+      referenceAnswer: referenceAnswer ? String(referenceAnswer).trim().slice(0, 800) : null,
+      sourceReportId: sourceReportId || null,
+      repetitions: 0,
+      intervalDays: 0,
+      easeFactor: 2.5,
+      createdAtUtc: now.toISOString(),
+      dueAtUtc: now.toISOString()
+    };
+    deck.cards.push(card);
+    this._saveDeck(profileId, deck);
+    return { added: true, card, totalCards: deck.cards.length };
+  }
+
   getDueDailyPlan({ profileId, maxMinutes = 15 } = {}) {
     const nowMs = this.nowFn().getTime();
     const deck = this._loadDeck(profileId);

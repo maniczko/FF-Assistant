@@ -287,9 +287,9 @@ export class CoachOrchestrator {
           transcriptText,
           instruction: `Analyze the communication of "${userSpeaker}" in this business meeting (language: ${language === 'en' ? 'English' : 'match transcript PL/EN'}).
 Return STRICT JSON with keys:
-- executiveCoach: { overallScore (1-5), summary (Polish executive assessment without exposing private names), recommendedFrameworks (array from BLUF/PREP/Pyramid/SCQA/STAR), dimensions: { clarity, conciseness, executivePresence, decisionCommunication }, rewrites: [{ timestampMs, originalUtterance (EXACT verbatim substring from ${userSpeaker}), improvedExecutiveVersion, framework, rationale }] }
+- executiveCoach: { overallScore (1-5), summary (Polish executive assessment without exposing private names), recommendedFrameworks (array from BLUF/PREP/Pyramid/SCQA/STAR), dimensions: { clarity, conciseness, executivePresence, decisionCommunication }, rewrites: [{ timestampMs, originalUtterance (EXACT verbatim substring from ${userSpeaker}), improvedExecutiveVersion, framework, category, weaknessReason (1 short Polish sentence why original weakens C-level authority), rationale }] }
 - polishCoach: { status: "evaluated", overallScore (1-5), dictionScore (1-5), clarityScore (1-5), corpSpeakCount, observations (array in Polish) }
-- meetingPerformanceCoach: { overallScore (1-5), goalAchieved (bool), ownersAssigned (bool), deadlinesSpecified (bool), estimatedWasteMinutes (number) }
+- meetingPerformanceCoach: { overallScore (1-5), goalAchieved (bool), ownersAssigned (bool), deadlinesSpecified (bool), openDecisions (array of 0-4 unclosed decisions in Polish), estimatedWasteMinutes (number) }
 - postMeetingSummary: { topImprovements (array of 3 in Polish), topActions (array of 3 actionable steps in Polish), nextDayDrill (1 concrete 5-min exercise in Polish) }
 Rules: NEVER invent quotes not present verbatim in SOURCE_TEXT; preserve all numbers/dates; NEVER output medical diagnoses.`
         });

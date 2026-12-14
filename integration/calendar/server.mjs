@@ -1,7 +1,7 @@
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve, extname } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, statSync, createReadStream } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { createHash, randomBytes } from 'node:crypto';
 import { createNotionClient } from '../notion/notion-client.mjs';
@@ -17,7 +17,7 @@ import { CoachOrchestrator } from '../coach/coach-orchestrator.mjs';
 import { MockOfflineProvider, TerraTextProvider, AstraAudioProvider } from '../coach/speech-analysis-provider.mjs';
 import { createCoachApiHandler } from '../coach/explorer-coach-routes.mjs';
 import { CoachNotionSyncService } from '../coach/notion-coach-sync.mjs';
-import { listDriveRecordingsViaCli } from '../coach/session-catalog.mjs';
+import { listDriveRecordingsViaCli, resolveLocalAudioForReport } from '../coach/session-catalog.mjs';
 
 async function loadCalendarDetails(archive, rows, { full = false, limit = 15 } = {}) {
   const out = [];
@@ -51,7 +51,7 @@ async function readFavicon() {
   } catch { return null; }
 }
 
-export async function serveCalendar(archive, ai, {socketPath, coachHandler = null}={}) {
+export async function serveCalendar(archive, ai, {socketPath, coachHandler = null, localAudioDirs = []}={}){
   const session = randomBytes(32).toString('hex');
   let aiPending = false;
   const server = http.createServer(async (req,res)=>{
@@ -62,13 +62,48 @@ export async function serveCalendar(archive, ai, {socketPath, coachHandler = nul
     res.setHeader('Content-Security-Policy',"default-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'");
     if (req.headers.host !== new URL(origin).host || (req.headers.origin && req.headers.origin !== origin)) { res.writeHead(403).end(); return; }
     try {
-      if (req.method === 'GET' && req.url === '/favicon.ico') {
+      const reqUrl = new URL(req.url || '/', origin);
+      if (req.method === 'GET' && reqUrl.pathname === '/favicon.ico') {
         const icon=await readFavicon();
         if (!icon) { res.writeHead(404).end(); return; }
         res.writeHead(200,{'Content-Type':'image/vnd.microsoft.icon'}).end(icon); return;
       }
-      if (req.method === 'GET' && assets.has(req.url)) {
-        const [file,type] = assets.get(req.url);
+      if (req.method === 'GET' && reqUrl.pathname === '/coach-audio') {
+        if (reqUrl.searchParams.get('t') !== session) { res.writeHead(403).end(); return; }
+        const audioPath = resolveLocalAudioForReport({
+          meetingId: reqUrl.searchParams.get('meetingId') || '',
+          title: reqUrl.searchParams.get('title') || '',
+          localDirs: localAudioDirs
+        });
+        if (!audioPath || !existsSync(audioPath)) { res.writeHead(404).end(); return; }
+        const st = statSync(audioPath);
+        const total = st.size;
+        const ext = extname(audioPath).toLowerCase();
+        const mime = ext === '.wav' ? 'audio/wav' : (ext === '.m4a' ? 'audio/mp4' : 'audio/mpeg');
+        const rangeHdr = String(req.headers.range || '');
+        const m = /^bytes=(\d*)-(\d*)$/i.exec(rangeHdr);
+        if (m) {
+          const start = m[1] ? Math.min(total - 1, Number(m[1])) : 0;
+          const end = m[2] ? Math.min(total - 1, Number(m[2])) : total - 1;
+          res.writeHead(206, {
+            'Content-Type': mime,
+            'Accept-Ranges': 'bytes',
+            'Content-Range': `bytes ${start}-${end}/${total}`,
+            'Content-Length': String(Math.max(0, end - start + 1))
+          });
+          createReadStream(audioPath, { start, end }).pipe(res);
+        } else {
+          res.writeHead(200, {
+            'Content-Type': mime,
+            'Accept-Ranges': 'bytes',
+            'Content-Length': String(total)
+          });
+          createReadStream(audioPath).pipe(res);
+        }
+        return;
+      }
+      if (req.method === 'GET' && assets.has(reqUrl.pathname)) {
+        const [file,type] = assets.get(reqUrl.pathname);
         const bytes = await readFile(new URL('./web/'+file,import.meta.url));
         res.writeHead(200,{'Content-Type':type+'; charset=utf-8'}).end(bytes); return;
       }
@@ -235,6 +270,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const indexCachePath = join(coachRoot, 'drive-recordings-index.json');
     const localRecDir = join(coachRoot, 'Recordings');
     const downloadsDir = join(process.env.USERPROFILE || '', 'Downloads');
+    const localAudioDirs = [localRecDir, downloadsDir];
     const notionSources = Array.isArray(config?.sources) ? config.sources : [];
     const allowedTargetsByProfile = {};
     for (const src of notionSources) {
@@ -254,16 +290,18 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       notionSources,
       notionToken: token,
       recordingsDir: localRecDir,
+      localAudioDirs,
       firefliesApiKey: process.env.FIREFLIES_API_KEY || '',
       driveListFn: () => listDriveRecordingsViaCli({
         indexCachePath,
-        localDirs: [localRecDir, downloadsDir]
+        localDirs: localAudioDirs
       })
     });
   } catch {}
 
+  const mainLocalAudioDirs = [join(folder, 'Coach', 'Recordings'), join(process.env.USERPROFILE || '', 'Downloads')];
   const {url,server}=await serveCalendar(archive,{key:process.env.OPENAI_API_KEY,budgetPath:process.env.FF_LIVE_BUDGET_FILE,
-    ledgerPath:process.env.FF_LIVE_LEDGER_PATH || join(folder,'acceptance-ledger.json'), model:process.env.FF_OPENAI_MODEL},{coachHandler});
+    ledgerPath:process.env.FF_LIVE_LEDGER_PATH || join(folder,'acceptance-ledger.json'), model:process.env.FF_OPENAI_MODEL},{coachHandler, localAudioDirs: mainLocalAudioDirs});
   process.stdout.write(url+'\n');
   void archive.refresh();
   process.stdin.resume();
