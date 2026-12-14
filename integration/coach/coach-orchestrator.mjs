@@ -2,11 +2,12 @@
  * FF-214 / FF-215 / FF-216: 17-Stage Executive Communication Coach Orchestrator & Resilient Pipeline.
  */
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { normalizeProfileId } from './profile-vault.mjs';
-import { ingestManualMediaFile } from './manual-audio-source.mjs';
-import { computeVadAndAcoustics } from './vad-segmenter.mjs';
+import { ingestManualMediaFile, extractAudioTrackWithWmf } from './manual-audio-source.mjs';
+import { computeVadAndAcoustics, readWavPcm16FromFile } from './vad-segmenter.mjs';
 import { splitAudioIntoClips, MockOfflineProvider } from './speech-analysis-provider.mjs';
 import { preEstimateCoachCost } from './coach-budget-guard.mjs';
 import { buildLocalCoachDraft, extractSpeakerTurnSpans } from './coach-report-engine.mjs';
@@ -49,8 +50,11 @@ Return STRICT JSON with keys:
 Rules: NEVER invent quotes not present verbatim in SOURCE_TEXT; preserve all numbers/dates; NEVER output medical diagnoses; do not expose personal or client names.`;
 }
 
-export function buildHybridAstraInstruction({ userSpeaker = 'Speaker 1' } = {}) {
-  return `Act as an experienced 1-on-1 Voice & Executive Presence Coach listening carefully to "${userSpeaker}". Focus ONLY on vocal delivery, breathing support, articulation, pace, pauses, intonation, monotony vs modulation, audible filler words ("yyy", "eee", "no", word repeats), and energy at sentence endings.
+export function buildHybridAstraInstruction({ userSpeaker = 'Speaker 1', vadMetrics = null } = {}) {
+  const dspHint = vadMetrics
+    ? `\nObjective DSP telemetry for this clip (use only as factual grounding, zero medical diagnoses): avgPause=${vadMetrics.avgPauseMs}ms, shortHesitations=${vadMetrics.hesitationCount ?? 0}, rhetoricalPauses=${vadMetrics.rhetoricalCount ?? 0}, longestBreathRun=${((vadMetrics.maxBreathRunMs || 0) / 1000).toFixed(1)}s, sentenceEndVolumeDrops=${vadMetrics.endingFadeCount ?? 0}, terminalUptalk=${vadMetrics.endingUptalkCount ?? 0}, pitchStdDev=${vadMetrics.pitchStdDevHz ?? 'n/a'}Hz, paceSpreadPct=${vadMetrics.paceVariabilityPct ?? 'n/a'}%.`
+    : '';
+  return `Act as an experienced 1-on-1 Voice & Executive Presence Coach listening carefully to "${userSpeaker}". Focus ONLY on vocal delivery, breathing support, articulation, pace, pauses, intonation, monotony vs modulation, audible filler words ("yyy", "eee", "no", word repeats), and energy at sentence endings.${dspHint}
 Return STRICT JSON with key:
 - voiceCoach: {
     status: "evaluated",
@@ -102,19 +106,6 @@ export function inferProfileFromMetadata({
   return { profileId: null, ambiguous: true, confidence: 0, matchedCandidates: matches };
 }
 
-function readWavPcm16IfAvailable(audioMeta) {
-  if (!audioMeta || audioMeta.format !== 'wav' || !fs.existsSync(audioMeta.filePath)) return null;
-  const buf = fs.readFileSync(audioMeta.filePath);
-  if (buf.length < 44) return null;
-  const pcmStart = 44;
-  const sampleCount = Math.floor((buf.length - pcmStart) / 2);
-  const samples = new Int16Array(sampleCount);
-  for (let i = 0; i < sampleCount; i += 1) {
-    samples[i] = buf.readInt16LE(pcmStart + i * 2);
-  }
-  return samples;
-}
-
 export class CoachOrchestrator {
   constructor({
     budgetGuard,
@@ -123,7 +114,8 @@ export class CoachOrchestrator {
     audioProvider = null,
     stateDir,
     notionSyncFn = null,
-    onProgressUpdated = null
+    onProgressUpdated = null,
+    mediaConvertFn = extractAudioTrackWithWmf
   } = {}) {
     if (!budgetGuard) throw Error('coach_orchestrator_budget_guard_required');
     if (!vault) throw Error('coach_orchestrator_vault_required');
@@ -134,6 +126,7 @@ export class CoachOrchestrator {
     this.stateDir = stateDir ? path.resolve(stateDir) : null;
     this.notionSyncFn = notionSyncFn;
     this.onProgressUpdated = onProgressUpdated;
+    this.mediaConvertFn = mediaConvertFn;
   }
 
   _saveJobState(jobId, state) {
@@ -241,9 +234,21 @@ export class CoachOrchestrator {
     let vad = null;
     if (audioFilePath && mode !== 'text_only' && mode !== 'pdf_only') {
       audioMeta = ingestManualMediaFile({ filePath: audioFilePath });
-      const pcm = readWavPcm16IfAvailable(audioMeta);
-      if (pcm) {
-        vad = computeVadAndAcoustics({ pcm16Samples: pcm, sampleRateHz: audioMeta.sampleRateHz });
+      let pcmObj = audioMeta.format === 'wav' ? readWavPcm16FromFile(audioMeta.filePath, audioMeta.sampleRateHz) : null;
+      if (!pcmObj && this.mediaConvertFn) {
+        const tmpWavDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ff-coach-dsp-'));
+        const tmpWav = path.join(tmpWavDir, 'decoded.wav');
+        try {
+          await this.mediaConvertFn({ inputPath: audioMeta.filePath, outputWavPath: tmpWav });
+          pcmObj = readWavPcm16FromFile(tmpWav, 16000);
+        } catch {
+          pcmObj = null;
+        } finally {
+          try { fs.rmSync(tmpWavDir, { recursive: true, force: true }); } catch {}
+        }
+      }
+      if (pcmObj?.samples) {
+        vad = computeVadAndAcoustics({ pcm16Samples: pcmObj.samples, sampleRateHz: pcmObj.sampleRateHz });
       }
     }
 
@@ -384,7 +389,7 @@ export class CoachOrchestrator {
           filePath: audioMeta.filePath,
           transcriptText: transcriptText.slice(0, 12000),
           mode: executionMode,
-          instruction: buildHybridAstraInstruction({ userSpeaker })
+          instruction: buildHybridAstraInstruction({ userSpeaker, vadMetrics: vad?.objectiveMetrics || null })
         });
         const rawVc = structuredClone(astraOut?.rawReport?.voiceCoach || { status: 'evaluated', subjectiveObservations: { dictionScore: 3.5, intonationScore: 3.5, sentenceEndingsQualityScore: 3.5, notes: [] } });
         if (Array.isArray(spanMappings) && spanMappings.length && Array.isArray(rawVc?.subjectiveObservations?.notes)) {
@@ -449,9 +454,34 @@ export class CoachOrchestrator {
     const computedPaceWpm = audioMeta && audioMeta.durationMinutes > 0 && wordCount > 0
       ? Math.round(wordCount / Math.max(0.5, audioMeta.durationMinutes))
       : null;
+
+    // Per-turn WPM variance across consecutive timestamped user turns (2s..90s windows)
+    const turnWpms = [];
+    for (let i = 0; i < turnsForWpm.length - 1; i += 1) {
+      const cur = turnsForWpm[i];
+      const nxt = turnsForWpm[i + 1];
+      const isUser = !speakerWantedLower || String(cur.speaker || '').trim().toLowerCase() === speakerWantedLower;
+      if (!isUser || cur.startMs === null || nxt.startMs === null) continue;
+      const dtSec = (nxt.startMs - cur.startMs) / 1000;
+      const wCnt = String(cur.text || '').trim().split(/\s+/).filter(Boolean).length;
+      if (dtSec >= 2 && dtSec <= 90 && wCnt >= 4) {
+        const wpm = (wCnt / dtSec) * 60;
+        if (wpm >= 40 && wpm <= 320) turnWpms.push(wpm);
+      }
+    }
+    let paceWpmStdDev = null;
+    if (turnWpms.length >= 2) {
+      const m = turnWpms.reduce((a, b) => a + b, 0) / turnWpms.length;
+      paceWpmStdDev = Math.round(Math.sqrt(turnWpms.reduce((acc, v) => acc + (v - m) ** 2, 0) / turnWpms.length));
+    }
+
     const acousticWithPace = vad?.objectiveMetrics
-      ? { ...vad.objectiveMetrics, ...(computedPaceWpm ? { paceWpm: computedPaceWpm } : {}) }
-      : null;
+      ? {
+          ...vad.objectiveMetrics,
+          ...(computedPaceWpm ? { paceWpm: computedPaceWpm } : {}),
+          ...(paceWpmStdDev !== null ? { paceWpmStdDev } : {})
+        }
+      : (computedPaceWpm ? { paceWpm: computedPaceWpm, ...(paceWpmStdDev !== null ? { paceWpmStdDev } : {}) } : null);
 
     const validatedReport = buildLocalCoachDraft({
       meetingId,

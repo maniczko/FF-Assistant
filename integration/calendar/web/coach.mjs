@@ -24,6 +24,7 @@ let sdSessionCloudAi = false;
 let voiceBenchmarkMode = 'clevel';
 let activeFrameworkFilter = 'ALL';
 let activeAudioEl = null;
+const abPracticeByRecord = new Map();
 
 const VOICE_PRESETS = {
   clevel: {
@@ -601,6 +602,171 @@ function renderVoiceCoach(data, body) {
     benchList,
     el('p', `Średnia wysokość głosu F0: ${obj.pitchMeanHz ? `${obj.pitchMeanHz} Hz` : 'n/a'}${obj.fillerWordCount !== null && obj.fillerWordCount !== undefined ? ` · Wykryte wypełniacze (audio): ${obj.fillerWordCount}` : ''} · brak diagnoz medycznych.`, 'muted-text')
   ));
+
+  const phraseGrid = el('div', '', 'gate-grid');
+  const endBadgeCls = obj.endingFadeCount === null || obj.endingFadeCount === undefined
+    ? 'gate-na'
+    : (obj.endingFadeCount > 0 ? 'gate-warn' : 'gate-ok');
+  const endCard = el('div', '', 'gate-card');
+  endCard.append(
+    el('span', obj.endingFadeCount !== null && obj.endingFadeCount !== undefined ? `Spadki: ${obj.endingFadeCount} (${obj.endingCadenceDropPct ?? 0}%)` : 'Brak PCM', `gate-badge ${endBadgeCls}`),
+    el('div', 'Energia końcówek zdań (DSP)', 'wallet-title'),
+    el('p', obj.endingFadeCount !== null && obj.endingFadeCount !== undefined
+      ? `Śr. spadek na końcu frazy: ${obj.endingFadeDbAvg ?? 0} dB · Wznoszące końcówki (uptalk): ${obj.endingUptalkCount ?? 0}.`
+      : 'Prześlij WAV lub MP3 konwertowane przez WMF, aby zmierzyć spadki dB na końcach fraz.', 'muted-text')
+  );
+  phraseGrid.append(endCard);
+
+  const breathSec = obj.maxBreathRunMs ? Number((obj.maxBreathRunMs / 1000).toFixed(1)) : null;
+  const breathBadgeCls = breathSec === null ? 'gate-na' : (breathSec > 9.5 ? 'gate-warn' : 'gate-ok');
+  const breathCard = el('div', '', 'gate-card');
+  breathCard.append(
+    el('span', breathSec !== null ? `Maks. ciąg: ${breathSec} s` : 'Brak PCM', `gate-badge ${breathBadgeCls}`),
+    el('div', 'Podparcie oddechowe i frazy', 'wallet-title'),
+    el('p', breathSec !== null
+      ? `Frazy: ${obj.phraseCount ?? 0} · Śr. długość: ${obj.avgPhraseMs ? `${(obj.avgPhraseMs / 1000).toFixed(1)} s` : 'n/a'} (norma cięć < 9.5 s).`
+      : 'Brak segmentacji oddechowej.', 'muted-text')
+  );
+  phraseGrid.append(breathCard);
+
+  const pauseTotal = (obj.hesitationCount ?? 0) + (obj.rhetoricalCount ?? 0);
+  const pauseBadgeCls = obj.hesitationCount === null || obj.hesitationCount === undefined
+    ? 'gate-na'
+    : ((obj.rhetoricalPauseRatioPct ?? 0) >= 40 || pauseTotal === 0 ? 'gate-ok' : 'gate-warn');
+  const pauseCard = el('div', '', 'gate-card');
+  pauseCard.append(
+    el('span', obj.rhetoricalPauseRatioPct !== null && obj.rhetoricalPauseRatioPct !== undefined ? `Retoryczne: ${obj.rhetoricalPauseRatioPct}%` : 'Brak PCM', `gate-badge ${pauseBadgeCls}`),
+    el('div', 'Pauza retoryczna vs zawahanie', 'wallet-title'),
+    el('p', obj.hesitationCount !== null && obj.hesitationCount !== undefined
+      ? `Świadome (>650 ms): ${obj.rhetoricalCount ?? 0} · Krótkie zawahania (300–650 ms): ${obj.hesitationCount ?? 0}.`
+      : 'Wymaga pełnego toru PCM.', 'muted-text')
+  );
+  phraseGrid.append(pauseCard);
+
+  const paceSpreadCard = el('div', '', 'gate-card');
+  const hasSyl = obj.syllableRateHz !== null && obj.syllableRateHz !== undefined;
+  paceSpreadCard.append(
+    el('span', hasSyl ? `${obj.syllableRateHz} syl/s (±${obj.paceVariabilityPct ?? 0}%)` : (obj.paceWpmStdDev ? `±${obj.paceWpmStdDev} WPM` : 'Brak PCM'), `gate-badge ${hasSyl || obj.paceWpmStdDev ? 'gate-ok' : 'gate-na'}`),
+    el('div', 'Dynamika rytmu i zmienność tempa', 'wallet-title'),
+    el('p', hasSyl
+      ? `Rozrzut tempa fraz: ${obj.paceVariabilityPct ?? 0}% (stdDev ${obj.syllableRateStdDev ?? 0} syl/s)${obj.paceWpmStdDev ? ` · wariancja tur: ±${obj.paceWpmStdDev} WPM` : ''}.`
+      : (obj.paceWpmStdDev ? `Zmienność między turami: ±${obj.paceWpmStdDev} WPM.` : 'Brak danych rytmicznych.'), 'muted-text')
+  );
+  phraseGrid.append(paceSpreadCard);
+
+  body.append(cardSection('Emisja głosu, oddech i kadencja (DSP $0.00)', phraseGrid));
+
+  // Zero-cost A/B Rehearsal Lab
+  const recKey = data.activeRecordId || 'latest';
+  const recSt = data.recordingStatus || {};
+  const abBox = el('div', '', 'form-stack');
+  const abConsentChk = el('input');
+  abConsentChk.type = 'checkbox';
+  abConsentChk.checked = sdSessionConsent;
+  abConsentChk.onchange = () => { sdSessionConsent = abConsentChk.checked; };
+  const abConsentLbl = el('label', '', 'form-inline');
+  abConsentLbl.append(abConsentChk, el('span', 'Zgoda na lokalne nagranie mikrofonem WASAPI (16 kHz WAV, $0.00, bez wysyłki do chmury)'));
+
+  const abStatus = el('p', recSt.recording
+    ? 'Nagrywanie próby B w toku… Wypowiedz poprawioną kwestię i kliknij Stop.'
+    : (recSt.lastTrainingWavPath ? `Ostatnie nagranie treningowe gotowe do porównania A/B.` : 'Nagraj krótką poprawkę (15–45 s) według ćwiczenia poniżej i porównaj parametry przed/po.'), 'muted-text');
+
+  const abBtns = el('div', '', 'btn-row');
+  const startB = el('button', recSt.recording ? 'Nagrywanie aktywne…' : '1. Nagraj próbę B (mikrofon)', 'btn-accent');
+  startB.disabled = Boolean(recSt.recording);
+  const stopB = el('button', '■ Stop nagrania B');
+  stopB.disabled = !recSt.recording;
+  const cmpB = el('button', '2. Porównaj z nagraniem bazowym ($0.00)', 'btn-accent');
+  cmpB.disabled = Boolean(recSt.recording) || !recSt.lastTrainingWavPath;
+
+  startB.onclick = async () => {
+    sdSessionConsent = abConsentChk.checked;
+    const res = await coachApi({
+      action: 'stream_deck',
+      streamDeckAction: 'start_training',
+      profileId: $('profileSelect').value,
+      recordingConsent: abConsentChk.checked,
+      maxSeconds: 90
+    });
+    if (!res.ok) {
+      showToast(`Wstrzymano nagranie: ${res.reason || 'zaznacz zgodę mikrofonu'}`);
+      return;
+    }
+    showToast('Nagrywanie próby B rozpoczęte!');
+    void loadView('voice_coach');
+  };
+
+  stopB.onclick = async () => {
+    const res = await coachApi({
+      action: 'stream_deck',
+      streamDeckAction: 'stop_recording',
+      profileId: $('profileSelect').value
+    });
+    if (res.ok) showToast('Zapisano próbę B — możesz uruchomić porównanie $0.00.');
+    void loadView('voice_coach');
+  };
+
+  cmpB.onclick = async () => {
+    cmpB.disabled = true;
+    try {
+      const res = await coachApi({
+        action: 'analyze_ab_practice',
+        profileId: $('profileSelect').value,
+        recordId: data.activeRecordId || undefined
+      });
+      if (!res.ok) {
+        showToast(`Nie można porównać: ${res.reason}`);
+      } else {
+        abPracticeByRecord.set(recKey, res);
+        showToast('Porównanie A/B policzone lokalnie ($0.00).');
+        void loadView('voice_coach');
+      }
+    } catch (err) {
+      showToast(`Błąd A/B: ${err.message}`);
+    } finally {
+      cmpB.disabled = false;
+    }
+  };
+  abBtns.append(startB, stopB, cmpB);
+  abBox.append(abConsentLbl, abStatus, abBtns);
+
+  const abSaved = abPracticeByRecord.get(recKey);
+  if (abSaved && abSaved.practice && abSaved.comparison) {
+    const d = abSaved.comparison.deltas || {};
+    const fmtDelta = (val, unit = '') => {
+      if (val === null || val === undefined) return 'n/a';
+      const sign = val > 0 ? '+' : '';
+      return `${sign}${val}${unit}`;
+    };
+    const tbl = el('table', '', 'data-table');
+    const thead = el('thead');
+    const hr = el('tr');
+    for (const h of ['Parametr emisji', 'Baza (przed)', 'Próba B (po)', 'Zmiana']) hr.append(el('th', h));
+    thead.append(hr);
+    const tbody = el('tbody');
+    const rows = [
+      ['Śr. pauza między frazami', abSaved.baseline?.avgPauseMs ?? 'n/a', abSaved.practice?.avgPauseMs ?? 'n/a', fmtDelta(d.avgPauseMsDelta, ' ms')],
+      ['Zmienność intonacji (F0 stdDev)', abSaved.baseline?.pitchStdDevHz ?? 'n/a', abSaved.practice?.pitchStdDevHz ?? 'n/a', fmtDelta(d.pitchStdDevHzDelta, ' Hz')],
+      ['Dynamika głośności (dB)', abSaved.baseline?.dynamicRangeDb ?? 'n/a', abSaved.practice?.dynamicRangeDb ?? 'n/a', fmtDelta(d.dynamicRangeDbDelta, ' dB')],
+      ['Opadające końcówki zdań', abSaved.baseline?.endingFadeCount ?? 'n/a', abSaved.practice?.endingFadeCount ?? 'n/a', fmtDelta(d.endingFadeCountDelta)],
+      ['Udział pauz retorycznych (%)', abSaved.baseline?.rhetoricalPauseRatioPct ?? 'n/a', abSaved.practice?.rhetoricalPauseRatioPct ?? 'n/a', fmtDelta(d.rhetoricalPauseRatioDelta, ' pp')],
+      ['Najdłuższy ciąg bez pauzy (ms)', abSaved.baseline?.maxBreathRunMs ?? 'n/a', abSaved.practice?.maxBreathRunMs ?? 'n/a', fmtDelta(d.maxBreathRunMsDelta, ' ms')]
+    ];
+    for (const r of rows) {
+      const tr = el('tr');
+      for (const cell of r) tr.append(el('td', String(cell)));
+      tbody.append(tr);
+    }
+    tbl.append(thead, tbody);
+    abBox.append(tbl);
+    for (const imp of (abSaved.comparison.improvements || [])) {
+      abBox.append(el('div', `Postęp: ${imp}`, 'tip-box'));
+    }
+    for (const w of (abSaved.comparison.watchouts || [])) {
+      abBox.append(el('div', `Uwaga: ${w}`, 'diag-box'));
+    }
+  }
+  body.append(cardSection('Trening A/B — nagraj poprawkę i porównaj z oryginałem ($0.00)', abBox));
 
   if (subj.strengthToKeep || (subj.motorFixes || []).length) {
     const lessonWrap = el('div', '', 'form-stack');

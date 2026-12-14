@@ -2,6 +2,72 @@
  * FF-215: Pure-Node PCM16 Voice Activity Detector (VAD), Objective Acoustic Metrics & Offset Mapper.
  */
 
+import fs from 'node:fs';
+
+function meanOf(arr) {
+  if (!arr || !arr.length) return 0;
+  return arr.reduce((a, b) => a + b, 0) / arr.length;
+}
+
+function stdDevOf(arr, precomputedMean = null) {
+  if (!arr || arr.length < 2) return 0;
+  const m = precomputedMean === null ? meanOf(arr) : precomputedMean;
+  return Math.sqrt(arr.reduce((acc, v) => acc + (v - m) ** 2, 0) / arr.length);
+}
+
+/**
+ * Reads a 16-bit PCM WAV file into Int16Array samples (supports standard RIFF WAV chunks).
+ */
+export function readWavPcm16FromFile(filePath, declaredSampleRateHz = 16000) {
+  if (!filePath || !fs.existsSync(filePath)) return null;
+  const buf = fs.readFileSync(filePath);
+  if (buf.length < 44 || buf.toString('ascii', 0, 4) !== 'RIFF' || buf.toString('ascii', 8, 12) !== 'WAVE') {
+    return null;
+  }
+  let offset = 12;
+  let sampleRateHz = declaredSampleRateHz;
+  let channels = 1;
+  let dataStart = -1;
+  let dataEnd = buf.length;
+  while (offset + 8 <= buf.length) {
+    const id = buf.toString('ascii', offset, offset + 4);
+    const sz = buf.readUInt32LE(offset + 4);
+    const body = offset + 8;
+    const next = body + sz + (sz % 2);
+    if (id === 'fmt ' && body + 16 <= buf.length) {
+      channels = Math.max(1, buf.readUInt16LE(body + 2));
+      sampleRateHz = Math.max(8000, buf.readUInt32LE(body + 4));
+    } else if (id === 'data') {
+      dataStart = body;
+      dataEnd = Math.min(buf.length, body + sz);
+      break;
+    }
+    if (next <= offset) break;
+    offset = next;
+  }
+  if (dataStart < 0) {
+    dataStart = 44;
+    dataEnd = buf.length;
+  }
+  const frameStep = 2 * channels;
+  const sampleCount = Math.floor(Math.max(0, dataEnd - dataStart) / frameStep);
+  if (!sampleCount) return null;
+  const samples = new Int16Array(sampleCount);
+  for (let i = 0; i < sampleCount; i += 1) {
+    const base = dataStart + i * frameStep;
+    if (channels === 1) {
+      samples[i] = buf.readInt16LE(base);
+    } else {
+      let acc = 0;
+      for (let c = 0; c < channels; c += 1) {
+        acc += buf.readInt16LE(base + c * 2);
+      }
+      samples[i] = Math.round(acc / channels);
+    }
+  }
+  return { samples, sampleRateHz };
+}
+
 export function computeVadAndAcoustics({
   pcm16Samples,
   sampleRateHz = 16000,
@@ -18,7 +84,27 @@ export function computeVadAndAcoustics({
       speechRatio: 0,
       segments: [],
       pauseRangesMs: [],
-      objectiveMetrics: { avgPauseMs: 0, dynamicRangeDb: 0, voicedFrames: 0 }
+      objectiveMetrics: {
+        avgPauseMs: 0,
+        dynamicRangeDb: 0,
+        voicedFrames: 0,
+        pitchMeanHz: null,
+        pitchStdDevHz: null,
+        estimatedZcr: 0,
+        phraseCount: 0,
+        avgPhraseMs: 0,
+        maxBreathRunMs: 0,
+        endingFadeCount: 0,
+        endingUptalkCount: 0,
+        endingCadenceDropPct: 0,
+        endingFadeDbAvg: 0,
+        hesitationCount: 0,
+        rhetoricalCount: 0,
+        rhetoricalPauseRatioPct: 0,
+        syllableRateHz: null,
+        syllableRateStdDev: null,
+        paceVariabilityPct: null
+      }
     };
   }
 
@@ -116,6 +202,7 @@ export function computeVadAndAcoustics({
 
   // Pure-Node F0 pitch estimation (autocorrelation 75-350 Hz) + zero-crossing rate over active frames
   const pitchSamplesHz = [];
+  const framePitchHz = new Array(totalFrames).fill(null);
   let zcrSum = 0;
   let zcrCount = 0;
   const minLag = Math.max(16, Math.floor(sampleRateHz / 350));
@@ -162,7 +249,9 @@ export function computeVadAndAcoustics({
         }
       }
       if (bestLag > 0) {
-        pitchSamplesHz.push(sampleRateHz / bestLag);
+        const f0 = sampleRateHz / bestLag;
+        framePitchHz[f] = f0;
+        pitchSamplesHz.push(f0);
       }
     }
   }
@@ -170,12 +259,115 @@ export function computeVadAndAcoustics({
   let pitchMeanHz = null;
   let pitchStdDevHz = null;
   if (pitchSamplesHz.length) {
-    const mean = pitchSamplesHz.reduce((a, b) => a + b, 0) / pitchSamplesHz.length;
-    const variance = pitchSamplesHz.reduce((acc, p) => acc + (p - mean) ** 2, 0) / pitchSamplesHz.length;
+    const mean = meanOf(pitchSamplesHz);
     pitchMeanHz = Number(mean.toFixed(1));
-    pitchStdDevHz = Number(Math.sqrt(variance).toFixed(2));
+    pitchStdDevHz = Number(stdDevOf(pitchSamplesHz, mean).toFixed(2));
   }
   const estimatedZcr = zcrCount ? Number((zcrSum / zcrCount).toFixed(4)) : 0;
+
+  // Phrase-level prosody: breath-run lengths, ending fade/uptalk, pause split, syllable-burst variance
+  const phraseCount = segments.length;
+  const avgPhraseMs = phraseCount ? Math.round(speechMs / phraseCount) : 0;
+  const maxBreathRunMs = phraseCount ? Math.max(...segments.map(s => s.durationMs)) : 0;
+
+  let hesitationCount = 0;
+  let rhetoricalCount = 0;
+  for (const p of pauseRangesMs) {
+    if (p.durationMs <= 650) hesitationCount += 1;
+    else rhetoricalCount += 1;
+  }
+  const rhetoricalPauseRatioPct = pauseRangesMs.length
+    ? Math.round((rhetoricalCount / pauseRangesMs.length) * 100)
+    : 0;
+
+  let evaluatedEndings = 0;
+  let endingFadeCount = 0;
+  let endingUptalkCount = 0;
+  const fadeDropsDb = [];
+  const phraseSyllableRates = [];
+  const tailTargetFrames = Math.max(8, Math.round(360 / frameMs));
+  const minPeakGapFrames = Math.max(4, Math.round(100 / frameMs));
+
+  for (const seg of segments) {
+    if (seg.durationMs < 900) continue;
+    const startF = Math.max(0, Math.floor(seg.startMs / frameMs));
+    const endF = Math.min(totalFrames, Math.ceil(seg.endMs / frameMs));
+    const segFrames = endF - startF;
+    if (segFrames < 30) continue;
+
+    // 1. Terminal cadence & energy fade check (body 20-70% vs final ~360ms tail)
+    const bodyStart = startF + Math.floor(segFrames * 0.2);
+    const bodyEnd = Math.max(bodyStart + 6, Math.min(endF - tailTargetFrames, startF + Math.floor(segFrames * 0.72)));
+    const tailStart = Math.max(bodyEnd, endF - tailTargetFrames);
+    const bodyDbs = [];
+    const tailDbs = [];
+    const bodyPitches = [];
+    const tailPitches = [];
+
+    for (let f = bodyStart; f < bodyEnd; f += 1) {
+      if (active[f]) {
+        bodyDbs.push(frameDb[f]);
+        if (framePitchHz[f] !== null) bodyPitches.push(framePitchHz[f]);
+      }
+    }
+    for (let f = tailStart; f < endF; f += 1) {
+      if (active[f]) {
+        tailDbs.push(frameDb[f]);
+        if (framePitchHz[f] !== null) tailPitches.push(framePitchHz[f]);
+      }
+    }
+    if (bodyDbs.length >= 4 && tailDbs.length >= 3) {
+      evaluatedEndings += 1;
+      const dropDb = meanOf(bodyDbs) - meanOf(tailDbs);
+      fadeDropsDb.push(dropDb);
+      if (dropDb >= 6) endingFadeCount += 1;
+    }
+    if (bodyPitches.length >= 3 && tailPitches.length >= 2) {
+      const f0Ratio = meanOf(tailPitches) / Math.max(1, meanOf(bodyPitches));
+      if (f0Ratio >= 1.08) endingUptalkCount += 1;
+    }
+
+    // 2. Amplitude-envelope syllable burst rate per phrase (peaks >= 2.5 dB prominence)
+    if (seg.durationMs >= 1000) {
+      const smoothed = [];
+      for (let f = startF; f < endF; f += 1) {
+        const prev = frameDb[Math.max(startF, f - 1)];
+        const curr = frameDb[f];
+        const next = frameDb[Math.min(endF - 1, f + 1)];
+        smoothed.push((prev + curr + next) / 3);
+      }
+      let peaks = 0;
+      let lastPeakIdx = -minPeakGapFrames;
+      for (let i = 1; i < smoothed.length - 1; i += 1) {
+        if (!active[startF + i]) continue;
+        if (smoothed[i] > smoothed[i - 1] && smoothed[i] >= smoothed[i + 1] && (i - lastPeakIdx) >= minPeakGapFrames) {
+          const leftMin = Math.min(...smoothed.slice(Math.max(0, i - 4), i));
+          const rightMin = Math.min(...smoothed.slice(i + 1, Math.min(smoothed.length, i + 5)));
+          const prom = smoothed[i] - Math.max(leftMin, rightMin);
+          if (prom >= 2.5) {
+            peaks += 1;
+            lastPeakIdx = i;
+          }
+        }
+      }
+      if (peaks >= 2) {
+        phraseSyllableRates.push(peaks / (seg.durationMs / 1000));
+      }
+    }
+  }
+
+  const endingCadenceDropPct = evaluatedEndings ? Math.round((endingFadeCount / evaluatedEndings) * 100) : 0;
+  const endingFadeDbAvg = fadeDropsDb.length ? Number(meanOf(fadeDropsDb).toFixed(2)) : 0;
+  let syllableRateHz = null;
+  let syllableRateStdDev = null;
+  let paceVariabilityPct = null;
+  if (phraseSyllableRates.length) {
+    const rateMean = meanOf(phraseSyllableRates);
+    const rateStd = phraseSyllableRates.length >= 2 ? stdDevOf(phraseSyllableRates, rateMean) : 0;
+    syllableRateHz = Number(rateMean.toFixed(2));
+    syllableRateStdDev = Number(rateStd.toFixed(2));
+    paceVariabilityPct = rateMean > 0 ? Math.round((rateStd / rateMean) * 100) : 0;
+  }
 
   return {
     durationMs: totalMs,
@@ -192,7 +384,83 @@ export function computeVadAndAcoustics({
       voicedFrames: speechDbs.length,
       pitchMeanHz,
       pitchStdDevHz,
-      estimatedZcr
+      estimatedZcr,
+      phraseCount,
+      avgPhraseMs,
+      maxBreathRunMs,
+      endingFadeCount,
+      endingUptalkCount,
+      endingCadenceDropPct,
+      endingFadeDbAvg,
+      hesitationCount,
+      rhetoricalCount,
+      rhetoricalPauseRatioPct,
+      syllableRateHz,
+      syllableRateStdDev,
+      paceVariabilityPct
     }
+  };
+}
+
+/**
+ * Computes zero-cost A/B vocal rehearsal deltas between a baseline measurement object
+ * and a follow-up drill recording.
+ */
+export function compareVoiceAcoustics(before = {}, after = {}) {
+  const numDelta = (a, b, digits = 1) => {
+    if (a === null || a === undefined || b === null || b === undefined) return null;
+    if (!Number.isFinite(Number(a)) || !Number.isFinite(Number(b))) return null;
+    return Number((Number(b) - Number(a)).toFixed(digits));
+  };
+
+  const deltas = {
+    paceWpmDelta: numDelta(before?.paceWpm, after?.paceWpm, 0),
+    avgPauseMsDelta: numDelta(before?.avgPauseMs, after?.avgPauseMs, 0),
+    pitchStdDevHzDelta: numDelta(before?.pitchStdDevHz, after?.pitchStdDevHz, 2),
+    dynamicRangeDbDelta: numDelta(before?.dynamicRangeDb, after?.dynamicRangeDb, 2),
+    maxBreathRunMsDelta: numDelta(before?.maxBreathRunMs, after?.maxBreathRunMs, 0),
+    endingFadeCountDelta: numDelta(before?.endingFadeCount, after?.endingFadeCount, 0),
+    rhetoricalPauseRatioDelta: numDelta(before?.rhetoricalPauseRatioPct, after?.rhetoricalPauseRatioPct, 0),
+    syllableRateStdDevDelta: numDelta(before?.syllableRateStdDev, after?.syllableRateStdDev, 2)
+  };
+
+  const improvements = [];
+  const watchouts = [];
+
+  if (deltas.pitchStdDevHzDelta !== null) {
+    if (deltas.pitchStdDevHzDelta >= 3) {
+      improvements.push(`Wyraźnie większa modulacja intonacji (+${deltas.pitchStdDevHzDelta} Hz F0 stdDev).`);
+    } else if (deltas.pitchStdDevHzDelta <= -4) {
+      watchouts.push(`Spadek zmienności intonacji (${deltas.pitchStdDevHzDelta} Hz F0 stdDev) — uważaj na monotonię.`);
+    }
+  }
+  if (deltas.avgPauseMsDelta !== null) {
+    if (deltas.avgPauseMsDelta >= 60 && Number(after?.avgPauseMs) <= 1100) {
+      improvements.push(`Lepsze osadzenie myśli pauzą (+${deltas.avgPauseMsDelta} ms, obecnie ${after.avgPauseMs} ms).`);
+    } else if (Number(before?.avgPauseMs) < 350 && Number(after?.avgPauseMs) < 350) {
+      watchouts.push('Pauzy między frazami nadal poniżej 350 ms — wydłuż oddech po tezie.');
+    }
+  }
+  if (deltas.endingFadeCountDelta !== null) {
+    if (deltas.endingFadeCountDelta < 0) {
+      improvements.push(`Mniej opadających końcówek zdań (${deltas.endingFadeCountDelta}).`);
+    } else if (Number(after?.endingFadeCount) > 0 && deltas.endingFadeCountDelta > 0) {
+      watchouts.push(`Przybyło cichnących końcówek zdań (+${deltas.endingFadeCountDelta}) — dopchnij wydechem ostatnie słowo.`);
+    }
+  }
+  if (deltas.rhetoricalPauseRatioDelta !== null && deltas.rhetoricalPauseRatioDelta >= 10) {
+    improvements.push(`Większy udział świadomych pauz retorycznych (+${deltas.rhetoricalPauseRatioDelta} pp).`);
+  }
+  if (deltas.maxBreathRunMsDelta !== null && Number(after?.maxBreathRunMs) > 9500) {
+    watchouts.push(`Najdłuższa nieprzerwana fraza to ${(Number(after.maxBreathRunMs) / 1000).toFixed(1)} s — rób krótsze bloki oddechowe (< 8 s).`);
+  }
+  if (!improvements.length && !watchouts.length) {
+    improvements.push('Parametry akustyczne zbliżone do próby bazowej — powtórz ćwiczenie z wyraźniejszą pauzą przed tezą.');
+  }
+
+  return {
+    deltas,
+    improvements,
+    watchouts
   };
 }

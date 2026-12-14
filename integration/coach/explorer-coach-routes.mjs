@@ -11,6 +11,7 @@ import { normalizeProfileId } from './profile-vault.mjs';
 import { summarizeProfileProgress } from './training-planner.mjs';
 import { preEstimateCoachCost } from './coach-budget-guard.mjs';
 import { ingestManualMediaFile, extractAudioTrackWithWmf } from './manual-audio-source.mjs';
+import { computeVadAndAcoustics, readWavPcm16FromFile, compareVoiceAcoustics } from './vad-segmenter.mjs';
 import { fetchFirefliesTranscriptDetail } from './fireflies-api-source.mjs';
 import {
   fetchRecentFirefliesMetadata,
@@ -256,6 +257,55 @@ export function createCoachApiHandler({
         fileMeta,
         estimate,
         wallet: budgetGuard.getWalletStatus()
+      };
+    }
+
+    if (action === 'analyze_ab_practice') {
+      const targetPath = args.wavPath ? String(args.wavPath) : lastTrainingWavPath;
+      if (!targetPath || !fs.existsSync(targetPath)) {
+        return { ok: false, reason: 'no_practice_wav_recorded' };
+      }
+      const mediaMeta = ingestManualMediaFile({ filePath: targetPath });
+      let pcmObj = mediaMeta.format === 'wav' ? readWavPcm16FromFile(mediaMeta.filePath, mediaMeta.sampleRateHz) : null;
+      if (!pcmObj && mediaConvertFn) {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ff-coach-ab-'));
+        const tmpWav = path.join(tmpDir, 'practice.wav');
+        try {
+          await mediaConvertFn({ inputPath: mediaMeta.filePath, outputWavPath: tmpWav });
+          pcmObj = readWavPcm16FromFile(tmpWav, 16000);
+        } catch {
+          pcmObj = null;
+        } finally {
+          try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+        }
+      }
+      if (!pcmObj?.samples) {
+        return { ok: false, reason: 'practice_audio_pcm_unavailable' };
+      }
+      const practiceVad = computeVadAndAcoustics({ pcm16Samples: pcmObj.samples, sampleRateHz: pcmObj.sampleRateHz });
+      const practiceMetrics = { ...practiceVad.objectiveMetrics };
+      if (args.transcriptText && mediaMeta.durationMinutes > 0) {
+        const wc = String(args.transcriptText).trim().split(/\s+/).filter(Boolean).length;
+        if (wc > 0) practiceMetrics.paceWpm = Math.round(wc / Math.max(0.1, mediaMeta.durationMinutes));
+      }
+
+      const ids = vault.listProfileRecordIds({ profileId, kind: 'reports' });
+      const wantedId = args.recordId ? String(args.recordId) : (ids.length ? ids[ids.length - 1] : null);
+      let baseRec = null;
+      if (wantedId) {
+        try { baseRec = vault.readEncryptedRecord({ profileId, kind: 'reports', recordId: wantedId }); } catch {}
+      }
+      const baselineMetrics = baseRec?.report?.voiceCoach?.objectiveMeasurements || {};
+      const comparison = compareVoiceAcoustics(baselineMetrics, practiceMetrics);
+
+      return {
+        ok: true,
+        practiceWavPath: targetPath,
+        practiceDurationSec: Number((practiceVad.durationMs / 1000).toFixed(1)),
+        baselineRecordId: wantedId,
+        baseline: baselineMetrics,
+        practice: practiceMetrics,
+        comparison
       };
     }
 
