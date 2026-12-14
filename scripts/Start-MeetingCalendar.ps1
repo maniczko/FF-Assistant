@@ -10,6 +10,28 @@ try {
     try { $owned = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $owned = $true }
     if (-not $owned) {
         $shell = New-Object -ComObject WScript.Shell
+        $targetTitle = if ($Coach) { 'Executive Communication Coach' } else { 'Kalendarz spotkań' }
+        if ($shell.AppActivate($targetTitle)) { return }
+        $runtimePath = Join-Path $profileDir 'Calendar\coach-runtime.json'
+        if ([IO.File]::Exists($runtimePath)) {
+            try {
+                $rt = [IO.File]::ReadAllText($runtimePath, [Text.Encoding]::UTF8) | ConvertFrom-Json
+                $edge = @(
+                    (Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft\Edge\Application\msedge.exe')
+                    (Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Microsoft\Edge\Application\msedge.exe')
+                ) | Where-Object { [IO.File]::Exists($_) } | Select-Object -First 1
+                if ($edge -and $rt.origin -and $rt.session) {
+                    $targetUrl = if ($Coach) { "$($rt.origin)/coach-ui#$($rt.session)" } else { "$($rt.origin)/#$($rt.session)" }
+                    $edgeInfo = New-Object Diagnostics.ProcessStartInfo
+                    $edgeInfo.FileName = $edge
+                    $edgeInfo.UseShellExecute = $false
+                    $edgeInfo.Arguments = '--no-first-run --disable-background-mode --disable-sync --disable-extensions --user-data-dir="' + (Join-Path $profileDir 'CalendarWindow') + '" --app="' + $targetUrl + '"'
+                    foreach ($name in @('NOTION_API_KEY','OPENAI_API_KEY','FIREFLIES_API_KEY')) { $edgeInfo.EnvironmentVariables.Remove($name) }
+                    [void][Diagnostics.Process]::Start($edgeInfo)
+                    return
+                }
+            } catch {}
+        }
         [void]$shell.AppActivate('Kalendarz spotkań')
         return
     }

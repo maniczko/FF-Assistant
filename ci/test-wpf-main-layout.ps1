@@ -23,6 +23,7 @@ $surface = New-FfWpfMainSurface -ModeBadgeText 'Desktop Demo' -HasExport $true `
     -OnStop ({ $events.Add('stop') }.GetNewClosure()) `
     -OnCancel ({ $events.Add('cancel') }.GetNewClosure()) `
     -OnCalendar ({ $events.Add('calendar') }.GetNewClosure()) `
+    -OnCoach ({ $events.Add('coach') }.GetNewClosure()) `
     -OnSelectCommand ({ param($i, $id) $events.Add("$i/$id") }.GetNewClosure())
 $root = $surface.Root
 $commands = @(
@@ -71,7 +72,7 @@ try {
         Assert-Layout ($tiles.Columns -eq $layout.cols) "Command tile columns $($tiles.Columns), expected $($layout.cols) at $($root.ActualWidth) DIP."
         Assert-Layout ([object]::ReferenceEquals($tiles.Children[0], $firstTile)) 'Resize must not replace command controls.'
         Assert-Layout ($scroll.ScrollableWidth -le 1) 'Main shell overflowed horizontally.'
-        foreach ($id in @('BtnSessionToggle', 'BtnCancel', 'BtnDiagFireflies', 'AutoRole', 'FooterStatusText', 'BtnFooterFix', 'BtnMinimizeTray')) {
+        foreach ($id in @('BtnSessionToggle', 'BtnCancel', 'BtnCoach', 'BtnDiagFireflies', 'AutoRole', 'FooterStatusText', 'BtnFooterFix', 'BtnMinimizeTray')) {
             $control = $root.FindName($id)
             $origin = $control.TranslatePoint([Windows.Point]::new(0, 0), $root)
             Assert-Layout ($control.ActualWidth -gt 0 -and $origin.X -ge -1 -and $origin.X + $control.ActualWidth -le $root.ActualWidth + 1) "$id does not fit width $($layout.width)."
@@ -85,6 +86,7 @@ try {
     Invoke-SyntheticClick $surface.Controls.BtnSession
     Invoke-SyntheticClick ($tiles.Children[1])
     Invoke-SyntheticClick ($root.FindName('BtnCalendar'))
+    Invoke-SyntheticClick ($root.FindName('BtnCoach'))
 
     $extraCommands = @(4..12 | ForEach-Object { [pscustomobject]@{ Id = "synthetic-$_"; Name = "Synthetic command $_" } })
     & $surface.SetCommands ($commands + $extraCommands) 'summarize'
@@ -124,6 +126,6 @@ try {
     Assert-Layout ($root.FindName('PrivacyModeText').Text -match '^Demo: bez') 'Demo privacy text should identify the offline mode.'
     Invoke-SyntheticClick $surface.Controls.BtnSession
     Invoke-SyntheticClick $surface.Controls.BtnCancel
-    Assert-Layout (($events -join ',') -eq 'start,1/actions,calendar,stop,cancel') 'An existing action lost its callback.'
+    Assert-Layout (($events -join ',') -eq 'start,1/actions,calendar,coach,stop,cancel') 'An existing action lost its callback.'
     Write-Output 'PASS: native WPF construction, responsive navigation and session rail, wrapped diagnostics, shortcuts, preview and actions.'
 } finally { $window.Close() }

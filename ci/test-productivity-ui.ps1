@@ -52,6 +52,10 @@ try {
     if ($null -eq $topProdBtn -or $topProdBtn.Visibility -ne [System.Windows.Visibility]::Visible) {
         throw 'Top-level BtnProductivity must be visible in Desktop main surface'
     }
+    $topCoachBtn = $wpfMain.FindName('BtnCoach')
+    if ($null -eq $topCoachBtn -or $topCoachBtn.Visibility -ne [System.Windows.Visibility]::Visible) {
+        throw 'Top-level BtnCoach must be visible in Desktop main surface'
+    }
     $wpfMain.UpdateLayout()
     $footerBar = $wpfMain.FindName('FooterStatusText')
     $ptFooter = $footerBar.TranslatePoint([System.Windows.Point]::new(0, $footerBar.ActualHeight), $wpfMain)

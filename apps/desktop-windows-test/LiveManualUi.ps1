@@ -752,7 +752,6 @@ public static class FfStdoutWakeup {
     }.GetNewClosure()
 
     $openCoach = {
-        if ($technical) { $Status.Text = 'Opcja niedostępna w izolowanym profilu odbioru P0.'; return }
         $file = Join-Path $Root 'scripts\Start-MeetingCalendar.ps1'
         $argsText = '-NoProfile -STA -ExecutionPolicy Bypass -File "' + $file + '" -Coach'
         if ($DesktopMode -ne 'Live') { $argsText += ' -Offline' }
@@ -773,7 +772,7 @@ public static class FfStdoutWakeup {
         }
         & $openExternalCalendar
     }.GetNewClosure()
-    $wpfNotice = New-FfWpfNotification -OnCalendar $openCalendar -Desktop:$isDesktop -AutoHideSeconds 14 -OnCopy ({
+    $wpfNotice = New-FfWpfNotification -OnCalendar $openCalendar -OnCoach $openCoach -Desktop:$isDesktop -AutoHideSeconds 14 -OnCopy ({
         if ($state.OnCopyBridge) { & $state.OnCopyBridge }
     }.GetNewClosure()) -OnFullResult ({
         if ($state.OnFullBridge) { & $state.OnFullBridge }
@@ -5122,7 +5121,8 @@ public static class FfStdoutWakeup {
 
             $badgeLbl = if ($fDesktopMode -eq 'Live') { 'Desktop Live' } elseif ($fDesktopMode -eq 'Demo') { 'Desktop Demo' } elseif ($fIsLive) { 'Live API' } elseif ($fIsOpenAI) { 'Test OpenAI' } else { 'Tryb Demo' }
             $guardedCalendar = { if ($fState.UnifiedEditor -and -not (& $fState.UnifiedEditor.Leave)) { return }; & $openCalendar }.GetNewClosure()
-            $surface = New-FfWpfMainSurface -OnCalendar $guardedCalendar -ModeBadgeText $badgeLbl -IsDesktop $fIsDesktop -HasExport ($null -ne $fExport) -StartLabel ([string]$fStart.Text) -ApproveLabel ([string]$fApprove.Text) -OnStart ({
+            $guardedCoach = { if ($fState.UnifiedEditor -and -not (& $fState.UnifiedEditor.Leave)) { return }; & $openCoach }.GetNewClosure()
+            $surface = New-FfWpfMainSurface -OnCalendar $guardedCalendar -OnCoach $guardedCoach -ModeBadgeText $badgeLbl -IsDesktop $fIsDesktop -HasExport ($null -ne $fExport) -StartLabel ([string]$fStart.Text) -ApproveLabel ([string]$fApprove.Text) -OnStart ({
                 $fStart.PerformClick()
             }.GetNewClosure()) -OnStop ({
                 $fStop.PerformClick()

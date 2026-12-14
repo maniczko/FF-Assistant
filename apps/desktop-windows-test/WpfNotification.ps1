@@ -1091,6 +1091,7 @@ function global:New-FfWpfNotification {
         [scriptblock]$OnHistoryStep,
         [scriptblock]$OnSelectAmbiguousClient,
         [scriptblock]$OnCalendar,
+        [scriptblock]$OnCoach,
         [scriptblock]$OnAutoAction
     )
     Initialize-FfWpfRuntime
@@ -1377,12 +1378,20 @@ function global:New-FfWpfNotification {
     Set-FfWpfWindowDarkChrome -Window $win
 
     $cardRoot = $win.FindName('CardRoot')
-    if ($OnCalendar) {
+    if ($OnCalendar -or $OnCoach) {
         $calendarMenu = New-Object Windows.Controls.ContextMenu
-        $calendarItem = New-Object Windows.Controls.MenuItem
-        $calendarItem.Header = 'Kalendarz spotka' + [char]0x0144
-        $calendarItem.Add_Click({ & $OnCalendar }.GetNewClosure())
-        [void]$calendarMenu.Items.Add($calendarItem)
+        if ($OnCalendar) {
+            $calendarItem = New-Object Windows.Controls.MenuItem
+            $calendarItem.Header = 'Kalendarz spotka' + [char]0x0144
+            $calendarItem.Add_Click({ & $OnCalendar }.GetNewClosure())
+            [void]$calendarMenu.Items.Add($calendarItem)
+        }
+        if ($OnCoach) {
+            $coachMenuItem = New-Object Windows.Controls.MenuItem
+            $coachMenuItem.Header = 'Executive Coach'
+            $coachMenuItem.Add_Click({ & $OnCoach }.GetNewClosure())
+            [void]$calendarMenu.Items.Add($coachMenuItem)
+        }
         $cardRoot.ContextMenu = $calendarMenu
     }
     $headerBrandBadge = $win.FindName('HeaderBrandBadge')
@@ -2419,6 +2428,7 @@ function global:New-FfWpfMainSurface {
         [scriptblock]$OnApiKey,
         [scriptblock]$OnEmotion,
         [scriptblock]$OnCalendar,
+        [scriptblock]$OnCoach,
         [scriptblock]$OnKnowledge,
         [scriptblock]$OnSuggestions,
         [scriptblock]$OnToggleFast,
@@ -2632,6 +2642,7 @@ function global:New-FfWpfMainSurface {
               </Border>
               <Button x:Name="BtnCommands" Style="{StaticResource FfMainNavBtn}" Content="Polecenia" AutomationProperties.Name="Polecenia"/>
               <Button x:Name="BtnCalendar" Style="{StaticResource FfMainNavBtn}" Content="Kalendarz"/>
+              <Button x:Name="BtnCoach" Style="{StaticResource FfMainNavBtn}" Content="Coach" Visibility="Collapsed" AutomationProperties.Name="Executive Coach"/>
               <Button x:Name="BtnKnowledge" Style="{StaticResource FfMainNavBtn}" Content="Wiedza" AutomationProperties.Name="Wiedza"/>
               <Button x:Name="BtnProductivity" Style="{StaticResource FfMainNavBtn}" Content="Produktywno&#x015B;&#x0107;" Visibility="Collapsed" AutomationProperties.Name="Produktywno&#x015B;&#x0107;"/>
               <Button x:Name="BtnEmotion" Style="{StaticResource FfMainNavBtn}" Content="Ton" AutomationProperties.Name="Ton wypowiedzi"/>
@@ -2835,6 +2846,15 @@ function global:New-FfWpfMainSurface {
     $calendarButton = $root.FindName('BtnCalendar')
     if ($OnCalendar) { $calendarButton.Add_Click({ & $OnCalendar }.GetNewClosure()) }
     else { $calendarButton.Visibility = [Windows.Visibility]::Collapsed }
+    $btnCoach = $root.FindName('BtnCoach')
+    if ($null -ne $btnCoach) {
+        if ($OnCoach) {
+            $btnCoach.Visibility = [System.Windows.Visibility]::Visible
+            $btnCoach.Add_Click({ & $OnCoach }.GetNewClosure())
+        } else {
+            $btnCoach.Visibility = [System.Windows.Visibility]::Collapsed
+        }
+    }
     $btnKnowledge = $root.FindName('BtnKnowledge')
     $btnProductivity = $root.FindName('BtnProductivity')
     if ($null -ne $btnProductivity) {
@@ -3032,6 +3052,11 @@ function global:New-FfWpfMainSurface {
         $suggest.ToolTip = ('Automatyczne sugestie na ' + [char]0x017C + 'ywo oraz alarm domykania spotkania')
     }
     Set-FfWpfBtnIconText -Button $calendarButton -IconName 'calendar' -Text 'Kalendarz' -UseButtonForeground -IconSize 11
+    if ($null -ne $btnCoach) {
+        Set-FfWpfBtnIconText -Button $btnCoach -IconName 'sparkles' -Text 'Coach' -UseButtonForeground -IconSize 11
+        [Windows.Automation.AutomationProperties]::SetName($btnCoach, 'Executive Coach')
+        $btnCoach.ToolTip = ('Otw' + [char]0x00F3 + 'rz Executive Communication Coach (analiza audio, dykcja, EN i trening)')
+    }
     Set-FfWpfBtnIconText -Button $btnMinimizeTray -IconName 'tray' -Text 'Do zasobnika' -UseButtonForeground -IconSize 11
     [Windows.Automation.AutomationProperties]::SetName($btnMinimizeTray, 'Do zasobnika')
     [Windows.Automation.AutomationProperties]::SetName($calendarButton, 'Kalendarz')
@@ -3571,6 +3596,8 @@ function global:New-FfWpfMainSurface {
             BtnCommands = $btnCommands
             BtnApiKey = $btnApiKey
             BtnEmotion = $btnEmotion
+            BtnCalendar = $calendarButton
+            BtnCoach = $btnCoach
             BtnKnowledge = $btnKnowledge
             BtnProductivity = $btnProductivity
             BtnSuggestions = $suggest
