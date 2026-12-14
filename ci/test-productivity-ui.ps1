@@ -134,6 +134,19 @@ try {
     & $kw.UpdateBrief ([pscustomobject]@{ resolvedClient = 'Acme'; sources = @([pscustomobject]@{ title = 'Note'; url = 'https://www.notion.so/n1' }); markdown = '# Brief' })
     & $kw.Close
 
+    # Smoke New-FfWpfWrapUpWindow WuCoachBtn handoff callback
+    $script:coachHandoffTitle = ''
+    $wu = New-FfWpfWrapUpWindow -Title 'Spotkanie Test' -SummaryMarkdown '## Decyzja' -NotionClient 'Alfa' -OnSendToCoach ({ param($t, $c) $script:coachHandoffTitle = "$t|$c" })
+    $wuCoachBtn = $wu.Controls.CoachBtn
+    if ($null -eq $wuCoachBtn -or $wuCoachBtn.Visibility -ne [System.Windows.Visibility]::Visible) {
+        throw 'Missing visible WuCoachBtn in WrapUpWindow when OnSendToCoach is provided'
+    }
+    $wuCoachBtn.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Button]::ClickEvent))
+    if ($script:coachHandoffTitle -cne 'Spotkanie Test|Alfa') {
+        throw ('WuCoachBtn callback mismatch: ' + $script:coachHandoffTitle)
+    }
+    & $wu.Close
+
     Write-Output 'PASS: FF-179 Brief & FF-188..194 Productivity WPF controls, default-off EN live coach, and Desktop Demo IPC verified'
 } finally {
     $form.Close()

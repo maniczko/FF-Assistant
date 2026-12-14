@@ -9,6 +9,7 @@ import { CoachProfileVault } from '../coach/profile-vault.mjs';
 import { readCoachBudgetConfig, CoachBudgetGuard } from '../coach/coach-budget-guard.mjs';
 import { TrainingPlanner } from '../coach/training-planner.mjs';
 import { createCoachApiHandler, readCoachSettings } from '../coach/explorer-coach-routes.mjs';
+import { startDriveOAuthLoopback, loadDriveOAuthFromVault, resolveFreshDriveAccessToken } from '../coach/google-drive-oauth.mjs';
 import { analyzeEnglishPronunciationLocal, assessWithAzureSpeech } from '../coach/pronunciation-engine.mjs';
 
 test('Audio Quality Gate detects clean SNR + contour vs clipping distortion and low SNR', () => {
@@ -262,4 +263,111 @@ test('Progress Tracker returns chronological trend series, EN error delta & save
   assert.equal(progData.progress.englishErrorTrendDelta, -1);
   assert.equal(progData.benchmarks.length, 1);
   assert.equal(progData.benchmarks[0].skillArea, 'Emisja głosu A/B');
+});
+
+test('Google Drive OAuth PKCE loopback, encrypted Vault auto-refresh & WrapUp pending-handoff work end-to-end', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ff-coach-oauth-'));
+  const vault = new CoachProfileVault({
+    rootDir: path.join(dir, 'vault'),
+    masterSecret: 'test-oauth-pkce-secret-0123456789'
+  });
+  const guard = new CoachBudgetGuard({
+    config: readCoachBudgetConfig(path.resolve('config/coach-budget-2026-12-13.json'), { today: '2026-12-14' }),
+    ledgerPath: path.join(dir, 'ledger.json')
+  });
+  const trainingPlanner = new TrainingPlanner({ vault });
+  const handoffPath = path.join(dir, 'pending-handoff.json');
+  fs.writeFileSync(handoffPath, JSON.stringify({
+    createdAtUtc: new Date().toISOString(),
+    title: 'Weekly Client Sync',
+    client: 'Alfavox',
+    speaker: 'Iwo',
+    transcriptText: 'Iwo 00:10: Recommendation is to deploy Phase 1 on Monday.'
+  }), 'utf8');
+
+  let refreshedCalls = 0;
+  const mockFetch = async (url, init) => {
+    const bodyStr = String(init?.body || '');
+    if (bodyStr.includes('grant_type=authorization_code')) {
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            access_token: 'access-initial-tok',
+            refresh_token: 'refresh-persist-tok',
+            expires_in: 10 // forced near-expiry (< 120s) to trigger auto-refresh below!
+          };
+        }
+      };
+    }
+    if (bodyStr.includes('grant_type=refresh_token')) {
+      refreshedCalls += 1;
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            access_token: 'access-refreshed-tok',
+            expires_in: 3600
+          };
+        }
+      };
+    }
+    throw Error(`unexpected_fetch:${url}`);
+  };
+
+  const tokenRef = { value: '' };
+  const api = createCoachApiHandler({
+    vault,
+    budgetGuard: guard,
+    trainingPlanner,
+    handoffPath,
+    driveTokenRef: tokenRef,
+    fetchImpl: mockFetch,
+    oauthLoopbackFn: async ({ clientId, clientSecret, fetchImpl }) => startDriveOAuthLoopback({
+      clientId,
+      clientSecret,
+      fetchImpl,
+      openBrowserFn: async authUrl => {
+        const parsed = new URL(authUrl);
+        const redir = parsed.searchParams.get('redirect_uri');
+        const st = parsed.searchParams.get('state');
+        assert.ok(parsed.searchParams.get('code_challenge'), 'PKCE S256 challenge required');
+        // Hit local loopback callback directly just like browser redirect
+        await fetch(`${redir}?code=auth-code-123&state=${encodeURIComponent(st)}`);
+      }
+    })
+  });
+
+  // 1. Handoff read + clear
+  const v1 = await api({ action: 'get_view_data', view: 'audio_library', profileId: 'prywatne' });
+  assert.ok(v1.pendingHandoff && v1.pendingHandoff.title === 'Weekly Client Sync');
+  await api({ action: 'clear_handoff', profileId: 'prywatne' });
+  const v2 = await api({ action: 'get_view_data', view: 'audio_library', profileId: 'prywatne' });
+  assert.equal(v2.pendingHandoff, null);
+
+  // 2. OAuth loopback + encrypted storage + transparent refresh on expiry
+  const conn = await api({
+    action: 'connect_drive_oauth',
+    profileId: 'prywatne',
+    clientId: 'test-client-id.apps.googleusercontent.com',
+    clientSecret: 'test-client-secret'
+  });
+  assert.equal(conn.ok, true);
+  assert.equal(conn.hasRefreshToken, true);
+  assert.equal(tokenRef.value, 'access-initial-tok');
+
+  const stored = loadDriveOAuthFromVault(vault);
+  assert.equal(stored.refreshToken, 'refresh-persist-tok');
+
+  // Resolve fresh token (expires_in=10 <= 120s threshold -> triggers refresh!)
+  const fresh = await resolveFreshDriveAccessToken({ vault, driveTokenRef: tokenRef, fetchImpl: mockFetch });
+  assert.equal(fresh.token, 'access-refreshed-tok');
+  assert.equal(fresh.source, 'oauth_refreshed');
+  assert.equal(refreshedCalls, 1);
+
+  const disc = await api({ action: 'disconnect_drive_oauth', profileId: 'prywatne' });
+  assert.equal(disc.ok, true);
+  assert.equal(disc.connected, false);
 });

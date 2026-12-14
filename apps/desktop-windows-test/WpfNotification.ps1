@@ -3698,7 +3698,8 @@ function global:New-FfWpfWrapUpWindow {
         [scriptblock]$OnSaveToNotion = $null,
         [scriptblock]$OnRegenerate = $null,
         [scriptblock]$OnOpenNotionUrl = $null,
-        [scriptblock]$OnOpenProductivity = $null
+        [scriptblock]$OnOpenProductivity = $null,
+        [scriptblock]$OnSendToCoach = $null
     )
     if (-not (Import-FfWpfDialogsModule)) { throw 'Brak modulu dialogow WPF (scripts\WpfDialogs.ps1).' }
     & 'New-FfWpfWrapUpWindow' @PSBoundParameters

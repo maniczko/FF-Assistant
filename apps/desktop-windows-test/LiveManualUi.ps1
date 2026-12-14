@@ -752,10 +752,17 @@ public static class FfStdoutWakeup {
     }.GetNewClosure()
 
     $openCoach = {
+        param([string]$HandoffB64 = '')
         $file = Join-Path $Root 'scripts\Start-MeetingCalendar.ps1'
         $argsText = '-NoProfile -STA -ExecutionPolicy Bypass -File "' + $file + '" -Coach'
         if ($DesktopMode -ne 'Live') { $argsText += ' -Offline' }
-        Start-Process -FilePath 'powershell.exe' -ArgumentList $argsText -WindowStyle Hidden
+        $prevHandoff = $env:FF_COACH_HANDOFF_B64
+        try {
+            if ($HandoffB64) { $env:FF_COACH_HANDOFF_B64 = $HandoffB64 }
+            Start-Process -FilePath 'powershell.exe' -ArgumentList $argsText -WindowStyle Hidden
+        } finally {
+            $env:FF_COACH_HANDOFF_B64 = $prevHandoff
+        }
     }.GetNewClosure()
 
     $openCalendar = {
@@ -2163,6 +2170,9 @@ public static class FfStdoutWakeup {
         $fnCopy = $copyAnswerToClipboard
         $fnWritePreview = $openNotionWritePreview
         $fnSafeUrl = $openSafeNotionUrl
+        $fnOpenCoachWu = $openCoach
+        $stWuRef = $state
+        $statusWuRef = $Status
         $frmRef = $Form
         $state.WrapUpForm = New-FfWpfWrapUpWindow -Title $wuTitle -SummaryMarkdown $wuSum -ActionItemsMarkdown $wuAct -EmailDraftMarkdown $wuMail -NotionBodyMarkdown $wuNotionBody -NotionClient $wuClient -NotionSources $wuSources -MemoryStats $wuStats -InitialUseNotion $wuUseNot -InitialModel $wuModel -OnCopyText ({
             param([string]$txt)
@@ -2182,6 +2192,25 @@ public static class FfStdoutWakeup {
             if ($frmRef.Tag -is [hashtable] -and $frmRef.Tag.ContainsKey('OpenProductivityWindow')) {
                 & $frmRef.Tag.OpenProductivityWindow
             }
+        }.GetNewClosure()) -OnSendToCoach ({
+            param([string]$cTitle, [string]$cClient)
+            $linesText = (@($stWuRef.LastMemoryLines | ForEach-Object { if ($null -ne $_ -and $_.PSObject.Properties['text']) { [string]$_.text } }) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) -join "`n"
+            if ([string]::IsNullOrWhiteSpace($linesText) -and $stWuRef.LastReviewedText) {
+                $linesText = [string]$stWuRef.LastReviewedText
+            }
+            if ([string]::IsNullOrWhiteSpace($linesText)) {
+                $linesText = $wuSum
+            }
+            $handoffObj = [ordered]@{
+                createdAtUtc = [DateTime]::UtcNow.ToString('o')
+                title = $cTitle
+                client = $cClient
+                speaker = 'Iwo'
+                transcriptText = $linesText
+            }
+            $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($handoffObj | ConvertTo-Json -Compress)))
+            $statusWuRef.Text = 'Przekazano transkrypcję do Executive Coach — otwieram okno Coacha...'
+            & $fnOpenCoachWu $b64
         }.GetNewClosure())
         & $state.WrapUpForm.Show
         return $state.WrapUpForm

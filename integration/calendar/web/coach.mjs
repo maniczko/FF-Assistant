@@ -24,6 +24,7 @@ let sdSessionCloudAi = false;
 let voiceBenchmarkMode = 'clevel';
 let activeFrameworkFilter = 'ALL';
 let activeAudioEl = null;
+let lastConsumedHandoffTs = '';
 const abPracticeByRecord = new Map();
 
 const VOICE_PRESETS = {
@@ -1452,12 +1453,26 @@ function renderAudioLibrary(data, body) {
   ffWrap.append(topBar, ffStatus, sessionList, ffSelectedBox);
   body.append(cardSection('Spotkania z Fireflies Pro i Google Drive', ffWrap));
 
-  // 2. Local File Manual Import
+  // 2. Local File Manual Import (plus pending handoff from FF Assistant WrapUp)
   const form = el('div', '', 'form-stack');
+  const handoff = data.pendingHandoff;
+  if (handoff && handoff.transcriptText) {
+    const hBox = el('div', '', 'tip-box');
+    hBox.append(el('div', `Przekazano rozmowę z FF Assistant WrapUp: ${handoff.title}${handoff.client ? ` (${handoff.client})` : ''}`, 'wallet-title'));
+    hBox.append(el('p', 'Wybierz docelowy profil w prawym górnym rogu, zaznacz zgody i uruchom analizę tekstu poniżej.'));
+    const clrBtn = el('button', 'Wyczyść przekazany tekst', 'mini-btn');
+    clrBtn.onclick = async () => {
+      await coachApi({ action: 'clear_handoff', profileId: $('profileSelect').value });
+      showToast('Wyczyszczono przekazany bufor.');
+      void loadView('audio_library');
+    };
+    hBox.append(clrBtn);
+    form.append(hBox);
+  }
   const pathInput = el('input');
   pathInput.placeholder = 'Np. C:\\nagrania\\spotkanie.mp3 (lub zostaw puste dla tekstu)';
   const speakerInput = el('input');
-  speakerInput.value = 'Iwo';
+  speakerInput.value = handoff?.speaker || 'Iwo';
   const langSelect = el('select');
   langSelect.append(el('option', 'Polski (pl)'), el('option', 'English (en)'));
   langSelect.options[0].value = 'pl';
@@ -1465,6 +1480,9 @@ function renderAudioLibrary(data, body) {
   const textArea = el('textarea');
   textArea.rows = 4;
   textArea.placeholder = 'Opcjonalna transkrypcja spotkania / notatki do analizy...';
+  if (handoff?.transcriptText) {
+    textArea.value = handoff.transcriptText;
+  }
 
   const recChk = el('input'); recChk.type = 'checkbox';
   const aiChk = el('input'); aiChk.type = 'checkbox';
@@ -1538,7 +1556,58 @@ function renderSettings(data, body) {
   ));
 
   const cs = data.coachSettings || {};
+  const oauthSt = cs.driveOauthStatus || {};
   const driveBox = el('div', '', 'form-stack');
+
+  const oaStatusBadge = el('span', oauthSt.connected
+    ? `Google Drive OAuth POŁĄCZONO${oauthSt.hasRefreshToken ? ' (trwały refresh token AES-GCM)' : ' (sesyjnie)'}`
+    : 'Google Drive OAuth niepodłączone (możesz podłączyć 1 kliknięciem lub użyć lokalnego folderu)',
+  `gate-badge ${oauthSt.connected ? 'gate-ok' : 'gate-na'}`);
+  const cidInput = el('input');
+  cidInput.type = 'text';
+  cidInput.placeholder = 'Google OAuth Client ID (typ Desktop App, np. 12345-abc.apps.googleusercontent.com)';
+  const csecInput = el('input');
+  csecInput.type = 'password';
+  csecInput.placeholder = 'Google OAuth Client Secret (opcjonalne dla części aplikacji Desktop)';
+  const oaBtnRow = el('div', '', 'btn-row');
+  const oaConnectBtn = el('button', 'Połącz Google Drive OAuth (1-klik w przeglądarce)', 'btn-accent');
+  const oaDisconnectBtn = el('button', 'Rozłącz Google Drive OAuth');
+  oaDisconnectBtn.disabled = !oauthSt.connected;
+  oaConnectBtn.onclick = async () => {
+    const cid = cidInput.value.trim();
+    if (!cid) {
+      showToast('Wklej Google OAuth Client ID przed połączeniem.');
+      return;
+    }
+    oaConnectBtn.disabled = true;
+    showToast('Otwieram okno logowania Google w przeglądarce...');
+    try {
+      const res = await coachApi({
+        action: 'connect_drive_oauth',
+        profileId: $('profileSelect').value,
+        clientId: cid,
+        clientSecret: csecInput.value.trim()
+      });
+      if (res.ok) {
+        csecInput.value = '';
+        showToast('Połączono Google Drive OAuth — token zapisany szyfrowanie w Vault!');
+        void loadView('settings');
+      } else {
+        showToast(`Błąd OAuth: ${res.reason}`);
+      }
+    } catch (err) {
+      showToast(`OAuth przerwane lub błąd: ${err.message}`);
+    } finally {
+      oaConnectBtn.disabled = false;
+    }
+  };
+  oaDisconnectBtn.onclick = async () => {
+    await coachApi({ action: 'disconnect_drive_oauth', profileId: $('profileSelect').value });
+    showToast('Rozłączono Google Drive OAuth.');
+    void loadView('settings');
+  };
+  oaBtnRow.append(oaConnectBtn, oaDisconnectBtn);
+
   const detectedList = (cs.detectedAudioDirs || []).length
     ? bulletList(cs.detectedAudioDirs, '')
     : el('p', 'Brak wykrytych lokalnych folderów nagrań.', 'muted-text');
@@ -1598,6 +1667,11 @@ function renderSettings(data, body) {
   const rowDir = el('div', '', 'btn-row'); rowDir.append(addDirBtn, saveTokBtn);
   const rowRet = el('div', '', 'btn-row'); rowRet.append(retSel, purgeNowBtn);
   driveBox.append(
+    el('div', 'Jednorazowe logowanie Google Drive OAuth (drive.readonly + AES-GCM refresh token):', 'wallet-title'),
+    el('div', oaStatusBadge),
+    cidInput,
+    csecInput,
+    oaBtnRow,
     el('div', 'Aktywnie skanowane foldery MP3/WAV:', 'wallet-title'),
     detectedList,
     customWrap,
@@ -1766,6 +1840,13 @@ async function loadView(view) {
       profileId,
       recordId: selectedRecordId || undefined
     });
+    if (data.pendingHandoff && data.pendingHandoff.createdAtUtc !== lastConsumedHandoffTs) {
+      lastConsumedHandoffTs = data.pendingHandoff.createdAtUtc;
+      if (view !== 'audio_library') {
+        void loadView('audio_library');
+        return;
+      }
+    }
     renderWallet(data.wallet);
     $('isolationBadge').textContent = `Izolacja AES-GCM: ${profileId}`;
     body.replaceChildren();

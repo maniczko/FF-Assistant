@@ -1366,7 +1366,8 @@ function global:New-FfWpfWrapUpWindow {
         [scriptblock]$OnSaveToNotion = $null,
         [scriptblock]$OnRegenerate = $null,
         [scriptblock]$OnOpenNotionUrl = $null,
-        [scriptblock]$OnOpenProductivity = $null
+        [scriptblock]$OnOpenProductivity = $null,
+        [scriptblock]$OnSendToCoach = $null
     )
     Initialize-FfWpfRuntime
     $xaml = @'
@@ -1499,6 +1500,7 @@ function global:New-FfWpfWrapUpWindow {
         <Button x:Name="WuSaveNotionBtn" Style="{StaticResource FfWuBtn}" Background="#173835" BorderBrush="#2D7A72" Foreground="#CCFBF1" Content="Zapisz do Notion" Margin="0,0,8,4"/>
         <Button x:Name="WuOpenNotionBtn" Style="{StaticResource FfWuBtn}" Background="#1E3A5F" BorderBrush="#3B82F6" Foreground="#DBEAFE" Content="Otworz w Notion" Margin="0,0,8,4" Visibility="Collapsed"/>
         <Button x:Name="WuProductivityBtn" Style="{StaticResource FfWuBtn}" Background="#251F47" BorderBrush="#6D4AD8" Foreground="#EDE9FE" Content="Produktywnosc (FF-188..193)" Margin="0,0,8,4"/>
+        <Button x:Name="WuCoachBtn" Style="{StaticResource FfWuBtn}" Background="#2B1F52" BorderBrush="#9B7BFF" Foreground="#F3E8FF" Content="Ocen w Coachu" Margin="0,0,8,4"/>
       </WrapPanel>
       <Button x:Name="WuCloseBtn" Style="{StaticResource FfWuBtn}" HorizontalAlignment="Right" Margin="0,0,0,4" Content="Zamknij"/>
     </Grid>
@@ -1538,6 +1540,7 @@ function global:New-FfWpfWrapUpWindow {
     $saveNotionBtn = $win.FindName('WuSaveNotionBtn')
     $openNotionBtn = $win.FindName('WuOpenNotionBtn')
     $prodBtn = $win.FindName('WuProductivityBtn')
+    $wuCoachBtn = $win.FindName('WuCoachBtn')
     $closeBtn = $win.FindName('WuCloseBtn')
 
     $win.Title = 'FF Assistant ' + [char]0x2014 + ' Podsumowanie spotkania'
@@ -1599,6 +1602,7 @@ function global:New-FfWpfWrapUpWindow {
             EditToggleBtn = $editBtn
             SaveNotionBtn = $saveNotionBtn
             OpenNotionBtn = $openNotionBtn
+            CoachBtn = $wuCoachBtn
             CloseBtn = $closeBtn
             CopiedBadge = $copiedBadge
         }
@@ -1816,6 +1820,14 @@ function global:New-FfWpfWrapUpWindow {
         } else {
             Set-FfWpfBtnIconText -Button $prodBtn -IconName 'sliders' -Text ('Produktywno' + [char]0x015B + [char]0x0107) -IconHex '#DFD6FF' -IconSize 12
             $prodBtn.Add_Click({ & $OnOpenProductivity }.GetNewClosure())
+        }
+    }
+    if ($null -ne $wuCoachBtn) {
+        if ($null -eq $OnSendToCoach) {
+            $wuCoachBtn.Visibility = [System.Windows.Visibility]::Collapsed
+        } else {
+            Set-FfWpfBtnIconText -Button $wuCoachBtn -IconName 'sparkles' -Text ('Oce' + [char]0x0144 + ' w Coachu') -IconHex '#E9D5FF' -IconSize 12
+            $wuCoachBtn.Add_Click({ & $OnSendToCoach $wuState.Title $wuState.NotionClient }.GetNewClosure())
         }
     }
 

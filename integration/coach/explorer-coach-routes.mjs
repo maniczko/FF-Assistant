@@ -16,6 +16,13 @@ import { runCoachBenchmark } from './benchmark-runner.mjs';
 import { buildLocalCoachDraft } from './coach-report-engine.mjs';
 import { fetchFirefliesTranscriptDetail } from './fireflies-api-source.mjs';
 import {
+  startDriveOAuthLoopback,
+  loadDriveOAuthFromVault,
+  saveDriveOAuthToVault,
+  clearDriveOAuthFromVault,
+  resolveFreshDriveAccessToken
+} from './google-drive-oauth.mjs';
+import {
   fetchRecentFirefliesMetadata,
   listDriveRecordingsViaCli,
   downloadDriveMp3ViaCli,
@@ -240,7 +247,9 @@ export function createCoachApiHandler({
   recordingsDir = null,
   localAudioDirs = null,
   settingsPath = null,
+  handoffPath = null,
   driveTokenRef = null,
+  oauthLoopbackFn = startDriveOAuthLoopback,
   firefliesApiKey = '',
   fetchImpl = globalThis.fetch,
   driveListFn = listDriveRecordingsViaCli,
@@ -252,6 +261,24 @@ export function createCoachApiHandler({
   let lastTrainingWavPath = null;
   let settings = readCoachSettings(settingsPath);
   const sharedDriveTokenRef = driveTokenRef || { value: String(process.env.GOOGLE_DRIVE_ACCESS_TOKEN || '') };
+  const resolvedHandoffPath = handoffPath || (settingsPath ? path.join(path.dirname(settingsPath), 'pending-handoff.json') : null);
+  const readFreshHandoff = () => {
+    if (!resolvedHandoffPath || !fs.existsSync(resolvedHandoffPath)) return null;
+    try {
+      const h = JSON.parse(fs.readFileSync(resolvedHandoffPath, 'utf8'));
+      const ageMs = Date.now() - Date.parse(h?.createdAtUtc || '');
+      if (!h?.transcriptText || !Number.isFinite(ageMs) || ageMs > 30 * 60_000) return null;
+      return {
+        createdAtUtc: h.createdAtUtc,
+        title: String(h.title || 'Spotkanie z FF Assistant'),
+        client: String(h.client || ''),
+        speaker: String(h.speaker || 'Iwo'),
+        transcriptText: String(h.transcriptText).slice(0, 60_000)
+      };
+    } catch {
+      return null;
+    }
+  };
   const getEffectiveAudioDirs = () => discoverLocalAudioDirectories({
     baseLocalDirs: [
       ...(Array.isArray(localAudioDirs) ? localAudioDirs : []),
@@ -346,6 +373,14 @@ export function createCoachApiHandler({
         latestBenchmark = bRec || null;
       } catch {}
 
+      const oauthRec = loadDriveOAuthFromVault(vault);
+      const driveOauthStatus = {
+        connected: Boolean(oauthRec && !oauthRec.disconnected && (oauthRec.refreshToken || oauthRec.accessToken)),
+        hasRefreshToken: Boolean(oauthRec && !oauthRec.disconnected && oauthRec.refreshToken),
+        connectedAtUtc: oauthRec?.connectedAtUtc || null,
+        expiresAtUtc: oauthRec?.expiresAtMs ? new Date(oauthRec.expiresAtMs).toISOString() : null
+      };
+
       return {
         ok: true,
         view,
@@ -360,13 +395,15 @@ export function createCoachApiHandler({
         activeRecordId: wantedRecordId,
         previousReportMeta,
         localAudioAvailable: Boolean(localAudioPath),
+        pendingHandoff: readFreshHandoff(),
         coachSettings: {
           customAudioDirs: settings.customAudioDirs,
           detectedAudioDirs: resolvedDirs,
           retentionDays: settings.retentionDays,
           streamDeckOutDir: settings.streamDeckOutDir,
           lastPurgeAtUtc: settings.lastPurgeAtUtc,
-          driveTokenConfigured: Boolean(sharedDriveTokenRef.value),
+          driveTokenConfigured: Boolean(sharedDriveTokenRef.value) || driveOauthStatus.connected,
+          driveOauthStatus,
           azureSpeechConfigured: Boolean(process.env.AZURE_SPEECH_KEY && process.env.AZURE_SPEECH_REGION)
         },
         latestRecordMeta: activeRecord ? { title: activeRecord.title || null, estimate: activeRecord.estimate || null, speakerMinutesAnalyzed: activeRecord.speakerMinutesAnalyzed ?? null } : null,
@@ -482,6 +519,7 @@ export function createCoachApiHandler({
     }
 
     if (action === 'list_fireflies_and_drive') {
+      try { await resolveFreshDriveAccessToken({ vault, driveTokenRef: sharedDriveTokenRef, fetchImpl }); } catch {}
       const ffKey = String(args.firefliesApiKey || firefliesApiKey || '').trim();
       const ffRes = await fetchRecentFirefliesMetadata({
         apiKey: ffKey,
@@ -510,6 +548,7 @@ export function createCoachApiHandler({
     }
 
     if (action === 'scan_pending_sessions') {
+      try { await resolveFreshDriveAccessToken({ vault, driveTokenRef: sharedDriveTokenRef, fetchImpl }); } catch {}
       const ffKey = String(args.firefliesApiKey || firefliesApiKey || '').trim();
       const ffRes = ffKey
         ? await fetchRecentFirefliesMetadata({ apiKey: ffKey, limit: Number(args.limit || 50), fetchImpl })
@@ -549,6 +588,7 @@ export function createCoachApiHandler({
           if (idStr.startsWith('local:')) {
             mp3Path = idStr.slice(6);
           } else {
+            try { await resolveFreshDriveAccessToken({ vault, driveTokenRef: sharedDriveTokenRef, fetchImpl }); } catch {}
             mp3Path = path.join(tmpDir, `${crypto.randomUUID()}.mp3`);
             await driveDownloadFn({ fileId: idStr, destPath: mp3Path });
           }
@@ -972,6 +1012,40 @@ export function createCoachApiHandler({
         });
       } catch {}
       return { ok: true, benchmark: recordPayload };
+    }
+
+    if (action === 'clear_handoff') {
+      if (resolvedHandoffPath && fs.existsSync(resolvedHandoffPath)) {
+        try { fs.rmSync(resolvedHandoffPath, { force: true }); } catch {}
+      }
+      return { ok: true, cleared: true };
+    }
+
+    if (action === 'connect_drive_oauth') {
+      const clientId = String(args.clientId || '').trim();
+      const clientSecret = String(args.clientSecret || '').trim();
+      if (!clientId) {
+        return { ok: false, reason: 'gdrive_oauth_client_id_required' };
+      }
+      const tokens = await oauthLoopbackFn({
+        clientId,
+        clientSecret,
+        fetchImpl
+      });
+      saveDriveOAuthToVault(vault, tokens);
+      sharedDriveTokenRef.value = tokens.accessToken;
+      return {
+        ok: true,
+        connected: true,
+        hasRefreshToken: Boolean(tokens.refreshToken),
+        expiresAtUtc: tokens.expiresAtMs ? new Date(tokens.expiresAtMs).toISOString() : null
+      };
+    }
+
+    if (action === 'disconnect_drive_oauth') {
+      clearDriveOAuthFromVault(vault);
+      sharedDriveTokenRef.value = '';
+      return { ok: true, connected: false };
     }
 
     throw Error(`unknown_coach_action:${action}`);

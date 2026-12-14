@@ -3,6 +3,17 @@ param([switch]$Offline, [switch]$Coach)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $profileDir = Join-Path $env:LOCALAPPDATA 'FfAssistant-P0'
+$handoffWritten = $false
+if (-not [string]::IsNullOrWhiteSpace($env:FF_COACH_HANDOFF_B64)) {
+    try {
+        $coachDir = Join-Path $profileDir 'Coach'
+        [void][IO.Directory]::CreateDirectory($coachDir)
+        $hJson = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:FF_COACH_HANDOFF_B64))
+        [IO.File]::WriteAllText((Join-Path $coachDir 'pending-handoff.json'), $hJson, [Text.UTF8Encoding]::new($false))
+        $handoffWritten = $true
+    } catch {}
+    $env:FF_COACH_HANDOFF_B64 = $null
+}
 $mutex = New-Object Threading.Mutex($false, 'Local\FfAssistantMeetingCalendar')
 $owned = $false
 $worker = $null
@@ -11,7 +22,7 @@ try {
     if (-not $owned) {
         $shell = New-Object -ComObject WScript.Shell
         $targetTitle = if ($Coach) { 'Executive Communication Coach' } else { 'Kalendarz spotkań' }
-        if ($shell.AppActivate($targetTitle)) { return }
+        if (-not $handoffWritten -and $shell.AppActivate($targetTitle)) { return }
         $runtimePath = Join-Path $profileDir 'Calendar\coach-runtime.json'
         if ([IO.File]::Exists($runtimePath)) {
             try {
