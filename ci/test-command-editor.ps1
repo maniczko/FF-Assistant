@@ -7,7 +7,7 @@ $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $root 'apps\desktop-windows-test\Commands.ps1')
 
 $defaults = @(Get-DefaultFirefliesCommands)
-if ($defaults.Count -ne 4) { throw ('Expected 4 default commands, got ' + $defaults.Count) }
+if ($defaults.Count -ne 6) { throw ('Expected 6 default commands, got ' + $defaults.Count) }
 if ($defaults[0].Id -cne 'summarize' -or $defaults[0].Shortcut -cne 'Ctrl+Alt+1' -or $defaults[0].Profile -cne 'extended') {
     throw 'Default command 0 mismatch'
 }
@@ -19,6 +19,9 @@ if ($defaults[2].Id -cne 'assess-risk' -or $defaults[2].Shortcut -cne 'Ctrl+Alt+
 }
 if ($defaults[3].Id -cne 'answer-short' -or $defaults[3].Shortcut -cne 'Ctrl+Alt+7' -or $defaults[3].Profile -cne 'short') {
     throw 'Default command 3 mismatch'
+}
+if ($defaults[4].Id -cne 'ask-risk' -or $defaults[5].Id -cne 'next-step' -or $defaults[4].Shortcut -or $defaults[5].Shortcut) {
+    throw 'Missing shortcut-free default live commands'
 }
 
 $n1 = ConvertTo-NormalizedFirefliesShortcut '  ctrl + alt + f12  '
