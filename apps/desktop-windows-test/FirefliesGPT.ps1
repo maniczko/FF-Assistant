@@ -22,17 +22,24 @@ $created=$false
 try { $created=$mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $created=$true }
 if(!$created){
  if($DesktopMode -eq 'Live'){
-  $ans=[Windows.Forms.MessageBox]::Show("FF Assistant jest już uruchomiony w tle (sprawdź ikonę w zasobniku obok zegara).`n`nCzy zamknąć poprzednią instancję i uruchomić nową?","FF Assistant",'YesNo','Question')
-  if($ans -eq [Windows.Forms.DialogResult]::Yes){
-   $stale=@(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -match '(?:Start-Windows-LiveManual|FirefliesGPT)\.ps1' -and $_.CommandLine -match 'DesktopMode\s+[''"]?Live[''"]?' })
-   foreach($sp in $stale){
-    $spId=[int]$sp.ProcessId
-    try {
-     $gp=Get-Process -Id $spId -ErrorAction SilentlyContinue
-     if($gp -and $gp.MainWindowHandle -ne [IntPtr]::Zero){[void]$gp.CloseMainWindow()}
-    } catch {}
-   }
-   Start-Sleep -Milliseconds 800
+  $ev=$null
+  try {
+   if([Threading.EventWaitHandle]::TryOpenExisting('Local\FfAssistant-P0-Shutdown',[ref]$ev)){[void]$ev.Set();$ev.Dispose()}
+  } catch {}
+  $stale=@(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -match '(?:Start-Windows-LiveManual|FirefliesGPT)\.ps1' -and $_.CommandLine -match 'DesktopMode(?:\s+|:)[''"]?Live[''"]?' })
+  foreach($sp in $stale){
+   $spId=[int]$sp.ProcessId
+   try {
+    $gp=Get-Process -Id $spId -ErrorAction SilentlyContinue
+    if($gp -and $gp.MainWindowHandle -ne [IntPtr]::Zero){[void]$gp.CloseMainWindow()}
+   } catch {}
+  }
+  $waitUntil=[DateTime]::UtcNow.AddMilliseconds(2200)
+  while([DateTime]::UtcNow -lt $waitUntil){
+   try { $created=$mutex.WaitOne(120) } catch [Threading.AbandonedMutexException] { $created=$true }
+   if($created){break}
+  }
+  if(!$created){
    foreach($sp in $stale){
     $spId=[int]$sp.ProcessId
     try {

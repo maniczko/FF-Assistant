@@ -184,6 +184,8 @@ function global:Register-FfLiveManualUi {
         CommandsEditorTimer = $null
         ClipboardAssistTimer = $null
         AutoFirefliesFixAttempted = $false
+        ShutdownEvent = $null
+        ShutdownRequested = $false
         SessionLocked = $false
         PowerSuspended = $false
         ResumeOnUnlock = $false
@@ -4170,6 +4172,15 @@ public static class FfStdoutWakeup {
 
     # Watchdog & backup timer. Primary wakeup arrives immediately via FfStdoutWakeup -> BeginInvoke.
     $poll.Add_Tick({
+        if (-not $state.Closing -and -not $state.ShutdownRequested -and $null -ne $state.ShutdownEvent) {
+            try {
+                if ($state.ShutdownEvent.WaitOne(0)) {
+                    $state.ShutdownRequested = $true
+                    if (-not $Form.IsDisposed) { $Form.Close() }
+                    return
+                }
+            } catch {}
+        }
         if ($null -ne $state.ExportTask -and $state.ExportTask.IsCompleted) {
             $Status.Text = if ($state.ExportTask.IsFaulted) {
                 $null = $state.ExportTask.Exception
@@ -5364,7 +5375,7 @@ public static class FfStdoutWakeup {
             $calendarFactory = { [void](Import-FfNotionKnowledgeModule); New-FfEmbeddedCalendar -Root $Root -Offline ($fDesktopMode -ne 'Live') -OnOpenUrl $openSafeNotionUrl -OnError $editorError }.GetNewClosure()
             $fState.UnifiedEditor = New-FfUnifiedEditorView -CalendarFactory $calendarFactory -CalendarFallback $openExternalCalendar -Surface $surface -Root $Root -ConfigPath $commandsConfigPath -AskOnLeave $askEditorLeave -OwnerForm $fForm -OnError $editorError -OnApply $applyUpdatedCommands -OnTone ({ $fEmo.PerformClick() }.GetNewClosure())
             $fForm.Tag.UnifiedEditor = $fState.UnifiedEditor
-            $fForm.Add_FormClosing({ if ($fState.UnifiedEditor -and -not (& $fState.UnifiedEditor.Leave)) { $_.Cancel = $true } }.GetNewClosure())
+            $fForm.Add_FormClosing({ if (-not $fState.ShutdownRequested -and $fState.UnifiedEditor -and -not (& $fState.UnifiedEditor.Leave)) { $_.Cancel = $true } }.GetNewClosure())
             $fState.WpfMainSurface = $surface
             $fState.WpfElementHost = $eh
             $fForm.Tag.WpfMainHost = $surface
@@ -5567,7 +5578,19 @@ public static class FfStdoutWakeup {
             try { $state.FirefliesFixProcess.Dispose() } catch {}
             $state.FirefliesFixProcess = $null
         }
+        if ($state.ShutdownEvent) {
+            try { $state.ShutdownEvent.Dispose() } catch {}
+            $state.ShutdownEvent = $null
+        }
     }.GetNewClosure())
+    if ($isDesktop -and $DesktopMode -eq 'Live') {
+        try {
+            $state.ShutdownEvent = [System.Threading.EventWaitHandle]::new($false, [System.Threading.EventResetMode]::ManualReset, 'Local\FfAssistant-P0-Shutdown')
+            [void]$state.ShutdownEvent.Reset()
+        } catch {
+            $state.ShutdownEvent = $null
+        }
+    }
     # Start the desktop session after the window is visible. Reuse the normal
     # start handler so key checks and fast-mode consent remain in force.
     if ($isDesktop -and $DesktopMode -eq 'Live') {

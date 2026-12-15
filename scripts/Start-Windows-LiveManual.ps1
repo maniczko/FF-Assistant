@@ -13,6 +13,98 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $isHiddenHost = [string]$env:FF_HIDDEN_HOST -eq '1'
 try {
+function Stop-FfDesktopLiveInstances {
+ $oldProcs = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue | Where-Object {
+  $_.ProcessId -ne $PID -and
+  $_.CommandLine -match '(?:Start-Windows-LiveManual|FirefliesGPT)\.ps1' -and
+  $_.CommandLine -match 'DesktopMode(?:\s+|:)[''"]?Live[''"]?'
+ })
+ $hasExisting = $false
+ $exM = $null
+ try {
+  if ([Threading.Mutex]::TryOpenExisting('Local\FfAssistant-P0', [ref]$exM)) {
+   $hasExisting = $true
+   $exM.Dispose()
+  }
+ } catch {}
+ $orphanNodes = @(Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue | Where-Object {
+  $_.CommandLine -match 'live-manual\.mjs' -and $_.CommandLine -match '--desktop(?:\s|$)'
+ })
+ if (-not $hasExisting -and $oldProcs.Count -eq 0 -and $orphanNodes.Count -eq 0) { return }
+
+ $ev = $null
+ try {
+  if ([Threading.EventWaitHandle]::TryOpenExisting('Local\FfAssistant-P0-Shutdown', [ref]$ev)) {
+   [void]$ev.Set()
+   $ev.Dispose()
+   $ev = $null
+  }
+ } catch {}
+
+ $oldPids = @($oldProcs | ForEach-Object { [int]$_.ProcessId })
+ foreach ($oldPid in $oldPids) {
+  try {
+   $p = Get-Process -Id $oldPid -ErrorAction SilentlyContinue
+   if ($null -ne $p -and $p.MainWindowHandle -ne [IntPtr]::Zero) {
+    [void]$p.CloseMainWindow()
+   }
+  } catch {}
+ }
+
+ $deadline = [DateTime]::UtcNow.AddMilliseconds(2500)
+ while ([DateTime]::UtcNow -lt $deadline) {
+  $alive = @($oldPids | Where-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue })
+  $mCheck = $null
+  $mBusy = $false
+  try {
+   if ([Threading.Mutex]::TryOpenExisting('Local\FfAssistant-P0', [ref]$mCheck)) {
+    $mBusy = $true
+    $mCheck.Dispose()
+   }
+  } catch {}
+  if ($alive.Count -eq 0 -and -not $mBusy) { break }
+  Start-Sleep -Milliseconds 100
+ }
+
+ foreach ($oldPid in $oldPids) {
+  try {
+   $childNodes = @(Get-CimInstance Win32_Process -Filter ("ParentProcessId=" + $oldPid + " AND Name='node.exe'") -ErrorAction SilentlyContinue)
+   foreach ($cn in $childNodes) {
+    if ($cn.CommandLine -match 'live-manual\.mjs') {
+     Stop-Process -Id ([int]$cn.ProcessId) -Force -ErrorAction SilentlyContinue
+    }
+   }
+   if (Get-Process -Id $oldPid -ErrorAction SilentlyContinue) {
+    Stop-Process -Id $oldPid -Force -ErrorAction SilentlyContinue
+   }
+  } catch {}
+ }
+
+ $leftoverWorkers = @(Get-CimInstance Win32_Process -Filter "Name='node.exe' OR Name='powershell.exe'" -ErrorAction SilentlyContinue | Where-Object {
+  $_.ProcessId -ne $PID -and (
+   ($_.Name -eq 'node.exe' -and $_.CommandLine -match 'live-manual\.mjs' -and $_.CommandLine -match '--desktop(?:\s|$)') -or
+   ($_.Name -eq 'powershell.exe' -and $_.CommandLine -match 'FirefliesCaptureWorker\.ps1')
+  )
+ })
+ foreach ($lw in $leftoverWorkers) {
+  Stop-Process -Id ([int]$lw.ProcessId) -Force -ErrorAction SilentlyContinue
+ }
+
+ $mDeadline = [DateTime]::UtcNow.AddMilliseconds(1500)
+ while ([DateTime]::UtcNow -lt $mDeadline) {
+  $m = $null
+  try {
+   if (-not [Threading.Mutex]::TryOpenExisting('Local\FfAssistant-P0', [ref]$m)) { break }
+   $m.Dispose()
+  } catch { break }
+  Start-Sleep -Milliseconds 100
+ }
+}
+
+if ($DesktopMode -eq 'Live') {
+ Stop-FfDesktopLiveInstances
+}
+
 # Always check local dependencies and PowerShell syntax before creating the UI.
 # The preflight is read-only and makes no Fireflies/OpenAI requests.
 $preflight = Join-Path $root 'scripts\Preflight-Windows.ps1'
@@ -55,67 +147,8 @@ if ($OpenAITest) {
  }
  $args += '-OpenAITest'
 }
-function Stop-FfDesktopLiveInstances {
- $oldProcs = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue | Where-Object {
-  $_.ProcessId -ne $PID -and
-  $_.CommandLine -match '(?:Start-Windows-LiveManual|FirefliesGPT)\.ps1' -and
-  $_.CommandLine -match 'DesktopMode\s+[''"]?Live[''"]?'
- })
- $hasExisting = $false
- $exM = $null
- try {
-  if ([Threading.Mutex]::TryOpenExisting('Local\FfAssistant-P0', [ref]$exM)) {
-   $hasExisting = $true
-   $exM.Dispose()
-  }
- } catch {}
- if (-not $hasExisting -and $oldProcs.Count -eq 0) { return }
-
- $oldPids = @($oldProcs | ForEach-Object { [int]$_.ProcessId })
- foreach ($oldPid in $oldPids) {
-  try {
-   $p = Get-Process -Id $oldPid -ErrorAction SilentlyContinue
-   if ($null -ne $p -and $p.MainWindowHandle -ne [IntPtr]::Zero) {
-    [void]$p.CloseMainWindow()
-   }
-  } catch {}
- }
-
- $deadline = [DateTime]::UtcNow.AddMilliseconds(1800)
- while ([DateTime]::UtcNow -lt $deadline) {
-  $alive = @($oldPids | Where-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue })
-  if ($alive.Count -eq 0) { break }
-  Start-Sleep -Milliseconds 120
- }
-
- foreach ($oldPid in $oldPids) {
-  try {
-   $childNodes = @(Get-CimInstance Win32_Process -Filter ("ParentProcessId=" + $oldPid + " AND Name='node.exe'") -ErrorAction SilentlyContinue)
-   foreach ($cn in $childNodes) {
-    if ($cn.CommandLine -match 'live-manual\.mjs') {
-     Stop-Process -Id ([int]$cn.ProcessId) -Force -ErrorAction SilentlyContinue
-    }
-   }
-   if (Get-Process -Id $oldPid -ErrorAction SilentlyContinue) {
-    Stop-Process -Id $oldPid -Force -ErrorAction SilentlyContinue
-   }
-  } catch {}
- }
-
- $mDeadline = [DateTime]::UtcNow.AddMilliseconds(1500)
- while ([DateTime]::UtcNow -lt $mDeadline) {
-  $m = $null
-  try {
-   if (-not [Threading.Mutex]::TryOpenExisting('Local\FfAssistant-P0', [ref]$m)) { break }
-   $m.Dispose()
-  } catch { break }
-  Start-Sleep -Milliseconds 100
- }
-}
-
 if ($DesktopMode) {
  if ($DesktopMode -eq 'Live') {
-  Stop-FfDesktopLiveInstances
   foreach ($name in @('OPENAI_API_KEY','FF_LIVE_BUDGET_FILE','FF_OPENAI_MODEL')) {
    if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name,'Process'))) {
     $value=[Environment]::GetEnvironmentVariable($name,'User')
