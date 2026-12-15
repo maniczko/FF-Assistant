@@ -45,7 +45,8 @@ const RHETORICAL = /\b(kto by (?:pomyslal|przypuszczal)|co tu duzo mowic|co ja (
 const SELF_ANSWER_START = /^(to |otoz|odpowiedz|bo |poniewaz|dlatego|prosta sprawa|prosto|po prostu|tak[,.]|nie[,.]|because|well[, ]|the answer|simple|simply|it'?s |it is |that'?s |yes[,.]|no[,.])/;
 
 // Addressee
-const GROUP = /\b(ktos|ktokolwiek|czy ktos|wszyscy|kazdy z was|ktos z was|zespol|anyone|anybody|everyone|everybody|any of you|all of you|the team|somebody|someone)\b/;
+// 'zespół' / 'the team' are topics far more often than addressees, so they are not group markers.
+const GROUP = /\b(ktos|ktokolwiek|czy ktos|wszyscy|kazdy z was|ktos z was|anyone|anybody|everyone|everybody|any of you|all of you|somebody|someone)\b/;
 const SECOND_SG = /\b(mozesz|moglbys|moglabys|masz|wiesz|myslisz|sadzisz|uwazasz|zrobisz|wyslesz|przeslesz|potwierdzisz|sprawdzisz|dasz|bedziesz|chcesz|planujesz|twoim|twoja|twoje|twoj|ty|ciebie|tobie|cie)\b/;
 const SECOND_PL = /\b(mozecie|macie|wiecie|myslicie|sadzicie|uwazacie|zrobicie|wyslecie|chcecie|planujecie|wasz|wasza|wasze|wam|was)\b/;
 const EN_YOU = /\b(you|your|yours)\b/;

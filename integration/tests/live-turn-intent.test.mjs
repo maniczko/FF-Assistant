@@ -146,6 +146,7 @@ test('FF-113: questions and requests to the user trigger; rhetorical, small talk
     ['Marku, kiedy będzie gotowy raport?', GROUP, 'question', 'none'],
     ['Kiedy będzie gotowy raport, Anno?', GROUP, 'question', 'none'],
     ['Czy ktoś z was wie, kto odpowiada za migrację?', GROUP, 'question', 'offer'],
+    ['Czy licencje obejmują również zespół w Krakowie?', ONE_TO_ONE, 'question', 'auto'], // topic, not an addressee
     ['Czy możemy przesunąć termin?', GROUP, 'question', 'offer'],
     ['To jest dobre rozwiązanie, prawda?', ONE_TO_ONE, 'none', 'none'],
     ['Co to oznacza? To oznacza, że musimy przyspieszyć.', ONE_TO_ONE, 'none', 'none'],
