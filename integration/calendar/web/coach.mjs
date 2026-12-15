@@ -2045,15 +2045,169 @@ function renderApiUsage(data, body) {
   body.append(cardSection('Kalibracja jakości i bramki Go/No-Go (FF-234 · 20 próbek PL/EN)', bWrap));
 }
 
+// FF-256 / REQ-VC31: 12-week voice programme, daily session, checkpoints and station checklist.
+function renderStationChecklist(data, body, { compact = false } = {}) {
+  const vp = data.voiceProgram;
+  if (!vp?.checklistItems) return;
+  const profileId = $('profileSelect').value;
+  const prev = new Set(vp.checklist?.checked || []);
+  const wrap = el('div', '', 'form-stack');
+  const boxes = [];
+  let group = null;
+  for (const item of vp.checklistItems) {
+    if (item.group !== group) { group = item.group; wrap.append(el('div', group, 'wallet-title')); }
+    const chk = el('input');
+    chk.type = 'checkbox';
+    chk.dataset.id = item.id;
+    chk.checked = prev.has(item.id);
+    boxes.push(chk);
+    const lbl = el('label', '', 'form-inline');
+    lbl.append(chk, el('span', item.text));
+    wrap.append(lbl);
+  }
+  const status = el('p', vp.checklist ? `Ostatnie sprawdzenie: ${String(vp.checklist.atUtc).slice(0, 16).replace('T', ' ')} · ${vp.checklist.checked.length}/${vp.checklistItems.length}` : 'Jeszcze nie sprawdzano stanowiska.', 'muted-text');
+  const save = el('button', 'Stanowisko gotowe — zapisz', 'btn-accent');
+  save.onclick = async () => {
+    const res = await coachApi({ action: 'save_station_checklist', profileId, checkedIds: boxes.filter(b => b.checked).map(b => b.dataset.id) });
+    if (!res.ok) { showToast(`Nie zapisano: ${res.reason}`); return; }
+    status.textContent = `Zapisano: ${res.checklist.checked.length}/${vp.checklistItems.length}${res.checklist.complete ? ' — wszystko gotowe.' : ` · do poprawy: ${res.checklist.missing.length}`}`;
+    showToast(res.checklist.complete ? 'Stanowisko gotowe.' : 'Zapisano checklistę — część punktów do poprawy.');
+  };
+  wrap.append(status, save);
+  if (compact) {
+    const det = document.createElement('details');
+    det.append(Object.assign(document.createElement('summary'), { textContent: 'Checklista stanowiska: mikrofon, kamera, postawa (przed nagraniem)' }), wrap);
+    body.append(cardSection('Przed nagraniem', det));
+  } else {
+    body.append(cardSection('Checklista stanowiska — mikrofon, kamera i ciało', wrap));
+  }
+}
+
+function renderVoiceProgram(data, body) {
+  const vp = data.voiceProgram;
+  if (!vp) return;
+  const profileId = $('profileSelect').value;
+  const wrap = el('div', '', 'form-stack');
+  const refresh = () => { void loadView(currentView); };
+  if (!vp.started) {
+    wrap.append(el('p', '12 tygodni, 5 etapów: Fundament → Brzmienie → Wyrazistość → Ekspresja → Poziom dziennikarski. Codziennie 10–15 min: priorytet z Mapy głosu + ćwiczenie + nagranie porównawcze. Testy kontrolne T4/T8/T12.', 'muted-text'));
+    if (!vp.hasVoiceMap) wrap.append(el('div', 'Najpierw zrób Mapę głosu (3 próby) — będzie punktem odniesienia „tydzień 0”.', 'quote-box status-error'));
+    const start = el('button', 'Rozpocznij program 12 tygodni', 'btn-accent');
+    start.onclick = async () => {
+      const res = await coachApi({ action: 'start_voice_program', profileId });
+      if (!res.ok) { showToast(`Nie rozpoczęto: ${res.reason}`); return; }
+      refresh();
+    };
+    wrap.append(start);
+    body.append(cardSection('Program emisji głosu — 12 tygodni', wrap));
+    return;
+  }
+  const pos = vp.position;
+  wrap.append(el('p', `Tydzień ${pos.week}/12 · Etap ${pos.stage}/5: ${pos.stageTitle}${pos.finished ? ' · program ukończony' : ''}`, 'wallet-title'));
+  const bar = el('div', '', 'btn-row');
+  for (const s of vp.stages) {
+    const chip = el('span', `${s.stage}. ${s.title} (tyg. ${s.weeks[0]}–${s.weeks[1]})`, s.stage === pos.stage ? 'quote-box after' : 'muted-text');
+    bar.append(chip);
+  }
+  wrap.append(bar, el('p', pos.stageFocus, 'muted-text'));
+
+  const cp = vp.checkpoints;
+  if (cp?.dueCheckpoint) {
+    const due = el('div', '', 'rewrite-card');
+    due.append(el('div', `Test kontrolny ${cp.dueCheckpoint.label} jest do zrobienia`, 'wallet-title'),
+      el('p', 'Powtórz te same 3 próby co w diagnozie startowej. Wynik zestawimy z tygodniem 0 w zakładce Progress.'));
+    const run = el('button', `Uruchom test ${cp.dueCheckpoint.label} (3 próby)`, 'btn-accent');
+    run.onclick = () => { voiceWizardOpen = true; void loadView('training_center'); };
+    due.append(run);
+    wrap.append(due);
+  }
+
+  const t = vp.today;
+  if (t) {
+    const card = el('div', '', 'rewrite-card');
+    card.append(el('div', `Dzisiejsza sesja · ok. ${t.totalMinutes} min · 3 elementy${t.personalised ? ' · dopasowana do Mapy głosu' : ''}`, 'wallet-title'));
+    t.elements.forEach((e, i) => {
+      card.append(el('p', `${i + 1}. ${e.title} (${e.minutes} min)${e.kind === 'drill' ? ` · poziom ${e.level}/${e.levelCount}` : ''}`), el('div', e.text, e.kind === 'drill' ? 'quote-box after' : 'muted-text'));
+    });
+    const done = el('button', 'Sesja zrobiona', 'btn-accent');
+    done.onclick = async () => {
+      const drill = t.elements.find(e => e.kind === 'drill');
+      const res = await coachApi({ action: 'complete_program_session', profileId, exerciseId: drill.exerciseId });
+      if (!res.ok) { showToast(`Nie zapisano: ${res.reason}`); return; }
+      showToast('Zapisano sesję. Następna dobierze kolejne ćwiczenie.');
+      refresh();
+    };
+    card.append(done);
+    wrap.append(card);
+  }
+
+  const ctl = el('div', '', 'btn-row');
+  const back = el('button', 'Powtórz poprzedni tydzień');
+  back.disabled = pos.week <= 1;
+  back.onclick = async () => { await coachApi({ action: 'adjust_voice_program', profileId, delta: -1 }); refresh(); };
+  const fwd = el('button', 'Przejdź do następnego tygodnia');
+  fwd.disabled = pos.week >= 12;
+  fwd.onclick = async () => { await coachApi({ action: 'adjust_voice_program', profileId, delta: 1 }); refresh(); };
+  const manual = el('button', 'Test porównawczy teraz');
+  manual.onclick = () => { voiceWizardOpen = true; void loadView('training_center'); };
+  ctl.append(back, fwd, manual);
+  wrap.append(el('p', `Sesji zrobionych: ${vp.sessionsDone}`, 'muted-text'), ctl);
+
+  const det = document.createElement('details');
+  det.append(Object.assign(document.createElement('summary'), { textContent: 'Wariant: 8-etapowa lekcja indywidualna (ok. 16 min)' }), bulletList(vp.lesson, ''));
+  wrap.append(det);
+  body.append(cardSection('Program emisji głosu — 12 tygodni', wrap));
+}
+
+function renderProgramTrend(data, body) {
+  const cp = data.voiceProgram?.checkpoints;
+  if (!data.voiceProgram?.started || !cp) return;
+  const box = el('div', '', 'form-stack');
+  if (!cp.hasWeek0) {
+    box.append(el('p', 'Brak Mapy głosu z tygodnia 0 — zrób diagnozę, aby mierzyć trend.', 'muted-text'));
+  } else {
+    box.append(el('p', `Tydzień 0: ${String(cp.week0CreatedAtUtc).slice(0, 10)} · program: tydzień ${data.voiceProgram.position.week}/12`, 'muted-text'));
+    const sign = v => (v === null || v === undefined ? 'n/a' : `${v > 0 ? '+' : ''}${v}`);
+    const tbl = el('table', '', 'data-table');
+    const hr = el('tr');
+    for (const h of ['Test', 'Status', 'Zakres F0 (półtony)', 'Modulacja (Hz)', 'Tempo (sł/min)', 'Tempo pod presją (pp)', 'Zamknięte priorytety']) hr.append(el('th', h));
+    tbl.append(hr);
+    for (const c of cp.checkpoints) {
+      const tr = el('tr');
+      const d = c.comparison?.deltas;
+      tr.append(
+        el('td', c.label),
+        el('td', c.done ? `zrobiony ${String(c.baselineCreatedAtUtc).slice(0, 10)}` : (c.due ? 'do zrobienia' : 'przed terminem')),
+        el('td', d ? sign(d.pitchRangeSemitones) : '—'),
+        el('td', d ? sign(d.pitchStdDevHz) : '—'),
+        el('td', d ? sign(d.wpm) : '—'),
+        el('td', d ? sign(d.pressureWpmShiftPct) : '—'),
+        el('td', c.comparison ? (c.comparison.resolvedPriorities.join(', ') || 'brak') : '—')
+      );
+      tbl.append(tr);
+    }
+    box.append(tbl);
+    if (cp.trendVsWeek0) {
+      const tr = cp.trendVsWeek0;
+      box.append(el('p', `Ostatni pomiar vs tydzień 0 (${tr.daysBetween} dni): zakres F0 ${sign(tr.deltas.pitchRangeSemitones)} półtonu, tempo ${sign(tr.deltas.wpm)} sł/min.`));
+    }
+  }
+  body.append(cardSection('Program 12 tygodni — trend Przed/Po względem tygodnia 0', box));
+}
+
 const RENDERERS = {
   dashboard: renderDashboard,
   meeting_review: renderMeetingReview,
-  voice_coach: renderVoiceCoach,
+  voice_coach: (data, body) => { renderVoiceCoach(data, body); renderStationChecklist(data, body, { compact: true }); },
   executive_coach: renderExecutiveCoach,
   english_coach: renderEnglishCoach,
   polish_coach: renderPolishCoach,
-  training_center: renderTrainingCenter,
-  progress: renderProgress,
+  training_center: (data, body) => {
+    // An open diagnosis wizard (checkpoint test) goes first; otherwise the programme leads the view.
+    if (voiceWizardOpen) { renderTrainingCenter(data, body); renderVoiceProgram(data, body); renderStationChecklist(data, body); return; }
+    renderVoiceProgram(data, body); renderStationChecklist(data, body); renderTrainingCenter(data, body);
+  },
+  progress: (data, body) => { renderProgress(data, body); renderProgramTrend(data, body); },
   audio_library: renderAudioLibrary,
   settings: renderSettings,
   api_usage: renderApiUsage

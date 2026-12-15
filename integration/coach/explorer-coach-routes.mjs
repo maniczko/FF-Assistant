@@ -24,6 +24,19 @@ import {
   isRecalibrationDue
 } from './voice-baseline.mjs';
 import { buildLocalCoachDraft } from './coach-report-engine.mjs';
+import {
+  VOICE_PROGRAM_KIND,
+  PROGRAM_STAGES,
+  EIGHT_STEP_LESSON,
+  STATION_CHECKLIST,
+  createProgramState,
+  computeProgramPosition,
+  adjustProgram,
+  buildDailySession,
+  recordProgramSession,
+  recordStationChecklist,
+  buildProgramCheckpoints
+} from './voice-program.mjs';
 import { fetchFirefliesTranscriptDetail } from './fireflies-api-source.mjs';
 import {
   startDriveOAuthLoopback,
@@ -287,6 +300,33 @@ export function createCoachApiHandler({
       historyCount: ids.length
     };
   };
+  // FF-256: 12-week programme state (encrypted, one record per profile) and its derived view.
+  const readProgramState = (profileId) => {
+    try { return vault.readEncryptedRecord({ profileId, kind: VOICE_PROGRAM_KIND, recordId: 'state' }); } catch { return null; }
+  };
+  const writeProgramState = (profileId, state) => vault.saveEncryptedRecord({ profileId, kind: VOICE_PROGRAM_KIND, recordId: 'state', payload: state });
+  const listBaselinesWithIds = (profileId) => vault.listProfileRecordIds({ profileId, kind: VOICE_BASELINE_KIND }).sort().map((id) => {
+    try { return { ...vault.readEncryptedRecord({ profileId, kind: VOICE_BASELINE_KIND, recordId: id }), recordId: id }; } catch { return null; }
+  }).filter(Boolean);
+  const readVoiceProgramView = (profileId) => {
+    const state = readProgramState(profileId);
+    const baselines = listBaselinesWithIds(profileId);
+    const latest = baselines[baselines.length - 1] || null;
+    return {
+      stages: PROGRAM_STAGES.map(s => ({ stage: s.stage, title: s.title, weeks: s.weeks, focus: s.focus })),
+      lesson: EIGHT_STEP_LESSON,
+      checklistItems: STATION_CHECKLIST,
+      checklist: state?.checklist || null,
+      started: Boolean(state?.startedAtUtc),
+      startedAtUtc: state?.startedAtUtc || null,
+      position: state ? computeProgramPosition(state) : null,
+      today: state?.startedAtUtc ? buildDailySession({ state, baseline: latest }) : null,
+      sessionsDone: state?.sessions?.length || 0,
+      lastSessionAtUtc: state?.sessions?.length ? state.sessions[state.sessions.length - 1].atUtc : null,
+      checkpoints: state?.startedAtUtc ? buildProgramCheckpoints({ state, baselines }) : null,
+      hasVoiceMap: Boolean(latest)
+    };
+  };
   let settings = readCoachSettings(settingsPath);
   const sharedDriveTokenRef = driveTokenRef || { value: String(process.env.GOOGLE_DRIVE_ACCESS_TOKEN || '') };
   const resolvedHandoffPath = handoffPath || (settingsPath ? path.join(path.dirname(settingsPath), 'pending-handoff.json') : null);
@@ -451,12 +491,52 @@ export function createCoachApiHandler({
           startedAtUtc: activeCapture?.startedAtUtc || null,
           lastTrainingWavPath
         },
-        voiceBaseline: (view === 'training_center' || view === 'progress') ? readVoiceBaselineState(profileId) : null
+        voiceBaseline: (view === 'training_center' || view === 'progress') ? readVoiceBaselineState(profileId) : null,
+        voiceProgram: (view === 'training_center' || view === 'progress' || view === 'voice_coach') ? readVoiceProgramView(profileId) : null
       };
     }
 
     // FF-251: 3-take voice diagnosis ("Mapa głosu"). Takes stay in memory until all 3 are analysed;
     // only the finished, encrypted VoiceBaselineProfile is written to the profile vault.
+    // FF-256 / REQ-VC31: 12-week voice programme, daily 3-element session, checkpoints, station checklist.
+    if (action === 'get_voice_program') {
+      return { ok: true, voiceProgram: readVoiceProgramView(profileId) };
+    }
+
+    if (action === 'start_voice_program') {
+      const existing = readProgramState(profileId);
+      if (existing?.startedAtUtc && args.restart !== true) return { ok: false, reason: 'voice_program_already_started' };
+      const baselines = listBaselinesWithIds(profileId);
+      const state = createProgramState({ week0BaselineId: baselines.length ? baselines[baselines.length - 1].recordId : null });
+      if (existing?.checklist) state.checklist = existing.checklist;
+      writeProgramState(profileId, state);
+      return { ok: true, voiceProgram: readVoiceProgramView(profileId) };
+    }
+
+    if (action === 'adjust_voice_program') {
+      const state = readProgramState(profileId);
+      if (!state?.startedAtUtc) return { ok: false, reason: 'voice_program_not_started' };
+      writeProgramState(profileId, adjustProgram(state, Number(args.delta)));
+      return { ok: true, voiceProgram: readVoiceProgramView(profileId) };
+    }
+
+    if (action === 'complete_program_session') {
+      const state = readProgramState(profileId);
+      if (!state?.startedAtUtc) return { ok: false, reason: 'voice_program_not_started' };
+      try {
+        writeProgramState(profileId, recordProgramSession(state, { exerciseId: String(args.exerciseId || '') }));
+      } catch (e) {
+        return { ok: false, reason: e.message };
+      }
+      return { ok: true, voiceProgram: readVoiceProgramView(profileId) };
+    }
+
+    if (action === 'save_station_checklist') {
+      const state = recordStationChecklist(readProgramState(profileId) || { kind: 'VoiceProgramState', version: 1, sessions: [] }, { checkedIds: args.checkedIds });
+      writeProgramState(profileId, state);
+      return { ok: true, checklist: state.checklist };
+    }
+
     if (action === 'get_voice_diagnosis') {
       return { ok: true, ...readVoiceBaselineState(profileId) };
     }
