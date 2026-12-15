@@ -97,6 +97,7 @@ export class ManualHintService {
   }
   async request({ commandId = 'answer-short', commandOverride = null, onAccepted, onDelta, latency, signal, isRerun = false, precomputedNotionContext = null, allowEmptyTranscript = false, memoryContext = null, followUpContext = null, wrapUpMode = false, meetingTitle = '', attendees = null } = {}) {
     const command = commandOverride ?? getCommand(commandId, this.#commandRegistry);
+    const effectiveWindowSeconds = [30, 60, 120].includes(command.windowSeconds) ? command.windowSeconds : this.#windowSeconds;
     if (onAccepted !== undefined && typeof onAccepted !== 'function') throw TypeError('invalid_acceptance_callback');
     if (onDelta !== undefined && typeof onDelta !== 'function') throw TypeError('invalid_delta_callback');
     if (signal?.aborted) return error('cancelled');
@@ -109,8 +110,8 @@ export class ManualHintService {
     const effectiveMaxChars = Math.min(12000, Math.max(this.#maxChars, command.maxContextChars ?? this.#maxChars));
     const maxAnswerChars = command.maxAnswerChars ?? (command.profile === 'extended' ? 4000 : 500);
     const snapshotStarted = latency ? performance.now() : null;
-    const rawSource = this.#session.safeSnapshot({ windowSeconds: this.#windowSeconds, maxChars: effectiveMaxChars });
-    const source = rawSource.ok ? { ...rawSource, snapshot: boundLiveContext(rawSource.snapshot, this.#windowSeconds) } : rawSource;
+    const rawSource = this.#session.safeSnapshot({ windowSeconds: effectiveWindowSeconds, maxChars: effectiveMaxChars });
+    const source = rawSource.ok ? { ...rawSource, snapshot: boundLiveContext(rawSource.snapshot, effectiveWindowSeconds) } : rawSource;
     if (latency) {
       latency.worker_to_snapshot_ms = snapshotStarted - latency.started;
       latency.snapshot_ms = performance.now() - snapshotStarted;
@@ -146,7 +147,7 @@ export class ManualHintService {
     const sourceStillCurrent = () => {
       if (isNotionOnly || isFollowUpEmpty) return true;
       try {
-        const current = this.#session.safeSnapshot({ windowSeconds: this.#windowSeconds, maxChars: effectiveMaxChars });
+        const current = this.#session.safeSnapshot({ windowSeconds: effectiveWindowSeconds, maxChars: effectiveMaxChars });
         return Boolean(current.ok && current.snapshot?.chunks?.length &&
           current.snapshot.meetingId === snapshot.meetingId && current.snapshot.epoch === snapshot.epoch &&
           current.snapshot.changeSequence === snapshot.changeSequence);
