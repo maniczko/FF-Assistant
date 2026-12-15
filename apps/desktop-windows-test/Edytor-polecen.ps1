@@ -8,6 +8,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Commands.ps1')
 . (Join-Path $PSScriptRoot 'WpfNotification.ps1')
 Initialize-FfWpfRuntime
+if (-not $Embedded) { [void](Set-FfProcessAppIdentity) }
 
 if ([string]::IsNullOrWhiteSpace($ConfigPath)) {
     $ConfigPath = Join-Path (Join-Path $env:LOCALAPPDATA 'FfAssistant-P0') 'commands.json'
