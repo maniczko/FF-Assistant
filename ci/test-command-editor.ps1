@@ -131,16 +131,19 @@ try {
             throw 'Editor did not persist selected Model / ReasoningEffort'
         }
         $templates = @(Get-FirefliesCommandTemplates)
-        if ($templates.Count -ne 9) {
-            throw ('Expected 9 command templates, got ' + $templates.Count)
+        if ($templates.Count -ne 11) {
+            throw ('Expected 11 command templates, got ' + $templates.Count)
+        }
+        foreach ($requiredId in @('template-ask-risk','template-next-step')) {
+            if (@($templates | Where-Object { $_.Id -ceq $requiredId }).Count -ne 1) { throw ('Missing template ' + $requiredId) }
         }
         foreach ($tpl in $templates) {
             if ($tpl.Enabled -ne $false -or $tpl.Shortcut -cne '') {
                 throw ('Template must start disabled and without shortcut: ' + $tpl.Id)
             }
         }
-        if ($ed.TemplateBox.Items.Count -ne 9) {
-            throw ('Expected 9 items in TemplateBox, got ' + $ed.TemplateBox.Items.Count)
+        if ($ed.TemplateBox.Items.Count -ne 11) {
+            throw ('Expected 11 items in TemplateBox, got ' + $ed.TemplateBox.Items.Count)
         }
         if ($migratedV4[0].UseNotion -ne $false) { throw 'Legacy v4 migration must keep UseNotion=false' }
         $ed.TemplateBox.SelectedIndex = 0
