@@ -4,6 +4,7 @@
  * Windows GUI and any local transcript storage.
  */
 import { getCommand } from './commands.mjs';
+import { boundLiveContext } from './bounded-live-context.mjs';
 import { extractSpeakersFromText, mergeSpeakerLists } from './meeting-memory.mjs';
 import {createHash,randomUUID} from 'node:crypto';
 
@@ -108,7 +109,8 @@ export class ManualHintService {
     const effectiveMaxChars = Math.min(12000, Math.max(this.#maxChars, command.maxContextChars ?? this.#maxChars));
     const maxAnswerChars = command.maxAnswerChars ?? (command.profile === 'extended' ? 4000 : 500);
     const snapshotStarted = latency ? performance.now() : null;
-    const source = this.#session.safeSnapshot({ windowSeconds: this.#windowSeconds, maxChars: effectiveMaxChars });
+    const rawSource = this.#session.safeSnapshot({ windowSeconds: this.#windowSeconds, maxChars: effectiveMaxChars });
+    const source = rawSource.ok ? { ...rawSource, snapshot: boundLiveContext(rawSource.snapshot, this.#windowSeconds) } : rawSource;
     if (latency) {
       latency.worker_to_snapshot_ms = snapshotStarted - latency.started;
       latency.snapshot_ms = performance.now() - snapshotStarted;
