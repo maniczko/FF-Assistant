@@ -74,7 +74,8 @@ export function computeVadAndAcoustics({
   frameMs = 20,
   speechThresholdDb = -38,
   minSilencePauseMs = 300,
-  hangoverMs = 120
+  hangoverMs = 120,
+  minPitchSnrDb = 10
 } = {}) {
   if (!pcm16Samples || !pcm16Samples.length) {
     return {
@@ -90,6 +91,12 @@ export function computeVadAndAcoustics({
         voicedFrames: 0,
         pitchMeanHz: null,
         pitchStdDevHz: null,
+        pitchMinHz: null,
+        pitchMaxHz: null,
+        pitchComfortLowHz: null,
+        pitchComfortHighHz: null,
+        pitchRangeSemitones: null,
+        pitchGatedFrames: 0,
         estimatedZcr: 0,
         phraseCount: 0,
         avgPhraseMs: 0,
@@ -238,6 +245,7 @@ export function computeVadAndAcoustics({
     if (energy0 > 1e-4 && maxLag > minLag) {
       let bestLag = -1;
       let bestCorr = 0.35;
+      const corrByLag = new Float64Array(maxLag + 1);
       for (let lag = minLag; lag <= maxLag; lag += 1) {
         let dot = 0;
         let e1 = 0;
@@ -252,9 +260,26 @@ export function computeVadAndAcoustics({
         }
         const denom = Math.sqrt(e1 * e2);
         const normCorr = denom > 1e-9 ? dot / denom : 0;
+        corrByLag[lag] = normCorr;
         if (normCorr > bestCorr) {
           bestCorr = normCorr;
           bestLag = lag;
+        }
+      }
+      // FF-251: a periodic voice correlates almost as well at 2T/3T as at T, which made ~half the frames
+      // report an octave too low. Prefer the true period when a sub-multiple lag is nearly as strong.
+      if (bestLag > 0) {
+        for (const div of [3, 2]) {
+          const centre = Math.round(bestLag / div);
+          let subLag = -1;
+          let subCorr = 0;
+          for (let l = centre - 1; l <= centre + 1; l += 1) {
+            if (l >= minLag && corrByLag[l] > subCorr) { subCorr = corrByLag[l]; subLag = l; }
+          }
+          if (subLag > 0 && subCorr >= 0.85 * bestCorr) {
+            bestLag = subLag;
+            break;
+          }
         }
       }
       if (bestLag > 0) {
@@ -386,6 +411,47 @@ export function computeVadAndAcoustics({
     : Math.max(-90, minSpeechDb - 6);
   const snrDb = speechDbs.length ? Number(Math.max(0, speechMeanDbVal - noiseFloorDbVal).toFixed(1)) : null;
   const noiseFloorDb = Number(noiseFloorDbVal.toFixed(1));
+
+  // FF-251: free F0 range from SNR-gated voiced frames. Robust percentiles (P5/P95) instead of raw
+  // min/max so single octave errors or noise bursts do not define the user's range; P25-P75 = comfort zone.
+  // Autocorrelation can lock onto twice/half the period; fold such octave jumps back using the median
+  // of neighbouring voiced frames so they do not stretch the measured range by an octave.
+  const voicedIdx = [];
+  for (let f = 0; f < totalFrames; f += 1) {
+    if (framePitchHz[f] !== null && (frameDb[f] - noiseFloorDbVal) >= minPitchSnrDb) voicedIdx.push(f);
+  }
+  const gatedPitches = [];
+  for (let k = 0; k < voicedIdx.length; k += 1) {
+    let hz = framePitchHz[voicedIdx[k]];
+    const neigh = [];
+    for (let j = Math.max(0, k - 3); j <= Math.min(voicedIdx.length - 1, k + 3); j += 1) {
+      if (j !== k) neigh.push(framePitchHz[voicedIdx[j]]);
+    }
+    if (neigh.length >= 2) {
+      neigh.sort((a, b) => a - b);
+      const med = neigh[Math.floor(neigh.length / 2)];
+      const ratio = hz / med;
+      if (ratio > 0.42 && ratio < 0.6) hz *= 2;
+      else if (ratio > 1.7 && ratio < 2.4) hz /= 2;
+    }
+    gatedPitches.push(hz);
+  }
+  gatedPitches.sort((a, b) => a - b);
+  const pct = q => {
+    if (!gatedPitches.length) return null;
+    const pos = (gatedPitches.length - 1) * q;
+    const lo = Math.floor(pos);
+    const hi = Math.ceil(pos);
+    return gatedPitches[lo] + (gatedPitches[hi] - gatedPitches[lo]) * (pos - lo);
+  };
+  const enoughPitch = gatedPitches.length >= 5;
+  const pitchMinHz = enoughPitch ? Number(pct(0.05).toFixed(1)) : null;
+  const pitchMaxHz = enoughPitch ? Number(pct(0.95).toFixed(1)) : null;
+  const pitchComfortLowHz = enoughPitch ? Number(pct(0.25).toFixed(1)) : null;
+  const pitchComfortHighHz = enoughPitch ? Number(pct(0.75).toFixed(1)) : null;
+  const pitchRangeSemitones = enoughPitch && pitchMinHz > 0
+    ? Number((12 * Math.log2(pitchMaxHz / pitchMinHz)).toFixed(1))
+    : null;
   const totalAnalyzedSamples = Math.max(1, totalFrames * samplesPerFrame);
   const clippingRatioPct = Number(((clippingCount / totalAnalyzedSamples) * 100).toFixed(3));
   const qualityWarnings = [];
@@ -438,6 +504,12 @@ export function computeVadAndAcoustics({
       voicedFrames: speechDbs.length,
       pitchMeanHz,
       pitchStdDevHz,
+      pitchMinHz,
+      pitchMaxHz,
+      pitchComfortLowHz,
+      pitchComfortHighHz,
+      pitchRangeSemitones,
+      pitchGatedFrames: gatedPitches.length,
       estimatedZcr,
       phraseCount,
       avgPhraseMs,

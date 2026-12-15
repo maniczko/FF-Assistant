@@ -13,6 +13,16 @@ import { preEstimateCoachCost } from './coach-budget-guard.mjs';
 import { ingestManualMediaFile, extractAudioTrackWithWmf } from './manual-audio-source.mjs';
 import { computeVadAndAcoustics, readWavPcm16FromFile, compareVoiceAcoustics } from './vad-segmenter.mjs';
 import { runCoachBenchmark } from './benchmark-runner.mjs';
+import {
+  VOICE_BASELINE_KIND,
+  VOICE_DIAGNOSIS_TRIALS,
+  TRIAL_IDS,
+  READING_WORD_COUNT,
+  summarizeVoiceTrial,
+  buildVoiceBaselineProfile,
+  compareVoiceBaselines,
+  isRecalibrationDue
+} from './voice-baseline.mjs';
 import { buildLocalCoachDraft } from './coach-report-engine.mjs';
 import { fetchFirefliesTranscriptDetail } from './fireflies-api-source.mjs';
 import {
@@ -259,6 +269,24 @@ export function createCoachApiHandler({
 } = {}) {
   let activeCapture = null;
   let lastTrainingWavPath = null;
+  const pendingVoiceTrials = new Map();
+  const readVoiceBaselineState = (profileId) => {
+    const ids = vault.listProfileRecordIds({ profileId, kind: VOICE_BASELINE_KIND }).sort();
+    const read = id => {
+      try { return vault.readEncryptedRecord({ profileId, kind: VOICE_BASELINE_KIND, recordId: id }); } catch { return null; }
+    };
+    const latest = ids.length ? read(ids[ids.length - 1]) : null;
+    const previous = ids.length > 1 ? read(ids[ids.length - 2]) : null;
+    return {
+      trials: VOICE_DIAGNOSIS_TRIALS,
+      pendingTrialIds: [...(pendingVoiceTrials.get(profileId)?.keys() || [])],
+      latest,
+      previous,
+      comparison: compareVoiceBaselines(previous, latest),
+      recalibrationDue: latest ? isRecalibrationDue(latest) : true,
+      historyCount: ids.length
+    };
+  };
   let settings = readCoachSettings(settingsPath);
   const sharedDriveTokenRef = driveTokenRef || { value: String(process.env.GOOGLE_DRIVE_ACCESS_TOKEN || '') };
   const resolvedHandoffPath = handoffPath || (settingsPath ? path.join(path.dirname(settingsPath), 'pending-handoff.json') : null);
@@ -318,7 +346,7 @@ export function createCoachApiHandler({
     if (action === 'get_progress') {
       const progress = summarizeProfileProgress({ vault, profileId });
       const benchmarks = trainingPlanner ? trainingPlanner.listBenchmarks({ profileId }) : [];
-      return { ok: true, progress, benchmarks };
+      return { ok: true, progress, benchmarks, voiceBaseline: readVoiceBaselineState(profileId) };
     }
 
     if (action === 'get_view_data') {
@@ -422,8 +450,67 @@ export function createCoachApiHandler({
           activeProfileId: activeCapture?.profileId || null,
           startedAtUtc: activeCapture?.startedAtUtc || null,
           lastTrainingWavPath
-        }
+        },
+        voiceBaseline: (view === 'training_center' || view === 'progress') ? readVoiceBaselineState(profileId) : null
       };
+    }
+
+    // FF-251: 3-take voice diagnosis ("Mapa głosu"). Takes stay in memory until all 3 are analysed;
+    // only the finished, encrypted VoiceBaselineProfile is written to the profile vault.
+    if (action === 'get_voice_diagnosis') {
+      return { ok: true, ...readVoiceBaselineState(profileId) };
+    }
+
+    if (action === 'reset_voice_diagnosis') {
+      pendingVoiceTrials.delete(profileId);
+      return { ok: true, pendingTrialIds: [] };
+    }
+
+    if (action === 'analyze_voice_trial') {
+      if (!args.recordingConsent) {
+        pendingVoiceTrials.delete(profileId);
+        return { ok: false, reason: 'recording_consent_required', saved: false };
+      }
+      const trialId = String(args.trialId || '');
+      if (!TRIAL_IDS.includes(trialId)) return { ok: false, reason: 'unknown_voice_trial' };
+      const wavPath = args.audioFilePath ? String(args.audioFilePath) : lastTrainingWavPath;
+      const pcm = wavPath ? readWavPcm16FromFile(wavPath) : null;
+      if (!pcm) return { ok: false, reason: 'no_trial_recording' };
+      const analysis = computeVadAndAcoustics({ pcm16Samples: pcm.samples, sampleRateHz: pcm.sampleRateHz });
+      const trial = summarizeVoiceTrial({
+        trialId,
+        analysis,
+        wordCount: trialId === 'reading' ? READING_WORD_COUNT : null
+      });
+      const pending = pendingVoiceTrials.get(profileId) || new Map();
+      pending.set(trialId, trial);
+      pendingVoiceTrials.set(profileId, pending);
+      return {
+        ok: true,
+        trial,
+        pendingTrialIds: [...pending.keys()],
+        complete: TRIAL_IDS.every(id => pending.has(id))
+      };
+    }
+
+    if (action === 'save_voice_baseline') {
+      if (!args.recordingConsent) {
+        pendingVoiceTrials.delete(profileId);
+        return { ok: false, reason: 'recording_consent_required', saved: false };
+      }
+      const pending = pendingVoiceTrials.get(profileId);
+      const missing = TRIAL_IDS.filter(id => !pending?.has(id));
+      if (missing.length) return { ok: false, reason: 'voice_diagnosis_incomplete', missingTrialIds: missing };
+      const previous = readVoiceBaselineState(profileId).latest;
+      const baseline = buildVoiceBaselineProfile({ profileId, trials: [...pending.values()] });
+      vault.saveEncryptedRecord({
+        profileId,
+        kind: VOICE_BASELINE_KIND,
+        recordId: `vb-${String(Date.now()).padStart(15, '0')}`,
+        payload: baseline
+      });
+      pendingVoiceTrials.delete(profileId);
+      return { ok: true, saved: true, baseline, comparison: compareVoiceBaselines(previous, baseline) };
     }
 
     if (action === 'estimate_cost') {

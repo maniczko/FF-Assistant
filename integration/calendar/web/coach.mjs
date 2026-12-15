@@ -1141,7 +1141,128 @@ function renderPolishCoach(data, body) {
   body.append(cardSection('Polish Coach — retoryka i precyzja języka', kpis, obsBox));
 }
 
+// FF-251: "Mapa głosu" — start-up voice diagnosis from 3 takes, recalibrated every 4 weeks.
+let voiceWizardOpen = false;
+const pressureQuestionByProfile = new Map();
+
+function fmtHz(v) {
+  return v === null || v === undefined ? 'n/a' : `${Math.round(Number(v))} Hz`;
+}
+
+function voiceMapSummary(baseline) {
+  const m = baseline.map || {};
+  const kpis = el('div', '', 'kpi-grid');
+  for (const [lbl, val] of [
+    ['Swobodna skala F0', `${fmtHz(m.pitchMinHz)} – ${fmtHz(m.pitchMaxHz)}`],
+    ['Zakres', m.pitchRangeSemitones === null || m.pitchRangeSemitones === undefined ? 'n/a' : `${m.pitchRangeSemitones} półtonu`],
+    ['Średnia / komfort', `${fmtHz(m.pitchMeanHz)} · ${fmtHz(m.pitchComfortLowHz)}–${fmtHz(m.pitchComfortHighHz)}`],
+    ['Tempo', m.wpm === null || m.wpm === undefined ? 'n/a' : `${m.wpm} słów/min${m.pressureWpmShiftPct !== null && m.pressureWpmShiftPct !== undefined ? ` (presja ${m.pressureWpmShiftPct > 0 ? '+' : ''}${m.pressureWpmShiftPct}%)` : ''}`]
+  ]) {
+    const c = el('div', '', 'kpi-card');
+    c.append(el('div', lbl, 'wallet-title'), el('div', String(val), 'kpi-value'));
+    kpis.append(c);
+  }
+  const wrap = el('div', '', 'form-stack');
+  wrap.append(kpis, el('div', 'Priorytety pracy', 'wallet-title'), bulletList((baseline.priorities || []).map(p => p.text), 'Brak priorytetów.'));
+  return wrap;
+}
+
+function renderVoiceDiagnosis(data, body) {
+  const vb = data.voiceBaseline;
+  if (!vb) return;
+  const profileId = $('profileSelect').value;
+  const wrap = el('div', '', 'form-stack');
+  if (vb.latest && !voiceWizardOpen) {
+    const due = vb.recalibrationDue;
+    wrap.append(
+      el('p', `Mapa z ${String(vb.latest.createdAtUtc).slice(0, 10)} · rekalibracja ${due ? 'zalecana teraz' : `od ${String(vb.latest.recalibrateAfterUtc).slice(0, 10)}`}.`, due ? '' : 'muted-text'),
+      voiceMapSummary(vb.latest)
+    );
+    const again = el('button', due ? 'Rekalibruj Mapę głosu (3 próby)' : 'Powtórz diagnozę', due ? 'btn-accent' : '');
+    again.onclick = () => { voiceWizardOpen = true; void loadView(currentView); };
+    wrap.append(again);
+    body.append(cardSection('Mapa głosu (diagnoza startowa)', wrap));
+    return;
+  }
+
+  wrap.append(el('p', 'Nagraj 3 krótkie próby. Wynik to Mapa głosu: Twoja swobodna skala F0, tempo i 3–5 priorytetów pracy. Bez zgody nic nie jest zapisywane.', 'muted-text'));
+  const consentChk = el('input');
+  consentChk.type = 'checkbox';
+  consentChk.checked = sdSessionConsent;
+  consentChk.onchange = () => { sdSessionConsent = consentChk.checked; };
+  const consentLbl = el('label', '', 'form-inline');
+  consentLbl.append(consentChk, el('span', 'Zgoda na lokalne nagrania mikrofonem do diagnozy (wynik zapisany zaszyfrowany w tym profilu)'));
+  wrap.append(consentLbl);
+
+  const rec = data.recordingStatus || {};
+  const pending = new Set(vb.pendingTrialIds || []);
+  for (const t of vb.trials || []) {
+    const card = el('div', '', 'rewrite-card');
+    card.append(el('div', `${t.title}${pending.has(t.id) ? ' ✓' : ''}`, 'wallet-title'), el('p', t.instructions, 'muted-text'));
+    if (t.text) card.append(el('div', t.text, 'quote-box'));
+    if (t.questions) {
+      const q = el('div', pressureQuestionByProfile.get(profileId) || 'Kliknij „Losuj pytanie” tuż przed nagraniem.', 'quote-box');
+      const draw = el('button', 'Losuj pytanie');
+      draw.onclick = () => {
+        const pick = t.questions[Math.floor(Math.random() * t.questions.length)];
+        pressureQuestionByProfile.set(profileId, pick);
+        q.textContent = pick;
+      };
+      card.append(q, draw);
+    }
+    const row = el('div', '', 'btn-row');
+    const start = el('button', rec.recording ? 'Nagrywanie…' : '● Nagraj', 'btn-accent');
+    start.disabled = Boolean(rec.recording);
+    start.onclick = async () => {
+      if (!consentChk.checked) { showToast('Zaznacz zgodę na nagranie.'); return; }
+      const res = await coachApi({ action: 'stream_deck', streamDeckAction: 'start_training', profileId, recordingConsent: true, maxSeconds: Number(t.targetSeconds || 60) + 30 });
+      if (!res.ok) showToast(`Nie rozpoczęto nagrania: ${res.reason}`);
+      void loadView(currentView);
+    };
+    const stop = el('button', '■ Stop');
+    stop.disabled = !rec.recording;
+    stop.onclick = async () => {
+      await coachApi({ action: 'stream_deck', streamDeckAction: 'stop_recording', profileId });
+      void loadView(currentView);
+    };
+    const analyze = el('button', 'Analizuj próbę');
+    analyze.disabled = Boolean(rec.recording) || !rec.lastTrainingWavPath;
+    analyze.onclick = async () => {
+      const res = await coachApi({ action: 'analyze_voice_trial', profileId, trialId: t.id, recordingConsent: consentChk.checked });
+      if (!res.ok) {
+        showToast(res.reason === 'recording_consent_required' ? 'Brak zgody — diagnoza przerwana, nic nie zapisano.' : `Nie przeanalizowano: ${res.reason}`);
+      } else {
+        showToast(`${t.title}: ${fmtHz(res.trial.pitchMinHz)}–${fmtHz(res.trial.pitchMaxHz)}, ${res.trial.wpm ?? 'n/a'} słów/min`);
+      }
+      void loadView(currentView);
+    };
+    row.append(start, stop, analyze);
+    card.append(row);
+    wrap.append(card);
+  }
+  const save = el('button', 'Zapisz Mapę głosu', 'btn-accent');
+  save.disabled = (vb.trials || []).some(t => !pending.has(t.id));
+  save.onclick = async () => {
+    const res = await coachApi({ action: 'save_voice_baseline', profileId, recordingConsent: consentChk.checked });
+    if (!res.ok) { showToast(`Nie zapisano: ${res.reason}`); return; }
+    voiceWizardOpen = false;
+    showToast('Zapisano Mapę głosu (zaszyfrowaną w profilu).');
+    void loadView(currentView);
+  };
+  const cancel = el('button', 'Anuluj diagnozę');
+  cancel.onclick = async () => {
+    await coachApi({ action: 'reset_voice_diagnosis', profileId });
+    voiceWizardOpen = false;
+    void loadView(currentView);
+  };
+  const row = el('div', '', 'btn-row');
+  row.append(save, ...(vb.latest ? [cancel] : []));
+  wrap.append(row);
+  body.append(cardSection('Mapa głosu — diagnoza startowa (3 próby)', wrap));
+}
+
 function renderTrainingCenter(data, body) {
+  renderVoiceDiagnosis(data, body);
   const due = data.duePlan || { dueTotalCount: 0, selectedMinutes: 0, exercises: [] };
   const wrap = el('div');
   wrap.append(el('p', `Zaplanowane na dziś: ${due.exercises.length} z ${due.dueTotalCount} zaległych ćwiczeń (${due.selectedMinutes} min, SM-2).`, 'muted-text'));
@@ -1278,6 +1399,28 @@ function renderProgress(data, body) {
     kpis.append(c);
   }
   body.append(cardSection('Postępy w czasie (izolowane per profil)', kpis, buildProgressTrendCanvas(p.series || [])));
+
+  const vb = data.voiceBaseline;
+  if (vb?.latest) {
+    const box = el('div', '', 'form-stack');
+    const cmp = vb.comparison;
+    if (cmp) {
+      const sign = v => (v === null || v === undefined ? 'n/a' : `${v > 0 ? '+' : ''}${v}`);
+      box.append(
+        el('p', `Rekalibracja po ${cmp.daysBetween} dniach (${String(cmp.previousCreatedAtUtc).slice(0, 10)} → ${String(cmp.latestCreatedAtUtc).slice(0, 10)}).`, 'muted-text'),
+        bulletList([
+          `Zakres F0: ${sign(cmp.deltas.pitchRangeSemitones)} półtonu (min ${sign(cmp.deltas.pitchMinHz)} Hz, max ${sign(cmp.deltas.pitchMaxHz)} Hz)`,
+          `Modulacja (F0 stdDev): ${sign(cmp.deltas.pitchStdDevHz)} Hz`,
+          `Tempo: ${sign(cmp.deltas.wpm)} słów/min · zmiana pod presją: ${sign(cmp.deltas.pressureWpmShiftPct)} pp`,
+          `Zamknięte priorytety: ${cmp.resolvedPriorities.length ? cmp.resolvedPriorities.join(', ') : 'brak'}`
+        ], '')
+      );
+    } else {
+      box.append(el('p', 'Porównanie pojawi się po pierwszej rekalibracji (co 4 tygodnie).', 'muted-text'));
+    }
+    box.append(voiceMapSummary(vb.latest));
+    body.append(cardSection('Mapa głosu — porównanie rekalibracji', box));
+  }
 
   const bms = Array.isArray(data.benchmarks) ? [...data.benchmarks].reverse() : [];
   if (bms.length) {
