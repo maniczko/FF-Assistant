@@ -194,6 +194,27 @@ async function addRewriteToSm2({ category = 'client_simulation', prompt, referen
   }
 }
 
+function formatCoachError(raw) {
+  const code = String(raw || '').trim();
+  const map = {
+    ai_request_timeout: 'Przekroczono limit czasu odpowiedzi AI (długie nagranie lub duży transkrypt). Spróbuj trybu „Tylko tekst” lub ponów analizę.',
+    gdrive_auth_required: 'Brak autoryzacji Google Drive OAuth do pobrania MP3. Połącz Google Drive w Settings albo użyj trybu „Tylko tekst”.',
+    gdrive_unauthorized: 'Sesja Google Drive wygasła — połącz Google Drive ponownie w zakładce Settings.',
+    gdrive_rate_limited: 'Google Drive chwilowo ograniczył zapytania — spróbuj za chwilę.',
+    audio_processing_failed: 'Nie udało się przekonwertować pliku audio (WMF/WAV). Sprawdź plik lub użyj trybu „Tylko tekst”.',
+    fireflies_key_missing: 'Brak klucza API Fireflies Pro — uzupełnij go w głównym oknie FF Assistant.',
+    fireflies_transcript_not_found: 'Nie znaleziono wybranej transkrypcji w Fireflies Pro.',
+    openai_api_key_required: 'Brak klucza OpenAI API — skonfiguruj go w FF Assistant.',
+    insufficient_quota: 'Wyczerpano limit środków na koncie OpenAI (429 insufficient_quota).',
+    orchestrator_not_attached: 'Moduł analizy Coach nie jest podpięty (sprawdź konfigurację budżetu w Settings).',
+    calendar_failed: 'Analiza nie powiodła się po stronie serwera lokalnego — sprawdź logi lub połączenie internetowe.'
+  };
+  if (map[code]) return `${map[code]} [${code}]`;
+  if (/^openai_http_(\d+)/i.test(code)) return `Błąd odpowiedzi OpenAI (${code}) — sprawdź limit lub dostępność modelu.`;
+  if (/^openai_batch_http_(\d+)/i.test(code)) return `Błąd kolejki Batch OpenAI (${code}).`;
+  return code || 'Nieznany błąd analizy.';
+}
+
 async function coachApi(payload) {
   const res = await fetch('/coach', {
     method: 'POST',
@@ -1312,8 +1333,8 @@ function renderAudioLibrary(data, body) {
   }
   const ffRecChk = el('input'); ffRecChk.type = 'checkbox';
   const ffAiChk = el('input'); ffAiChk.type = 'checkbox';
-  const ffEstBox = el('div', 'Wybierz spotkanie z listy poniżej, aby oszacować koszt.', 'quote-box');
-  const ffSelectedBox = el('div', '', 'rewrite-card');
+  const ffEstBox = el('div', 'Wybierz spotkanie z listy powyżej, aby oszacować koszt.', 'quote-box');
+  const ffSelectedBox = el('div', '', 'rewrite-card selected-panel-active');
   ffSelectedBox.hidden = true;
 
   const ffActionRow = el('div', '', 'btn-row');
@@ -1338,12 +1359,26 @@ function renderAudioLibrary(data, body) {
     thead.append(hr);
     const tbody = el('tbody');
     for (const s of filtered) {
-      const tr = el('tr');
-      const pickBtn = el('button', s.analyzedRecordId ? 'Ponów' : 'Wybierz', s.driveMp3 && s.isNewUnanalyzed ? 'btn-accent' : '');
+      const isPicked = pickedSession && pickedSession.id === s.id;
+      const tr = el('tr', '', isPicked ? 'row-selected' : '');
+      const basePickLabel = s.analyzedRecordId ? 'Ponów' : 'Wybierz';
+      const pickBtn = el('button', isPicked ? '✓ Wybrano' : basePickLabel, isPicked ? 'btn-picked' : (s.driveMp3 && s.isNewUnanalyzed ? 'btn-accent' : ''));
       pickBtn.onclick = () => {
         pickedSession = s;
+        for (const rowEl of tbody.querySelectorAll('tr')) rowEl.classList.remove('row-selected');
+        for (const btnEl of tbody.querySelectorAll('button[data-pick-btn]')) {
+          btnEl.classList.remove('btn-picked');
+          btnEl.textContent = btnEl.dataset.baseLabel || 'Wybierz';
+          if (btnEl.dataset.accentDefault === '1') btnEl.classList.add('btn-accent');
+        }
+        tr.classList.add('row-selected');
+        pickBtn.classList.remove('btn-accent');
+        pickBtn.classList.add('btn-picked');
+        pickBtn.textContent = '✓ Wybrano';
+
         ffSelectedBox.hidden = false;
-        pickedTitle.textContent = `Wybrano: ${s.title} (${s.durationMinutes} min, ${s.sentenceCount} zdań)`;
+        const srcTag = s.driveMp3 ? ` · MP3 z Drive (${s.driveMp3.sizeMiB} MB)` : ' · Tylko tekst (Fireflies)';
+        pickedTitle.textContent = `WYBRANO: ${s.title} (${s.durationMinutes} min, ${s.sentenceCount} zdań${srcTag})`;
         spkPicker.replaceChildren();
         const entries = Object.entries(s.speakerSeconds || {});
         for (const [name, sec] of (entries.length ? entries : [['Speaker 1', s.durationMinutes * 60]])) {
@@ -1351,8 +1386,13 @@ function renderAudioLibrary(data, body) {
           o.value = name;
           spkPicker.append(o);
         }
-        ffEstBox.textContent = 'Zaznacz zgody i kliknij „Estymuj koszt spotkania” lub uruchom analizę.';
+        ffEstBox.className = 'quote-box';
+        ffEstBox.textContent = 'Zaznacz zgody poniżej i kliknij „Estymuj koszt spotkania” lub „Analizuj wybrane spotkanie”.';
+        ffSelectedBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       };
+      pickBtn.dataset.pickBtn = '1';
+      pickBtn.dataset.baseLabel = basePickLabel;
+      pickBtn.dataset.accentDefault = (s.driveMp3 && s.isNewUnanalyzed) ? '1' : '0';
       const tdBtn = el('td');
       if (s.analyzedRecordId) {
         const openBtn = el('button', 'Raport');
@@ -1397,16 +1437,31 @@ function renderAudioLibrary(data, body) {
         textInputTokens: Math.max(500, pickedSession.sentenceCount * 24)
       });
       const e = res.estimate;
+      ffEstBox.className = 'quote-box';
       ffEstBox.textContent = `Wycięcie mówcy: ~${(spkSec / 60).toFixed(1)} min · Szacunek: $${e.selectedUsd.toFixed(4)} (Batch+VAD) | Full Sync: $${e.fullSyncUsd.toFixed(4)}`;
     } catch (err) {
-      ffEstBox.textContent = `Błąd estymacji: ${err.message}`;
+      ffEstBox.className = 'quote-box status-error';
+      ffEstBox.textContent = `Błąd estymacji: ${formatCoachError(err.message)}`;
     }
   };
 
   ffRunBtn.onclick = async () => {
     if (!pickedSession) return;
     ffRunBtn.disabled = true;
-    ffEstBox.textContent = 'Przetwarzanie spotkania (pobieranie + DSP + AI)...';
+    ffEstBtn.disabled = true;
+    const origLabel = ffRunBtn.textContent;
+    ffRunBtn.textContent = 'Analizuję…';
+    ffEstBox.className = 'quote-box status-running';
+    const startedAt = Date.now();
+    const updateElapsed = () => {
+      const sec = Math.max(0, Math.round((Date.now() - startedAt) / 1000));
+      const modeHint = pickedSession.driveMp3 && modePicker.value !== 'text_only'
+        ? 'pobieranie Fireflies/Drive + cięcie mówcy + DSP + AI'
+        : 'pobieranie transkrypcji Fireflies + ocena AI';
+      ffEstBox.textContent = `Trwa analiza spotkania (${sec} s): ${modeHint}…`;
+    };
+    updateElapsed();
+    const progressTimer = setInterval(updateElapsed, 1000);
     try {
       const res = await coachApi({
         action: 'analyze_fireflies_session',
@@ -1414,21 +1469,42 @@ function renderAudioLibrary(data, body) {
         transcriptId: pickedSession.id,
         driveFileId: pickedSession.driveMp3?.id || null,
         userSpeaker: spkPicker.value || 'Speaker 1',
-        mode: modePicker.value === 'text_only' ? 'text_only' : 'audio_plus_transcript',
+        mode: modePicker.value === 'text_only' ? 'text_only' : 'auto',
+        executionMode: 'sync',
         recordingConsent: ffRecChk.checked,
         cloudAiAuthorized: ffAiChk.checked
       });
       if (res.result?.status === 'completed') {
         selectedRecordId = '';
-        showToast('Raport spotkania wygenerowany i zapisany w Vault!');
+        ffEstBox.className = 'quote-box status-ok';
+        ffEstBox.textContent = 'Raport gotowy i zapisany w Vault.';
+        if (res.audioFallbackReason === 'gdrive_auth_required') {
+          showToast('Raport wygenerowany z tekstu (brak autoryzacji Google Drive OAuth dla MP3 — połącz w Settings).');
+        } else if (res.audioFallbackReason) {
+          showToast(`Raport wygenerowany z tekstu (pominięto MP3: ${res.audioFallbackReason}).`);
+        } else {
+          showToast('Raport spotkania wygenerowany i zapisany w Vault!');
+        }
         void loadView('dashboard');
       } else {
-        ffEstBox.textContent = `Wstrzymano: ${res.result?.reason || res.result?.status}`;
+        const why = res.result?.reason || res.result?.status || 'nieznany_powód';
+        const hint = why === 'recording_consent_required' || why === 'cloud_ai_authorization_required'
+          ? 'Zaznacz oba checkboxy zgód powyżej i uruchom ponownie.'
+          : formatCoachError(why);
+        ffEstBox.className = 'quote-box status-error';
+        ffEstBox.textContent = `Wstrzymano analizę: ${hint}`;
+        showToast(`Wstrzymano: ${hint}`);
       }
     } catch (err) {
-      ffEstBox.textContent = `Błąd analizy: ${err.message}`;
+      const readable = formatCoachError(err.message);
+      ffEstBox.className = 'quote-box status-error';
+      ffEstBox.textContent = `Błąd analizy: ${readable}`;
+      showToast(`Błąd analizy: ${readable}`);
     } finally {
+      clearInterval(progressTimer);
+      ffRunBtn.textContent = origLabel;
       ffRunBtn.disabled = false;
+      ffEstBtn.disabled = false;
     }
   };
 
@@ -1515,6 +1591,11 @@ function renderAudioLibrary(data, body) {
 
   const runBtn = el('button', 'Uruchom analizę (z bramką zgód i budżetu)', 'btn-accent');
   runBtn.onclick = async () => {
+    runBtn.disabled = true;
+    const prevLbl = runBtn.textContent;
+    runBtn.textContent = 'Analizuję…';
+    estBox.className = 'quote-box status-running';
+    estBox.textContent = 'Trwa przetwarzanie pliku / transkrypcji i ocena AI…';
     try {
       const res = await coachApi({
         action: 'analyze_local_file',
@@ -1523,6 +1604,7 @@ function renderAudioLibrary(data, body) {
         transcriptText: textArea.value,
         userSpeaker: speakerInput.value.trim() || 'Iwo',
         language: langSelect.value,
+        executionMode: 'sync',
         recordingConsent: recChk.checked,
         cloudAiAuthorized: aiChk.checked
       });
@@ -1531,10 +1613,19 @@ function renderAudioLibrary(data, body) {
         showToast('Analiza zakończona i zapisana w Vault.');
         void loadView('dashboard');
       } else {
-        showToast(`Wstrzymano: ${res.result?.reason || res.result?.status}`);
+        const msg = formatCoachError(res.result?.reason || res.result?.status);
+        estBox.className = 'quote-box status-error';
+        estBox.textContent = `Wstrzymano: ${msg}`;
+        showToast(`Wstrzymano: ${msg}`);
       }
     } catch (err) {
-      showToast(`Błąd analizy: ${err.message}`);
+      const readable = formatCoachError(err.message);
+      estBox.className = 'quote-box status-error';
+      estBox.textContent = `Błąd analizy: ${readable}`;
+      showToast(`Błąd analizy: ${readable}`);
+    } finally {
+      runBtn.textContent = prevLbl;
+      runBtn.disabled = false;
     }
   };
 

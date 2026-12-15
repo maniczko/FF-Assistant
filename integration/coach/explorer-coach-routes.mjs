@@ -580,30 +580,49 @@ export function createCoachApiHandler({
       let audioFilePath = null;
       let slicedDurationMin = null;
       let spanMappings = null;
+      let audioFallbackReason = null;
+      const requestedMode = String(args.mode || 'auto');
 
       try {
-        if (args.driveFileId && args.mode !== 'text_only') {
-          const idStr = String(args.driveFileId);
-          let mp3Path;
-          if (idStr.startsWith('local:')) {
-            mp3Path = idStr.slice(6);
-          } else {
-            try { await resolveFreshDriveAccessToken({ vault, driveTokenRef: sharedDriveTokenRef, fetchImpl }); } catch {}
-            mp3Path = path.join(tmpDir, `${crypto.randomUUID()}.mp3`);
-            await driveDownloadFn({ fileId: idStr, destPath: mp3Path });
+        if (args.driveFileId && requestedMode !== 'text_only') {
+          try {
+            const idStr = String(args.driveFileId);
+            let mp3Path;
+            if (idStr.startsWith('local:')) {
+              mp3Path = idStr.slice(6);
+            } else {
+              try { await resolveFreshDriveAccessToken({ vault, driveTokenRef: sharedDriveTokenRef, fetchImpl }); } catch {}
+              mp3Path = path.join(tmpDir, `${crypto.randomUUID()}.mp3`);
+              await driveDownloadFn({ fileId: idStr, destPath: mp3Path });
+            }
+            const wavPath = path.join(tmpDir, `${crypto.randomUUID()}.wav`);
+            const spkWavPath = path.join(tmpDir, `${crypto.randomUUID()}-speaker.wav`);
+            await mediaConvertFn({ inputPath: mp3Path, outputWavPath: wavPath });
+            const sliced = sliceWavBySpeakerIntervals({
+              wavPath,
+              outWavPath: spkWavPath,
+              sentences: detail.sentences,
+              userSpeaker: String(args.userSpeaker || 'Speaker 1')
+            });
+            audioFilePath = sliced.outWavPath;
+            slicedDurationMin = Number((sliced.slicedDurationMs / 60_000).toFixed(2));
+            spanMappings = sliced.spanMappings || null;
+          } catch (audioErr) {
+            const msg = String(audioErr?.message || '');
+            const reasonCode = /gdrive|oauth|unauth|401|enoent/i.test(msg)
+              ? 'gdrive_auth_required'
+              : (/^[a-z0-9_:-]{3,64}$/i.test(msg) ? msg : 'audio_processing_failed');
+            if (requestedMode === 'auto') {
+              audioFilePath = null;
+              slicedDurationMin = null;
+              spanMappings = null;
+              audioFallbackReason = reasonCode;
+            } else {
+              const err = Error(reasonCode);
+              err.errorCode = reasonCode;
+              throw err;
+            }
           }
-          const wavPath = path.join(tmpDir, `${crypto.randomUUID()}.wav`);
-          const spkWavPath = path.join(tmpDir, `${crypto.randomUUID()}-speaker.wav`);
-          await mediaConvertFn({ inputPath: mp3Path, outputWavPath: wavPath });
-          const sliced = sliceWavBySpeakerIntervals({
-            wavPath,
-            outWavPath: spkWavPath,
-            sentences: detail.sentences,
-            userSpeaker: String(args.userSpeaker || 'Speaker 1')
-          });
-          audioFilePath = sliced.outWavPath;
-          slicedDurationMin = Number((sliced.slicedDurationMs / 60_000).toFixed(2));
-          spanMappings = sliced.spanMappings || null;
         }
 
         const result = await orchestrator.runPipeline({
@@ -620,7 +639,7 @@ export function createCoachApiHandler({
           mode: audioFilePath ? 'audio_plus_transcript' : 'text_only',
           executionMode: args.executionMode === 'sync' ? 'sync' : 'batch'
         });
-        return { ok: true, slicedDurationMin, result };
+        return { ok: true, slicedDurationMin, audioFallbackReason, result };
       } finally {
         try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
       }

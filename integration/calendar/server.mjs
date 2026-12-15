@@ -227,7 +227,20 @@ export async function serveCalendar(archive, ai, {socketPath, coachHandler = nul
       }
       res.writeHead(200,{'Content-Type':'application/json; charset=utf-8'}).end(JSON.stringify(result));
     } catch (e) {
-      const code=/^[a-z_]{3,48}$/.test(e.message) ? e.message : 'calendar_failed';
+      const rawMsg = String(e?.message || '');
+      const rawErrCode = typeof e?.errorCode === 'string' ? e.errorCode : '';
+      let code = 'calendar_failed';
+      if (e?.name === 'AbortError' || /operation was aborted|timed?\s*out/i.test(rawMsg)) {
+        code = 'ai_request_timeout';
+      } else if (/^[a-z0-9_:-]{3,64}$/i.test(rawErrCode)) {
+        code = rawErrCode;
+      } else if (/^[a-z0-9_:-]{3,64}$/i.test(rawMsg)) {
+        code = rawMsg;
+      } else if (/gdrive|oauth|unauth|401|invalid_grant/i.test(rawMsg)) {
+        code = 'gdrive_auth_required';
+      } else if (/enoent|wmf|audio|wav|mp3/i.test(rawMsg)) {
+        code = 'audio_processing_failed';
+      }
       res.writeHead(400,{'Content-Type':'application/json'}).end(JSON.stringify({error:code}));
     }
   });

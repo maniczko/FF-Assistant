@@ -258,7 +258,7 @@ export class MockOfflineProvider {
 }
 
 export class TerraTextProvider {
-  constructor({ apiKey, modelId = 'gpt-6.1-terra', fetchImpl = globalThis.fetch, timeoutMs = 45000 } = {}) {
+  constructor({ apiKey, modelId = 'gpt-6.1-terra', fetchImpl = globalThis.fetch, timeoutMs = 120000 } = {}) {
     if (!apiKey) throw Error('openai_api_key_required');
     this.apiKey = apiKey.trim();
     this.modelId = modelId;
@@ -319,6 +319,13 @@ export class TerraTextProvider {
         usage: data?.usage ?? null,
         rawReport: JSON.parse(textOut)
       };
+    } catch (err) {
+      if (err?.name === 'AbortError' || /aborted/i.test(String(err?.message || ''))) {
+        const timeoutErr = Error('ai_request_timeout');
+        timeoutErr.errorCode = 'ai_request_timeout';
+        throw timeoutErr;
+      }
+      throw err;
     } finally {
       clearTimeout(timer);
     }
@@ -331,7 +338,7 @@ export class AstraAudioProvider {
     modelId = 'gpt-6.3-astra',
     fetchImpl = globalThis.fetch,
     deleteQueue = new FileDeleteRetryQueue(),
-    timeoutMs = 120000
+    timeoutMs = 240000
   } = {}) {
     if (!apiKey) throw Error('openai_api_key_required');
     this.apiKey = apiKey.trim();
@@ -518,6 +525,13 @@ export class AstraAudioProvider {
         usage: resp?.usage ?? null,
         rawReport: JSON.parse(textOut)
       };
+    } catch (err) {
+      if (err?.name === 'AbortError' || /aborted/i.test(String(err?.message || ''))) {
+        const timeoutErr = Error('ai_request_timeout');
+        timeoutErr.errorCode = 'ai_request_timeout';
+        throw timeoutErr;
+      }
+      throw err;
     } finally {
       clearTimeout(timer);
       if (uploadedFileId) {

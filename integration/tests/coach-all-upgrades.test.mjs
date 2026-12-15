@@ -11,6 +11,9 @@ import { TrainingPlanner } from '../coach/training-planner.mjs';
 import { createCoachApiHandler, readCoachSettings } from '../coach/explorer-coach-routes.mjs';
 import { startDriveOAuthLoopback, loadDriveOAuthFromVault, resolveFreshDriveAccessToken } from '../coach/google-drive-oauth.mjs';
 import { analyzeEnglishPronunciationLocal, assessWithAzureSpeech } from '../coach/pronunciation-engine.mjs';
+import { CoachOrchestrator } from '../coach/coach-orchestrator.mjs';
+import { MockOfflineProvider } from '../coach/speech-analysis-provider.mjs';
+import { serveCalendar } from '../calendar/server.mjs';
 
 test('Audio Quality Gate detects clean SNR + contour vs clipping distortion and low SNR', () => {
   const sr = 16000;
@@ -370,4 +373,118 @@ test('Google Drive OAuth PKCE loopback, encrypted Vault auto-refresh & WrapUp pe
   const disc = await api({ action: 'disconnect_drive_oauth', profileId: 'prywatne' });
   assert.equal(disc.ok, true);
   assert.equal(disc.connected, false);
+});
+
+test('Audio Library auto fallback cleanly downgrades missing Drive OAuth to text_only & server exposes timeout/auth codes instead of calendar_failed', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ff-coach-fallback-'));
+  const vault = new CoachProfileVault({
+    rootDir: path.join(dir, 'vault'),
+    masterSecret: 'test-fallback-secret-0123456789'
+  });
+  const guard = new CoachBudgetGuard({
+    config: readCoachBudgetConfig(path.resolve('config/coach-budget-2026-12-13.json'), { today: '2026-12-14' }),
+    ledgerPath: path.join(dir, 'ledger.json')
+  });
+  const trainingPlanner = new TrainingPlanner({ vault });
+  const orchestrator = new CoachOrchestrator({
+    budgetGuard: guard,
+    vault,
+    provider: new MockOfflineProvider(),
+    stateDir: path.join(dir, 'jobs')
+  });
+
+  const ffDetailFetch = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({
+      data: {
+        transcript: {
+          id: 'ff-fallback-1',
+          title: 'Komitet KSeF',
+          duration: 600,
+          sentences: [
+            { speaker_name: 'Speaker 1', text: 'Rekomendacja jest gotowa na poniedzialek.', start_time: 1, end_time: 5 }
+          ]
+        }
+      }
+    })
+  });
+
+  const api = createCoachApiHandler({
+    vault,
+    budgetGuard: guard,
+    trainingPlanner,
+    orchestrator,
+    firefliesApiKey: 'test-ff-key',
+    fetchImpl: ffDetailFetch,
+    driveDownloadFn: async () => {
+      throw Error('Command failed: gdrive readonly download unauthorized 401');
+    }
+  });
+
+  // 1. mode='auto' falls back cleanly to text_only instead of failing
+  const autoRes = await api({
+    action: 'analyze_fireflies_session',
+    profileId: 'prywatne',
+    transcriptId: 'ff-fallback-1',
+    driveFileId: 'drive-id-123',
+    userSpeaker: 'Speaker 1',
+    mode: 'auto',
+    executionMode: 'sync',
+    recordingConsent: true,
+    cloudAiAuthorized: true
+  });
+  assert.equal(autoRes.ok, true);
+  assert.equal(autoRes.audioFallbackReason, 'gdrive_auth_required');
+  assert.equal(autoRes.result.status, 'completed');
+
+  // 2. strict audio_plus_transcript throws explicit gdrive_auth_required (never masked)
+  await assert.rejects(
+    () => api({
+      action: 'analyze_fireflies_session',
+      profileId: 'prywatne',
+      transcriptId: 'ff-fallback-1',
+      driveFileId: 'drive-id-123',
+      userSpeaker: 'Speaker 1',
+      mode: 'audio_plus_transcript',
+      executionMode: 'sync',
+      recordingConsent: true,
+      cloudAiAuthorized: true
+    }),
+    /gdrive_auth_required/
+  );
+
+  // 3. server.mjs /coach preserves AbortError -> ai_request_timeout and gdrive_auth_required instead of calendar_failed
+  const fakeArchive = { list: () => ({ entries: [], state: {} }) };
+  const srv = await serveCalendar(fakeArchive, {}, {
+    coachHandler: async (payload) => {
+      if (payload.kind === 'abort') {
+        const err = Error('This operation was aborted');
+        err.name = 'AbortError';
+        throw err;
+      }
+      throw Error('gdrive readonly 401 unauthorized');
+    }
+  });
+  try {
+    const [origin, session] = srv.url.split('/#');
+    const rAbort = await fetch(`${origin}/coach`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-FF-Calendar': session },
+      body: JSON.stringify({ kind: 'abort' })
+    });
+    assert.equal(rAbort.status, 400);
+    assert.equal((await rAbort.json()).error, 'ai_request_timeout');
+
+    const rDrive = await fetch(`${origin}/coach`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-FF-Calendar': session },
+      body: JSON.stringify({ kind: 'drive' })
+    });
+    assert.equal(rDrive.status, 400);
+    assert.equal((await rDrive.json()).error, 'gdrive_auth_required');
+  } finally {
+    srv.server.closeAllConnections();
+    srv.server.close();
+  }
 });
