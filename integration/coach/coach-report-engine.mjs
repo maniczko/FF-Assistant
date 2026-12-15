@@ -7,6 +7,9 @@ import { analyzeEnglishCommunication } from '../productivity/english-coach.mjs';
 import { analyzeMeetingPerformance } from '../productivity/performance-coach.mjs';
 import { parseTranscriptTurns, sanitizePlain, stableFingerprint } from '../productivity/common.mjs';
 import { analyzeEnglishPronunciationLocal } from './pronunciation-engine.mjs';
+// Circular with polish-orthophony.mjs (it reuses extractSpeakerTurnSpans); safe because neither module
+// calls the other's functions while it is being evaluated.
+import { analyzePolishOrthophony, NO_ACOUSTIC_DATA_LABEL } from './polish-orthophony.mjs';
 
 export const COACH_SCHEMA_VERSION = '1.0';
 export const HOURLY_RATE_PLN = 140;
@@ -195,6 +198,17 @@ export function buildLocalCoachDraft({
   const englishItems = (englishLegacy?.issues || englishLegacy?.findings || [])
     .map(it => enrichEnglishItemTo8Fields(it, turns));
 
+  const effectiveAudioModeForPolish = hasAudio && mode !== 'text_only' && mode !== 'pdf_only';
+  const orthophony = analyzePolishOrthophony({
+    transcriptText,
+    userSpeaker,
+    hasAudio: effectiveAudioModeForPolish,
+    aiAudioObservations: rawAiReport?.polishCoach?.audioObservations || []
+  });
+  const polishDetected = /\b(?:oraz|jest|nie|prosze|wdrozenie|termin)\b/i.test(transcriptText)
+    || orthophony.findings.length > 0
+    || orthophony.buzzwords.length > 0;
+
   const aiVoice = rawAiReport?.voiceCoach;
   const effectiveAudioMode = hasAudio && mode !== 'text_only' && mode !== 'pdf_only';
 
@@ -296,9 +310,13 @@ export function buildLocalCoachDraft({
       }),
       legacySummary: englishLegacy?.summary || null
     },
-    polishCoach: rawAiReport?.polishCoach || {
-      status: /\b(?:oraz|jest|nie|prosze|wdrozenie|termin)\b/i.test(transcriptText) ? 'evaluated' : 'not_applicable',
-      overallScore: 3.9
+    polishCoach: {
+      ...(rawAiReport?.polishCoach || {
+        status: polishDetected ? 'evaluated' : 'not_applicable',
+        overallScore: 3.9
+      }),
+      // FF-254: local, transcript-confirmable orthophony/inflection checks + audio-only gating.
+      orthophony
     },
     meetingPerformanceCoach: {
       overallScore: clampRubricScore(rawAiReport?.meetingPerformanceCoach?.overallScore ?? perfLegacy?.overallScore ?? 3.8),
@@ -348,6 +366,18 @@ export function validateAndNormalizeCoachReport(report, {
       objectiveMeasurements: null,
       subjectiveObservations: null
     };
+    // FF-254 / REQ-VC19: endings, nasal vowels and s/sz/ś merging are never reported without audio.
+    if (normalized.polishCoach && typeof normalized.polishCoach === 'object') {
+      delete normalized.polishCoach.audioObservations;
+      if (normalized.polishCoach.orthophony) {
+        normalized.polishCoach.orthophony.acoustic = {
+          status: 'no_acoustic_data',
+          label: NO_ACOUSTIC_DATA_LABEL,
+          note: 'Połykanie końcówek, wymowa nosówek i zlewanie szeregów s/sz/ś wymagają nagrania audio — nie oceniamy ich z samej transkrypcji.',
+          items: []
+        };
+      }
+    }
   }
 
   // Enforce 1-5 rubric unless benchmark proves 0-100 repeatability

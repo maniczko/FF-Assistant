@@ -1119,6 +1119,8 @@ function renderPolishCoach(data, body) {
   const pl = data.latestReport?.polishCoach;
   if (!pl || pl.status === 'not_applicable') {
     body.append(cardSection('Polish Coach', el('p', 'Brak oceny polszczyzny dla tego nagrania.', 'muted-text')));
+    renderOrthophony(pl, body);
+    renderArticulationDrills(data, body);
     return;
   }
   const kpis = el('div', '', 'kpi-grid');
@@ -1139,6 +1141,8 @@ function renderPolishCoach(data, body) {
     obsBox.append(card);
   }
   body.append(cardSection('Polish Coach — retoryka i precyzja języka', kpis, obsBox));
+  renderOrthophony(pl, body);
+  renderArticulationDrills(data, body);
 }
 
 // FF-251: "Mapa głosu" — start-up voice diagnosis from 3 takes, recalibrated every 4 weeks.
@@ -1452,6 +1456,147 @@ function renderTrainingCenter(data, body) {
     wrap.append(card);
   }
   body.append(cardSection('Codzienny plan treningowy (5–15 min)', wrap));
+  renderArticulationDrills(data, body);
+}
+
+// FF-254: Polish orthophony findings + articulation drill base with A/B takes and local playback.
+let drillGroupFilter = 'recommended';
+const HABIT_LABELS = {
+  normative_forms: 'formy normatywne',
+  numerals: 'liczebniki',
+  buzzwords: 'słowa-wytrychy',
+  clusters: 'zbitki spółgłoskowe',
+  endings: 'końcówki i nosówki',
+  sibilant_series: 'szeregi s/sz/ś',
+  series_hissing: 'szereg s/z/c',
+  series_hushing: 'szereg sz/ż/cz',
+  series_soft: 'szereg ś/ź/ć'
+};
+
+function renderOrthophony(pl, body) {
+  const o = pl?.orthophony;
+  if (!o || o.status !== 'evaluated') return;
+  const box = el('div', '', 'form-stack');
+  box.append(el('p', `Zakres: ${o.scope === 'user_turns' ? 'Twoje wypowiedzi' : 'cała transkrypcja (nie rozpoznano mówcy)'} · reguły lokalne, $0.00.`, 'muted-text'));
+  if (!o.findings.length) box.append(el('p', 'Nie wykryto błędów ortofonicznych ani fleksyjnych potwierdzalnych w transkrypcji.', 'muted-text'));
+  for (const f of o.findings) {
+    const card = el('div', '', 'rewrite-card');
+    card.append(
+      el('div', `${f.label} · ${f.category}${f.timestampMs !== null && f.timestampMs !== undefined ? ` · ${fmtMs(f.timestampMs)}` : ''}`, 'wallet-title'),
+      el('div', f.originalUtterance, 'quote-box before'),
+      el('div', f.correctedUtterance, 'quote-box after'),
+      el('p', f.rule, 'muted-text')
+    );
+    box.append(card);
+  }
+  if (o.buzzwords.length) {
+    box.append(el('div', 'Słowa-wytrychy (nawyk ≥ 2 razy)', 'wallet-title'),
+      bulletList(o.buzzwords.map(b => `„${b.word}” × ${b.count} — np. ${b.originalUtterance}. ${b.suggestion}`), ''));
+  }
+  const ac = o.acoustic || {};
+  const acBox = el('div', '', 'rewrite-card');
+  acBox.append(el('div', 'Błędy słyszalne tylko w audio (końcówki, nosówki, szeregi s/sz/ś)', 'wallet-title'));
+  if (ac.status === 'no_acoustic_data') {
+    acBox.append(el('div', ac.label, 'quote-box status-error'), el('p', ac.note || '', 'muted-text'));
+  } else {
+    acBox.append(el('p', ac.label || '', 'muted-text'));
+    acBox.append(bulletList((ac.items || []).map(i => `${i.category}: „${i.word}”${i.note ? ` — ${i.note}` : ''} [${i.confidence === 'phonetic_comparison' ? 'porównanie fonetyczne' : 'obserwacja AI'}]`), 'Brak obserwacji audio.'));
+  }
+  box.append(acBox);
+  if (o.hotspots?.length) {
+    box.append(el('p', `Trudne słowa z Twojej wypowiedzi do ćwiczenia (wskazówka z tekstu, nie błąd): ${o.hotspots.map(h => h.word).join(', ')}`, 'muted-text'));
+  }
+  body.append(cardSection('Ortofonia i fleksja mówiona', box));
+}
+
+function renderArticulationDrills(data, body) {
+  const a = data.articulation;
+  if (!a) return;
+  const profileId = $('profileSelect').value;
+  const rec = data.recordingStatus || {};
+  const wrap = el('div', '', 'form-stack');
+  wrap.append(el('p', a.recommendedFromReport
+    ? `Dobrane do wykrytych nawyków: ${a.habits.map(h => HABIT_LABELS[h] || h).join(', ') || '—'}.`
+    : 'Brak raportu z nawykami — pokazujemy zestaw startowy (szeregi s/sz/ś, zbitki, liczby).', 'muted-text'));
+  const filters = el('div', '', 'btn-row');
+  for (const [id, label] of [['recommended', 'Polecane'], ['gymnastics', 'Gimnastyka aparatu mowy'], ['twister', 'Łamańce'], ['all', `Wszystkie (${a.exercises.length})`]]) {
+    const b = el('button', label, drillGroupFilter === id ? 'btn-accent' : '');
+    b.onclick = () => { drillGroupFilter = id; void loadView(currentView); };
+    filters.append(b);
+  }
+  wrap.append(filters);
+  const list = drillGroupFilter === 'recommended'
+    ? a.recommendedDrillIds.map(id => a.exercises.find(e => e.id === id)).filter(Boolean)
+    : a.exercises.filter(e => drillGroupFilter === 'all' || e.group === drillGroupFilter);
+
+  const consentChk = el('input');
+  consentChk.type = 'checkbox';
+  consentChk.checked = sdSessionConsent;
+  consentChk.onchange = () => { sdSessionConsent = consentChk.checked; };
+  const consentLbl = el('label', '', 'form-inline');
+  consentLbl.append(consentChk, el('span', 'Zgoda na lokalne nagrania prób A/B (bez wysyłki, $0.00)'));
+  wrap.append(consentLbl);
+
+  for (const ex of list) {
+    const card = el('div', '', 'rewrite-card');
+    card.append(el('div', `${ex.title} · ${ex.area} · ${ex.minutes} min`, 'wallet-title'), el('p', ex.instructions));
+    if (ex.text) card.append(el('div', ex.text, 'quote-box'));
+    if (ex.group === 'twister') {
+      const row = el('div', '', 'btn-row');
+      const recBtn = el('button', rec.recording ? 'Nagrywanie…' : '● Nagraj próbę');
+      recBtn.disabled = Boolean(rec.recording);
+      recBtn.onclick = async () => {
+        if (!consentChk.checked) { showToast('Zaznacz zgodę na nagranie.'); return; }
+        const res = await coachApi({ action: 'stream_deck', streamDeckAction: 'start_training', profileId, recordingConsent: true, maxSeconds: 60 });
+        if (!res.ok) showToast(`Nie rozpoczęto nagrania: ${res.reason}`);
+        void loadView(currentView);
+      };
+      const stopBtn = el('button', '■ Stop');
+      stopBtn.disabled = !rec.recording;
+      stopBtn.onclick = async () => {
+        await coachApi({ action: 'stream_deck', streamDeckAction: 'stop_recording', profileId });
+        void loadView(currentView);
+      };
+      row.append(recBtn, stopBtn);
+      for (const take of ['A', 'B']) {
+        const keep = el('button', `Zachowaj jako ${take}`);
+        keep.disabled = Boolean(rec.recording) || !rec.lastTrainingWavPath;
+        keep.onclick = async () => {
+          const res = await coachApi({ action: 'save_drill_take', profileId, drillId: ex.id, take });
+          showToast(res.ok ? `Zapisano próbę ${take}.` : `Nie zapisano: ${res.reason}`);
+          void loadView(currentView);
+        };
+        row.append(keep);
+      }
+      card.append(row);
+      const t = a.takes && a.takes.drillId === ex.id ? a.takes : null;
+      if (t) {
+        const player = el('div', '', 'btn-row');
+        for (const take of ['A', 'B']) {
+          if (!t[`has${take}`]) continue;
+          const audio = document.createElement('audio');
+          audio.controls = true;
+          audio.preload = 'none';
+          audio.src = `/coach-audio?${new URLSearchParams({ t: token, drillTake: take, profileId }).toString()}`;
+          player.append(el('span', `Odsłuch ${take}:`, 'muted-text'), audio);
+        }
+        card.append(player);
+        if (t.hasA && t.hasB) {
+          const cmp = el('button', 'Porównaj A/B ($0.00)', 'btn-accent');
+          const out = el('div', '', 'muted-text');
+          cmp.onclick = async () => {
+            const res = await coachApi({ action: 'compare_drill_takes', profileId });
+            if (!res.ok) { showToast(`Nie porównano: ${res.reason}`); return; }
+            const fmt = m => `tempo ${m.syllableRateHz ?? 'n/a'} syl/s · zawahania ${m.hesitationCount} · gasnące końcówki ${m.endingFadeCount} · jakość ${m.qualityGrade || 'n/a'}`;
+            out.textContent = `A: ${fmt(res.before)} | B: ${fmt(res.after)}`;
+          };
+          card.append(cmp, out);
+        }
+      }
+    }
+    wrap.append(card);
+  }
+  body.append(cardSection('Ćwiczenia dykcyjne i artykulacyjne', wrap));
 }
 
 function buildProgressTrendCanvas(series = []) {

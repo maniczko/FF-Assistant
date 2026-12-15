@@ -79,11 +79,20 @@ export async function serveCalendar(archive, ai, {socketPath, coachHandler = nul
       }
       if (req.method === 'GET' && reqUrl.pathname === '/coach-audio') {
         if (reqUrl.searchParams.get('t') !== session) { res.writeHead(403).end(); return; }
-        const audioPath = resolveLocalAudioForReport({
-          meetingId: reqUrl.searchParams.get('meetingId') || '',
-          title: reqUrl.searchParams.get('title') || '',
-          localDirs: localAudioDirs
-        });
+        // FF-254: drill A/B takes are resolved from server-held state only (the request never carries a path).
+        const drillTake = reqUrl.searchParams.get('drillTake');
+        let audioPath = null;
+        if (drillTake) {
+          if (typeof coachHandler !== 'function') { res.writeHead(404).end(); return; }
+          const r = await coachHandler({ action: 'resolve_drill_take', take: drillTake, profileId: reqUrl.searchParams.get('profileId') || 'prywatne' });
+          audioPath = r?.ok ? r.path : null;
+        } else {
+          audioPath = resolveLocalAudioForReport({
+            meetingId: reqUrl.searchParams.get('meetingId') || '',
+            title: reqUrl.searchParams.get('title') || '',
+            localDirs: localAudioDirs
+          });
+        }
         if (!audioPath || !existsSync(audioPath)) { res.writeHead(404).end(); return; }
         const st = statSync(audioPath);
         const total = st.size;

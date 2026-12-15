@@ -52,6 +52,7 @@ import {
   recordStationChecklist,
   buildProgramCheckpoints
 } from './voice-program.mjs';
+import { ARTICULATION_EXERCISES, selectArticulationDrills } from './polish-orthophony.mjs';
 import { fetchFirefliesTranscriptDetail } from './fireflies-api-source.mjs';
 import {
   startDriveOAuthLoopback,
@@ -365,6 +366,23 @@ export function createCoachApiHandler({
     costUsd: 0
   });
   let settings = readCoachSettings(settingsPath);
+  // FF-254: per-profile A/B takes of articulation drills (server-held paths only, never from the request).
+  const drillTakes = new Map();
+  const articulationPayload = (profileId, latestReport) => {
+    const orth = latestReport?.polishCoach?.orthophony || null;
+    const recommended = orth?.recommendedDrillIds?.length
+      ? orth.recommendedDrillIds
+      : selectArticulationDrills(['sibilant_series', 'clusters', 'numerals']).map(d => d.id);
+    const takes = drillTakes.get(profileId) || null;
+    return {
+      exercises: ARTICULATION_EXERCISES,
+      recommendedDrillIds: recommended,
+      recommendedFromReport: Boolean(orth?.recommendedDrillIds?.length),
+      habits: orth?.habits || [],
+      takes: takes ? { drillId: takes.drillId, hasA: Boolean(takes.A), hasB: Boolean(takes.B) } : null,
+      costUsd: 0
+    };
+  };
   const sharedDriveTokenRef = driveTokenRef || { value: String(process.env.GOOGLE_DRIVE_ACCESS_TOKEN || '') };
   const resolvedHandoffPath = handoffPath || (settingsPath ? path.join(path.dirname(settingsPath), 'pending-handoff.json') : null);
   const readFreshHandoff = () => {
@@ -418,6 +436,58 @@ export function createCoachApiHandler({
     const profileId = args.profileId ? normalizeProfileId(args.profileId) : 'prywatne';
     if (!profileId) {
       throw Error('invalid_coach_profile');
+    }
+
+    // FF-254: articulation drill base + A/B takes with local playback ($0.00).
+    if (action === 'get_articulation_drills') {
+      let latest = null;
+      const ids = vault.listProfileRecordIds({ profileId, kind: 'reports' }).filter(id => !String(id).startsWith('__'));
+      for (const id of ids) {
+        try {
+          const rec = vault.readEncryptedRecord({ profileId, kind: 'reports', recordId: id });
+          if (rec?.report && String(rec.report.generatedAtUtc || '') > String(latest?.generatedAtUtc || '')) latest = rec.report;
+        } catch {}
+      }
+      return { ok: true, ...articulationPayload(profileId, latest) };
+    }
+
+    if (action === 'save_drill_take') {
+      const take = String(args.take || '').toUpperCase();
+      if (take !== 'A' && take !== 'B') return { ok: false, reason: 'invalid_drill_take' };
+      const drillId = String(args.drillId || '');
+      if (!ARTICULATION_EXERCISES.some(ex => ex.id === drillId)) return { ok: false, reason: 'unknown_drill' };
+      if (!lastTrainingWavPath || !fs.existsSync(lastTrainingWavPath)) return { ok: false, reason: 'no_training_recording' };
+      const prev = drillTakes.get(profileId);
+      const entry = prev && prev.drillId === drillId ? { ...prev } : { drillId, A: null, B: null };
+      entry[take] = lastTrainingWavPath;
+      drillTakes.set(profileId, entry);
+      return { ok: true, drillId, hasA: Boolean(entry.A), hasB: Boolean(entry.B) };
+    }
+
+    if (action === 'resolve_drill_take') {
+      const take = String(args.take || '').toUpperCase();
+      const entry = drillTakes.get(profileId);
+      const p = entry && (take === 'A' || take === 'B') ? entry[take] : null;
+      return p && fs.existsSync(p) ? { ok: true, path: p } : { ok: false, reason: 'no_drill_take' };
+    }
+
+    if (action === 'compare_drill_takes') {
+      const entry = drillTakes.get(profileId);
+      if (!entry?.A || !entry?.B) return { ok: false, reason: 'drill_takes_incomplete' };
+      const a = readWavPcm16FromFile(entry.A);
+      const b = readWavPcm16FromFile(entry.B);
+      if (!a || !b) return { ok: false, reason: 'drill_take_unreadable' };
+      const before = computeVadAndAcoustics({ pcm16Samples: a.samples, sampleRateHz: a.sampleRateHz }).objectiveMetrics;
+      const after = computeVadAndAcoustics({ pcm16Samples: b.samples, sampleRateHz: b.sampleRateHz }).objectiveMetrics;
+      const pick = m => ({
+        syllableRateHz: m.syllableRateHz ?? null,
+        hesitationCount: m.hesitationCount ?? 0,
+        endingFadeCount: m.endingFadeCount ?? 0,
+        endingCadenceDropPct: m.endingCadenceDropPct ?? 0,
+        snrDb: m.snrDb ?? null,
+        qualityGrade: m.qualityGrade || null
+      });
+      return { ok: true, drillId: entry.drillId, before: pick(before), after: pick(after), costUsd: 0 };
     }
 
     if (action === 'get_progress') {
@@ -499,6 +569,9 @@ export function createCoachApiHandler({
         reportsIndex,
         activeRecordId: wantedRecordId,
         previousReportMeta,
+        articulation: (view === 'training_center' || view === 'polish_coach')
+          ? articulationPayload(profileId, activeRecord?.report)
+          : null,
         localAudioAvailable: Boolean(localAudioPath),
         pendingHandoff: readFreshHandoff(),
         coachSettings: {
