@@ -48,6 +48,7 @@ Return STRICT JSON with keys:
 - polishCoach: { status: "evaluated", overallScore (1-5), dictionScore: null, clarityScore (1-5), corpSpeakCount, observations (array of rhetorical/stylistic/hedging findings in Polish — NEVER rate ASR transcription typos as diction errors!) }
 - meetingPerformanceCoach: { overallScore (1-5), goalAchieved (bool), ownersAssigned (bool), deadlinesSpecified (bool), openDecisions (array of 0-4 unclosed decisions in Polish), estimatedWasteMinutes (number) }
 - postMeetingSummary: { topImprovements (array of 3 in Polish), topActions (array of 3 actionable steps in Polish), nextDayDrill (1 concrete 5-min exercise in Polish) }
+- prosody: { observations (array of 0-5 { kind: "logical_stress", quote (verbatim sentence from SOURCE_TEXT), sentenceIndex (1-based within the user's turns), stressedWord (word the speaker stressed, present in quote), expectedWord (word carrying new information, present in quote) }) } — only when audio is available; leave empty otherwise
 Rules: NEVER invent quotes not present verbatim in SOURCE_TEXT; preserve all numbers/dates; NEVER output medical diagnoses; do not expose personal or client names.`;
 }
 

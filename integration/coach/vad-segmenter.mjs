@@ -350,16 +350,22 @@ export function computeVadAndAcoustics({
         if (framePitchHz[f] !== null) tailPitches.push(framePitchHz[f]);
       }
     }
+    // FF-255: per-phrase ending classification so a reading score can be checked phrase by phrase.
+    const ending = { contour: null, f0Ratio: null, dropDb: null };
     if (bodyDbs.length >= 4 && tailDbs.length >= 3) {
       evaluatedEndings += 1;
       const dropDb = meanOf(bodyDbs) - meanOf(tailDbs);
       fadeDropsDb.push(dropDb);
       if (dropDb >= 6) endingFadeCount += 1;
+      ending.dropDb = Number(dropDb.toFixed(1));
     }
     if (bodyPitches.length >= 3 && tailPitches.length >= 2) {
       const f0Ratio = meanOf(tailPitches) / Math.max(1, meanOf(bodyPitches));
       if (f0Ratio >= 1.08) endingUptalkCount += 1;
+      ending.f0Ratio = Number(f0Ratio.toFixed(3));
+      ending.contour = f0Ratio >= 1.08 ? 'rise' : (f0Ratio <= 0.94 ? 'fall' : 'level');
     }
+    seg.ending = ending;
 
     // 2. Amplitude-envelope syllable burst rate per phrase (peaks >= 2.5 dB prominence)
     if (seg.durationMs >= 1000) {

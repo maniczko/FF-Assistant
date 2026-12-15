@@ -55,6 +55,15 @@ import {
 import { ARTICULATION_EXERCISES, selectArticulationDrills } from './polish-orthophony.mjs';
 import { fetchFirefliesTranscriptDetail } from './fireflies-api-source.mjs';
 import {
+  SCORE_GENRES,
+  SCORE_INTENTS,
+  WPM_REFERENCE,
+  proposeScore,
+  parseScore,
+  findStressExceptions,
+  evaluateScoreReading
+} from './prosody-score.mjs';
+import {
   startDriveOAuthLoopback,
   loadDriveOAuthFromVault,
   saveDriveOAuthToVault,
@@ -385,6 +394,19 @@ export function createCoachApiHandler({
   };
   const sharedDriveTokenRef = driveTokenRef || { value: String(process.env.GOOGLE_DRIVE_ACCESS_TOKEN || '') };
   const resolvedHandoffPath = handoffPath || (settingsPath ? path.join(path.dirname(settingsPath), 'pending-handoff.json') : null);
+  // FF-255: reading-score "before/after" takes per profile (server-held recording paths only).
+  const scoreTakes = new Map();
+  const SCORE_KIND = 'prosody_scores';
+  const listScores = (profileId) => {
+    const out = [];
+    for (const id of vault.listProfileRecordIds({ profileId, kind: SCORE_KIND })) {
+      try {
+        const rec = vault.readEncryptedRecord({ profileId, kind: SCORE_KIND, recordId: id });
+        if (rec?.markup) out.push({ recordId: id, title: rec.title, genre: rec.genre, savedAtUtc: rec.savedAtUtc, stats: rec.stats, lastReading: rec.lastReading || null });
+      } catch {}
+    }
+    return out.sort((a, b) => String(b.savedAtUtc).localeCompare(String(a.savedAtUtc))).slice(0, 20);
+  };
   const readFreshHandoff = () => {
     if (!resolvedHandoffPath || !fs.existsSync(resolvedHandoffPath)) return null;
     try {
@@ -488,6 +510,105 @@ export function createCoachApiHandler({
         qualityGrade: m.qualityGrade || null
       });
       return { ok: true, drillId: entry.drillId, before: pick(before), after: pick(after), costUsd: 0 };
+    }
+
+    // FF-255 / REQ-VC30: reading score editor ("Edytor Partytury"), local and $0.00.
+    if (action === 'get_score_editor') {
+      const takes = scoreTakes.get(profileId) || {};
+      return {
+        ok: true,
+        genres: SCORE_GENRES,
+        intents: SCORE_INTENTS,
+        wpmReference: WPM_REFERENCE,
+        history: listScores(profileId),
+        takes: { before: Boolean(takes.before), after: Boolean(takes.after) },
+        costUsd: 0
+      };
+    }
+
+    if (action === 'propose_score') {
+      const text = String(args.text || '').slice(0, 6000);
+      if (!text.trim()) return { ok: false, reason: 'score_text_required' };
+      const markup = proposeScore(text, { intent: args.intent || null });
+      return { ok: true, markup, parsed: parseScore(markup), stressHints: findStressExceptions(text), source: 'local_rules', costUsd: 0 };
+    }
+
+    if (action === 'parse_score') {
+      const markup = String(args.markup || '').slice(0, 8000);
+      const parsed = parseScore(markup);
+      const plain = parsed.sentences.flatMap(s => s.phrases.flatMap(p => p.words.map(w => w.text))).join(' ');
+      return { ok: true, parsed, stressHints: findStressExceptions(plain) };
+    }
+
+    if (action === 'save_score') {
+      const markup = String(args.markup || '').slice(0, 8000);
+      const parsed = parseScore(markup);
+      if (!parsed.stats.wordCount) return { ok: false, reason: 'score_empty' };
+      const recordId = args.recordId && /^sc-\d{15}$/.test(String(args.recordId)) ? String(args.recordId) : `sc-${String(Date.now()).padStart(15, '0')}`;
+      let lastReading = null;
+      try { lastReading = vault.readEncryptedRecord({ profileId, kind: SCORE_KIND, recordId })?.lastReading || null; } catch {}
+      vault.saveEncryptedRecord({
+        profileId,
+        kind: SCORE_KIND,
+        recordId,
+        payload: {
+          kind: 'ProsodyScore',
+          title: String(args.title || 'Partytura').slice(0, 120),
+          genre: String(args.genre || 'custom').slice(0, 40),
+          markup,
+          stats: parsed.stats,
+          savedAtUtc: new Date().toISOString(),
+          lastReading
+        }
+      });
+      return { ok: true, recordId, stats: parsed.stats, history: listScores(profileId) };
+    }
+
+    if (action === 'load_score') {
+      try {
+        const rec = vault.readEncryptedRecord({ profileId, kind: SCORE_KIND, recordId: String(args.recordId || '') });
+        if (rec?.markup) return { ok: true, recordId: String(args.recordId), ...rec };
+      } catch {}
+      return { ok: false, reason: 'score_not_found' };
+    }
+
+    if (action === 'save_score_take') {
+      const take = String(args.take || '');
+      if (take !== 'before' && take !== 'after') return { ok: false, reason: 'invalid_score_take' };
+      if (!lastTrainingWavPath || !fs.existsSync(lastTrainingWavPath)) return { ok: false, reason: 'no_training_recording' };
+      const entry = { ...(scoreTakes.get(profileId) || {}) };
+      entry[take] = lastTrainingWavPath;
+      scoreTakes.set(profileId, entry);
+      return { ok: true, take, before: Boolean(entry.before), after: Boolean(entry.after) };
+    }
+
+    if (action === 'resolve_score_take') {
+      const p = (scoreTakes.get(profileId) || {})[String(args.take || '')];
+      return p && fs.existsSync(p) ? { ok: true, path: p } : { ok: false, reason: 'no_score_take' };
+    }
+
+    if (action === 'evaluate_score_reading') {
+      const take = String(args.take || 'after');
+      const p = (scoreTakes.get(profileId) || {})[take];
+      if (!p) return { ok: false, reason: 'no_score_take' };
+      const pcm = readWavPcm16FromFile(p);
+      if (!pcm) return { ok: false, reason: 'score_take_unreadable' };
+      const analysis = computeVadAndAcoustics({ pcm16Samples: pcm.samples, sampleRateHz: pcm.sampleRateHz });
+      const reading = evaluateScoreReading({ markup: String(args.markup || ''), analysis });
+      if (args.recordId && /^sc-\d{15}$/.test(String(args.recordId))) {
+        try {
+          const rec = vault.readEncryptedRecord({ profileId, kind: SCORE_KIND, recordId: String(args.recordId) });
+          if (rec?.markup) {
+            vault.saveEncryptedRecord({
+              profileId,
+              kind: SCORE_KIND,
+              recordId: String(args.recordId),
+              payload: { ...rec, lastReading: { take, atUtc: new Date().toISOString(), overallWpm: reading.overallWpm, numericWpm: reading.numericWpm, contourMatchPct: reading.contourMatchPct, alignment: reading.alignment } }
+            });
+          }
+        } catch {}
+      }
+      return { ok: true, take, reading };
     }
 
     if (action === 'get_progress') {

@@ -10,6 +10,7 @@ import { analyzeEnglishPronunciationLocal } from './pronunciation-engine.mjs';
 // Circular with polish-orthophony.mjs (it reuses extractSpeakerTurnSpans); safe because neither module
 // calls the other's functions while it is being evaluated.
 import { analyzePolishOrthophony, NO_ACOUSTIC_DATA_LABEL } from './polish-orthophony.mjs';
+import { analyzeJournalistProsody } from './prosody-score.mjs';
 
 export const COACH_SCHEMA_VERSION = '1.0';
 export const HOURLY_RATE_PLN = 140;
@@ -330,6 +331,14 @@ export function buildLocalCoachDraft({
       estimatedWasteCostPln: Number((((rawAiReport?.meetingPerformanceCoach?.estimatedWasteMinutes ?? 0) / 60) * HOURLY_RATE_PLN).toFixed(2)),
       legacyEvaluation: perfLegacy
     },
+    // FF-255 / REQ-VC29: journalist prosody (measured vs AI observation, never invented without audio).
+    prosody: analyzeJournalistProsody({
+      mode,
+      hasAudio: effectiveAudioMode,
+      acousticMetrics,
+      transcriptText,
+      aiProsody: rawAiReport?.prosody || null
+    }),
     postMeetingSummary: rawAiReport?.postMeetingSummary || {
       topImprovements: [],
       topActions: [],
@@ -385,6 +394,11 @@ export function validateAndNormalizeCoachReport(report, {
     normalized.calibratedZeroToHundredReady = false;
     normalized.rubricScale = '1-5_anchored';
     delete normalized.score0to100;
+  }
+
+  // FF-255: in text/PDF-only mode intonation, pauses, tempo and ending loudness are "brak pomiaru".
+  if (isTextOrPdfOnly && normalized.prosody) {
+    normalized.prosody = analyzeJournalistProsody({ mode, hasAudio: false, transcriptText });
   }
 
   // Verify rewrites preserve critical numbers and cite actual transcript lines when transcript exists

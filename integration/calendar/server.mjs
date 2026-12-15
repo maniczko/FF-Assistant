@@ -72,6 +72,17 @@ export async function serveCalendar(archive, ai, {socketPath, coachHandler = nul
     if (req.headers.host !== new URL(origin).host || (req.headers.origin && req.headers.origin !== origin)) { res.writeHead(403).end(); return; }
     try {
       const reqUrl = new URL(req.url || '/', origin);
+      // FF-255: playback of reading-score takes; the path comes from server-held state, never the request.
+      if (req.method === 'GET' && reqUrl.pathname === '/coach-score-audio') {
+        if (reqUrl.searchParams.get('t') !== session) { res.writeHead(403).end(); return; }
+        if (typeof coachHandler !== 'function') { res.writeHead(404).end(); return; }
+        const r = await coachHandler({ action: 'resolve_score_take', take: reqUrl.searchParams.get('take') || '', profileId: reqUrl.searchParams.get('profileId') || 'prywatne' });
+        if (!r?.ok || !existsSync(r.path)) { res.writeHead(404).end(); return; }
+        const size = statSync(r.path).size;
+        res.writeHead(200, { 'Content-Type': 'audio/wav', 'Content-Length': String(size), 'Accept-Ranges': 'none' });
+        createReadStream(r.path).pipe(res);
+        return;
+      }
       if (req.method === 'GET' && reqUrl.pathname === '/favicon.ico') {
         const icon=await readFavicon();
         if (!icon) { res.writeHead(404).end(); return; }
