@@ -17,8 +17,37 @@ if ($DesktopMode) {
  $mutexName='Local\FfAssistant-P0'
  $configPath=Join-Path $env:LOCALAPPDATA 'FfAssistant-P0\commands.json'
 }
-$created=$false;$mutex=New-Object Threading.Mutex($true,$mutexName,[ref]$created)
-if(!$created){[Windows.Forms.MessageBox]::Show('Program jest już uruchomiony.','Fireflies GPT')|Out-Null;$mutex.Dispose();exit 1}
+$mutex=New-Object Threading.Mutex($false,$mutexName)
+$created=$false
+try { $created=$mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $created=$true }
+if(!$created){
+ if($DesktopMode -eq 'Live'){
+  $ans=[Windows.Forms.MessageBox]::Show("FF Assistant jest już uruchomiony w tle (sprawdź ikonę w zasobniku obok zegara).`n`nCzy zamknąć poprzednią instancję i uruchomić nową?","FF Assistant",'YesNo','Question')
+  if($ans -eq [Windows.Forms.DialogResult]::Yes){
+   $stale=@(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -match '(?:Start-Windows-LiveManual|FirefliesGPT)\.ps1' -and $_.CommandLine -match 'DesktopMode\s+[''"]?Live[''"]?' })
+   foreach($sp in $stale){
+    $spId=[int]$sp.ProcessId
+    try {
+     $gp=Get-Process -Id $spId -ErrorAction SilentlyContinue
+     if($gp -and $gp.MainWindowHandle -ne [IntPtr]::Zero){[void]$gp.CloseMainWindow()}
+    } catch {}
+   }
+   Start-Sleep -Milliseconds 800
+   foreach($sp in $stale){
+    $spId=[int]$sp.ProcessId
+    try {
+     $cnList=@(Get-CimInstance Win32_Process -Filter ("ParentProcessId="+$spId+" AND Name='node.exe'") -ErrorAction SilentlyContinue)
+     foreach($cn in $cnList){if($cn.CommandLine -match 'live-manual\.mjs'){Stop-Process -Id ([int]$cn.ProcessId) -Force -ErrorAction SilentlyContinue}}
+     if(Get-Process -Id $spId -ErrorAction SilentlyContinue){Stop-Process -Id $spId -Force -ErrorAction SilentlyContinue}
+    } catch {}
+   }
+   try { $created=$mutex.WaitOne(2500) } catch [Threading.AbandonedMutexException] { $created=$true }
+  }
+ } else {
+  [Windows.Forms.MessageBox]::Show('Program jest już uruchomiony.','Fireflies GPT')|Out-Null
+ }
+ if(!$created){$mutex.Dispose();exit 1}
+}
 $copyProcess=$null;$apiWorker=$null;$apiRunspace=$null;$apiAsync=$null;$copyBefore=0;$apiBefore=0
 try {
  [Windows.Forms.Application]::EnableVisualStyles()
@@ -95,5 +124,5 @@ try {
  if($apiWorker){try{$apiWorker.Stop()}catch{};$apiWorker.Dispose()}
  if($apiRunspace){$apiRunspace.Dispose()}
  if($form -and -not $form.IsDisposed){$form.Dispose()}
- $mutex.ReleaseMutex();$mutex.Dispose()
+ try{if($created){$mutex.ReleaseMutex()}}catch{};$mutex.Dispose()
 }
