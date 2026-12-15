@@ -104,15 +104,82 @@ export const STREAM_DECK_ACTIONS = Object.freeze([
   'start_daily_drill'
 ]);
 
+const CAPTURE_SCRIPT = path.resolve('scripts/Start-WasapiCoachCapture.ps1');
+
+export function defaultCoachSpoolRoot() {
+  return process.env.LOCALAPPDATA
+    ? path.join(process.env.LOCALAPPDATA, 'FfAssistant-P0', 'coach-spool')
+    : path.join(os.tmpdir(), 'FfAssistant-coach-spool');
+}
+
+// FF-212: live state of the encrypted capture spool (segments, silence/mute, device loss) for the UI indicator.
+export function readCaptureSpoolStatus(spoolDir) {
+  if (!spoolDir) return null;
+  try {
+    const m = JSON.parse(fs.readFileSync(path.join(spoolDir, 'spool.json'), 'utf8').replace(/^﻿/, ''));
+    const events = Array.isArray(m.events) ? m.events : (m.events ? [m.events] : []);
+    const segments = Array.isArray(m.segments) ? m.segments : (m.segments ? [m.segments] : []);
+    return {
+      status: String(m.status || ''),
+      segments: segments.length,
+      silent: Boolean(m.silent),
+      deviceLost: Boolean(m.deviceLost),
+      levelSupported: m.levelSupported !== false,
+      updatedAtUtc: m.updatedAtUtc || null,
+      lastEvent: events.length ? events[events.length - 1] : null
+    };
+  } catch {
+    return null;
+  }
+}
+
+function isPidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); return true; } catch (err) { return err?.code === 'EPERM'; }
+}
+
+// FF-212: find spools left by a capture process that died (crash, reboot, killed) and assemble them.
+export function findInterruptedSpools(spoolRoot, { isAlive = isPidAlive } = {}) {
+  if (!spoolRoot || !fs.existsSync(spoolRoot)) return [];
+  const found = [];
+  for (const entry of fs.readdirSync(spoolRoot, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const dir = path.join(spoolRoot, entry.name);
+    try {
+      const m = JSON.parse(fs.readFileSync(path.join(dir, 'spool.json'), 'utf8').replace(/^﻿/, ''));
+      if (m.status === 'recording' && !isAlive(Number(m.pid))) found.push({ spoolDir: dir, manifest: m });
+    } catch {}
+  }
+  return found;
+}
+
+export function defaultRecoverSpool({ spoolDir, scriptPath = CAPTURE_SCRIPT }) {
+  return new Promise(resolveRec => {
+    const child = spawn('powershell.exe', [
+      '-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass',
+      '-File', scriptPath, '-RecoverSpoolDir', path.resolve(spoolDir), '-Json'
+    ], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+    let out = '';
+    child.stdout.on('data', chunk => { out += chunk; });
+    child.on('error', () => resolveRec({ ok: false, reason: 'recover_spawn_failed', spoolDir }));
+    child.on('exit', () => {
+      try { resolveRec(JSON.parse(out.trim())); } catch { resolveRec({ ok: false, reason: 'recover_output_invalid', spoolDir }); }
+    });
+  });
+}
+
 function defaultStartCapture({
+  profileId = '',
   wavPath,
   stopFlagPath,
+  spoolDir = '',
   maxSeconds = 300,
-  scriptPath = path.resolve('scripts/Start-WasapiCoachCapture.ps1')
+  scriptPath = CAPTURE_SCRIPT
 }) {
   fs.mkdirSync(path.dirname(wavPath), { recursive: true });
   fs.mkdirSync(path.dirname(stopFlagPath), { recursive: true });
   try { fs.rmSync(stopFlagPath, { force: true }); } catch {}
+  const resolvedSpool = path.resolve(spoolDir || `${wavPath}.spool`);
   const child = spawn('powershell.exe', [
     '-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass',
     '-File', scriptPath,
@@ -120,11 +187,13 @@ function defaultStartCapture({
     '-MaxSeconds', String(Math.max(5, Math.min(3600, Math.round(Number(maxSeconds) || 300)))),
     '-OutputWavPath', path.resolve(wavPath),
     '-StopFlagPath', path.resolve(stopFlagPath),
+    '-SpoolDir', resolvedSpool,
     '-Json'
-  ], { stdio: 'ignore', windowsHide: true });
+  ], { stdio: 'ignore', windowsHide: true, env: { ...process.env, FF_COACH_PROFILE_ID: String(profileId || '') } });
   return {
     pid: child.pid || null,
     wavPath: path.resolve(wavPath),
+    spoolDir: resolvedSpool,
     stopFlagPath: path.resolve(stopFlagPath),
     stop: async () => {
       fs.writeFileSync(stopFlagPath, 'stop', 'utf8');
@@ -136,7 +205,7 @@ function defaultStartCapture({
         const timer = setTimeout(() => {
           try { child.kill(); } catch {}
           resolveStop();
-        }, 5000);
+        }, 20000); // merging + decrypting long spools can take a few seconds; a kill leaves the spool for recovery
         child.once('exit', () => {
           clearTimeout(timer);
           resolveStop();
@@ -303,7 +372,10 @@ export function createCoachApiHandler({
   driveListFn = listDriveRecordingsViaCli,
   driveDownloadFn = downloadDriveMp3ViaCli,
   mediaConvertFn = extractAudioTrackWithWmf,
-  captureStartFn = defaultStartCapture
+  captureStartFn = defaultStartCapture,
+  spoolRoot = null,
+  recoverSpoolFn = defaultRecoverSpool,
+  autoRecoverSpools = false
 } = {}) {
   let activeCapture = null;
   let lastTrainingWavPath = null;
@@ -374,6 +446,22 @@ export function createCoachApiHandler({
     summary: summarizeWarmupState(readWarmupState(profileId)),
     costUsd: 0
   });
+  const effectiveSpoolRoot = spoolRoot || defaultCoachSpoolRoot();
+  const recoveredRecordings = [];
+  const recoverInterrupted = async () => {
+    const results = [];
+    for (const { spoolDir } of findInterruptedSpools(effectiveSpoolRoot)) {
+      let res;
+      try { res = await recoverSpoolFn({ spoolDir }); } catch { res = { ok: false, reason: 'recover_failed', spoolDir }; }
+      results.push(res);
+      if (res?.ok && res.outputPath) {
+        recoveredRecordings.push({ outputPath: res.outputPath, profileId: res.profileId || null, startedAtUtc: res.startedAtUtc || null });
+        if (!lastTrainingWavPath) lastTrainingWavPath = res.outputPath;
+      }
+    }
+    return results;
+  };
+  const recoveryReady = autoRecoverSpools ? recoverInterrupted().catch(() => []) : Promise.resolve([]);
   let settings = readCoachSettings(settingsPath);
   // FF-254: per-profile A/B takes of articulation drills (server-held paths only, never from the request).
   const drillTakes = new Map();
@@ -445,14 +533,23 @@ export function createCoachApiHandler({
     }
 
     if (action === 'get_recording_status') {
+      await recoveryReady;
       return {
         ok: true,
         recording: Boolean(activeCapture),
         activeProfileId: activeCapture?.profileId || null,
         startedAtUtc: activeCapture?.startedAtUtc || null,
         activeWavPath: activeCapture?.wavPath || null,
+        spool: activeCapture ? readCaptureSpoolStatus(activeCapture.spoolDir) : null,
+        recoveredRecordings: recoveredRecordings.slice(-5),
         lastTrainingWavPath
       };
+    }
+
+    if (action === 'recover_interrupted_recordings') {
+      await recoveryReady;
+      const results = await recoverInterrupted();
+      return { ok: true, results, recoveredRecordings: recoveredRecordings.slice(-5) };
     }
 
     const profileId = args.profileId ? normalizeProfileId(args.profileId) : 'prywatne';
@@ -718,6 +815,7 @@ export function createCoachApiHandler({
           .map(s => ({ id: s.id, kind: s.kind, label: s.label, clientHint: s.clientHint || '' })),
         recordingStatus: {
           recording: Boolean(activeCapture),
+          spool: activeCapture ? readCaptureSpoolStatus(activeCapture.spoolDir) : null,
           activeProfileId: activeCapture?.profileId || null,
           startedAtUtc: activeCapture?.startedAtUtc || null,
           lastTrainingWavPath
@@ -1150,13 +1248,15 @@ export function createCoachApiHandler({
         const stamp = new Date().toISOString().replace(/[:.]/g, '-');
         const wavPath = path.join(recDir, `training-${profileId}-${stamp}.wav`);
         const stopFlagPath = path.join(os.tmpdir(), `ff-coach-stop-${crypto.randomUUID()}.flag`);
+        const spoolDir = path.join(effectiveSpoolRoot, path.basename(wavPath, '.wav'));
         const cap = captureStartFn({
           profileId,
           wavPath,
           stopFlagPath,
+          spoolDir,
           maxSeconds: Number(args.maxSeconds || 300)
         });
-        activeCapture = { ...cap, profileId, startedAtUtc: new Date().toISOString() };
+        activeCapture = { spoolDir, ...cap, profileId, startedAtUtc: new Date().toISOString() };
         return {
           ok: true,
           streamDeckAction: sdAction,

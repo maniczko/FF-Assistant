@@ -2901,4 +2901,51 @@ $('profileSelect').addEventListener('change', () => {
   selectedRecordId = '';
   void loadView(currentView);
 });
+
+// FF-212: always-visible "Coach Recording" indicator with mute/silence and device-loss warnings.
+function describeRecordingIndicator(st, nowMs = Date.now()) {
+  if (!st?.recording) return null;
+  const started = Date.parse(st.startedAtUtc || '');
+  const secs = Number.isFinite(started) ? Math.max(0, Math.floor((nowMs - started) / 1000)) : 0;
+  const clock = `${String(Math.floor(secs / 60)).padStart(2, '0')}:${String(secs % 60).padStart(2, '0')}`;
+  const warnings = [];
+  if (st.spool?.deviceLost) warnings.push('brak mikrofonu — podłącz słuchawki/mikrofon, nagranie wznowi się samo');
+  else if (st.spool?.silent) warnings.push('cisza od dłuższego czasu — sprawdź wyciszenie w Teams lub mikrofonu');
+  return { text: `● Coach Recording ${clock}`, warning: warnings.join(' · '), level: warnings.length ? 'warn' : 'rec' };
+}
+
+const shownRecoveries = new Set();
+async function refreshRecordingIndicator() {
+  let badge = document.getElementById('coachRecIndicator');
+  if (!badge) {
+    badge = el('div', '', 'rec-indicator');
+    badge.id = 'coachRecIndicator';
+    badge.setAttribute('role', 'status');
+    badge.setAttribute('aria-live', 'polite');
+    badge.hidden = true;
+    document.body.append(badge);
+  }
+  try {
+    const st = await coachApi({ action: 'get_recording_status' });
+    for (const r of st.recoveredRecordings || []) {
+      if (r?.outputPath && !shownRecoveries.has(r.outputPath)) {
+        shownRecoveries.add(r.outputPath);
+        showToast('Odzyskano przerwane nagranie Coach (zapisane w bibliotece audio).');
+      }
+    }
+    const view = describeRecordingIndicator(st);
+    badge.hidden = !view;
+    if (view) {
+      badge.dataset.level = view.level;
+      badge.replaceChildren(el('strong', view.text), ...(view.warning ? [el('span', view.warning, 'rec-indicator-warn')] : []));
+    }
+  } catch {
+    // Indicator is best effort; the recording itself is controlled server-side.
+  }
+}
+if (typeof document !== 'undefined' && document.body) {
+  void refreshRecordingIndicator();
+  setInterval(() => { void refreshRecordingIndicator(); }, 2000);
+}
+
 void loadView('dashboard');

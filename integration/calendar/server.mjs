@@ -339,6 +339,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       recordingsDir: localRecDir,
       localAudioDirs,
       settingsPath,
+      autoRecoverSpools: true,
       driveTokenRef,
       firefliesApiKey: process.env.FIREFLIES_API_KEY || '',
       driveListFn: () => listDriveRecordingsViaCli({
