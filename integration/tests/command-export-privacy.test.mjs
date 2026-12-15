@@ -12,7 +12,7 @@ test('export rejects a recognisable credential in prompt without overwriting des
     const destination = join(dir, 'commands.json').replaceAll("'", "''");
     const synthetic = [['sk','proj','Z'.repeat(32)].join('-'), ['ghp','Z'.repeat(32)].join('_'), 'AKIA' + 'Z'.repeat(16)];
     const keys = synthetic.map(s => `'${s}'`).join(',');
-    const ps = `$ErrorActionPreference='Stop'; . '${modulePath}'; [IO.File]::WriteAllText('${destination}','UNCHANGED'); foreach ($key in @(${keys})) { $c=[pscustomobject]@{Id='test';Name='test';Prompt=$key;Shortcut='';Enabled=$true}; try { Export-FirefliesCommands -Path '${destination}' -Commands @($c); throw 'not blocked' } catch { if ($_.Exception.Message -notlike 'Export blocked:*') { throw }; if ($_.Exception.Message.Contains($key)) { throw 'secret echoed' } } }; exit 0`;
+    const ps = `$ErrorActionPreference='Stop'; . '${modulePath}'; [IO.File]::WriteAllText('${destination}','UNCHANGED'); foreach ($key in @(${keys})) { foreach ($field in @('Prompt','Name','Role','Id','Model')) { $c=[pscustomobject]@{Id='test';Name='test';Prompt='test';Role='auto';Model='';Shortcut='';Enabled=$true}; $c.$field=$key; try { Export-FirefliesCommands -Path '${destination}' -Commands @($c); throw 'not blocked' } catch { if ($_.Exception.Message -notlike 'Export blocked:*') { throw }; if ($_.Exception.Message.Contains($key)) { throw 'secret echoed' } } } }; exit 0`;
     const encoded = Buffer.from(ps, 'utf16le').toString('base64');
     execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-EncodedCommand',encoded],{stdio:'pipe'});
     assert.equal(readFileSync(join(dir,'commands.json'),'utf8'), 'UNCHANGED');

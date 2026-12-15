@@ -502,14 +502,10 @@ function global:Export-FirefliesCommands {
     # Reject recognisable credentials before touching the destination file.
     # This is not a detector for arbitrary private conversation text.
     $credentialPattern = '(?i)\b(?:sk-(?:proj-)?[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[A-Z0-9]{16})\b'
-    foreach ($command in $normalized) {
-        foreach ($value in @([string]$command.Name, [string]$command.Prompt, [string]$command.Role)) {
-            if ($value -match $credentialPattern) { throw 'Export blocked: a command appears to contain a credential.' }
-        }
-    }
+    $json=ConvertTo-Json -InputObject @($normalized) -Depth 5
+    if ($json -match $credentialPattern) { throw 'Export blocked: a command appears to contain a credential.' }
     $directory=[IO.Path]::GetDirectoryName($Path)
     if (![IO.Directory]::Exists($directory)) { [void][IO.Directory]::CreateDirectory($directory) }
-    $json=ConvertTo-Json -InputObject @($normalized) -Depth 5
     [IO.File]::WriteAllText($Path,$json,(New-Object Text.UTF8Encoding($true)))
 }
 function global:Import-FirefliesCommands {
