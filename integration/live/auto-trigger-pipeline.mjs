@@ -5,8 +5,8 @@
  *
  * Actions (no transcript text except `context` on hint.start, which the caller
  * passes straight to the generator and must not log):
- *   { type:'hint.start', jobId, turnId, intent, context }
- *   { type:'hint.offer', turnId, intent }               // FF-116 "Przygotować podpowiedź?"
+ *   { type:'hint.start', jobId, turnId, chunkIds, intent, context }
+ *   { type:'hint.offer', turnId, chunkIds, intent }     // FF-116 "Przygotować podpowiedź?"
  *   { type:'hint.queued', turnId, reason }
  *   { type:'hint.cancel', jobId, reason }               // stop generating
  *   { type:'hint.invalidate', jobId, reason }           // hide/mark stale a shown hint
@@ -26,6 +26,7 @@ export function createAutoTriggerPipeline({
   const seen = new Set(participants.filter(Boolean));
   const recent = [];      // last few closed turns, for the generator's context
   const byTurn = new Map();
+  const chunksOf = new Map();   // turnId -> source chunk ids (ids only), for evaluation and audit
   let lastSpeakerIsSelf = false;
   let paused = false;            // LC-Q21: while paused nothing is analysed or kept
 
@@ -41,8 +42,9 @@ export function createAutoTriggerPipeline({
   function onDecision(out, decision, t) {
     emitCancel(out, decision.cancel);
     emitInvalidate(out, decision.invalidate);
-    if (decision.action === 'start') out.push({ type: 'hint.start', jobId: decision.jobId, turnId: decision.turnId, intent: decision.intent, context: contextFor(decision.turnId) });
-    else if (decision.action === 'offer') out.push({ type: 'hint.offer', turnId: decision.turnId, intent: decision.intent });
+    const chunkIds = chunksOf.get(decision.turnId) || [];
+    if (decision.action === 'start') out.push({ type: 'hint.start', jobId: decision.jobId, turnId: decision.turnId, chunkIds, intent: decision.intent, context: contextFor(decision.turnId) });
+    else if (decision.action === 'offer') out.push({ type: 'hint.offer', turnId: decision.turnId, chunkIds, intent: decision.intent });
     else if (decision.action === 'queue') out.push({ type: 'hint.queued', turnId: decision.turnId, reason: decision.reason });
     else out.push({ type: 'trigger.dropped', turnId: t?.turnId ?? null, reason: decision.reason });
   }
@@ -51,6 +53,8 @@ export function createAutoTriggerPipeline({
     const out = [];
     for (const e of events) {
       const t = e.turn;
+      chunksOf.set(t.turnId, t.chunkIds);
+      while (chunksOf.size > 50) chunksOf.delete(chunksOf.keys().next().value);
       if (e.type === 'turn.revised') {
         const idx = recent.findIndex(r => r.turnId === t.turnId);
         if (idx >= 0) recent[idx] = t;

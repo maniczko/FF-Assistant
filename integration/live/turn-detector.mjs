@@ -29,12 +29,17 @@ export const TURN_DEFAULTS = Object.freeze({
   keepClosedTurns: 30
 });
 
-const INCOMPLETE_WORDS = new Set((
+const foldWord = w => w.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/ł/g, 'l');
+const INCOMPLETE_WORDS = new Set(((
   'i oraz ale że bo czy albo lub który która które którzy żeby aby jeśli jeżeli gdy kiedy więc a to ten ta tego ' +
   'w we na do z ze o od po przez dla przy za pod nad u ' +
   'and but or so because that which who if when the a an to of with for in on at by from ' +
-  'yyy eee yyyy eeee hmm em um uh erm'
-).split(' '));
+  'yyy eee yyyy eeee hmm em um uh erm ' +
+  // a modal or auxiliary with nothing after it: the speaker has not said what yet
+  'moge mozesz moze mozemy mozecie moga moglbym moglabym moglbys moglabys moglby moglaby moglibysmy mogliby ' +
+  'chce chcesz chcemy chcialbym chcialabym chcielibysmy musze musimy musicie trzeba powinienem powinnismy bedziemy bedziesz ' +
+  'can could would should will must might shall cannot couldn wouldn shouldn'
+).split(' ')).map(foldWord));
 
 /** How does the text end? 'complete' | 'neutral' | 'incomplete'. */
 export function classifyEnding(text) {
@@ -42,7 +47,7 @@ export function classifyEnding(text) {
   if (!t) return 'incomplete';
   if (/(\.\.\.|…|[,;:\-–—])["'”’)]*$/u.test(t)) return 'incomplete';
   if (/[.?!]["'”’)]*$/u.test(t)) return 'complete';
-  const last = t.toLowerCase().normalize('NFC').match(/[\p{L}]+$/u)?.[0];
+  const last = foldWord(t).match(/[\p{L}]+$/u)?.[0];
   if (last && INCOMPLETE_WORDS.has(last)) return 'incomplete';
   return 'neutral';
 }
