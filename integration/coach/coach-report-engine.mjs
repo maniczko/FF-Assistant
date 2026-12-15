@@ -11,6 +11,7 @@ import { analyzeEnglishPronunciationLocal } from './pronunciation-engine.mjs';
 // calls the other's functions while it is being evaluated.
 import { analyzePolishOrthophony, NO_ACOUSTIC_DATA_LABEL } from './polish-orthophony.mjs';
 import { analyzeJournalistProsody } from './prosody-score.mjs';
+import { containsForcedRegisterAdvice, phonationMotorFixes } from './phonation-onset.mjs';
 
 export const COACH_SCHEMA_VERSION = '1.0';
 export const HOURLY_RATE_PLN = 140;
@@ -274,6 +275,7 @@ export function buildLocalCoachDraft({
             qualityGrade: acousticMetrics?.qualityGrade ?? null,
             qualityWarnings: Array.isArray(acousticMetrics?.qualityWarnings) ? acousticMetrics.qualityWarnings : [],
             contour: acousticMetrics?.contour || null,
+            phonation: acousticMetrics?.phonation || null,
             fillerWordCount: acousticMetrics?.fillerWordCount ?? aiVoice?.objectiveMeasurements?.fillerWordCount ?? aiVoice?.fillerWordCount ?? null
           },
           subjectiveObservations: {
@@ -283,13 +285,22 @@ export function buildLocalCoachDraft({
             strengthToKeep: aiVoice?.subjectiveObservations?.strengthToKeep
               ? assertCleanText(aiVoice.subjectiveObservations.strengthToKeep, 'voice_strength')
               : null,
-            motorFixes: Array.isArray(aiVoice?.subjectiveObservations?.motorFixes)
-              ? aiVoice.subjectiveObservations.motorFixes.slice(0, 2).map(fx => ({
-                  title: assertCleanText(fx?.title || '', 'motor_title'),
-                  rootCause: assertCleanText(fx?.rootCause || '', 'motor_cause'),
-                  drill: assertCleanText(fx?.drill || '', 'motor_drill'),
-                  targetCue: assertCleanText(fx?.targetCue || '', 'motor_cue')
-                }))
+            motorFixes: [
+              ...(Array.isArray(aiVoice?.subjectiveObservations?.motorFixes)
+                ? aiVoice.subjectiveObservations.motorFixes.slice(0, 2).map(fx => ({
+                    title: assertCleanText(fx?.title || '', 'motor_title'),
+                    rootCause: assertCleanText(fx?.rootCause || '', 'motor_cause'),
+                    drill: assertCleanText(fx?.drill || '', 'motor_drill'),
+                    targetCue: assertCleanText(fx?.targetCue || '', 'motor_cue')
+                  }))
+                : []),
+              // FF-253: jaw/larynx release drills assigned from the measured onset pattern.
+              ...phonationMotorFixes(acousticMetrics?.phonation || null)
+            ].slice(0, 3),
+            phonationOnsetAi: Array.isArray(aiVoice?.subjectiveObservations?.phonationOnset?.examples)
+              ? aiVoice.subjectiveObservations.phonationOnset.examples.slice(0, 5)
+                  .filter(x => ['soft', 'hard', 'breathy'].includes(x?.type) && /^\d{1,2}:\d{2}$/.test(String(x?.time || '')))
+                  .map(x => ({ time: String(x.time), type: x.type, confidence: 'ai_observation' }))
               : [],
             notes: (aiVoice?.subjectiveObservations?.notes || []).map(n => assertCleanText(n, 'voice_note'))
           }
@@ -387,6 +398,35 @@ export function validateAndNormalizeCoachReport(report, {
         };
       }
     }
+  }
+
+  // FF-253 / REQ-VC27: never recommend artificially lowering pitch or forcing the larynx
+  // ("mów niżej, żeby brzmieć poważniej"). Offending advice is removed, not rewritten.
+  const vcObs = normalized.voiceCoach?.subjectiveObservations;
+  if (vcObs) {
+    let blocked = 0;
+    const offends = (fx) => [fx?.title, fx?.rootCause, fx?.drill, fx?.targetCue].some(containsForcedRegisterAdvice);
+    if (Array.isArray(vcObs.motorFixes)) {
+      const kept = vcObs.motorFixes.filter(fx => !offends(fx));
+      blocked += vcObs.motorFixes.length - kept.length;
+      vcObs.motorFixes = kept;
+    }
+    if (Array.isArray(vcObs.notes)) {
+      const kept = vcObs.notes.filter(n => !containsForcedRegisterAdvice(n));
+      blocked += vcObs.notes.length - kept.length;
+      vcObs.notes = kept;
+    }
+    if (vcObs.strengthToKeep && containsForcedRegisterAdvice(vcObs.strengthToKeep)) {
+      vcObs.strengthToKeep = null;
+      blocked += 1;
+    }
+    vcObs.blockedRegisterAdviceCount = blocked;
+  }
+  if (Array.isArray(normalized.postMeetingSummary?.topImprovements)) {
+    normalized.postMeetingSummary.topImprovements = normalized.postMeetingSummary.topImprovements.filter(t => !containsForcedRegisterAdvice(t));
+  }
+  if (normalized.postMeetingSummary?.nextDayDrill && containsForcedRegisterAdvice(normalized.postMeetingSummary.nextDayDrill)) {
+    normalized.postMeetingSummary.nextDayDrill = 'Mruczanka 2 min w naturalnym tonie, potem 3 zdania z miękkim startem — bez obniżania głosu.';
   }
 
   // Enforce 1-5 rubric unless benchmark proves 0-100 repeatability

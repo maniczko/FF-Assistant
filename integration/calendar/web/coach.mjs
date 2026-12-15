@@ -2783,10 +2783,45 @@ function renderScoreEditor(data, body) {
   }).catch(() => {});
 }
 
+// FF-253 / REQ-VC27: phonation onset card (local estimate; text-only mode shows no measurement).
+const ONSET_LABELS = { soft: 'miękki', hard: 'twardy', breathy: 'chuchający', mixed: 'mieszany', consonant: 'spółgłoska bezdźwięczna (pominięto)' };
+function renderPhonation(data, body) {
+  const vc = data.latestReport?.voiceCoach;
+  if (!vc) return;
+  const box = el('div', '', 'form-stack');
+  const ph = vc.objectiveMeasurements?.phonation || null;
+  if (vc.status !== 'evaluated' || !ph) {
+    box.append(el('div', 'Brak pomiaru akustycznego — atak głosowy ocenia się tylko z nagrania audio.', 'quote-box status-error'));
+    body.append(cardSection('Fonacja i atak głosowy', box));
+    return;
+  }
+  box.append(el('p', 'Szacunek lokalny ($0.00) na początkach fraz po pauzie. To wskazówka treningowa, nie diagnoza medyczna.', 'muted-text'));
+  const kpis = el('div', '', 'kpi-grid');
+  for (const [l, v] of [
+    ['Dominujący atak', ph.dominantOnset ? ONSET_LABELS[ph.dominantOnset] : 'za mało fraz (min. 3)'],
+    ['Miękki / twardy / chuchający', `${ph.counts.soft} / ${ph.counts.hard} / ${ph.counts.breathy}`],
+    ['Narastanie dźwięku (mediana)', ph.onsetRiseMsMedian === null ? 'n/a' : `${ph.onsetRiseMsMedian} ms`],
+    ['HNR (szacunek)', ph.hnrDbMedian === null ? 'n/a' : `${ph.hnrDbMedian} dB${ph.roughnessFlag ? ' · szorstko' : ''}`],
+    ['Niestabilność F0', ph.f0InstabilityPct === null ? 'n/a' : `${ph.f0InstabilityPct}%`]
+  ]) {
+    const c = el('div', '', 'kpi-card');
+    c.append(el('div', l, 'wallet-title'), el('div', String(v), 'kpi-value'));
+    kpis.append(c);
+  }
+  box.append(kpis);
+  const shown = (ph.onsets || []).slice(0, 8).map(o => `${fmtMs(o.tMs)} — ${ONSET_LABELS[o.type] || o.type} (narastanie ${o.riseMs} ms${o.voicingLeadMs >= 30 ? `, szum przed dźwięcznością ${o.voicingLeadMs} ms` : ''})`);
+  if (shown.length) box.append(el('div', 'Początki fraz', 'wallet-title'), bulletList(shown, ''));
+  const ai = vc.subjectiveObservations?.phonationOnsetAi || [];
+  if (ai.length) box.append(el('div', 'Obserwacje AI', 'wallet-title'), bulletList(ai.map(x => `${x.time} — ${ONSET_LABELS[x.type]} [obserwacja AI]`), ''));
+  const blocked = vc.subjectiveObservations?.blockedRegisterAdviceCount || 0;
+  if (blocked) box.append(el('p', `Odrzucono ${blocked} zaleceń obniżania głosu lub forsowania krtani — rozwijamy modulację w Twoim naturalnym zakresie.`, 'muted-text'));
+  body.append(cardSection('Fonacja i atak głosowy', box));
+}
+
 const RENDERERS = {
   dashboard: renderDashboard,
   meeting_review: renderMeetingReview,
-  voice_coach: (data, body) => { renderVoiceCoach(data, body); renderJournalistProsody(data, body); renderStationChecklist(data, body, { compact: true }); },
+  voice_coach: (data, body) => { renderVoiceCoach(data, body); renderJournalistProsody(data, body); renderPhonation(data, body); renderStationChecklist(data, body, { compact: true }); },
   executive_coach: renderExecutiveCoach,
   english_coach: renderEnglishCoach,
   polish_coach: renderPolishCoach,

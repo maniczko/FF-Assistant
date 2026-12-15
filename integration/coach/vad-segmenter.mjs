@@ -4,6 +4,8 @@
 
 import fs from 'node:fs';
 
+import { analyzePhonation } from './phonation-onset.mjs';
+
 function meanOf(arr) {
   if (!arr || !arr.length) return 0;
   return arr.reduce((a, b) => a + b, 0) / arr.length;
@@ -116,7 +118,8 @@ export function computeVadAndAcoustics({
         clippingRatioPct: 0,
         qualityGrade: 'poor',
         qualityWarnings: ['empty_audio'],
-        contour: null
+        contour: null,
+        phonation: null
       }
     };
   }
@@ -535,7 +538,9 @@ export function computeVadAndAcoustics({
       clippingRatioPct,
       qualityGrade,
       qualityWarnings,
-      contour
+      contour,
+      // FF-253 / REQ-VC27: phonation onset + stability estimate (phrase starts only).
+      phonation: analyzePhonation({ pcm16Samples, sampleRateHz, segments })
     }
   };
 }
