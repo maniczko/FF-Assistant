@@ -1261,8 +1261,169 @@ function renderVoiceDiagnosis(data, body) {
   body.append(cardSection('Mapa głosu — diagnoza startowa (3 próby)', wrap));
 }
 
+// FF-252: guided voice warm-up (full 5-10 min / quick 3 min) + daily voice hygiene. Local only, $0.00.
+let warmupMode = 'full';
+let warmupStepIdx = 0;
+const warmupDone = new Set();
+let sssStartedAt = null;
+
+function fmtMinutes(m) {
+  const sec = Math.round(Number(m) * 60);
+  return sec >= 60 ? `${Math.floor(sec / 60)} min${sec % 60 ? ` ${sec % 60} s` : ''}` : `${sec} s`;
+}
+
+function renderWarmupStepBody(step, vw, rec, wrap) {
+  const profileId = $('profileSelect').value;
+  const s = vw.summary || {};
+  if (step.id === 'sss') {
+    const clock = el('div', '0,0 s', 'kpi-value');
+    const best = el('p', `Rekord: ${s.sssBestSec ?? '—'} s · ostatnio: ${s.sssLastSec ?? '—'} s`, 'muted-text');
+    const toggle = el('button', '▶ Wydech „sss”', 'btn-accent');
+    let timer = null;
+    toggle.onclick = async () => {
+      if (!sssStartedAt) {
+        sssStartedAt = performance.now();
+        toggle.textContent = '■ Koniec wydechu';
+        timer = setInterval(() => { clock.textContent = `${((performance.now() - sssStartedAt) / 1000).toFixed(1).replace('.', ',')} s`; }, 100);
+        return;
+      }
+      clearInterval(timer);
+      const seconds = (performance.now() - sssStartedAt) / 1000;
+      sssStartedAt = null;
+      toggle.textContent = '▶ Wydech „sss”';
+      const res = await coachApi({ action: 'save_sss_record', profileId, seconds });
+      if (!res.ok) { showToast(res.reason === 'invalid_sss_seconds' ? 'Wydech poza zakresem 1–120 s — spróbuj ponownie.' : `Nie zapisano: ${res.reason}`); return; }
+      showToast(res.isRecord ? `Nowy rekord wydechu: ${res.sssBestSec} s` : `Zapisano ${seconds.toFixed(1)} s (rekord ${res.sssBestSec} s)`);
+      warmupDone.add('sss');
+      void loadView(currentView);
+    };
+    wrap.append(clock, toggle, best);
+    return;
+  }
+  if (step.id === 'hum') {
+    const consentChk = el('input');
+    consentChk.type = 'checkbox';
+    consentChk.checked = sdSessionConsent;
+    consentChk.onchange = () => { sdSessionConsent = consentChk.checked; };
+    const consentLbl = el('label', '', 'form-inline');
+    consentLbl.append(consentChk, el('span', 'Zgoda na lokalne nagranie mruczanki (pomiar lokalny, bez wysyłki, $0.00)'));
+    wrap.append(consentLbl);
+    for (const syl of vw.humSyllables || []) {
+      const last = s.latestHum?.[syl];
+      const row = el('div', '', 'btn-row');
+      const start = el('button', `● Nagraj „${syl}”`);
+      start.disabled = Boolean(rec.recording);
+      start.onclick = async () => {
+        if (!consentChk.checked) { showToast('Zaznacz zgodę na nagranie.'); return; }
+        const res = await coachApi({ action: 'stream_deck', streamDeckAction: 'start_training', profileId, recordingConsent: true, maxSeconds: 20 });
+        if (!res.ok) showToast(`Nie rozpoczęto nagrania: ${res.reason}`);
+        void loadView(currentView);
+      };
+      const stop = el('button', '■ Stop');
+      stop.disabled = !rec.recording;
+      stop.onclick = async () => {
+        await coachApi({ action: 'stream_deck', streamDeckAction: 'stop_recording', profileId });
+        void loadView(currentView);
+      };
+      const measure = el('button', `Zmierz rezonans „${syl}”`);
+      measure.disabled = Boolean(rec.recording) || !rec.lastTrainingWavPath;
+      measure.onclick = async () => {
+        const res = await coachApi({ action: 'analyze_hum', profileId, syllable: syl, recordingConsent: consentChk.checked });
+        if (!res.ok) {
+          showToast(res.reason === 'hum_too_quiet' ? 'Nagranie za ciche — mrucz bliżej mikrofonu.' : `Nie zmierzono: ${res.reason}`);
+          return;
+        }
+        const prev = res.previous?.warmthLowBandRatio;
+        const delta = prev !== undefined && prev !== null ? ` (poprzednio ${(prev * 100).toFixed(0)}%)` : '';
+        showToast(`„${syl}”: niskie pasmo ${(res.measurement.warmthLowBandRatio * 100).toFixed(0)}%${delta}`);
+        warmupDone.add('hum');
+        void loadView(currentView);
+      };
+      row.append(start, stop, measure);
+      wrap.append(row, el('p', last ? `Ostatni pomiar „${syl}”: ${(last.warmthLowBandRatio * 100).toFixed(0)}% energii w paśmie 70–600 Hz · ${last.voicedSec ?? '?'} s dźwięku` : `Brak pomiaru „${syl}”.`, 'muted-text'));
+    }
+    return;
+  }
+  if (step.tongueTwisters) {
+    for (const t of step.tongueTwisters) wrap.append(el('div', t, 'quote-box'));
+  }
+}
+
+function renderVoiceWarmup(data, body) {
+  const vw = data.voiceWarmup;
+  if (!vw) return;
+  const plan = warmupMode === 'quick' ? vw.quickPlan : vw.plan;
+  const steps = plan.steps;
+  warmupStepIdx = Math.min(Math.max(0, warmupStepIdx), steps.length - 1);
+  const step = steps[warmupStepIdx];
+  const rec = data.recordingStatus || {};
+  const wrap = el('div', '', 'form-stack');
+
+  const modes = el('div', '', 'btn-row');
+  for (const [id, label] of [['full', `Pełna (${fmtMinutes(vw.plan.totalMinutes)})`], ['quick', `Szybka przed spotkaniem (${fmtMinutes(vw.quickPlan.totalMinutes)})`]]) {
+    const b = el('button', label, warmupMode === id ? 'btn-accent' : '');
+    b.onclick = () => { warmupMode = id; warmupStepIdx = 0; warmupDone.clear(); void loadView(currentView); };
+    modes.append(b);
+  }
+  const bar = el('div', '', 'btn-row');
+  steps.forEach((s, i) => {
+    const b = el('button', `${s.step}. ${s.title}${warmupDone.has(s.id) ? ' ✓' : ''}`, i === warmupStepIdx ? 'btn-accent' : '');
+    b.onclick = () => { warmupStepIdx = i; void loadView(currentView); };
+    bar.append(b);
+  });
+  wrap.append(modes, bar, el('div', `Krok ${step.step}/${steps.length}: ${step.title} · ${fmtMinutes(step.minutes)}`, 'wallet-title'), bulletList(step.instructions, ''));
+  renderWarmupStepBody(step, vw, rec, wrap);
+
+  const nav = el('div', '', 'btn-row');
+  const prev = el('button', '← Wstecz');
+  prev.disabled = warmupStepIdx === 0;
+  prev.onclick = () => { warmupStepIdx -= 1; void loadView(currentView); };
+  nav.append(prev);
+  if (warmupStepIdx < steps.length - 1) {
+    const next = el('button', 'Dalej →');
+    next.onclick = () => { warmupDone.add(step.id); warmupStepIdx += 1; void loadView(currentView); };
+    nav.append(next);
+  } else {
+    const finish = el('button', 'Zakończ rozgrzewkę', 'btn-accent');
+    finish.onclick = async () => {
+      warmupDone.add(step.id);
+      const res = await coachApi({ action: 'complete_voice_warmup', profileId: $('profileSelect').value, warmupMode, completedSteps: [...warmupDone] });
+      showToast(res.ok ? `Rozgrzewka zapisana (${res.summary.sessionCount}. sesja).` : `Nie zapisano: ${res.reason}`);
+      warmupStepIdx = 0;
+      warmupDone.clear();
+      void loadView(currentView);
+    };
+    nav.append(finish);
+  }
+  wrap.append(nav, el('p', 'Działa lokalnie, bez AI — koszt $0.00.', 'muted-text'));
+  body.append(cardSection('Rozgrzewka głosu', wrap));
+
+  const hyg = el('div', '', 'form-stack');
+  hyg.append(el('div', `⚠ ${vw.phoniatricAlert}`, 'quote-box status-error'));
+  const today = vw.summary?.hygieneToday?.checks || {};
+  const boxes = {};
+  for (const item of vw.hygieneChecklist || []) {
+    const chk = el('input');
+    chk.type = 'checkbox';
+    chk.checked = Boolean(today[item.id]);
+    boxes[item.id] = chk;
+    const lbl = el('label', '', 'form-inline');
+    lbl.append(chk, el('span', item.label));
+    hyg.append(lbl);
+  }
+  const save = el('button', 'Zapisz dzisiejszą checklistę');
+  save.onclick = async () => {
+    const checks = Object.fromEntries(Object.entries(boxes).map(([k, c]) => [k, c.checked]));
+    const res = await coachApi({ action: 'save_voice_hygiene', profileId: $('profileSelect').value, checks });
+    showToast(res.ok ? `Zapisano. Seria dni (min. 3 nawyki): ${res.summary.hygieneStreakDays}` : `Nie zapisano: ${res.reason}`);
+  };
+  hyg.append(save, el('p', `Seria dni z higieną głosu: ${vw.summary?.hygieneStreakDays ?? 0}`, 'muted-text'));
+  body.append(cardSection('Higiena głosu', hyg));
+}
+
 function renderTrainingCenter(data, body) {
   renderVoiceDiagnosis(data, body);
+  renderVoiceWarmup(data, body);
   const due = data.duePlan || { dueTotalCount: 0, selectedMinutes: 0, exercises: [] };
   const wrap = el('div');
   wrap.append(el('p', `Zaplanowane na dziś: ${due.exercises.length} z ${due.dueTotalCount} zaległych ćwiczeń (${due.selectedMinutes} min, SM-2).`, 'muted-text'));

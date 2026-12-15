@@ -23,6 +23,21 @@ import {
   compareVoiceBaselines,
   isRecalibrationDue
 } from './voice-baseline.mjs';
+import {
+  VOICE_WARMUP_KIND,
+  VOICE_WARMUP_RECORD_ID,
+  HUM_SYLLABLES,
+  VOICE_HYGIENE_CHECKLIST,
+  PHONIATRIC_ALERT,
+  planWarmup,
+  computeWarmthLowBandRatio,
+  emptyWarmupState,
+  recordSss,
+  recordHum,
+  recordHygiene,
+  recordWarmupSession,
+  summarizeWarmupState
+} from './voice-warmup.mjs';
 import { buildLocalCoachDraft } from './coach-report-engine.mjs';
 import {
   VOICE_PROGRAM_KIND,
@@ -327,6 +342,28 @@ export function createCoachApiHandler({
       hasVoiceMap: Boolean(latest)
     };
   };
+  const readWarmupState = (profileId) => {
+    try {
+      const rec = vault.readEncryptedRecord({ profileId, kind: VOICE_WARMUP_KIND, recordId: VOICE_WARMUP_RECORD_ID });
+      if (rec?.kind === 'VoiceWarmupState') return { ...emptyWarmupState(profileId), ...rec };
+    } catch {}
+    return emptyWarmupState(profileId);
+  };
+  const writeWarmupState = (profileId, state) => vault.saveEncryptedRecord({
+    profileId,
+    kind: VOICE_WARMUP_KIND,
+    recordId: VOICE_WARMUP_RECORD_ID,
+    payload: state
+  });
+  const voiceWarmupPayload = (profileId, mode) => ({
+    plan: planWarmup(mode === 'quick' ? 'quick' : 'full'),
+    quickPlan: planWarmup('quick'),
+    humSyllables: HUM_SYLLABLES,
+    hygieneChecklist: VOICE_HYGIENE_CHECKLIST,
+    phoniatricAlert: PHONIATRIC_ALERT,
+    summary: summarizeWarmupState(readWarmupState(profileId)),
+    costUsd: 0
+  });
   let settings = readCoachSettings(settingsPath);
   const sharedDriveTokenRef = driveTokenRef || { value: String(process.env.GOOGLE_DRIVE_ACCESS_TOKEN || '') };
   const resolvedHandoffPath = handoffPath || (settingsPath ? path.join(path.dirname(settingsPath), 'pending-handoff.json') : null);
@@ -492,8 +529,54 @@ export function createCoachApiHandler({
           lastTrainingWavPath
         },
         voiceBaseline: (view === 'training_center' || view === 'progress') ? readVoiceBaselineState(profileId) : null,
-        voiceProgram: (view === 'training_center' || view === 'progress' || view === 'voice_coach') ? readVoiceProgramView(profileId) : null
+        voiceProgram: (view === 'training_center' || view === 'progress' || view === 'voice_coach') ? readVoiceProgramView(profileId) : null,
+        voiceWarmup: view === 'training_center' ? voiceWarmupPayload(profileId, args.warmupMode) : null
       };
+    }
+
+    // FF-252: guided voice warm-up + voice hygiene. Local DSP only, no OpenAI budget ($0.00).
+    if (action === 'get_voice_warmup') {
+      return { ok: true, ...voiceWarmupPayload(profileId, args.warmupMode) };
+    }
+
+    if (action === 'save_sss_record') {
+      let result;
+      try {
+        result = recordSss(readWarmupState(profileId), args.seconds);
+      } catch (e) {
+        return { ok: false, reason: e.message };
+      }
+      writeWarmupState(profileId, result.state);
+      return { ok: true, isRecord: result.isRecord, sssBestSec: result.state.sssBestSec, costUsd: 0 };
+    }
+
+    if (action === 'analyze_hum') {
+      if (!args.recordingConsent) return { ok: false, reason: 'recording_consent_required', saved: false };
+      const syllable = String(args.syllable || '');
+      if (!HUM_SYLLABLES.includes(syllable)) return { ok: false, reason: 'invalid_hum_syllable' };
+      const wavPath = args.audioFilePath ? String(args.audioFilePath) : lastTrainingWavPath;
+      const pcm = wavPath ? readWavPcm16FromFile(wavPath) : null;
+      if (!pcm) return { ok: false, reason: 'no_hum_recording' };
+      const measurement = computeWarmthLowBandRatio({ pcm16Samples: pcm.samples, sampleRateHz: pcm.sampleRateHz });
+      if (measurement.warmthLowBandRatio === null) return { ok: false, reason: 'hum_too_quiet', measurement };
+      const result = recordHum(readWarmupState(profileId), { syllable, measurement });
+      writeWarmupState(profileId, result.state);
+      return { ok: true, measurement: result.entry, previous: result.previous, costUsd: 0 };
+    }
+
+    if (action === 'save_voice_hygiene') {
+      const state = recordHygiene(readWarmupState(profileId), { checks: args.checks || {}, date: args.date });
+      writeWarmupState(profileId, state);
+      return { ok: true, summary: summarizeWarmupState(state) };
+    }
+
+    if (action === 'complete_voice_warmup') {
+      const state = recordWarmupSession(readWarmupState(profileId), {
+        mode: args.warmupMode,
+        completedSteps: Array.isArray(args.completedSteps) ? args.completedSteps.map(String) : []
+      });
+      writeWarmupState(profileId, state);
+      return { ok: true, summary: summarizeWarmupState(state) };
     }
 
     // FF-251: 3-take voice diagnosis ("Mapa głosu"). Takes stay in memory until all 3 are analysed;
