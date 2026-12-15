@@ -1,0 +1,197 @@
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+
+const repoRoot = path.resolve(import.meta.dirname, '..');
+const edgePath = [
+  path.join(process.env['ProgramFiles(x86)'] || '', 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+  path.join(process.env.ProgramFiles || '', 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+].find((p) => p && fs.existsSync(p));
+
+if (!edgePath) {
+  throw new Error('Microsoft Edge executable not found.');
+}
+
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ff-coach-web-smoke-'));
+const userDataDir = path.join(tmpDir, 'edge-profile');
+fs.mkdirSync(userDataDir, { recursive: true });
+
+let serverProc = null;
+let edgeProc = null;
+
+try {
+  serverProc = spawn(process.execPath, [path.join(repoRoot, 'integration', 'calendar', 'server.mjs')], {
+    cwd: repoRoot,
+    env: {
+      ...process.env,
+      LOCALAPPDATA: path.join(tmpDir, 'localappdata'),
+      FF_COACH_VAULT_KEY_OVERRIDE: '',
+      NOTION_API_KEY: '',
+      OPENAI_API_KEY: '',
+      FIREFLIES_API_KEY: '',
+    },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+
+  const baseUrl = await new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error('server.mjs startup timeout')), 10000);
+    let buf = '';
+    serverProc.stdout.on('data', (chunk) => {
+      buf += chunk.toString('utf8');
+      const m = buf.match(/^(http:\/\/127\.0\.0\.1:\d+\/#[a-f0-9]{64})/m);
+      if (m) {
+        clearTimeout(t);
+        resolve(m[1]);
+      }
+    });
+    serverProc.stderr.on('data', (chunk) => {
+      const txt = chunk.toString('utf8');
+      if (txt.trim()) process.stderr.write('[server] ' + txt);
+    });
+  });
+
+  const coachUrl = baseUrl.replace('/#', '/coach-ui#');
+  const cdpPort = 9340 + Math.floor(Math.random() * 500);
+  edgeProc = spawn(edgePath, [
+    '--headless=new',
+    '--disable-gpu',
+    `--remote-debugging-port=${cdpPort}`,
+    `--user-data-dir=${userDataDir}`,
+    coachUrl,
+  ], { stdio: 'ignore' });
+
+  let targets = [];
+  const cdpDeadline = Date.now() + 10000;
+  while (Date.now() < cdpDeadline) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${cdpPort}/json/list`);
+      if (res.ok) {
+        const list = await res.json();
+        const hit = list.find((item) => item.type === 'page' && String(item.url || '').includes('127.0.0.1'));
+        if (hit?.webSocketDebuggerUrl) {
+          targets = [hit];
+          break;
+        }
+      }
+    } catch {}
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  assert.ok(targets.length > 0, 'Headless Edge CDP page target did not appear');
+
+  const ws = new WebSocket(targets[0].webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    ws.addEventListener('open', resolve, { once: true });
+    ws.addEventListener('error', reject, { once: true });
+  });
+
+  let seq = 0;
+  const pending = new Map();
+  const exceptions = [];
+  const consoleErrors = [];
+  ws.addEventListener('message', (evt) => {
+    const msg = JSON.parse(String(evt.data));
+    if (msg.id && pending.has(msg.id)) {
+      const { resolve, reject } = pending.get(msg.id);
+      pending.delete(msg.id);
+      if (msg.error) reject(new Error(msg.error.message || 'CDP error'));
+      else resolve(msg.result);
+    } else if (msg.method === 'Runtime.exceptionThrown') {
+      exceptions.push(JSON.stringify(msg.params?.exceptionDetails || msg.params));
+    } else if (msg.method === 'Runtime.consoleAPICalled' && msg.params?.type === 'error') {
+      consoleErrors.push(JSON.stringify(msg.params.args));
+    }
+  });
+
+  const cdp = (method, params = {}) => new Promise((resolve, reject) => {
+    const id = ++seq;
+    pending.set(id, { resolve, reject });
+    ws.send(JSON.stringify({ id, method, params }));
+  });
+
+  await cdp('Runtime.enable');
+  await cdp('Page.enable');
+
+  const evalJs = async (expression) => {
+    const res = await cdp('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+    if (res.exceptionDetails) {
+      throw new Error(`Eval exception: ${JSON.stringify(res.exceptionDetails)}`);
+    }
+    return res.result?.value;
+  };
+
+  // Wait until coachNav buttons are rendered
+  const navDeadline = Date.now() + 8000;
+  while (Date.now() < navDeadline) {
+    const cnt = await evalJs(`document.querySelectorAll('#coachNav [data-view]').length`);
+    if (cnt >= 11) break;
+    await new Promise((r) => setTimeout(r, 120));
+  }
+
+  const report = await evalJs(`(async () => {
+    const clicked = [];
+    const navBtns = Array.from(document.querySelectorAll('#coachNav [data-view]'));
+    for (const btn of navBtns) {
+      btn.click();
+      clicked.push('nav:' + btn.getAttribute('data-view'));
+      await new Promise((r) => setTimeout(r, 90));
+      // Click safe non-external buttons inside the rendered view (avoid OAuth loopback / destructive delete / recording mic)
+      const viewButtons = Array.from(document.querySelectorAll('#viewBody button')).filter((b) => {
+        if (b.disabled) return false;
+        const txt = (b.textContent || '').trim();
+        if (/Google|OAuth|Usu|Roz|Wyczy|Zamknij|Nagrywaj|Start|Stop/i.test(txt)) return false;
+        return true;
+      });
+      for (const vb of viewButtons.slice(0, 6)) {
+        vb.click();
+        clicked.push('viewBtn:' + (vb.textContent || vb.id || 'btn').trim().slice(0, 40));
+        await new Promise((r) => setTimeout(r, 60));
+      }
+    }
+    const sdBtns = Array.from(document.querySelectorAll('#streamDeckGrid [data-sd]'));
+    for (const sb of sdBtns) {
+      sb.click();
+      clicked.push('streamDeck:' + sb.getAttribute('data-sd'));
+      await new Promise((r) => setTimeout(r, 60));
+    }
+    const profileSel = document.getElementById('profileSelect');
+    if (profileSel && profileSel.options.length > 1) {
+      for (let i = 0; i < profileSel.options.length; i++) {
+        profileSel.selectedIndex = i;
+        profileSel.dispatchEvent(new Event('change'));
+        clicked.push('profile:' + profileSel.value);
+        await new Promise((r) => setTimeout(r, 40));
+      }
+      profileSel.selectedIndex = 0;
+      profileSel.dispatchEvent(new Event('change'));
+    }
+    return { navCount: navBtns.length, sdCount: sdBtns.length, clickedCount: clicked.length, clicked };
+  })()`);
+
+  assert.equal(report.navCount, 11, `Expected 11 Coach nav views, got ${report.navCount}`);
+  assert.equal(report.sdCount, 6, `Expected 6 Stream Deck buttons, got ${report.sdCount}`);
+
+  // Also test Calendar UI (/#)
+  await cdp('Page.navigate', { url: baseUrl });
+  await new Promise((r) => setTimeout(r, 1200));
+  const calReport = await evalJs(`(async () => {
+    const clicked = [];
+    const btns = Array.from(document.querySelectorAll('button')).filter((b) => !b.disabled && !/Coach|Zamknij/i.test(b.textContent || ''));
+    for (const b of btns.slice(0, 10)) {
+      b.click();
+      clicked.push((b.textContent || b.id || 'btn').trim().slice(0, 40));
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    return { totalBtns: btns.length, clicked };
+  })()`);
+
+  assert.equal(exceptions.length, 0, `Uncaught browser exceptions: ${exceptions.join('; ')}`);
+  console.log(`PASS: Coach Web UI (${report.navCount} views, ${report.sdCount} Stream Deck buttons, ${report.clickedCount} actions) + Calendar UI (${calReport.clicked.length} buttons) clicked with 0 JS exceptions.`);
+  ws.close();
+} finally {
+  if (edgeProc) { try { edgeProc.kill(); } catch {} }
+  if (serverProc) { try { serverProc.stdin.end(); serverProc.kill(); } catch {} }
+  await new Promise((r) => setTimeout(r, 350));
+  try { fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 }); } catch {}
+}

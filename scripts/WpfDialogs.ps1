@@ -2022,7 +2022,7 @@ function global:Show-FfWpfNotionWritePreviewDialog {
     $rememberChk.Content = 'Zapami' + [char]0x0119 + 'taj jako domy' + [char]0x015B + 'lny cel zapisu'
     $bodyHdr.Text = 'Dok' + [char]0x0142 + 'adna tre' + [char]0x015B + [char]0x0107 + ' do wys' + [char]0x0142 + 'ania (mo' + [char]0x017C + 'esz j' + [char]0x0105 + ' poprawi' + [char]0x0107 + '):'
     if ($null -ne $inspectBtn) {
-        Set-FfWpfBtnIconText -Button $inspectBtn -IconName 'refresh' -Text 'Sprawd' + [char]0x017A + ' kolumny' -IconHex '#C4B5FD' -IconSize 11.5
+        Set-FfWpfBtnIconText -Button $inspectBtn -IconName 'refresh' -Text ('Sprawd' + [char]0x017A + ' kolumny') -IconHex '#C4B5FD' -IconSize 11.5
         if ($null -eq $OnInspectTarget) { $inspectBtn.Visibility = [System.Windows.Visibility]::Collapsed }
     }
     Set-FfWpfBtnIconText -Button $cancelBtn -IconName 'close' -Text 'Anuluj' -IconHex '#C8CCE6' -IconSize 11.5

@@ -54,6 +54,12 @@ jobs:
       - name: Desktop P0 WinForms + WPF GUI, PrivacyGate & Emotion contracts
         shell: powershell
         run: .\ci\test-desktop-p0-gui.ps1
+      - name: Release-gate click smoke across all Desktop UI & Coach Web UI buttons
+        shell: powershell
+        run: |
+          powershell.exe -NoProfile -NonInteractive -STA -File .\ci\test-all-buttons-smoke.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node ci/test-coach-web-buttons.mjs
       - name: FF-178 desktop suggestion menu and synthetic capture
         shell: powershell
         run: .\ci\test-auto-suggestions.ps1

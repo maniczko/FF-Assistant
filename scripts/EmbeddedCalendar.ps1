@@ -56,11 +56,12 @@ function global:New-FfEmbeddedCalendar {
             if ($state.Origin -and -not $state.InitTask) { $state.InitTask = $browser.EnsureCoreWebView2Async() }
             if ($state.InitTask -and $state.InitTask.IsCompleted -and -not $state.Started) {
                 $state.InitTask.GetAwaiter().GetResult()
+                $fnOpenUrl = $OnOpenUrl
                 $browser.CoreWebView2.Add_NewWindowRequested({
                     param($sender, $eventArgs)
                     $null = $sender
                     $eventArgs.Handled = $true
-                    if ($OnOpenUrl -and (Get-Command Test-FfSafeNotionUrl -ErrorAction SilentlyContinue) -and (Test-FfSafeNotionUrl ([string]$eventArgs.Uri))) { & $OnOpenUrl ([string]$eventArgs.Uri) }
+                    if ($fnOpenUrl -and (Get-Command Test-FfSafeNotionUrl -ErrorAction SilentlyContinue) -and (Test-FfSafeNotionUrl ([string]$eventArgs.Uri))) { & $fnOpenUrl ([string]$eventArgs.Uri) }
                 }.GetNewClosure())
                 $browser.CoreWebView2.Navigate($state.Url)
                 $state.Started = $true

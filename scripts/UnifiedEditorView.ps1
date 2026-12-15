@@ -132,7 +132,8 @@ function global:New-FfUnifiedEditorView {
             $run.Content = 'Uruchom analize tonu'
             $run.HorizontalAlignment = [Windows.HorizontalAlignment]::Left
             if (-not $primaryStyle) { $run.Padding = [Windows.Thickness]::new(12,8,12,8) }
-            $run.Add_Click({ if ($OnTone) { & $OnTone } }.GetNewClosure())
+            $fnOnTone = $OnTone
+            $run.Add_Click({ if ($fnOnTone) { & $fnOnTone } }.GetNewClosure())
             [void]$panel.Children.Add($title); [void]$panel.Children.Add($description); [void]$panel.Children.Add($run)
             $state.ToneView = $panel
         }

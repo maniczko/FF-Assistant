@@ -2082,9 +2082,10 @@ public static class FfStdoutWakeup {
         $stRef = $state
         $fnSend = $sendCommand
         $frmRef = $Form
+        $isDesk = $isDesktop
         $onInspect = {
             param($targetObj)
-            if (-not $stRef.Connected -or $stRef.Stopping -or -not $isDesktop) {
+            if (-not $stRef.Connected -or $stRef.Stopping -or -not $isDesk) {
                 return [pscustomobject]@{ ok = $false; code = 'not_connected' }
             }
             $insOp = [Guid]::NewGuid().ToString('N')
@@ -2218,12 +2219,12 @@ public static class FfStdoutWakeup {
         return $state.WrapUpForm
     }.GetNewClosure()
 
-    $stRefP = $state
-    $fnSendP = $sendCommand
-    $fnCopyP = $copyAnswerToClipboard
-    $fnWritePreviewP = $openNotionWritePreview
-    $fnSafeUrlP = $openSafeNotionUrl
     $openProductivityWindow = {
+        $stRefP = $state
+        $fnSendP = $sendCommand
+        $fnCopyP = $copyAnswerToClipboard
+        $fnWritePreviewP = $openNotionWritePreview
+        $fnSafeUrlP = $openSafeNotionUrl
         if ($stRefP.ProductivityForm -and -not $stRefP.ProductivityForm.IsDisposed) {
             & $stRefP.ProductivityForm.Activate
             return
@@ -2754,12 +2755,13 @@ public static class FfStdoutWakeup {
         $fnWritePreview = $openNotionWritePreview
         $st = $state
         $lblStatus = $Status
+        $wpfNoticeRef = $wpfNotice
         $state.FullForm = New-FfWpfFullResultWindow -Title $viewTitle -Source $viewSource -Markdown $docMarkdown -NotionSources $state.NotionSources -NotionConflicts $state.NotionConflicts -NotionClient $state.NotionClient -OnOpenNotionUrl $openSafeNotionUrl -OnCopyText ({
             param([string]$plain)
-            if (& $fnCopy $false $plain) { & $wpfNotice.MarkCopied }
+            if (& $fnCopy $false $plain) { & $wpfNoticeRef.MarkCopied }
         }.GetNewClosure()) -OnCopyMarkdown ({
             param([string]$md)
-            if (& $fnCopy $false $md) { & $wpfNotice.MarkCopied }
+            if (& $fnCopy $false $md) { & $wpfNoticeRef.MarkCopied }
         }.GetNewClosure()) -OnEdited ({
             param([string]$updatedMd)
             $st.LastMarkdown = $updatedMd
@@ -2992,8 +2994,11 @@ public static class FfStdoutWakeup {
             }
             $edTimer = New-Object Windows.Forms.Timer
             $edTimer.Interval = 250
+            $edStRef = $state
+            $edFrmRef = $Form
+            $edApplyFn = $applyUpdatedCommands
             $edTimer.Add_Tick({
-                $epCur = $state.CommandsEditorProcess
+                $epCur = $edStRef.CommandsEditorProcess
                 if ($null -eq $epCur) {
                     $edTimer.Stop()
                     return
@@ -3001,11 +3006,11 @@ public static class FfStdoutWakeup {
                 if (-not $epCur.HasExited) { return }
                 $edTimer.Stop()
                 try { $epCur.Dispose() } catch {}
-                $state.CommandsEditorProcess = $null
+                $edStRef.CommandsEditorProcess = $null
                 try { $edTimer.Dispose() } catch {}
-                if ($state.CommandsEditorTimer -eq $edTimer) { $state.CommandsEditorTimer = $null }
-                if ($Form.IsDisposed -or $state.Closing) { return }
-                & $applyUpdatedCommands
+                if ($edStRef.CommandsEditorTimer -eq $edTimer) { $edStRef.CommandsEditorTimer = $null }
+                if ($edFrmRef.IsDisposed -or $edStRef.Closing) { return }
+                & $edApplyFn
             }.GetNewClosure())
             $state.CommandsEditorTimer = $edTimer
             $edTimer.Start()
@@ -3035,13 +3040,16 @@ public static class FfStdoutWakeup {
         $fnLoadCmds = $loadCommandDefs
         $fnRefSel = $refreshCommandSelector
         $fnUpdHk = $updateHotkeyHint
-        $fnSyncCmds = { if ($null -ne $state.SyncWpfCommandsFn) { & $state.SyncWpfCommandsFn }; & $wpfNotice.SetCommands $state.CommandDefs ([string]$state.CommandDefs[0].Id) ($state.Connected -and (-not $state.Stopping)) }.GetNewClosure()
-        $fnOpenUrl = $openSafeNotionUrl
         $stRef = $state
+        $wpfNoticeRef = $wpfNotice
+        $fnSyncCmds = { if ($null -ne $stRef.SyncWpfCommandsFn) { & $stRef.SyncWpfCommandsFn }; & $wpfNoticeRef.SetCommands $stRef.CommandDefs ([string]$stRef.CommandDefs[0].Id) ($stRef.Connected -and (-not $stRef.Stopping)) }.GetNewClosure()
+        $fnOpenUrl = $openSafeNotionUrl
         $lblSt = $Status
         $cmdCfg = $commandsConfigPath
         $nCfg = $notionConfigPath
         $fnAsk = $ask
+        $fnNormAdHoc = $normalizeAdHocInstruction
+        $dModeKn = $DesktopMode
 
         $state.KnowledgeForm = New-FfWpfKnowledgeWindow -SourcesConfigPath $nCfg -IsDemo $knIsDemo -OnSync ({
             param($force)
@@ -3060,7 +3068,7 @@ public static class FfStdoutWakeup {
                 $lblSt.Text = 'Najpierw uruchom sesję Desktop, aby zapytać AI o bazę Notion.'
                 return
             }
-            $cleanQ = & $normalizeAdHocInstruction $qText
+            $cleanQ = & $fnNormAdHoc $qText
             if (-not $cleanQ) { return }
             $stRef.LastAskUtc = [DateTime]::MinValue
             & $fnAsk -ExplicitCommandId 'adhoc' -AdHocInstruction $cleanQ -NotionOnly
@@ -3083,7 +3091,7 @@ public static class FfStdoutWakeup {
             param([string]$tok)
             $res = Save-FfNotionApiToken -Token $tok
             $trimmed = if ($null -eq $tok) { '' } else { $tok.Trim() }
-            if ($stRef.Connected -and $DesktopMode -eq 'Live' -and $trimmed) {
+            if ($stRef.Connected -and $dModeKn -eq 'Live' -and $trimmed) {
                 $b64Tok = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($trimmed))
                 [void](& $fnSend ('notion-set-token ' + $b64Tok))
                 [void](& $fnSend 'notion-test')
@@ -3094,7 +3102,7 @@ public static class FfStdoutWakeup {
             }
         }.GetNewClosure()) -OnClearToken ({
             [void](Remove-FfNotionApiToken)
-            if ($stRef.Connected -and $DesktopMode -eq 'Live') {
+            if ($stRef.Connected -and $dModeKn -eq 'Live') {
                 [void](& $fnSend 'notion-set-token clear')
             }
             $lblSt.Text = 'Usunięto token Notion z DPAPI.'
@@ -4836,9 +4844,10 @@ public static class FfStdoutWakeup {
             $lblSt = $Status
             $fnSendBud = $sendCommand
             $isDeskBud = $isDesktop
+            $rootDirBud = $Root
             Show-FfWpfBudgetDialog -OwnerForm $Form -Summary $b -OnOpenConfigDir ({
                 try {
-                    $dir = if ($b.BudgetPath) { Split-Path -Parent $b.BudgetPath } else { Join-Path $Root 'config' }
+                    $dir = if ($b.BudgetPath) { Split-Path -Parent $b.BudgetPath } else { Join-Path $rootDirBud 'config' }
                     if ($dir -and [IO.Directory]::Exists($dir)) {
                         Start-Process -FilePath 'explorer.exe' -ArgumentList @($dir)
                     }
@@ -4940,29 +4949,33 @@ public static class FfStdoutWakeup {
                     }
                     $openTimer = New-Object Windows.Forms.Timer
                     $openTimer.Interval = 200
+                    $fxStRef = $state
+                    $fxLblSt = $Status
+                    $fxNoticeRef = $wpfNotice
+                    $fxPresentRef = $presentNotice
                     $openTimer.Add_Tick({
-                        $procCur = $state.FirefliesFixProcess
+                        $procCur = $fxStRef.FirefliesFixProcess
                         if ($null -eq $procCur) { $openTimer.Stop(); return }
                         if (-not $procCur.HasExited) { return }
                         $openTimer.Stop()
                         $ec = 1
                         try { $ec = $procCur.ExitCode } catch {}
                         try { $procCur.Dispose() } catch {}
-                        $state.FirefliesFixProcess = $null
-                        $state.CachedFirefliesDiagUtc = [DateTime]::MinValue
-                        $hadOpenCard = ($state.ActiveFixActionId -ceq 'open_fireflies_live')
+                        $fxStRef.FirefliesFixProcess = $null
+                        $fxStRef.CachedFirefliesDiagUtc = [DateTime]::MinValue
+                        $hadOpenCard = ($fxStRef.ActiveFixActionId -ceq 'open_fireflies_live')
                         if ($ec -eq 0) {
-                            $state.LastErrorCode = ''
-                            $state.ActiveFixActionId = ''
-                            $state.ActiveFixActionLabel = ''
-                            $Status.Text = 'Otwarto panel Live w Fireflies. Kliknij „Pobierz aktualny fragment” lub wyślij polecenie.'
-                            if ($hadOpenCard -and $null -ne $wpfNotice -and (& $wpfNotice.IsShown)) {
-                                & $presentNotice 'FF Assistant' 'Otwarto panel Live w Fireflies. Kliknij ponownie „Pobierz aktualny fragment” lub wyślij polecenie.' 'Fireflies Desktop' $false $false $false ($state.LastCommandId) $state.HasCapturedContext $false @() @() '' ''
+                            $fxStRef.LastErrorCode = ''
+                            $fxStRef.ActiveFixActionId = ''
+                            $fxStRef.ActiveFixActionLabel = ''
+                            $fxLblSt.Text = 'Otwarto panel Live w Fireflies. Kliknij „Pobierz aktualny fragment” lub wyślij polecenie.'
+                            if ($hadOpenCard -and $null -ne $fxNoticeRef -and (& $fxNoticeRef.IsShown)) {
+                                & $fxPresentRef 'FF Assistant' 'Otwarto panel Live w Fireflies. Kliknij ponownie „Pobierz aktualny fragment” lub wyślij polecenie.' 'Fireflies Desktop' $false $false $false ($fxStRef.LastCommandId) $fxStRef.HasCapturedContext $false @() @() '' ''
                             }
                         } else {
-                            $Status.Text = 'Nie udało się automatycznie otworzyć panelu Live — kliknij „View Notes” w Fireflies.'
+                            $fxLblSt.Text = 'Nie udało się automatycznie otworzyć panelu Live — kliknij „View Notes” w Fireflies.'
                         }
-                        if ($null -ne $state.SyncWpfMainFn) { & $state.SyncWpfMainFn }
+                        if ($null -ne $fxStRef.SyncWpfMainFn) { & $fxStRef.SyncWpfMainFn }
                     }.GetNewClosure())
                     $state.FirefliesFixTimer = $openTimer
                     $openTimer.Start()
@@ -5004,8 +5017,12 @@ public static class FfStdoutWakeup {
                     }
                     $fixTimer = New-Object Windows.Forms.Timer
                     $fixTimer.Interval = 250
+                    $fxStRef2 = $state
+                    $fxLblSt2 = $Status
+                    $fxNoticeRef2 = $wpfNotice
+                    $fxPresentRef2 = $presentNotice
                     $fixTimer.Add_Tick({
-                        $procCur = $state.FirefliesFixProcess
+                        $procCur = $fxStRef2.FirefliesFixProcess
                         if ($null -eq $procCur) {
                             $fixTimer.Stop()
                             return
@@ -5015,28 +5032,28 @@ public static class FfStdoutWakeup {
                         $ec = 1
                         try { $ec = $procCur.ExitCode } catch {}
                         try { $procCur.Dispose() } catch {}
-                        $state.FirefliesFixProcess = $null
-                        $state.CachedFirefliesDiagUtc = [DateTime]::MinValue
+                        $fxStRef2.FirefliesFixProcess = $null
+                        $fxStRef2.CachedFirefliesDiagUtc = [DateTime]::MinValue
                         if ($ec -eq 0) {
-                            $hadFfFixCard = ($state.ActiveFixActionId -ceq 'fireflies_launch')
-                            if ($state.LastErrorCode -in @('fireflies_not_running','panel_state_unknown','expand_failed','tab_switch_failed','capture_unavailable','capture_timeout','restore_unconfirmed','source_unconfirmed','no_active_recording','transcript_closed','transcript_tab_required','multiple_controls')) {
-                                $state.LastErrorCode = ''
-                                $state.ActiveFixActionId = ''
-                                $state.ActiveFixActionLabel = ''
+                            $hadFfFixCard = ($fxStRef2.ActiveFixActionId -ceq 'fireflies_launch')
+                            if ($fxStRef2.LastErrorCode -in @('fireflies_not_running','panel_state_unknown','expand_failed','tab_switch_failed','capture_unavailable','capture_timeout','restore_unconfirmed','source_unconfirmed','no_active_recording','transcript_closed','transcript_tab_required','multiple_controls')) {
+                                $fxStRef2.LastErrorCode = ''
+                                $fxStRef2.ActiveFixActionId = ''
+                                $fxStRef2.ActiveFixActionLabel = ''
                             } elseif ($hadFfFixCard) {
-                                $state.ActiveFixActionId = ''
-                                $state.ActiveFixActionLabel = ''
+                                $fxStRef2.ActiveFixActionId = ''
+                                $fxStRef2.ActiveFixActionLabel = ''
                             }
-                            $Status.Text = 'Fireflies gotowy z obsługą odczytu UIA.'
-                            if ($hadFfFixCard -and $null -ne $wpfNotice -and (& $wpfNotice.IsShown)) {
-                                & $presentNotice 'FF Assistant' 'Fireflies działa już z obsługą odczytu UIA. Spróbuj ponownie pobrać podpowiedź.' 'Fireflies Desktop' $false $false $false ($state.LastCommandId) $state.HasCapturedContext $false @() @() '' ''
+                            $fxLblSt2.Text = 'Fireflies gotowy z obsługą odczytu UIA.'
+                            if ($hadFfFixCard -and $null -ne $fxNoticeRef2 -and (& $fxNoticeRef2.IsShown)) {
+                                & $fxPresentRef2 'FF Assistant' 'Fireflies działa już z obsługą odczytu UIA. Spróbuj ponownie pobrać podpowiedź.' 'Fireflies Desktop' $false $false $false ($fxStRef2.LastCommandId) $fxStRef2.HasCapturedContext $false @() @() '' ''
                             }
                         } elseif ($ec -eq 2) {
-                            $Status.Text = 'Wykryto aktywne nagranie Fireflies — dokończ spotkanie przed restartem.'
+                            $fxLblSt2.Text = 'Wykryto aktywne nagranie Fireflies — dokończ spotkanie przed restartem.'
                         } else {
-                            $Status.Text = ('Nie udało się uruchomić Fireflies z obsługą odczytu (kod ' + $ec + ').')
+                            $fxLblSt2.Text = ('Nie udało się uruchomić Fireflies z obsługą odczytu (kod ' + $ec + ').')
                         }
-                        if ($null -ne $state.SyncWpfMainFn) { & $state.SyncWpfMainFn }
+                        if ($null -ne $fxStRef2.SyncWpfMainFn) { & $fxStRef2.SyncWpfMainFn }
                     }.GetNewClosure())
                     $state.FirefliesFixTimer = $fixTimer
                     $fixTimer.Start()
@@ -5108,6 +5125,13 @@ public static class FfStdoutWakeup {
         $fSendCommand = $sendCommand
         $fIsLive = $isLive
         $fIsOpenAI = $isOpenAITest
+        $fTechnical = $technical
+        $fRoot = $Root
+        $fOpenCalendar = $openCalendar
+        $fOpenCoach = $openCoach
+        $fOpenExternalCalendar = $openExternalCalendar
+        $fOpenSafeNotionUrl = $openSafeNotionUrl
+        $fApplyUpdatedCommands = $applyUpdatedCommands
 
         $fExport = $null
         foreach ($ctrl in @($fForm.Controls)) {
@@ -5160,8 +5184,8 @@ public static class FfStdoutWakeup {
             }
 
             $badgeLbl = if ($fDesktopMode -eq 'Live') { 'Desktop Live' } elseif ($fDesktopMode -eq 'Demo') { 'Desktop Demo' } elseif ($fIsLive) { 'Live API' } elseif ($fIsOpenAI) { 'Test OpenAI' } else { 'Tryb Demo' }
-            $guardedCalendar = { if ($fState.UnifiedEditor -and -not (& $fState.UnifiedEditor.Leave)) { return }; & $openCalendar }.GetNewClosure()
-            $guardedCoach = { if ($fState.UnifiedEditor -and -not (& $fState.UnifiedEditor.Leave)) { return }; & $openCoach }.GetNewClosure()
+            $guardedCalendar = { if ($fState.UnifiedEditor -and -not (& $fState.UnifiedEditor.Leave)) { return }; & $fOpenCalendar }.GetNewClosure()
+            $guardedCoach = { if ($fState.UnifiedEditor -and -not (& $fState.UnifiedEditor.Leave)) { return }; & $fOpenCoach }.GetNewClosure()
             $surface = New-FfWpfMainSurface -OnCalendar $guardedCalendar -OnCoach $guardedCoach -ModeBadgeText $badgeLbl -IsDesktop $fIsDesktop -HasExport ($null -ne $fExport) -StartLabel ([string]$fStart.Text) -ApproveLabel ([string]$fApprove.Text) -OnStart ({
                 $fStart.PerformClick()
             }.GetNewClosure()) -OnStop ({
@@ -5185,7 +5209,7 @@ public static class FfStdoutWakeup {
                 }
                 $fStatus.Text = 'Moduł dialogu WPF dla własnego polecenia nie został załadowany.'
             }.GetNewClosure()) -OnAutoQuestions ({
-                if ($technical) { $fStatus.Text = 'Automaty wyłączone w profilu odbioru P0.'; return $false }
+                if ($fTechnical) { $fStatus.Text = 'Automaty wyłączone w profilu odbioru P0.'; return $false }
                 if ($fState.AutoQuestionsEnabled) {
                     $fState.AutoQuestionsEnabled = $false
                     $fState.AutoQuestionsTimer.Stop()
@@ -5237,7 +5261,7 @@ public static class FfStdoutWakeup {
                 $fKnowledge.PerformClick()
             }.GetNewClosure()) -OnSuggestions ({
                 param($action, $seconds, $enabled)
-                if ($technical) { $fStatus.Text = 'Sugestie są wyłączone w profilu odbioru P0.'; return }
+                if ($fTechnical) { $fStatus.Text = 'Sugestie są wyłączone w profilu odbioru P0.'; return }
                 if ($action -eq 'closing_30') {
                     if (-not $fState.Connected -or $fState.Stopping) { $fStatus.Text = 'Uruchom sesję Desktop, aby ustawić alarm domykania.'; return }
                     [void](& $fSendCommand 'closing-config 30')
@@ -5278,7 +5302,7 @@ public static class FfStdoutWakeup {
                 }
             }.GetNewClosure()) -OnToggleFast ({
                 param([bool]$checked)
-                if ($technical) { $fFast.Checked = $false; $fStatus.Text = 'Odbiór P0 wymaga podglądu.'; return }
+                if ($fTechnical) { $fFast.Checked = $false; $fStatus.Text = 'Odbiór P0 wymaga podglądu.'; return }
                 if (-not $checked) { $fState.FastModeConsented = $false }
                 if ($fIsDesktop -and $fFast.Checked -ne $checked) { $fFast.Checked = $checked }
             }.GetNewClosure()) -OnSlice ({
@@ -5372,8 +5396,8 @@ public static class FfStdoutWakeup {
             }.GetNewClosure()
             $editorError = { param($message) $fStatus.Text = 'Edytor: ' + $message }.GetNewClosure()
             . (Join-Path $Root 'scripts\EmbeddedCalendar.ps1')
-            $calendarFactory = { [void](Import-FfNotionKnowledgeModule); New-FfEmbeddedCalendar -Root $Root -Offline ($fDesktopMode -ne 'Live') -OnOpenUrl $openSafeNotionUrl -OnError $editorError }.GetNewClosure()
-            $fState.UnifiedEditor = New-FfUnifiedEditorView -CalendarFactory $calendarFactory -CalendarFallback $openExternalCalendar -Surface $surface -Root $Root -ConfigPath $commandsConfigPath -AskOnLeave $askEditorLeave -OwnerForm $fForm -OnError $editorError -OnApply $applyUpdatedCommands -OnTone ({ $fEmo.PerformClick() }.GetNewClosure())
+            $calendarFactory = { [void](Import-FfNotionKnowledgeModule); New-FfEmbeddedCalendar -Root $fRoot -Offline ($fDesktopMode -ne 'Live') -OnOpenUrl $fOpenSafeNotionUrl -OnError $editorError }.GetNewClosure()
+            $fState.UnifiedEditor = New-FfUnifiedEditorView -CalendarFactory $calendarFactory -CalendarFallback $fOpenExternalCalendar -Surface $surface -Root $fRoot -ConfigPath $commandsConfigPath -AskOnLeave $askEditorLeave -OwnerForm $fForm -OnError $editorError -OnApply $fApplyUpdatedCommands -OnTone ({ $fEmo.PerformClick() }.GetNewClosure())
             $fForm.Tag.UnifiedEditor = $fState.UnifiedEditor
             $fForm.Add_FormClosing({ if (-not $fState.ShutdownRequested -and $fState.UnifiedEditor -and -not (& $fState.UnifiedEditor.Leave)) { $_.Cancel = $true } }.GetNewClosure())
             $fState.WpfMainSurface = $surface

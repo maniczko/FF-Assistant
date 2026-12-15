@@ -952,15 +952,22 @@ function global:New-FfWpfKnowledgeWindow {
             if (Get-Command Set-FfWpfBtnIconText -CommandType Function -ErrorAction SilentlyContinue) {
                 Set-FfWpfBtnIconText -Button $rb -IconName 'undo' -Text $rstTxt -IconHex '#C8CCE6' -IconSize 12
             } else { $rb.Content = $rstTxt }
+            $sbRef = $searchBox
+            $dbRef = $dateFromBox
+            $fcbRef = $filterClientBox
+            $onSearchRef = $OnSearch
+            $emptyRef = $emptyStateCard
+            $resRef = $resultsStack
+            $refreshEmptyRef = $refreshBrowseEmptyState
             $rb.Add_Click({
-                $searchBox.Text = ''
-                $dateFromBox.Text = ''
-                if ($filterClientBox.Items.Count -gt 0) { $filterClientBox.SelectedIndex = 0 }
-                if ($OnSearch) { & $OnSearch '' '' '' }
-                elseif ($null -ne $emptyStateCard) {
-                    $resultsStack.Children.Clear()
-                    & $refreshBrowseEmptyState
-                    $emptyStateCard.Visibility = [System.Windows.Visibility]::Visible
+                $sbRef.Text = ''
+                $dbRef.Text = ''
+                if ($fcbRef.Items.Count -gt 0) { $fcbRef.SelectedIndex = 0 }
+                if ($onSearchRef) { & $onSearchRef '' '' '' }
+                elseif ($null -ne $emptyRef) {
+                    $resRef.Children.Clear()
+                    & $refreshEmptyRef
+                    $emptyRef.Visibility = [System.Windows.Visibility]::Visible
                 }
             }.GetNewClosure())
             [void]$btnRow.Children.Add($rb)
@@ -982,7 +989,8 @@ function global:New-FfWpfKnowledgeWindow {
             if (Get-Command Set-FfWpfBtnIconText -CommandType Function -ErrorAction SilentlyContinue) {
                 Set-FfWpfBtnIconText -Button $sb -IconName 'refresh' -Text 'Synchronizuj' -IconHex '#FFFFFF' -IconSize 12
             } else { $sb.Content = 'Synchronizuj' }
-            $sb.Add_Click({ if ($OnSync) { & $OnSync $true } }.GetNewClosure())
+            $onSyncRef = $OnSync
+            $sb.Add_Click({ if ($onSyncRef) { & $onSyncRef $true } }.GetNewClosure())
             [void]$btnRow.Children.Add($sb)
         }
         if ($btnRow.Children.Count -gt 0) { [void]$sp.Children.Add($btnRow) }

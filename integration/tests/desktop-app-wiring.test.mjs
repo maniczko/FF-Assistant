@@ -257,7 +257,7 @@ test('Live Desktop UI leaves running Fireflies intact and clears stale fix cards
   assert.match(manual, /if \(\$isDesktop -and \$DesktopMode -eq 'Live'\) \{[\s\S]{1,120}\$maybeAutoEnsureFireflies[\s\S]{1,80}& \$start/);
   assert.match(manual, /if \(\$isDesktop -and \$DesktopMode -eq 'Live'\) \{\s*try \{ \[void\]\(& \$maybeAutoEnsureFireflies\) \} catch \{\}/);
   assert.match(manual, /fireflies_not_running','panel_state_unknown'[\s\S]*?'no_active_recording'/);
-  assert.match(manual, /\$hadFfFixCard -and \$null -ne \$wpfNotice/);
+  assert.match(manual, /\$hadFfFixCard -and \$null -ne \$(?:wpfNotice|fxNoticeRef2)/);
   assert.match(manual, /\$code -eq 'cancelled' -or \$code -eq 'busy'/);
   const flagLauncher = read('scripts/Start-FirefliesWithFlag.ps1');
   assert.match(flagLauncher, /Get-FfLightweightVersion/);
