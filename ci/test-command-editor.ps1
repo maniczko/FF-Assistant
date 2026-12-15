@@ -7,7 +7,7 @@ $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $root 'apps\desktop-windows-test\Commands.ps1')
 
 $defaults = @(Get-DefaultFirefliesCommands)
-if ($defaults.Count -ne 6) { throw ('Expected 6 default commands, got ' + $defaults.Count) }
+if ($defaults.Count -ne 7) { throw ('Expected 7 default commands, got ' + $defaults.Count) }
 if ($defaults[0].Id -cne 'summarize' -or $defaults[0].Shortcut -cne 'Ctrl+Alt+1' -or $defaults[0].Profile -cne 'extended') {
     throw 'Default command 0 mismatch'
 }
@@ -20,7 +20,7 @@ if ($defaults[2].Id -cne 'assess-risk' -or $defaults[2].Shortcut -cne 'Ctrl+Alt+
 if ($defaults[3].Id -cne 'answer-short' -or $defaults[3].Shortcut -cne 'Ctrl+Alt+7' -or $defaults[3].Profile -cne 'short') {
     throw 'Default command 3 mismatch'
 }
-if ($defaults[4].Id -cne 'ask-risk' -or $defaults[5].Id -cne 'next-step' -or $defaults[4].Shortcut -or $defaults[5].Shortcut) {
+if ($defaults[4].Id -cne 'ask-risk' -or $defaults[5].Id -cne 'next-step' -or $defaults[6].Id -cne 'translate-last-fr' -or $defaults[4].Shortcut -or $defaults[5].Shortcut -or $defaults[6].Shortcut) {
     throw 'Missing shortcut-free default live commands'
 }
 
@@ -131,10 +131,10 @@ try {
             throw 'Editor did not persist selected Model / ReasoningEffort'
         }
         $templates = @(Get-FirefliesCommandTemplates)
-        if ($templates.Count -ne 11) {
-            throw ('Expected 11 command templates, got ' + $templates.Count)
+        if ($templates.Count -ne 12) {
+            throw ('Expected 12 command templates, got ' + $templates.Count)
         }
-        foreach ($requiredId in @('template-ask-risk','template-next-step')) {
+        foreach ($requiredId in @('template-ask-risk','template-next-step','template-translate-last-fr')) {
             if (@($templates | Where-Object { $_.Id -ceq $requiredId }).Count -ne 1) { throw ('Missing template ' + $requiredId) }
         }
         foreach ($tpl in $templates) {
@@ -142,8 +142,8 @@ try {
                 throw ('Template must start disabled and without shortcut: ' + $tpl.Id)
             }
         }
-        if ($ed.TemplateBox.Items.Count -ne 11) {
-            throw ('Expected 11 items in TemplateBox, got ' + $ed.TemplateBox.Items.Count)
+        if ($ed.TemplateBox.Items.Count -ne 12) {
+            throw ('Expected 12 items in TemplateBox, got ' + $ed.TemplateBox.Items.Count)
         }
         if ($migratedV4[0].UseNotion -ne $false) { throw 'Legacy v4 migration must keep UseNotion=false' }
         $ed.TemplateBox.SelectedIndex = 0

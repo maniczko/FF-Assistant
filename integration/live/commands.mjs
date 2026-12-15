@@ -149,6 +149,11 @@ export const COMMANDS = Object.freeze({
     maxAnswerChars: 3500,
     maxContextChars: 10000
   }),
+  'translate-last-fr': freezeCommand('translate-last-fr', {
+    title: 'Przetłumacz ostatnie zdanie na francuski',
+    instruction: 'Na podstawie kontekstu przetłumacz na naturalny francuski wyłącznie ostatnie zdanie ostatniej wypowiedzi. Zachowaj znaczenie, liczby, nazwy własne i przeczenia. Nie dopowiadaj faktów. Zwróć wyłącznie tłumaczenie tego zdania.',
+    profile: 'short', outputMode: 'widget', language: 'fr', style: 'plain', dualOutput: false
+  }),
   'translate-fr': freezeCommand('translate-fr', {
     title: 'Przetłumacz na francuski',
     instruction: 'Przetłumacz podany fragment rozmowy na naturalny, profesjonalny język francuski. Zachowaj znaczenie, nazwy własne, daty i liczby. Zwróć wyłącznie gotowe tłumaczenie po francusku.',
