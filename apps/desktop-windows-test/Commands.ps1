@@ -484,7 +484,9 @@ function global:Save-FirefliesActionShortcuts {
 }
 function global:Read-FirefliesCommands {
     param([Parameter(Mandatory=$true)][string]$Path)
-    if (![IO.File]::Exists($Path)) { return @(Get-DefaultFirefliesCommands) }
+    if (![IO.File]::Exists($Path)) {
+        return @(Get-DefaultFirefliesCommands | ForEach-Object { ConvertTo-NormalizedFirefliesCommand $_ })
+    }
     $raw = [IO.File]::ReadAllText($Path,[Text.Encoding]::UTF8)
     $parsed=ConvertFrom-Json -InputObject $raw
     $listSource = if ($null -ne $parsed -and $null -ne $parsed.PSObject.Properties['commands']) { $parsed.commands } else { $parsed }
