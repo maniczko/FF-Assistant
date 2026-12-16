@@ -50,7 +50,7 @@ export function summarizeBudgetLedger(ledger) {
 }
 
 export function summarizeBudgetLimits(budget, config) {
-  const validLimit = n => typeof n === 'number' && Number.isFinite(n) && n > 0 && n < 100000;
+  const validLimit = n => typeof n === 'number' && Number.isFinite(n) && n >= 0.000001 && n < 100000;
   if (!budget || !config || config.version !== 1 || config.limits?.currency !== 'USD' ||
       !validLimit(config.limits.maxEstimatedCostPerDayUsd) ||
       (config.limits.maxEstimatedCostPerMonthUsd !== undefined && !validLimit(config.limits.maxEstimatedCostPerMonthUsd))) throw TypeError('invalid_budget_limits');

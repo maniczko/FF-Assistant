@@ -52,6 +52,7 @@ test('budget is labeled estimated with reservations; meeting identities and cont
   assert.equal(limits.daily.limitUsd,1); assert.equal(limits.daily.utilizationPercent,35);
   assert.equal(limits.monthly.utilizationPercent,40); assert.ok(Math.abs(limits.daily.remainingUsd-0.65)<1e-9);
   assert.throws(()=>summarizeBudgetLimits(result,{version:1,limits:{currency:'EUR',maxEstimatedCostPerDayUsd:1}}),/invalid_budget_limits/);
+  assert.throws(()=>summarizeBudgetLimits(result,{version:1,limits:{currency:'USD',maxEstimatedCostPerDayUsd:1e-320}}),/invalid_budget_limits/);
 });
 test('CLI emits only the sanitized report and handles invalid JSON without echoing content', () => {
   const dir=mkdtempSync(join(tmpdir(),'ff-quality-'));
