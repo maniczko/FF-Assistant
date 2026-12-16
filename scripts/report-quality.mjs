@@ -49,6 +49,17 @@ export function summarizeBudgetLedger(ledger) {
     monthly, pendingReservations:pending.length, pendingHeldUsd:held/1000000, providerBillAvailable:false };
 }
 
+export function summarizeBudgetLimits(budget, config) {
+  const validLimit = n => typeof n === 'number' && Number.isFinite(n) && n > 0 && n < 100000;
+  if (!budget || !config || config.version !== 1 || config.limits?.currency !== 'USD' ||
+      !validLimit(config.limits.maxEstimatedCostPerDayUsd) ||
+      (config.limits.maxEstimatedCostPerMonthUsd !== undefined && !validLimit(config.limits.maxEstimatedCostPerMonthUsd))) throw TypeError('invalid_budget_limits');
+  const detail = (spent,limit) => ({ limitUsd:limit, remainingUsd:Math.max(0,limit-spent), utilizationPercent:Math.round((spent/limit)*10000)/100 });
+  return { daily:detail(budget.daily.estimatedAndReservedUsd,config.limits.maxEstimatedCostPerDayUsd),
+    monthly:budget.monthly && config.limits.maxEstimatedCostPerMonthUsd !== undefined
+      ? detail(budget.monthly.estimatedAndReservedUsd,config.limits.maxEstimatedCostPerMonthUsd) : null };
+}
+
 /** Aggregate only known fixed categories and numeric metrics; never echo source rows. */
 export function summarizeQuality(rows, { from = null, through = null } = {}) {
   if (!Array.isArray(rows) || rows.length > 100000) throw TypeError('invalid_samples');
@@ -84,7 +95,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const options = {};
     for (let i=3;i<process.argv.length;i+=2) {
       const flag=process.argv[i], value=process.argv[i+1];
-      if (!value || !['--from','--through','--ledger'].includes(flag) || Object.hasOwn(options,flag)) throw Error('invalid_input');
+      if (!value || !['--from','--through','--ledger','--budget-config'].includes(flag) || Object.hasOwn(options,flag)) throw Error('invalid_input');
       options[flag]=value;
     }
     const data = JSON.parse(readFileSync(process.argv[2],'utf8').replace(/^\uFEFF/,''));
@@ -94,7 +105,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       if (statSync(options['--ledger']).size > 16*1024*1024) throw Error('invalid_input');
       budget = summarizeBudgetLedger(JSON.parse(readFileSync(options['--ledger'],'utf8').replace(/^\uFEFF/,'')));
     }
-    process.stdout.write(JSON.stringify({ ...report, budget },null,2)+'\n');
+    let budgetLimits = null;
+    if (options['--budget-config']) {
+      if (!budget || statSync(options['--budget-config']).size > 16*1024*1024) throw Error('invalid_input');
+      budgetLimits = summarizeBudgetLimits(budget,JSON.parse(readFileSync(options['--budget-config'],'utf8').replace(/^\uFEFF/,'')));
+    }
+    process.stdout.write(JSON.stringify({ ...report, budget, budgetLimits },null,2)+'\n');
   } catch {
     process.stderr.write('Cannot read valid diagnostic samples.\n');
     process.exitCode = 1;

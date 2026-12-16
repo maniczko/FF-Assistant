@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { summarizeQuality, summarizeBudgetLedger } from '../../scripts/report-quality.mjs';
+import { summarizeQuality, summarizeBudgetLedger, summarizeBudgetLimits } from '../../scripts/report-quality.mjs';
 
 test('aggregates success, failures, p50 and p95 without raw conversation or identifiers', () => {
   const data = Array.from({length:20},(_,i)=>({mode:'fireflies_desktop',outcome:'shown',capture_ms:i+1,
@@ -48,6 +48,10 @@ test('budget is labeled estimated with reservations; meeting identities and cont
   assert.equal(result.providerBillAvailable,false); assert.doesNotMatch(JSON.stringify(result),/PRIVATE/);
   assert.throws(()=>summarizeBudgetLedger({...ledger,day:'2026-02-31'}),/invalid_ledger/);
   assert.throws(()=>summarizeBudgetLedger({...ledger,pending:{x:{held:-1}}}),/invalid_ledger/);
+  const limits=summarizeBudgetLimits(result,{version:1,limits:{currency:'USD',maxEstimatedCostPerDayUsd:1,maxEstimatedCostPerMonthUsd:2}});
+  assert.equal(limits.daily.limitUsd,1); assert.equal(limits.daily.utilizationPercent,35);
+  assert.equal(limits.monthly.utilizationPercent,40); assert.ok(Math.abs(limits.daily.remainingUsd-0.65)<1e-9);
+  assert.throws(()=>summarizeBudgetLimits(result,{version:1,limits:{currency:'EUR',maxEstimatedCostPerDayUsd:1}}),/invalid_budget_limits/);
 });
 test('CLI emits only the sanitized report and handles invalid JSON without echoing content', () => {
   const dir=mkdtempSync(join(tmpdir(),'ff-quality-'));
@@ -63,6 +67,11 @@ test('CLI emits only the sanitized report and handles invalid JSON without echoi
     const budget=spawnSync(process.execPath,['scripts/report-quality.mjs',file,'--ledger',ledgerFile],{encoding:'utf8'});
     assert.equal(budget.status,0); assert.equal(JSON.parse(budget.stdout).budget.daily.estimatedAndReservedUsd,0.1);
     assert.doesNotMatch(budget.stdout,/SECRET_ID|SECRET_SAMPLE/);
+    const configFile=join(dir,'config.json');
+    writeFileSync(configFile,JSON.stringify({version:1,limits:{currency:'USD',maxEstimatedCostPerDayUsd:1},PRIVATE_SECRET:'do-not-show'}));
+    const withLimits=spawnSync(process.execPath,['scripts/report-quality.mjs',file,'--ledger',ledgerFile,'--budget-config',configFile],{encoding:'utf8'});
+    assert.equal(withLimits.status,0); assert.equal(JSON.parse(withLimits.stdout).budgetLimits.daily.utilizationPercent,10);
+    assert.doesNotMatch(withLimits.stdout,/PRIVATE_SECRET|do-not-show/);
     writeFileSync(file,'SECRET_SAMPLE INVALID');
     const bad=spawnSync(process.execPath,['scripts/report-quality.mjs',file],{encoding:'utf8'});
     assert.equal(bad.status,1); assert.doesNotMatch(bad.stderr,/SECRET_SAMPLE/);
