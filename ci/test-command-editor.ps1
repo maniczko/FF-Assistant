@@ -99,6 +99,25 @@ try {
     }
     $ed = & (Join-Path $root 'apps\desktop-windows-test\Edytor-polecen.ps1') -ConfigPath $manyPath -PassThru
     try {
+        $previewJson = Get-FirefliesExportJson -Commands $readBack
+        $previewPath = Join-Path $tmpDir 'preview-check.json'
+        Export-FirefliesCommands -Path $previewPath -Commands $readBack
+        if ([IO.File]::ReadAllText($previewPath, [Text.Encoding]::UTF8) -cne $previewJson) { throw 'Preview differs from exported content.' }
+        $previewWin = New-FirefliesExportPreviewWindow -Json $previewJson
+        if ($previewWin.Tag.TextBox.Text -cne $previewJson -or -not $previewWin.Tag.TextBox.IsReadOnly -or -not $previewWin.Tag.CancelButton.IsCancel) {
+            throw 'Export preview must show the exact JSON read-only with a cancel action.'
+        }
+        $previewTimer = New-Object System.Windows.Threading.DispatcherTimer
+        $previewTimer.Interval = [TimeSpan]::FromMilliseconds(100)
+        $previewTimer.Add_Tick({ $previewTimer.Stop(); $previewWin.Tag.AcceptButton.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)) })
+        $previewTimer.Start()
+        if ($previewWin.ShowDialog() -ne $true) { throw 'Export preview acceptance failed.' }
+        $cancelWin = New-FirefliesExportPreviewWindow -Json $previewJson
+        $cancelTimer = New-Object System.Windows.Threading.DispatcherTimer
+        $cancelTimer.Interval = [TimeSpan]::FromMilliseconds(100)
+        $cancelTimer.Add_Tick({ $cancelTimer.Stop(); $cancelWin.Tag.CancelButton.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)) })
+        $cancelTimer.Start()
+        if ($cancelWin.ShowDialog() -eq $true) { throw 'Export preview cancellation failed.' }
         if (-not ($ed.Window -is [System.Windows.Window])) {
             throw 'Edytor-polecen must host natively inside System.Windows.Window (zero WinForms).'
         }

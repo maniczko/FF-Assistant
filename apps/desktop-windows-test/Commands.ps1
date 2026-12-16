@@ -495,8 +495,8 @@ function global:Read-FirefliesCommands {
     $migrated = @($rawList | ForEach-Object { ConvertTo-NormalizedFirefliesCommand $_ })
     return $migrated
 }
-function global:Export-FirefliesCommands {
-    param([Parameter(Mandatory=$true)][string]$Path,[Parameter(Mandatory=$true)][object[]]$Commands)
+function global:Get-FirefliesExportJson {
+    param([Parameter(Mandatory=$true)][object[]]$Commands)
     [void](Assert-FirefliesCommands $Commands)
     $normalized = @($Commands | ForEach-Object { ConvertTo-NormalizedFirefliesCommand $_ })
     # Reject recognisable credentials before touching the destination file.
@@ -504,9 +504,42 @@ function global:Export-FirefliesCommands {
     $credentialPattern = '(?i)\b(?:sk-(?:proj-)?[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[A-Z0-9]{16})\b'
     $json=ConvertTo-Json -InputObject @($normalized) -Depth 5
     if ($json -match $credentialPattern) { throw 'Export blocked: a command appears to contain a credential.' }
+    return $json
+}
+function global:Export-FirefliesCommands {
+    param([Parameter(Mandatory=$true)][string]$Path,[Parameter(Mandatory=$true)][object[]]$Commands)
+    $json = Get-FirefliesExportJson -Commands $Commands
     $directory=[IO.Path]::GetDirectoryName($Path)
     if (![IO.Directory]::Exists($directory)) { [void][IO.Directory]::CreateDirectory($directory) }
     [IO.File]::WriteAllText($Path,$json,(New-Object Text.UTF8Encoding($true)))
+}
+function global:New-FirefliesExportPreviewWindow {
+    param([Parameter(Mandatory=$true)][string]$Json)
+    $window = New-Object System.Windows.Window
+    $window.Title = 'Podgląd eksportu poleceń'
+    $window.Width = 800; $window.Height = 600; $window.MinWidth = 480; $window.MinHeight = 360
+    $window.WindowStartupLocation = 'CenterScreen'
+    $panel = New-Object System.Windows.Controls.DockPanel
+    $label = New-Object System.Windows.Controls.TextBlock
+    $label.Text = 'Sprawdź całą zawartość. Instrukcje mogą zawierać dane poufne.'
+    $label.Margin = '12,12,12,8'; $label.TextWrapping = 'Wrap'
+    [System.Windows.Controls.DockPanel]::SetDock($label, 'Top'); [void]$panel.Children.Add($label)
+    $buttons = New-Object System.Windows.Controls.StackPanel
+    $buttons.Orientation = 'Horizontal'; $buttons.HorizontalAlignment = 'Right'; $buttons.Margin = '12,8,12,12'
+    $cancel = New-Object System.Windows.Controls.Button
+    $cancel.Content = 'Anuluj'; $cancel.MinWidth = 100; $cancel.Margin = '0,0,8,0'; $cancel.IsCancel = $true
+    $cancel.Add_Click({ $window.DialogResult = $false }.GetNewClosure())
+    $accept = New-Object System.Windows.Controls.Button
+    $accept.Content = 'Zapisz eksport'; $accept.MinWidth = 120; $accept.IsDefault = $true
+    $accept.Add_Click({ $window.DialogResult = $true }.GetNewClosure())
+    [void]$buttons.Children.Add($cancel); [void]$buttons.Children.Add($accept)
+    [System.Windows.Controls.DockPanel]::SetDock($buttons, 'Bottom'); [void]$panel.Children.Add($buttons)
+    $text = New-Object System.Windows.Controls.TextBox
+    $text.Text = $Json; $text.IsReadOnly = $true; $text.AcceptsReturn = $true; $text.TextWrapping = 'Wrap'
+    $text.VerticalScrollBarVisibility = 'Auto'; $text.HorizontalScrollBarVisibility = 'Auto'; $text.Margin = '12,0,12,0'
+    [void]$panel.Children.Add($text); $window.Content = $panel
+    $window.Tag = [pscustomobject]@{ TextBox = $text; AcceptButton = $accept; CancelButton = $cancel }
+    return $window
 }
 function global:Import-FirefliesCommands {
     param([Parameter(Mandatory=$true)][string]$SourcePath,[Parameter(Mandatory=$true)][string]$TargetPath)
