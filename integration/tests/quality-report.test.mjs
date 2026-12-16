@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { summarizeQuality } from '../../scripts/report-quality.mjs';
+import { summarizeQuality, summarizeBudgetLedger } from '../../scripts/report-quality.mjs';
 
 test('aggregates success, failures, p50 and p95 without raw conversation or identifiers', () => {
   const data = Array.from({length:20},(_,i)=>({mode:'fireflies_desktop',outcome:'shown',capture_ms:i+1,
@@ -39,6 +39,16 @@ test('period filtering uses Warsaw calendar days, and legacy samples are explici
   assert.throws(()=>summarizeQuality(rows,{from:'2026-02-30'}),/invalid_period/);
   assert.throws(()=>summarizeQuality(rows,{from:'2026-12-17',through:'2026-12-16'}),/invalid_period/);
 });
+test('budget is labeled estimated with reservations; meeting identities and content never leave the ledger', () => {
+  const ledger={version:1,day:'2026-12-16',daily:{requests:3,micros:350000},monthly:{month:'2026-12',micros:800000},
+    meetings:{PRIVATE_MEETING:{micros:350000}},pending:{PRIVATE_ID:{held:50000,meetingHash:'PRIVATE_HASH'}}};
+  const result=summarizeBudgetLedger(ledger);
+  assert.equal(result.daily.estimatedAndReservedUsd,0.35); assert.equal(result.pendingHeldUsd,0.05);
+  assert.equal(result.pendingReservations,1); assert.equal(result.monthly.estimatedAndReservedUsd,0.8);
+  assert.equal(result.providerBillAvailable,false); assert.doesNotMatch(JSON.stringify(result),/PRIVATE/);
+  assert.throws(()=>summarizeBudgetLedger({...ledger,day:'2026-02-31'}),/invalid_ledger/);
+  assert.throws(()=>summarizeBudgetLedger({...ledger,pending:{x:{held:-1}}}),/invalid_ledger/);
+});
 test('CLI emits only the sanitized report and handles invalid JSON without echoing content', () => {
   const dir=mkdtempSync(join(tmpdir(),'ff-quality-'));
   try {
@@ -48,6 +58,11 @@ test('CLI emits only the sanitized report and handles invalid JSON without echoi
     assert.equal(good.status,0); assert.equal(JSON.parse(good.stdout).samples,1); assert.doesNotMatch(good.stdout,/SECRET_SAMPLE/);
     const filtered=spawnSync(process.execPath,['scripts/report-quality.mjs',file,'--from','2026-12-16'],{encoding:'utf8'});
     assert.equal(filtered.status,0); assert.equal(JSON.parse(filtered.stdout).samples,0); assert.equal(JSON.parse(filtered.stdout).undatedSamples,1);
+    const ledgerFile=join(dir,'ledger.json');
+    writeFileSync(ledgerFile,JSON.stringify({version:1,day:'2026-12-16',daily:{requests:1,micros:100000},pending:{SECRET_ID:{held:50000}}}));
+    const budget=spawnSync(process.execPath,['scripts/report-quality.mjs',file,'--ledger',ledgerFile],{encoding:'utf8'});
+    assert.equal(budget.status,0); assert.equal(JSON.parse(budget.stdout).budget.daily.estimatedAndReservedUsd,0.1);
+    assert.doesNotMatch(budget.stdout,/SECRET_ID|SECRET_SAMPLE/);
     writeFileSync(file,'SECRET_SAMPLE INVALID');
     const bad=spawnSync(process.execPath,['scripts/report-quality.mjs',file],{encoding:'utf8'});
     assert.equal(bad.status,1); assert.doesNotMatch(bad.stderr,/SECRET_SAMPLE/);

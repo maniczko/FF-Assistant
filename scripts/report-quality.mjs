@@ -30,6 +30,25 @@ function stats(values) {
     p95:sorted[Math.ceil(sorted.length*0.95)-1] };
 }
 
+/** Local ledger figures are estimated and may include reservations, not provider billing. */
+export function summarizeBudgetLedger(ledger) {
+  const validMicros = n => Number.isSafeInteger(n) && n >= 0 && n <= 100000000000000;
+  if (!ledger || ledger.version !== 1 || !validDay(ledger.day) || !ledger.daily ||
+      !Number.isSafeInteger(ledger.daily.requests) || ledger.daily.requests < 0 || ledger.daily.requests > 1000000 || !validMicros(ledger.daily.micros) ||
+      !ledger.pending || typeof ledger.pending !== 'object' || Array.isArray(ledger.pending)) throw TypeError('invalid_ledger');
+  const pending = Object.values(ledger.pending);
+  if (pending.length > 10000 || pending.some(item=>!item || !validMicros(item.held))) throw TypeError('invalid_ledger');
+  const held = pending.reduce((total,item)=>total+item.held,0);
+  if (!Number.isSafeInteger(held)) throw TypeError('invalid_ledger');
+  let monthly = null;
+  if (ledger.monthly !== undefined) {
+    if (!ledger.monthly || !/^\d{4}-\d{2}$/.test(ledger.monthly.month) || !validDay(ledger.monthly.month+'-01') || ledger.monthly.month !== ledger.day.slice(0,7) || !validMicros(ledger.monthly.micros)) throw TypeError('invalid_ledger');
+    monthly = { monthUtc:ledger.monthly.month, estimatedAndReservedUsd:ledger.monthly.micros/1000000 };
+  }
+  return { ledgerDayUtc:ledger.day, daily:{ requests:ledger.daily.requests, estimatedAndReservedUsd:ledger.daily.micros/1000000 },
+    monthly, pendingReservations:pending.length, pendingHeldUsd:held/1000000, providerBillAvailable:false };
+}
+
 /** Aggregate only known fixed categories and numeric metrics; never echo source rows. */
 export function summarizeQuality(rows, { from = null, through = null } = {}) {
   if (!Array.isArray(rows) || rows.length > 100000) throw TypeError('invalid_samples');
@@ -65,11 +84,17 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const options = {};
     for (let i=3;i<process.argv.length;i+=2) {
       const flag=process.argv[i], value=process.argv[i+1];
-      if (!value || !['--from','--through'].includes(flag) || Object.hasOwn(options,flag)) throw Error('invalid_input');
+      if (!value || !['--from','--through','--ledger'].includes(flag) || Object.hasOwn(options,flag)) throw Error('invalid_input');
       options[flag]=value;
     }
     const data = JSON.parse(readFileSync(process.argv[2],'utf8').replace(/^\uFEFF/,''));
-    process.stdout.write(JSON.stringify(summarizeQuality(data,{from:options['--from'] ?? null,through:options['--through'] ?? null}),null,2)+'\n');
+    const report = summarizeQuality(data,{from:options['--from'] ?? null,through:options['--through'] ?? null});
+    let budget = null;
+    if (options['--ledger']) {
+      if (statSync(options['--ledger']).size > 16*1024*1024) throw Error('invalid_input');
+      budget = summarizeBudgetLedger(JSON.parse(readFileSync(options['--ledger'],'utf8').replace(/^\uFEFF/,'')));
+    }
+    process.stdout.write(JSON.stringify({ ...report, budget },null,2)+'\n');
   } catch {
     process.stderr.write('Cannot read valid diagnostic samples.\n');
     process.exitCode = 1;
