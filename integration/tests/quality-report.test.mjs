@@ -25,6 +25,20 @@ test('missing numbers are unknown and unexpected diagnostic strings cannot leak'
   assert.doesNotMatch(JSON.stringify(report),/private-content/);
   assert.throws(()=>summarizeQuality({}),/invalid_samples/);
 });
+test('period filtering uses Warsaw calendar days, and legacy samples are explicitly counted', () => {
+  const rows = [
+    {mode:'fireflies_desktop',outcome:'shown',recorded_at_utc:'2026-12-15T23:30:00.1234567Z',capture_ms:5},
+    {mode:'fireflies_desktop',outcome:'error',recorded_at_utc:'2026-12-15T22:30:00Z',capture_ms:10},
+    {mode:'fireflies_desktop',outcome:'shown',capture_ms:30},
+    {mode:'fireflies_desktop',outcome:'shown',recorded_at_utc:'2026-02-31T12:00:00Z',capture_ms:30}
+  ];
+  const report = summarizeQuality(rows,{from:'2026-12-16',through:'2026-12-16'});
+  assert.equal(report.samples,1); assert.equal(report.undatedSamples,2);
+  assert.equal(report.period.timeZone,'Europe/Warsaw'); assert.equal(report.metricsMs.capture_ms.p50,5);
+  assert.equal(summarizeQuality(rows).samples,4);
+  assert.throws(()=>summarizeQuality(rows,{from:'2026-02-30'}),/invalid_period/);
+  assert.throws(()=>summarizeQuality(rows,{from:'2026-12-17',through:'2026-12-16'}),/invalid_period/);
+});
 test('CLI emits only the sanitized report and handles invalid JSON without echoing content', () => {
   const dir=mkdtempSync(join(tmpdir(),'ff-quality-'));
   try {
@@ -32,6 +46,8 @@ test('CLI emits only the sanitized report and handles invalid JSON without echoi
     writeFileSync(file,JSON.stringify([{mode:'offline_demo',outcome:'shown',transcript:'SECRET_SAMPLE',capture_ms:15}]));
     const good=spawnSync(process.execPath,['scripts/report-quality.mjs',file],{encoding:'utf8'});
     assert.equal(good.status,0); assert.equal(JSON.parse(good.stdout).samples,1); assert.doesNotMatch(good.stdout,/SECRET_SAMPLE/);
+    const filtered=spawnSync(process.execPath,['scripts/report-quality.mjs',file,'--from','2026-12-16'],{encoding:'utf8'});
+    assert.equal(filtered.status,0); assert.equal(JSON.parse(filtered.stdout).samples,0); assert.equal(JSON.parse(filtered.stdout).undatedSamples,1);
     writeFileSync(file,'SECRET_SAMPLE INVALID');
     const bad=spawnSync(process.execPath,['scripts/report-quality.mjs',file],{encoding:'utf8'});
     assert.equal(bad.status,1); assert.doesNotMatch(bad.stderr,/SECRET_SAMPLE/);

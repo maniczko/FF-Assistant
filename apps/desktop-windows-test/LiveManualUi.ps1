@@ -1059,6 +1059,7 @@ public static class FfStdoutWakeup {
         try {
             $row = [ordered]@{
                 operation_id = $id; mode = $latencyMode; outcome = $outcome
+                recorded_at_utc = [DateTime]::UtcNow.ToString('o')
                 click_to_busy_card_ms = $null
                 click_to_capture_ms = $null; capture_ms = $null; restore_ms = $null
                 worker_spawn_ms = $null; observe_ms = $null; expand_ms = $null
