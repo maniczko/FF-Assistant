@@ -1,0 +1,39 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { summarizeQuality } from '../../scripts/report-quality.mjs';
+
+test('aggregates success, failures, p50 and p95 without raw conversation or identifiers', () => {
+  const data = Array.from({length:20},(_,i)=>({mode:'fireflies_desktop',outcome:'shown',capture_ms:i+1,
+    operation_id:'PRIVATE_ID', transcript:'PRIVATE_TRANSCRIPT', api_attempts:1}));
+  data.push({mode:'fireflies_desktop',outcome:'error',ai_diag:'ETIMEDOUT',capture_ms:-1, api_attempts:2});
+  data.push({mode:'unknown_PRIVATE',outcome:'shown',transcript:'PRIVATE_OTHER'});
+  const report = summarizeQuality(data);
+  assert.equal(report.samples,21); assert.equal(report.excludedSamples,1);
+  assert.equal(report.outcomes.shown,20); assert.equal(report.outcomes.error,1);
+  assert.deepEqual(report.metricsMs.capture_ms,{count:20,p50:10.5,p95:19});
+  assert.equal(report.diagnostics.ETIMEDOUT,1); assert.equal(report.apiAttempts,22);
+  assert.equal(report.costUsd,null); assert.equal(report.periodFilterAvailable,false);
+  assert.doesNotMatch(JSON.stringify(report),/PRIVATE/);
+});
+test('missing numbers are unknown and unexpected diagnostic strings cannot leak', () => {
+  const report = summarizeQuality([{mode:'offline_demo',outcome:'error',ai_diag:'private-content',capture_ms:Infinity}]);
+  assert.equal(report.apiAttempts,null); assert.equal(report.metricsMs.capture_ms.p95,null);
+  assert.doesNotMatch(JSON.stringify(report),/private-content/);
+  assert.throws(()=>summarizeQuality({}),/invalid_samples/);
+});
+test('CLI emits only the sanitized report and handles invalid JSON without echoing content', () => {
+  const dir=mkdtempSync(join(tmpdir(),'ff-quality-'));
+  try {
+    const file=join(dir,'samples.json');
+    writeFileSync(file,JSON.stringify([{mode:'offline_demo',outcome:'shown',transcript:'SECRET_SAMPLE',capture_ms:15}]));
+    const good=spawnSync(process.execPath,['scripts/report-quality.mjs',file],{encoding:'utf8'});
+    assert.equal(good.status,0); assert.equal(JSON.parse(good.stdout).samples,1); assert.doesNotMatch(good.stdout,/SECRET_SAMPLE/);
+    writeFileSync(file,'SECRET_SAMPLE INVALID');
+    const bad=spawnSync(process.execPath,['scripts/report-quality.mjs',file],{encoding:'utf8'});
+    assert.equal(bad.status,1); assert.doesNotMatch(bad.stderr,/SECRET_SAMPLE/);
+  } finally { rmSync(dir,{recursive:true,force:true}); }
+});
