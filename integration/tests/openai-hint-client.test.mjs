@@ -415,11 +415,46 @@ test('createPersistentHttpsTransport evicts idle keep-alive sockets after idleSo
   transportDefault.close();
   assert.equal(agentDefault.destroyed, true);
 
-  // 2) Real timer eviction test + busy socket does not get evicted while active
+  // 2) Timer-driven eviction with an injected scheduler and wall clock (deterministic).
+  // The scheduler keeps its own monotonic time, like libuv, separate from nowFn (Date.now).
+  const makeFakeTimers = () => {
+    let mono = 0;
+    let seq = 0;
+    const pending = new Map();
+    return {
+      setTimeout: (fn, ms) => {
+        const handle = { id: ++seq, unref() {} };
+        pending.set(handle, { fn, due: mono + Math.max(1, ms) });
+        return handle;
+      },
+      clearTimeout: handle => { pending.delete(handle); },
+      tick(ms) {
+        const target = mono + ms;
+        for (;;) {
+          let next = null;
+          for (const [h, t] of pending) {
+            if (t.due <= target && (!next || t.due < next[1].due || (t.due === next[1].due && h.id < next[0].id))) next = [h, t];
+          }
+          if (!next) break;
+          pending.delete(next[0]);
+          mono = next[1].due;
+          next[1].fn();
+        }
+        mono = target;
+      },
+      get pendingCount() { return pending.size; }
+    };
+  };
+  const fake = makeFakeTimers();
+  let wall = 500000;
+  let sockInUse = null;
   const agentTimer = makeMockAgent();
   const transportTimer = createPersistentHttpsTransport({
     idleSocketMs: 40,
     agent: agentTimer,
+    nowFn: () => wall,
+    setTimeoutFn: fake.setTimeout,
+    clearTimeoutFn: fake.clearTimeout,
     httpsImpl: {
       request: (_opts, _cb) => {
         const req = new EventEmitter();
@@ -433,19 +468,55 @@ test('createPersistentHttpsTransport evicts idle keep-alive sockets after idleSo
   const sockIdle = makeMockSocket();
   agentTimer.freeSockets['api.openai.com:443'] = [sockIdle];
   agentTimer.emit('free', sockIdle);
-  await new Promise(r => setTimeout(r, 85));
-  assert.equal(sockIdle.destroyed, true);
+  wall += 39; fake.tick(39);
+  assert.equal(sockIdle.destroyed, false);
+  wall += 1; fake.tick(1);
+  assert.equal(sockIdle.destroyed, true, 'timer evicts the socket once idleSocketMs has elapsed');
+  assert.equal(sockIdle.destroyCount, 1);
+  assert.equal(fake.pendingCount, 0);
   assert.equal(transportTimer.hasFreeKeepAliveSocket(), false);
 
-  const sockInUse = makeMockSocket();
+  // 2b) The timer fires on its 40 ms while the wall clock still reads 39 ms (libuv's ms
+  // monotonic clock and Date.now() truncate from different bases). That one-tick skew used to
+  // drop the eviction for good; the socket must still be evicted once the remainder elapses.
+  const sockSkew = makeMockSocket();
+  agentTimer.freeSockets['api.openai.com:443'] = [sockSkew];
+  agentTimer.emit('free', sockSkew);
+  wall += 39; fake.tick(40);
+  assert.equal(sockSkew.destroyed, false);
+  assert.equal(fake.pendingCount, 1, 'early-fired timer re-arms for the remainder');
+  wall += 1; fake.tick(1);
+  assert.equal(sockSkew.destroyed, true, 'socket evicted after the clock-skew remainder');
+  assert.equal(fake.pendingCount, 0);
+
+  // 2c) A socket taken for a request is marked busy and is not evicted while active.
+  sockInUse = makeMockSocket();
   agentTimer.freeSockets['api.openai.com:443'] = [sockInUse];
   agentTimer.emit('free', sockInUse);
   // Immediately mark busy via fetchFn socket assignment and remove from free pool as Agent does
+  assert.equal(fake.pendingCount, 1);
   transportTimer.fetchFn('https://api.openai.com/v1/responses', { body: '{}' });
+  assert.equal(fake.pendingCount, 0, 'taking the socket for a request cancels its idle timer');
   delete agentTimer.freeSockets['api.openai.com:443'];
-  await new Promise(r => setTimeout(r, 70));
+  wall += 100; fake.tick(100);
   assert.equal(sockInUse.destroyed, false);
+  assert.equal(fake.pendingCount, 0);
   transportTimer.close();
+
+  // 3) Smoke test on real timers: wait for the socket's 'close' with a generous bound
+  // instead of a fixed sleep, so scheduler slack on a loaded runner cannot fail it.
+  const agentReal = makeMockAgent();
+  const transportReal = createPersistentHttpsTransport({ idleSocketMs: 40, agent: agentReal });
+  const sockReal = makeMockSocket();
+  const closed = new Promise(r => sockReal.once('close', () => r(true)));
+  agentReal.freeSockets['api.openai.com:443'] = [sockReal];
+  agentReal.emit('free', sockReal);
+  let bound;
+  const evicted = await Promise.race([closed, new Promise(r => { bound = setTimeout(() => r(false), 5000); })]);
+  clearTimeout(bound);
+  assert.equal(evicted, true, 'idle socket evicted on real timers within 5 s');
+  assert.equal(sockReal.destroyCount, 1);
+  transportReal.close();
 });
 
 test('createPersistentHttpsTransport clears prewarmPending on res close and req close', () => {
