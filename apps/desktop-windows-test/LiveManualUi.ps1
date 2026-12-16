@@ -3122,7 +3122,8 @@ public static class FfStdoutWakeup {
                 if ($list[$k].Id -ceq 'answer-short' -or [string]$list[$k].Shortcut -ieq 'Ctrl+Alt+7') {
                     $curU = if ($null -ne $list[$k].PSObject.Properties['UseNotion']) { [bool]$list[$k].UseNotion } else { $false }
                     $nextState = -not $curU
-                    $list[$k].UseNotion = $nextState
+                    # Older/default command entries may lack UseNotion; plain assignment would throw.
+                    $list[$k] | Add-Member -NotePropertyName UseNotion -NotePropertyValue $nextState -Force
                     $changed = $true
                 }
             }
