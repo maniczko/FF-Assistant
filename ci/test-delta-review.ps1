@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 if ([Threading.Thread]::CurrentThread.ApartmentState -ne 'STA') { throw 'STA required.' }
 Add-Type -AssemblyName PresentationFramework
 $root = Split-Path -Parent $PSScriptRoot
-. (Join-Path $root 'apps\desktop-windows-test\ConversationState.ps1')
+. (Join-Path $root 'scripts\FirefliesDeltaReview.ps1')
 $prev = [pscustomobject]@{MeetingId='meeting-a';Transcript='previous sentence.'}
 $hidden = Get-FirefliesDeltaReview -CurrentText 'private current' -MeetingId 'meeting-a' -PreviousState $prev
 if ($hidden.Status -cne 'SOURCE_UNVERIFIED' -or $hidden.ProcessedText -or $hidden.CandidateText -or $hidden.SendAllowed) { throw 'Unverified source leaked text.' }
