@@ -133,7 +133,7 @@ test('FF-234: 20-sample PL/EN benchmark compares 5 variants under $2.00 PoC budg
   assert.ok(guard.getWalletStatus().pocSpentUsd <= config.wallet.pocMaxUsd);
 });
 
-test('FF-231 / FF-232 PowerShell scripts run offline self-test & WASAPI probe cleanly on Windows', () => {
+test('FF-231 / FF-232 PowerShell scripts run offline self-test & WASAPI probe cleanly on Windows', { skip: process.platform !== 'win32' && 'Windows PowerShell only' }, () => {
   const discPath = path.resolve('scripts/Test-CoachDiscovery.ps1').replace(/'/g, "''");
   const wasapiPath = path.resolve('scripts/Test-WasapiCoachProbe.ps1').replace(/'/g, "''");
   const combined = spawnSync('powershell.exe', [
