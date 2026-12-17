@@ -90,6 +90,10 @@ export function computeVadAndAcoustics({
         voicedFrames: 0,
         pitchMeanHz: null,
         pitchStdDevHz: null,
+        pitchStabilityPct: null,
+        spectralCentroidHz: null,
+        warmthLowBandRatio: null,
+        paceSpikeCount: 0,
         estimatedZcr: 0,
         phraseCount: 0,
         avgPhraseMs: 0,
@@ -209,13 +213,32 @@ export function computeVadAndAcoustics({
     return offsetMap.length ? offsetMap[offsetMap.length - 1].originalEndMs : target;
   };
 
-  // Pure-Node F0 pitch estimation (autocorrelation 75-350 Hz) + zero-crossing rate over active frames
+  // Pure-Node F0 pitch estimation (autocorrelation 75-350 Hz), windowed DFT spectral warmth/centroid & ZCR
   const pitchSamplesHz = [];
   const framePitchHz = new Array(totalFrames).fill(null);
   let zcrSum = 0;
   let zcrCount = 0;
   const minLag = Math.max(16, Math.floor(sampleRateHz / 350));
   const maxLag = Math.min(samplesPerFrame - 1, Math.ceil(sampleRateHz / 75));
+  const spectralBandsHz = [160, 240, 340, 460, 680, 980, 1400, 1950, 2600, 3400].filter(hz => hz < sampleRateHz * 0.48);
+  const hann = new Float64Array(samplesPerFrame);
+  for (let i = 0; i < samplesPerFrame; i += 1) {
+    hann[i] = samplesPerFrame > 1 ? 0.5 * (1 - Math.cos((2 * Math.PI * i) / (samplesPerFrame - 1))) : 1;
+  }
+  const cosTables = spectralBandsHz.map(hz => {
+    const arr = new Float64Array(samplesPerFrame);
+    const w = (2 * Math.PI * hz) / sampleRateHz;
+    for (let i = 0; i < samplesPerFrame; i += 1) arr[i] = hann[i] * Math.cos(w * i);
+    return arr;
+  });
+  const sinTables = spectralBandsHz.map(hz => {
+    const arr = new Float64Array(samplesPerFrame);
+    const w = (2 * Math.PI * hz) / sampleRateHz;
+    for (let i = 0; i < samplesPerFrame; i += 1) arr[i] = hann[i] * Math.sin(w * i);
+    return arr;
+  });
+  const bandPowerSums = new Array(spectralBandsHz.length).fill(0);
+  let spectralFrameCount = 0;
 
   for (let f = 0; f < totalFrames; f += 1) {
     if (!active[f]) continue;
@@ -234,6 +257,22 @@ export function computeVadAndAcoustics({
     }
     zcrSum += zeroCrossings / samplesPerFrame;
     zcrCount += 1;
+
+    if (energy0 > 1e-4 && spectralBandsHz.length > 0) {
+      for (let b = 0; b < spectralBandsHz.length; b += 1) {
+        const cTbl = cosTables[b];
+        const sTbl = sinTables[b];
+        let re = 0;
+        let im = 0;
+        for (let i = 0; i < samplesPerFrame; i += 1) {
+          const x = pcm16Samples[start + i] / 32768;
+          re += x * cTbl[i];
+          im += x * sTbl[i];
+        }
+        bandPowerSums[b] += re * re + im * im;
+      }
+      spectralFrameCount += 1;
+    }
 
     if (energy0 > 1e-4 && maxLag > minLag) {
       let bestLag = -1;
@@ -267,10 +306,42 @@ export function computeVadAndAcoustics({
 
   let pitchMeanHz = null;
   let pitchStdDevHz = null;
+  let pitchStabilityPct = null;
   if (pitchSamplesHz.length) {
     const mean = meanOf(pitchSamplesHz);
     pitchMeanHz = Number(mean.toFixed(1));
     pitchStdDevHz = Number(stdDevOf(pitchSamplesHz, mean).toFixed(2));
+    if (pitchSamplesHz.length >= 2) {
+      let smoothTransitions = 0;
+      for (let i = 1; i < pitchSamplesHz.length; i += 1) {
+        const jumpRatio = Math.abs(pitchSamplesHz[i] - pitchSamplesHz[i - 1]) / Math.max(60, pitchSamplesHz[i - 1]);
+        if (jumpRatio <= 0.25) smoothTransitions += 1;
+      }
+      pitchStabilityPct = Math.round((smoothTransitions / (pitchSamplesHz.length - 1)) * 100);
+    } else {
+      pitchStabilityPct = 100;
+    }
+  }
+
+  let spectralCentroidHz = null;
+  let warmthLowBandRatio = null;
+  if (spectralFrameCount > 0 && spectralBandsHz.length > 0) {
+    let totalBandPower = 0;
+    let weightedFreqSum = 0;
+    let lowChestPower = 0;
+    let highTensionPower = 0;
+    for (let b = 0; b < spectralBandsHz.length; b += 1) {
+      const p = bandPowerSums[b];
+      const hz = spectralBandsHz[b];
+      totalBandPower += p;
+      weightedFreqSum += p * hz;
+      if (hz <= 450) lowChestPower += p;
+      else if (hz >= 1000) highTensionPower += p;
+    }
+    if (totalBandPower > 1e-9) {
+      spectralCentroidHz = Math.round(weightedFreqSum / totalBandPower);
+      warmthLowBandRatio = Number((lowChestPower / Math.max(1e-6, highTensionPower)).toFixed(2));
+    }
   }
   const estimatedZcr = zcrCount ? Number((zcrSum / zcrCount).toFixed(4)) : 0;
 
@@ -370,12 +441,20 @@ export function computeVadAndAcoustics({
   let syllableRateHz = null;
   let syllableRateStdDev = null;
   let paceVariabilityPct = null;
+  let paceSpikeCount = 0;
   if (phraseSyllableRates.length) {
     const rateMean = meanOf(phraseSyllableRates);
     const rateStd = phraseSyllableRates.length >= 2 ? stdDevOf(phraseSyllableRates, rateMean) : 0;
     syllableRateHz = Number(rateMean.toFixed(2));
     syllableRateStdDev = Number(rateStd.toFixed(2));
     paceVariabilityPct = rateMean > 0 ? Math.round((rateStd / rateMean) * 100) : 0;
+    for (let i = 1; i < phraseSyllableRates.length; i += 1) {
+      const prev = phraseSyllableRates[i - 1];
+      const curr = phraseSyllableRates[i];
+      if (prev > 0 && ((curr - prev) / prev >= 0.3 || curr >= rateMean * 1.32)) {
+        paceSpikeCount += 1;
+      }
+    }
   }
 
   // Audio Quality / SNR / Clipping Gate
@@ -438,6 +517,10 @@ export function computeVadAndAcoustics({
       voicedFrames: speechDbs.length,
       pitchMeanHz,
       pitchStdDevHz,
+      pitchStabilityPct,
+      spectralCentroidHz,
+      warmthLowBandRatio,
+      paceSpikeCount,
       estimatedZcr,
       phraseCount,
       avgPhraseMs,

@@ -689,6 +689,9 @@ export function createCoachApiHandler({
         category: String(args.category || 'client_simulation'),
         prompt: String(args.prompt || ''),
         referenceAnswer: args.referenceAnswer ? String(args.referenceAnswer) : null,
+        passCriteria: args.passCriteria ? String(args.passCriteria) : null,
+        targetDurationSec: args.targetDurationSec !== undefined ? Number(args.targetDurationSec) : null,
+        referenceExcerpt: args.referenceExcerpt ? String(args.referenceExcerpt) : null,
         estimatedMinutes: Number(args.estimatedMinutes || 4),
         sourceReportId: args.sourceReportId ? String(args.sourceReportId) : null
       });

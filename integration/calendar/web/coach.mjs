@@ -25,7 +25,20 @@ let voiceBenchmarkMode = 'clevel';
 let activeFrameworkFilter = 'ALL';
 let activeAudioEl = null;
 let lastConsumedHandoffTs = '';
+let pendingTrainingScenario = null;
 const abPracticeByRecord = new Map();
+
+function launchAbTrainingFromReport(spec = {}) {
+  pendingTrainingScenario = {
+    title: spec.title || 'Ćwiczenie A/B z raportu',
+    prompt: spec.prompt || '',
+    referenceExcerpt: spec.referenceExcerpt || '',
+    passCriteria: spec.passCriteria || 'Czas <= 35 s · tempo 130–155 WPM · min. 2 pauzy >= 600 ms',
+    targetDurationSec: Number(spec.targetDurationSec || 35),
+    recordId: spec.recordId || selectedRecordId || undefined
+  };
+  void loadView('training_center');
+}
 
 const VOICE_PRESETS = {
   clevel: {
@@ -487,12 +500,24 @@ function renderDashboard(data, body) {
   body.append(cardSection('3 konkretne zmiany (Dowód → Akcja)', changes));
 
   if (rep.postMeetingSummary?.nextDayDrill) {
+    const ds = rep.postMeetingSummary.drillSpec || {};
     const drillBox = el('div', '', 'form-stack');
     drillBox.append(el('p', rep.postMeetingSummary.nextDayDrill));
-    const goTrain = el('button', `Rozpocznij SM-2 (${data.duePlan?.dueTotalCount ?? 0} kart) →`, 'btn-primary mini-btn');
+    if (ds.passCriteria) drillBox.append(el('div', `Kryterium zaliczenia (${ds.targetDurationSec || 35} s): ${ds.passCriteria}`, 'tip-box'));
+    const row = el('div', '', 'btn-row');
+    const goAb = el('button', 'Przećwicz teraz w A/B →', 'btn-primary mini-btn');
+    goAb.onclick = () => launchAbTrainingFromReport({
+      title: ds.title || 'Ćwiczenie dnia z raportu',
+      prompt: rep.postMeetingSummary.nextDayDrill,
+      referenceExcerpt: ds.referenceExcerpt || '',
+      passCriteria: ds.passCriteria || '',
+      targetDurationSec: ds.targetDurationSec || 35,
+      recordId: data.activeRecordId
+    });
+    const goTrain = el('button', `Talia SM-2 (${data.duePlan?.dueTotalCount ?? 0} kart)`, 'btn-accent mini-btn');
     goTrain.onclick = () => void loadView('training_center');
-    drillBox.append(el('div', '', 'btn-row'));
-    drillBox.lastChild.append(goTrain);
+    row.append(goAb, goTrain);
+    drillBox.append(row);
     body.append(cardSection('Ćwiczenie na kolejny dzień (5 min)', drillBox));
   }
 }
@@ -627,8 +652,19 @@ function renderMeetingReview(data, body) {
 
   body.append(cardSection(`4 bramki prowadzenia spotkania (ocena ${perf.overallScore ?? 'brak'}/5)`,
     gatesGrid,
-    el('p', rep.executiveCoach?.summary || '', 'muted-text')
+    el('p', perf.timeSavingTip ? `Rekomendacja oszczędności czasu: ${perf.timeSavingTip}` : (rep.executiveCoach?.summary || ''), 'muted-text')
   ));
+
+  const rm = rep.executiveCoach?.rhetoricMetrics || {};
+  const rmParts = [];
+  if (perf.blufLatencyAvgSec !== null && perf.blufLatencyAvgSec !== undefined) rmParts.push(`BLUF latency: śr. ${perf.blufLatencyAvgSec} s`);
+  if (rm.talkSharePct !== null && rm.talkSharePct !== undefined) rmParts.push(`Udział mowy (Talk/Listen): ${rm.talkSharePct}%`);
+  if (rm.hedgingPer100Words !== undefined) rmParts.push(`Wata / 100 słów: ${rm.hedgingPer100Words}`);
+  if (rm.openQuestionCount !== undefined) rmParts.push(`Pytania otwarte: ${rm.openQuestionCount}`);
+  if (rm.longestMonologueSec) rmParts.push(`Najdłuższy monolog: ${rm.longestMonologueSec} s`);
+  if (rmParts.length) {
+    body.append(cardSection('Metryki retoryki i sterowania spotkaniem', el('p', rmParts.join(' · '))));
+  }
 
   if ((perf.openDecisions || []).length) {
     body.append(cardSection('Co zostało bez decyzji / wymaga domknięcia', bulletList(perf.openDecisions, '')));
@@ -783,6 +819,27 @@ function renderVoiceCoach(data, body) {
     buildProsodyCanvas(obj.contour, abPracticeByRecord.get(data.activeRecordId || 'latest')?.practice?.contour || null)
   ));
 
+  const timbreGrid = el('div', '', 'gate-grid');
+  const tCentCard = el('div', '', 'gate-card');
+  const tRatio = obj.warmthLowBandRatio;
+  tCentCard.append(
+    el('span', obj.spectralCentroidHz ? `${obj.spectralCentroidHz} Hz · ciepło ${tRatio ?? 'n/a'}` : 'Brak PCM', `gate-badge ${tRatio >= 1.0 ? 'gate-ok' : (tRatio ? 'gate-warn' : 'gate-na')}`),
+    el('div', 'Barwa i rezonans (Centroid / Pasmo niskie)', 'wallet-title'),
+    el('p', obj.spectralCentroidHz ? `Centroid widmowy: ${obj.spectralCentroidHz} Hz · Wsp. rezonansu piersiowego: ${tRatio ?? 'n/a'} (>1.0 = osadzony głos).` : 'Wymaga WAV/PCM16.', 'muted-text')
+  );
+  const tStabCard = el('div', '', 'gate-card');
+  tStabCard.append(
+    el('span', obj.pitchStabilityPct !== null && obj.pitchStabilityPct !== undefined ? `Stabilność F0: ${obj.pitchStabilityPct}% · skoki tempa: ${obj.paceSpikeCount ?? 0}` : 'Brak PCM', `gate-badge ${(obj.paceSpikeCount ?? 0) > 2 ? 'gate-warn' : 'gate-ok'}`),
+    el('div', 'Stabilność tonu i tempa pod presją', 'wallet-title'),
+    el('p', obj.pitchStabilityPct !== null && obj.pitchStabilityPct !== undefined ? `Ciągłość F0: ${obj.pitchStabilityPct}% · Gwałtowne przyspieszenia fraz (>=30%): ${obj.paceSpikeCount ?? 0}.` : 'Wymaga WAV/PCM16.', 'muted-text')
+  );
+  timbreGrid.append(tCentCard, tStabCard);
+  const timbreChildren = [timbreGrid];
+  if (subj.timbreSummary) {
+    timbreChildren.push(el('div', `${subj.timbreScore ? `Ocena barwy: ${subj.timbreScore}/5 · ` : ''}${subj.timbreSummary}`, obj.qualityGrade === 'poor' ? 'diag-box' : 'tip-box'));
+  }
+  body.append(cardSection('Barwa, rezonans i stabilność głosu (FF-240)', ...timbreChildren));
+
   // Zero-cost A/B Rehearsal Lab
   const recKey = data.activeRecordId || 'latest';
   const recSt = data.recordingStatus || {};
@@ -926,7 +983,19 @@ function renderVoiceCoach(data, body) {
     }
     for (const fx of (subj.motorFixes || [])) {
       const fxCard = el('div', '', 'rewrite-card');
-      fxCard.append(el('div', `Korekta motoryczno-oddechowa: ${fx.title}`, 'wallet-title'));
+      const fxHdr = el('div', '', 'bench-hdr');
+      fxHdr.append(el('div', `Korekta motoryczno-oddechowa: ${fx.title}`, 'wallet-title'));
+      const fxTryBtn = el('button', 'Przećwicz w A/B →', 'mini-btn btn-accent');
+      fxTryBtn.onclick = () => launchAbTrainingFromReport({
+        title: `Voice Drill: ${fx.title}`,
+        prompt: fx.drill || fx.title,
+        passCriteria: `Target cue: „${fx.targetCue || 'Pauza i stabilny wydech'}” · brak spadków dB na końcach fraz`,
+        targetDurationSec: 30,
+        referenceExcerpt: fx.targetCue || '',
+        recordId: data.activeRecordId
+      });
+      fxHdr.append(fxTryBtn);
+      fxCard.append(fxHdr);
       if (fx.rootCause) fxCard.append(el('div', `Przyczyna fizyczna/rytmiczna: ${fx.rootCause}`, 'diag-box'));
       if (fx.drill) fxCard.append(el('p', `Ćwiczenie (1 min): ${fx.drill}`));
       if (fx.targetCue) fxCard.append(el('div', `Kotwica przed odpowiedzią: „${fx.targetCue}”`, 'tip-box'));
@@ -993,6 +1062,13 @@ function renderExecutiveCoach(data, body) {
   }
 
   const execHeaderChildren = [el('p', ex.summary || ''), dimGrid];
+  const rm = ex.rhetoricMetrics || {};
+  const perf = data.latestReport?.meetingPerformanceCoach || {};
+  const exMeta = [];
+  if (perf.blufLatencyAvgSec !== null && perf.blufLatencyAvgSec !== undefined) exMeta.push(`BLUF latency: ${perf.blufLatencyAvgSec} s`);
+  if (rm.talkSharePct !== null && rm.talkSharePct !== undefined) exMeta.push(`Talk/Listen: ${rm.talkSharePct}%`);
+  if (rm.hedgingPer100Words !== undefined) exMeta.push(`Wata/100 słów: ${rm.hedgingPer100Words}`);
+  if (exMeta.length) execHeaderChildren.push(el('p', exMeta.join(' · '), 'muted-text'));
   if (ex.dominantHabit?.name) {
     execHeaderChildren.push(el('div', `Główny nawyk do przepracowania${ex.dominantHabit.count ? ` (${ex.dominantHabit.count}x)` : ''}: ${ex.dominantHabit.name}${ex.dominantHabit.weeklyRule ? ` — Reguła: ${ex.dominantHabit.weeklyRule}` : ''}`, 'diag-box'));
   }
@@ -1029,6 +1105,16 @@ function renderExecutiveCoach(data, body) {
       pBtn.onclick = () => playAtSeconds(Math.round(rw.timestampMs / 1000));
       cardActions.append(pBtn);
     }
+    const tryBtn = el('button', 'Przećwicz A/B', 'mini-btn');
+    tryBtn.onclick = () => launchAbTrainingFromReport({
+      title: `Rewrite A/B (${rw.framework || 'BLUF'})`,
+      prompt: `Powiedz wersję Executive zamiast oryginału (${tsLabel || 'bez znacznika'})`,
+      referenceExcerpt: rw.improvedExecutiveVersion,
+      passCriteria: 'Czas <= 25 s · zachowane liczby i terminy · start od tezy (BLUF)',
+      targetDurationSec: 25,
+      recordId: data.activeRecordId
+    });
+    cardActions.append(tryBtn);
     const sBtn = el('button', '+ Karta SM-2', 'mini-btn btn-accent');
     sBtn.onclick = () => addRewriteToSm2({
       category: 'client_simulation',
@@ -1074,7 +1160,10 @@ function renderEnglishCoach(data, body) {
   for (const it of items) {
     const card = el('div', '', 'rewrite-card');
     const hdr = el('div', '', 'bench-hdr');
-    hdr.append(el('div', it.grammarRule || 'Business English', 'wallet-title'));
+    const ruleWrap = el('div');
+    ruleWrap.append(el('span', it.grammarRule || 'Business English', 'wallet-title'));
+    if (it.asrSuspect) ruleWrap.append(' ', el('span', 'Możliwy błąd ASR', 'gate-badge gate-warn'));
+    hdr.append(ruleWrap);
     const sBtn = el('button', '+ Karta SM-2', 'mini-btn btn-accent');
     sBtn.onclick = () => addRewriteToSm2({
       category: 'english_grammar',
@@ -1147,9 +1236,83 @@ function renderPolishCoach(data, body) {
     obsBox.append(card);
   }
   body.append(cardSection('Polish Coach — retoryka i precyzja języka', kpis, obsBox));
+
+  if ((pl.rewrites || []).length) {
+    const rwList = el('div', '', 'form-stack');
+    for (const rw of pl.rewrites) {
+      const card = el('div', '', 'rewrite-card');
+      const tsLabel = fmtMs(rw.timestampMs);
+      const hdr = el('div', '', 'bench-hdr');
+      hdr.append(el('div', `${tsLabel ? `[${tsLabel}] · ` : ''}Kategoria: ${rw.category || 'precyzja'}`, 'wallet-title'));
+      if (data.localAudioAvailable && rw.timestampMs !== null && rw.timestampMs !== undefined) {
+        const pb = el('button', `▶ ${tsLabel || '00:00'}`, 'mini-btn');
+        pb.onclick = () => playAtSeconds(Math.round(rw.timestampMs / 1000));
+        hdr.append(pb);
+      }
+      const cols = el('div', '', 'rewrite-cols');
+      cols.append(
+        el('div', `Oryginał PL:\n"${rw.originalUtterance}"`, 'quote-box before'),
+        el('div', `Wersja zwięzła:\n"${rw.conciseVersion}"`, 'quote-box'),
+      );
+      card.append(hdr, cols, el('div', `Wersja Executive PL:\n"${rw.executiveVersion}"`, 'quote-box after'));
+      if (rw.rationale) card.append(el('p', rw.rationale, 'muted-text'));
+      rwList.append(card);
+    }
+    body.append(cardSection('Przepisania z wypowiedzi PL → Executive PL', rwList));
+  }
 }
 
 function renderTrainingCenter(data, body) {
+  if (pendingTrainingScenario) {
+    const sc = pendingTrainingScenario;
+    const scBox = el('div', '', 'form-stack');
+    scBox.append(
+      el('div', `Aktywny scenariusz A/B · cel czasu: ${sc.targetDurationSec} s`, 'wallet-title'),
+      el('p', sc.prompt)
+    );
+    if (sc.referenceExcerpt) scBox.append(el('div', `Wzorzec do wypowiedzenia na głos:\n"${sc.referenceExcerpt}"`, 'quote-box after'));
+    if (sc.passCriteria) scBox.append(el('div', `Kryteria zaliczenia A/B: ${sc.passCriteria}`, 'tip-box'));
+    const recSt = data.recordingStatus || {};
+    const scConsentChk = el('input');
+    scConsentChk.type = 'checkbox';
+    scConsentChk.checked = sdSessionConsent;
+    scConsentChk.onchange = () => { sdSessionConsent = scConsentChk.checked; };
+    const scConsentLbl = el('label', '', 'form-inline');
+    scConsentLbl.append(scConsentChk, el('span', 'Zgoda na nagranie mikrofonu WASAPI (16 kHz WAV, $0.00 lokalnie)'));
+    const actRow = el('div', '', 'btn-row');
+    const startBtn = el('button', recSt.recording ? 'Nagrywanie w toku…' : `Nagraj próbę A/B (${sc.targetDurationSec} s)`, 'btn-primary');
+    startBtn.disabled = Boolean(recSt.recording);
+    startBtn.onclick = async () => {
+      sdSessionConsent = scConsentChk.checked;
+      const r = await coachApi({
+        action: 'stream_deck',
+        streamDeckAction: 'start_training',
+        profileId: $('profileSelect').value,
+        recordingConsent: scConsentChk.checked,
+        maxSeconds: Math.min(180, Math.max(20, sc.targetDurationSec + 15))
+      });
+      if (r.ok) showToast('Nagrywanie próby A/B uruchomione!');
+      else showToast(`Wstrzymano: ${r.reason || 'zaznacz zgodę w Settings'}`);
+      void loadView('training_center');
+    };
+    const stopBtn = el('button', '■ Stop i porównaj ($0.00)');
+    stopBtn.disabled = !recSt.recording;
+    stopBtn.onclick = async () => {
+      await coachApi({ action: 'stream_deck', streamDeckAction: 'stop_recording', profileId: $('profileSelect').value });
+      const cmp = await coachApi({ action: 'analyze_ab_practice', profileId: $('profileSelect').value, recordId: sc.recordId });
+      if (cmp.ok) {
+        abPracticeByRecord.set(sc.recordId || 'latest', cmp);
+        showToast('Próba A/B zmierzona! Zobacz szczegóły w Voice Coach lub zapisz postęp.');
+      }
+      void loadView('voice_coach');
+    };
+    const clrBtn = el('button', 'Zamknij scenariusz', 'mini-btn');
+    clrBtn.onclick = () => { pendingTrainingScenario = null; void loadView('training_center'); };
+    actRow.append(startBtn, stopBtn, clrBtn);
+    scBox.append(scConsentLbl, actRow);
+    body.append(cardSection(`Warsztat A/B: ${sc.title}`, scBox));
+  }
+
   const due = data.duePlan || { dueTotalCount: 0, selectedMinutes: 0, exercises: [] };
   const wrap = el('div');
   wrap.append(el('p', `Zaplanowane na dziś: ${due.exercises.length} z ${due.dueTotalCount} zaległych ćwiczeń (${due.selectedMinutes} min, SM-2).`, 'muted-text'));
@@ -1163,8 +1326,19 @@ function renderTrainingCenter(data, body) {
       el('div', `${ex.category} · ${ex.estimatedMinutes} min · interwał: ${ex.intervalDays || 0} d${sourceTxt}`, 'wallet-title'),
       el('p', ex.prompt)
     );
+    if (ex.passCriteria) card.append(el('div', `Kryterium zaliczenia: ${ex.passCriteria}`, 'tip-box'));
     if (ex.referenceAnswer) card.append(el('div', `Wzorzec docelowy: ${ex.referenceAnswer}`, 'quote-box after'));
     const btnRow = el('div', '', 'btn-row');
+    const drillBtn = el('button', 'Przećwicz A/B', 'mini-btn');
+    drillBtn.onclick = () => launchAbTrainingFromReport({
+      title: `Karta SM-2 (${ex.category})`,
+      prompt: ex.prompt,
+      referenceExcerpt: ex.referenceExcerpt || ex.referenceAnswer || '',
+      passCriteria: ex.passCriteria || '',
+      targetDurationSec: ex.targetDurationSec || 35,
+      recordId: data.activeRecordId
+    });
+    btnRow.append(drillBtn);
     for (const [label, q] of [['Powtórz (1)', 1], ['Trudne (3)', 3], ['Dobrze (4)', 4], ['Łatwo (5)', 5]]) {
       const b = el('button', label, q >= 4 ? 'btn-accent' : '');
       b.onclick = async () => {

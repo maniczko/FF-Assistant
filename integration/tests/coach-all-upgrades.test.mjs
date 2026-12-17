@@ -14,7 +14,8 @@ import { analyzeEnglishPronunciationLocal, assessWithAzureSpeech } from '../coac
 import { CoachOrchestrator, TERRA_REPORT_JSON_SCHEMA } from '../coach/coach-orchestrator.mjs';
 import { MockOfflineProvider, AstraAudioProvider } from '../coach/speech-analysis-provider.mjs';
 import { MAX_INLINE_AUDIO_BYTES } from '../coach/manual-audio-source.mjs';
-import { normalizeExecutiveDimensions } from '../coach/coach-report-engine.mjs';
+import { normalizeExecutiveDimensions, buildLocalCoachDraft, computeRhetoricMetrics } from '../coach/coach-report-engine.mjs';
+import { auditCoachReportQuality, auditCoachReportSuite } from '../coach/coach-quality-rubric-audit.mjs';
 import { serveCalendar } from '../calendar/server.mjs';
 
 test('Audio Quality Gate detects clean SNR + contour vs clipping distortion and low SNR', () => {
@@ -720,4 +721,225 @@ test('FF-249: 13 MiB WAV uploads via /v1/files and OpenAI Batch API uses .jsonl 
   assert.ok(deletedFileIds.includes('file-batch-jsonl-1'));
   assert.ok(deletedFileIds.includes('file-out-249'));
   assert.ok(deletedFileIds.includes('file-audio-13mb'));
+});
+
+test('FF-240: spectral warmth/centroid differentiates warm vs bright voice and poor quality blocks timbre scores', () => {
+  const sr = 16000;
+  const makeTone = (freqHz, amp = 9000) => {
+    const buf = new Int16Array(sr * 2);
+    for (let i = Math.round(0.4 * sr); i < sr * 2; i += 1) {
+      buf[i] = Math.round(amp * Math.sin((2 * Math.PI * freqHz * i) / sr));
+    }
+    return buf;
+  };
+  const warmRes = computeVadAndAcoustics({ pcm16Samples: makeTone(220), sampleRateHz: sr });
+  const sharpRes = computeVadAndAcoustics({ pcm16Samples: makeTone(1950), sampleRateHz: sr });
+
+  assert.ok(warmRes.objectiveMetrics.spectralCentroidHz > 0);
+  assert.ok(warmRes.objectiveMetrics.spectralCentroidHz < sharpRes.objectiveMetrics.spectralCentroidHz);
+  assert.ok(warmRes.objectiveMetrics.warmthLowBandRatio > sharpRes.objectiveMetrics.warmthLowBandRatio);
+  assert.ok(warmRes.objectiveMetrics.pitchStabilityPct >= 90);
+
+  const poorDraft = buildLocalCoachDraft({
+    meetingId: 'mtg-poor-240',
+    profileId: 'prywatne',
+    mode: 'audio_plus_transcript',
+    transcriptText: 'Speaker 1 00:02: Testujemy barwe glosu przy zlym mikrofonie.',
+    userSpeaker: 'Speaker 1',
+    durationMs: 10_000,
+    acousticMetrics: { ...warmRes.objectiveMetrics, qualityGrade: 'poor', paceWpm: 140 },
+    hasAudio: true,
+    rawAiReport: {
+      voiceCoach: {
+        status: 'evaluated',
+        subjectiveObservations: { dictionScore: 4.5, timbreScore: 4.5, timbreSummary: 'Nie powinno przejsc przy poor.' }
+      }
+    }
+  });
+  assert.equal(poorDraft.voiceCoach.audioQualityBlocked, true);
+  assert.equal(poorDraft.voiceCoach.subjectiveObservations.timbreScore, null);
+  assert.match(poorDraft.voiceCoach.subjectiveObservations.timbreSummary, /niewystarczaj/i);
+});
+
+test('FF-241/242/243: rhetoric metrics, waste fallback, bilingual PL/EN AI rewrites, fuzzy [MM:SS] & continuity work end-to-end', () => {
+  const transcript = [
+    'Speaker 1 00:10: No w sumie chyba mozemy ewentualnie zrobic wdrozenie w piątek dla klienta?',
+    'Speaker 1 00:25: Actually we are implementing this module since 3 weeks and the timeline is fixed on 15 May for 140 PLN.',
+    'Speaker 1 00:40: Jak mozemy przyspieszyc odbior bez ryzyka regresji?',
+    'Speaker 2 01:15: OK, zaakceptowane.'
+  ].join('\n');
+
+  const rm = computeRhetoricMetrics({ transcriptText: transcript, userSpeaker: 'Speaker 1', durationMs: 90_000 });
+  assert.ok(rm.talkSharePct > 80);
+  assert.ok(rm.hedgingCount >= 4);
+  assert.ok(rm.hedgingPer100Words > 5);
+  assert.equal(rm.openQuestionCount, 1);
+  assert.ok(rm.longestMonologueSec >= 20);
+  assert.ok(rm.blufLatencyAvgSec >= 1);
+
+  const prevReport = {
+    reportId: 'rep-prev',
+    executiveCoach: { overallScore: 3.5, dominantHabit: { name: 'Hedging przed teza' } },
+    postMeetingSummary: { topImprovements: ['Skracac wstepy BLUF'] }
+  };
+
+  const draft = buildLocalCoachDraft({
+    meetingId: 'mtg-rhetoric-241',
+    profileId: 'onedynamics',
+    mode: 'audio_plus_transcript',
+    transcriptText: transcript,
+    userSpeaker: 'Speaker 1',
+    durationMs: 60_000,
+    acousticMetrics: {
+      paceWpm: 146, avgPauseMs: 520, pitchMeanHz: 132, pitchStdDevHz: 34, pitchStabilityPct: 92,
+      spectralCentroidHz: 620, warmthLowBandRatio: 1.45, paceSpikeCount: 0, dynamicRangeDb: 18,
+      hesitationCount: 1, rhetoricalCount: 3, snrDb: 24, qualityGrade: 'good'
+    },
+    hasAudio: true,
+    previousReport: prevReport,
+    rawAiReport: {
+      executiveCoach: {
+        overallScore: 4.0,
+        summary: 'Wyrazny progres BLUF, warto wyciac asekuracje na starcie.',
+        dimensions: {
+          clarity: { score: 4.5, evidenceQuote: 'Jak mozemy przyspieszyc odbior bez ryzyka regresji?', assessment: 'Dobre pytanie.' },
+          conciseness: { score: 2.5, evidenceQuote: 'No w sumie chyba mozemy ewentualnie zrobic wdrozenie', assessment: 'Zbyt duzo waty.' },
+          executivePresence: { score: 4.0, evidenceQuote: 'OK', assessment: 'Dobry ton.' },
+          decisionCommunication: { score: 4.0, evidenceQuote: 'w piątek', assessment: 'Konkret.' }
+        },
+        rewrites: [{
+          timestampMs: null,
+          originalUtterance: 'No w sumie yyy chyba mozemy ewentualnie zrobic wdrozenie w piątek',
+          improvedExecutiveVersion: 'Rekomenduje wdrozenie w piątek.',
+          framework: 'BLUF',
+          weaknessReason: 'Hedging obniza sile decyzji.',
+          rationale: 'Prowadzenie od rekomendacji.'
+        }]
+      },
+      voiceCoach: {
+        status: 'evaluated',
+        objectiveMeasurements: { fillerWordCount: 1 },
+        subjectiveObservations: {
+          dictionScore: 4.2,
+          intonationScore: 4.0,
+          sentenceEndingsQualityScore: 4.1,
+          timbreScore: 4.2,
+          timbreSummary: '00:10–00:40 – stabilny glos piersiowy z lekko przyspieszonym wstępem.',
+          notes: [
+            '00:10–00:25 – dobre podparcie oddechowe.',
+            '09:59–10:15 – halucynowana notatka spoza nagrania.'
+          ]
+        }
+      },
+      englishCoach: {
+        items: [{
+          originalUtterance: 'we are implementing this module since 3 weeks',
+          correctedVersion: 'we have been implementing this module for 3 weeks',
+          professionalVersion: 'We have been implementing this module over the past three weeks.',
+          executiveVersion: 'Implementation is entering week 3 with on-track milestones for 15 May.',
+          errorExplanation: 'Polish present-tense calque ("od 3 tygodni"); requires Present Perfect Continuous + for.',
+          grammarRule: 'Present Perfect Continuous + for/since',
+          additionalExamples: ['We have been running this rollout for three weeks.'],
+          drillExercise: 'Say the executive update 3 times in under 12 seconds.',
+          asrSuspect: false
+        }]
+      },
+      polishCoach: {
+        status: 'evaluated',
+        overallScore: 3.5,
+        clarityScore: 3.5,
+        corpSpeakCount: 1,
+        observations: ['Usun zbitke „no w sumie chyba ewentualnie”.'],
+        rewrites: [{
+          timestampMs: null,
+          originalUtterance: 'No w sumie chyba mozemy ewentualnie zrobic wdrozenie w piątek dla klienta?',
+          conciseVersion: 'Mozemy wdrozyc rozwiazanie w piątek.',
+          executiveVersion: 'Rekomenduje wdrozenie produkcyjne w piątek.',
+          category: 'precyzja',
+          rationale: 'Jasny tryb decyzyjny.'
+        }]
+      },
+      meetingPerformanceCoach: {
+        overallScore: 3.5,
+        goalAchieved: true,
+        ownersAssigned: false,
+        deadlinesSpecified: true,
+        openDecisions: ['Brak właściciela odbioru na piątek'],
+        estimatedWasteMinutes: 0
+      },
+      postMeetingSummary: {
+        topImprovements: ['Wycinanie hedgingu'],
+        topActions: ['Rozpoczynaj status od tezy'],
+        nextDayDrill: 'Powiedz aktualizacje statusu bez slowa chyba/moze.'
+      }
+    }
+  });
+
+  // Fuzzy timestamp matched despite "yyy" filler and punctuation variance
+  assert.equal(draft.executiveCoach.rewrites.length, 1);
+  assert.equal(draft.executiveCoach.rewrites[0].timestampMs, 10_000);
+  // Out-of-bounds voice note (09:59 > 60s duration) stripped cleanly
+  assert.equal(draft.voiceCoach.subjectiveObservations.notes.length, 1);
+  // Continuity auto-filled from previousReport
+  assert.equal(draft.executiveCoach.continuityCheck.previousFocus, 'Hedging przed teza');
+  assert.equal(draft.executiveCoach.continuityCheck.verdict, 'Poprawa');
+  // Waste minutes auto-computed > 0 when AI returned 0 despite high hedging + open decision
+  assert.ok(draft.meetingPerformanceCoach.estimatedWasteMinutes > 0);
+  assert.ok(draft.meetingPerformanceCoach.estimatedWasteCostPln > 0);
+  // Polish & English coaching fields
+  assert.equal(draft.polishCoach.dictionScore, 4.2);
+  assert.equal(draft.polishCoach.rewrites.length, 1);
+  assert.equal(draft.polishCoach.rewrites[0].timestampMs, 10_000);
+  assert.ok(draft.englishCoach.items.some(i => /Present Perfect Continuous/i.test(i.grammarRule)));
+  // FF-244 measurable drillSpec
+  assert.ok(draft.postMeetingSummary.drillSpec.passCriteria.length > 10);
+  assert.ok(draft.postMeetingSummary.drillSpec.targetDurationSec >= 15);
+
+  // FF-245 Paid-Coach Quality Rubric Audit must return GO
+  const passAudit = auditCoachReportQuality(draft, {
+    transcriptText: transcript,
+    durationMs: 60_000,
+    requireContinuity: true
+  });
+  assert.equal(passAudit.goNoGo, 'GO', `Expected GO, got violations: ${passAudit.violations.join(', ')}`);
+  assert.ok(passAudit.overallScore >= 4.0);
+});
+
+test('FF-244 / FF-245: TrainingPlanner persists passCriteria and rubric auditor rejects flat 3/5 or leaked text_only metrics', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ff-244-245-'));
+  const vault = new CoachProfileVault({ rootDir: dir, masterSecret: 'secret-ff244-test-0123456789' });
+  const planner = new TrainingPlanner({ vault });
+  const cardRes = planner.addCustomCard({
+    profileId: 'prywatne',
+    category: 'bluf_summary',
+    prompt: 'Powiedz decyzje w pierwszych 5 sekundach.',
+    passCriteria: 'Czas <= 25 s · tempo 135–155 WPM · zero wypełniaczy',
+    targetDurationSec: 25,
+    referenceExcerpt: 'Rekomenduje uruchomienie wdrozenia we wtorek.'
+  });
+  assert.equal(cardRes.added, true);
+  assert.equal(cardRes.card.passCriteria, 'Czas <= 25 s · tempo 135–155 WPM · zero wypełniaczy');
+  assert.equal(cardRes.card.targetDurationSec, 25);
+
+  const flatBadReport = {
+    analysisMode: 'text_only',
+    executiveCoach: {
+      overallScore: 3,
+      dimensions: { clarity: 3, conciseness: 3, executivePresence: 3, decisionCommunication: 3 },
+      rewrites: []
+    },
+    voiceCoach: { status: 'evaluated', objectiveMeasurements: { paceWpm: 150 }, subjectiveObservations: {} },
+    englishCoach: { status: 'not_applicable', items: [] },
+    polishCoach: { status: 'evaluated', observations: [] },
+    meetingPerformanceCoach: {},
+    postMeetingSummary: {}
+  };
+  const failAudit = auditCoachReportQuality(flatBadReport);
+  assert.equal(failAudit.goNoGo, 'NO_GO');
+  assert.ok(failAudit.violations.includes('text_only_voice_metrics_not_blocked'));
+  assert.ok(failAudit.violations.includes('flat_3_of_5_scores_without_evidence'));
+
+  const suite = auditCoachReportSuite([{ id: 'bad-1', report: flatBadReport }]);
+  assert.equal(suite.goNoGo, 'NO_GO');
+  assert.equal(suite.goCount, 0);
 });

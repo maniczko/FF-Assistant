@@ -28,7 +28,7 @@ const DIMENSION_ENTRY_SCHEMA = {
 export const TERRA_REPORT_JSON_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['executiveCoach', 'polishCoach', 'meetingPerformanceCoach', 'postMeetingSummary'],
+  required: ['executiveCoach', 'englishCoach', 'polishCoach', 'meetingPerformanceCoach', 'postMeetingSummary'],
   properties: {
     executiveCoach: {
       type: 'object',
@@ -113,40 +113,105 @@ export const TERRA_REPORT_JSON_SCHEMA = {
         }
       }
     },
+    englishCoach: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['items'],
+      properties: {
+        items: {
+          type: 'array',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            required: [
+              'originalUtterance',
+              'correctedVersion',
+              'professionalVersion',
+              'executiveVersion',
+              'errorExplanation',
+              'grammarRule',
+              'additionalExamples',
+              'drillExercise',
+              'asrSuspect'
+            ],
+            properties: {
+              originalUtterance: { type: 'string' },
+              correctedVersion: { type: 'string' },
+              professionalVersion: { type: 'string' },
+              executiveVersion: { type: 'string' },
+              errorExplanation: { type: 'string' },
+              grammarRule: { type: 'string' },
+              additionalExamples: { type: 'array', items: { type: 'string' } },
+              drillExercise: { type: 'string' },
+              asrSuspect: { type: 'boolean' }
+            }
+          }
+        }
+      }
+    },
     polishCoach: {
       type: 'object',
       additionalProperties: false,
-      required: ['status', 'overallScore', 'dictionScore', 'clarityScore', 'corpSpeakCount', 'observations'],
+      required: ['status', 'overallScore', 'dictionScore', 'clarityScore', 'corpSpeakCount', 'observations', 'rewrites'],
       properties: {
         status: { type: 'string', enum: ['evaluated', 'not_applicable'] },
         overallScore: { type: 'number', minimum: 1, maximum: 5 },
         dictionScore: { type: 'null' },
         clarityScore: { type: 'number', minimum: 1, maximum: 5 },
         corpSpeakCount: { type: 'integer' },
-        observations: { type: 'array', items: { type: 'string' } }
+        observations: { type: 'array', items: { type: 'string' } },
+        rewrites: {
+          type: 'array',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['timestampMs', 'originalUtterance', 'conciseVersion', 'executiveVersion', 'category', 'rationale'],
+            properties: {
+              timestampMs: { type: ['integer', 'null'] },
+              originalUtterance: { type: 'string' },
+              conciseVersion: { type: 'string' },
+              executiveVersion: { type: 'string' },
+              category: { type: 'string' },
+              rationale: { type: 'string' }
+            }
+          }
+        }
       }
     },
     meetingPerformanceCoach: {
       type: 'object',
       additionalProperties: false,
-      required: ['overallScore', 'goalAchieved', 'ownersAssigned', 'deadlinesSpecified', 'openDecisions', 'estimatedWasteMinutes'],
+      required: ['overallScore', 'goalAchieved', 'ownersAssigned', 'deadlinesSpecified', 'openDecisions', 'estimatedWasteMinutes', 'blufLatencyAvgSec', 'timeSavingTip'],
       properties: {
         overallScore: { type: 'number', minimum: 1, maximum: 5 },
         goalAchieved: { type: 'boolean' },
         ownersAssigned: { type: 'boolean' },
         deadlinesSpecified: { type: 'boolean' },
         openDecisions: { type: 'array', items: { type: 'string' } },
-        estimatedWasteMinutes: { type: 'number' }
+        estimatedWasteMinutes: { type: 'number' },
+        blufLatencyAvgSec: { type: 'number' },
+        timeSavingTip: { type: 'string' }
       }
     },
     postMeetingSummary: {
       type: 'object',
       additionalProperties: false,
-      required: ['topImprovements', 'topActions', 'nextDayDrill'],
+      required: ['topImprovements', 'topActions', 'nextDayDrill', 'drillSpec'],
       properties: {
         topImprovements: { type: 'array', items: { type: 'string' } },
         topActions: { type: 'array', items: { type: 'string' } },
-        nextDayDrill: { type: 'string' }
+        nextDayDrill: { type: 'string' },
+        drillSpec: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['title', 'passCriteria', 'targetDurationSec', 'referenceExcerpt'],
+          properties: {
+            title: { type: 'string' },
+            passCriteria: { type: 'string' },
+            targetDurationSec: { type: 'integer' },
+            referenceExcerpt: { type: 'string' }
+          }
+        }
       }
     }
   }
@@ -160,7 +225,7 @@ export function buildHybridTerraInstruction({
   const prevLine = continuityHint
     ? `\nPREVIOUS_LESSON_GOALS: ${continuityHint}\nCheck whether those goals improved in this meeting and fill executiveCoach.continuityCheck.`
     : '\nNo prior lesson goals stored: set executiveCoach.continuityCheck.verdict to "Brak danych".';
-  return `Act as a senior 1-on-1 C-level Executive Communication Coach analyzing ONLY "${userSpeaker}" in this business meeting (language: ${language === 'en' ? 'English' : 'Polish/English matching transcript'}).${prevLine}
+  return `Act as a senior 1-on-1 C-level Executive Communication, Rhetoric & Bilingual Coach analyzing ONLY "${userSpeaker}" in this business meeting (language: ${language === 'en' ? 'English' : 'Polish/English matching transcript'}).${prevLine}
 Scoring Rubric (1.0 to 5.0 in 0.5 steps — NEVER flatten every score to 3.0; differentiate genuine strengths from weaknesses using exact evidence):
 - 1.0–1.5: Critical ambiguity, no decision/thesis, passive hedging, loses room control.
 - 2.0–2.5: Operational detail dump before main point; reactive wording; unclear ownership.
@@ -194,25 +259,31 @@ Return STRICT JSON matching the schema with keys:
       rationale
     }]
   }
-- polishCoach: { status: "evaluated", overallScore (1.0-5.0 step 0.5), dictionScore: null, clarityScore (1.0-5.0 step 0.5), corpSpeakCount, observations (array of rhetorical/stylistic/hedging findings in Polish — NEVER rate ASR transcription typos as diction errors!) }
-- meetingPerformanceCoach: { overallScore (1.0-5.0 step 0.5), goalAchieved (bool), ownersAssigned (bool), deadlinesSpecified (bool), openDecisions (array of 0-4 unclosed decisions in Polish), estimatedWasteMinutes (realistic integer minutes recoverable via tighter framing, 0 only if zero digressions) }
-- postMeetingSummary: { topImprovements (array of 3 in Polish), topActions (array of 3 actionable steps in Polish), nextDayDrill (1 concrete 5-min exercise in Polish) }
+- englishCoach: { items: [{ originalUtterance (EXACT verbatim English phrase spoken by ${userSpeaker}; empty array if no English spoken), correctedVersion, professionalVersion, executiveVersion, errorExplanation (identify PL->EN calques, tense/collocation issues, NEVER penalize Polish accent unless intelligibility breaks), grammarRule, additionalExamples (1-2 short examples), drillExercise, asrSuspect (true ONLY if awkward wording is likely an ASR transcription glitch rather than speaker error) }] }
+- polishCoach: { status: "evaluated", overallScore (1.0-5.0 step 0.5), dictionScore: null, clarityScore (1.0-5.0 step 0.5), corpSpeakCount, observations (array of rhetorical/stylistic/hedging findings in Polish — NEVER rate ASR transcription typos as diction errors!), rewrites: [{ timestampMs, originalUtterance (EXACT verbatim Polish quote from ${userSpeaker}), conciseVersion, executiveVersion, category ("skladnia"|"korpokalka"|"powtorzenie"|"precyzja"), rationale }] }
+- meetingPerformanceCoach: { overallScore (1.0-5.0 step 0.5), goalAchieved (bool), ownersAssigned (bool), deadlinesSpecified (bool), openDecisions (array of 0-4 unclosed decisions in Polish), estimatedWasteMinutes (realistic integer minutes recoverable from digressions/repeats/late BLUF, 0 only if zero digressions), blufLatencyAvgSec (estimated average seconds before main point/recommendation), timeSavingTip (concrete Polish sentence explaining how to shorten this meeting by X min) }
+- postMeetingSummary: { topImprovements (array of 3 in Polish), topActions (array of 3 actionable steps in Polish), nextDayDrill (1 concrete 5-min exercise in Polish), drillSpec: { title, passCriteria (measurable targets e.g. "czas <= 30 s, tempo 135-155 WPM, min. 2 pauzy >= 600 ms"), targetDurationSec (integer 20-90), referenceExcerpt (target script to speak aloud) } }
 Rules: NEVER invent quotes not present verbatim in SOURCE_TEXT; preserve all numbers/dates; NEVER output medical diagnoses; do not expose personal or client names.`;
 }
 
 export function buildHybridAstraInstruction({ userSpeaker = 'Speaker 1', vadMetrics = null } = {}) {
-  const dspHint = vadMetrics
-    ? `\nObjective DSP telemetry for this clip (use only as factual grounding, zero medical diagnoses): avgPause=${vadMetrics.avgPauseMs}ms, shortHesitations=${vadMetrics.hesitationCount ?? 0}, rhetoricalPauses=${vadMetrics.rhetoricalCount ?? 0}, longestBreathRun=${((vadMetrics.maxBreathRunMs || 0) / 1000).toFixed(1)}s, sentenceEndVolumeDrops=${vadMetrics.endingFadeCount ?? 0}, terminalUptalk=${vadMetrics.endingUptalkCount ?? 0}, pitchStdDev=${vadMetrics.pitchStdDevHz ?? 'n/a'}Hz, paceSpreadPct=${vadMetrics.paceVariabilityPct ?? 'n/a'}%.`
+  const qualityWarn = vadMetrics?.qualityGrade === 'poor'
+    ? '\nAUDIO_QUALITY_POOR: Input audio has severe noise or clipping. Do NOT fabricate acoustic praise; report the recording issue in timbreSummary and keep scores conservative.'
     : '';
-  return `Act as an experienced 1-on-1 Voice & Executive Presence Coach listening carefully to "${userSpeaker}". Focus ONLY on vocal delivery, breathing support, articulation, pace, pauses, intonation, monotony vs modulation, audible filler words ("yyy", "eee", "no", word repeats), and energy at sentence endings.${dspHint}
+  const dspHint = vadMetrics
+    ? `\nObjective DSP telemetry for this clip (use only as factual grounding, zero medical diagnoses): avgPause=${vadMetrics.avgPauseMs}ms, shortHesitations=${vadMetrics.hesitationCount ?? 0}, rhetoricalPauses=${vadMetrics.rhetoricalCount ?? 0}, longestBreathRun=${((vadMetrics.maxBreathRunMs || 0) / 1000).toFixed(1)}s, sentenceEndVolumeDrops=${vadMetrics.endingFadeCount ?? 0}, terminalUptalk=${vadMetrics.endingUptalkCount ?? 0}, pitchStdDev=${vadMetrics.pitchStdDevHz ?? 'n/a'}Hz, pitchStabilityPct=${vadMetrics.pitchStabilityPct ?? 'n/a'}%, spectralCentroidHz=${vadMetrics.spectralCentroidHz ?? 'n/a'}, warmthLowBandRatio=${vadMetrics.warmthLowBandRatio ?? 'n/a'}, paceSpreadPct=${vadMetrics.paceVariabilityPct ?? 'n/a'}%, paceSpikes=${vadMetrics.paceSpikeCount ?? 0}.${qualityWarn}`
+    : '';
+  return `Act as an experienced 1-on-1 Voice, Resonance & Executive Presence Coach listening carefully to "${userSpeaker}". Focus ONLY on vocal delivery, chest resonance vs vocal tension/tightness, breathing support, articulation, pace stability under objection/pressure, pauses, intonation, monotony vs modulation, audible filler words ("yyy", "eee", "no", word repeats), and energy at sentence endings.${dspHint}
 Return STRICT JSON with key:
 - voiceCoach: {
     status: "evaluated",
     objectiveMeasurements: { fillerWordCount (integer count of audible filler words/hesitations heard in audio) },
     subjectiveObservations: {
-      dictionScore (1-5),
-      intonationScore (1-5),
-      sentenceEndingsQualityScore (1-5),
+      dictionScore (1.0-5.0),
+      intonationScore (1.0-5.0),
+      sentenceEndingsQualityScore (1.0-5.0),
+      timbreScore (1.0-5.0, chest placement/resonance & relaxed throat vs pinched/strained tone),
+      timbreSummary (1-2 concise Polish sentences describing vocal resonance, warmth vs tension and pace stability under pressure anchored in timestamps, zero medical diagnosis),
       strengthToKeep (1 concise Polish strength the speaker should preserve),
       motorFixes: [{
         title (Polish vocal/breathing issue name),
@@ -289,30 +360,36 @@ export class CoachOrchestrator {
     }, null, 2), { encoding: 'utf8', mode: 0o600 });
   }
 
-  _loadPreviousCoachContext(profileId) {
+  _getLatestVaultReport(profileId) {
     try {
       const ids = this.vault.listProfileRecordIds({ profileId, kind: 'reports' });
       const recs = [];
       for (const id of ids) {
+        if (String(id).startsWith('__')) continue;
         try {
           const rec = this.vault.readEncryptedRecord({ profileId, kind: 'reports', recordId: id });
           if (rec?.report) recs.push(rec.report);
         } catch {}
       }
-      if (!recs.length) return '';
+      if (!recs.length) return null;
       recs.sort((a, b) => String(a.generatedAtUtc || '').localeCompare(String(b.generatedAtUtc || '')));
-      const latest = recs[recs.length - 1];
-      const parts = [];
-      if (latest.executiveCoach?.dominantHabit?.name) {
-        parts.push(`Main habit=${latest.executiveCoach.dominantHabit.name}`);
-      }
-      const imps = (latest.postMeetingSummary?.topImprovements || []).slice(0, 3);
-      if (imps.length) parts.push(`Goals=${imps.join('; ')}`);
-      if (latest.postMeetingSummary?.nextDayDrill) parts.push(`Drill=${latest.postMeetingSummary.nextDayDrill}`);
-      return parts.join(' | ').slice(0, 500);
+      return recs[recs.length - 1];
     } catch {
-      return '';
+      return null;
     }
+  }
+
+  _loadPreviousCoachContext(profileId) {
+    const latest = this._getLatestVaultReport(profileId);
+    if (!latest) return '';
+    const parts = [];
+    if (latest.executiveCoach?.dominantHabit?.name) {
+      parts.push(`Main habit=${latest.executiveCoach.dominantHabit.name}`);
+    }
+    const imps = (latest.postMeetingSummary?.topImprovements || []).slice(0, 3);
+    if (imps.length) parts.push(`Goals=${imps.join('; ')}`);
+    if (latest.postMeetingSummary?.nextDayDrill) parts.push(`Drill=${latest.postMeetingSummary.nextDayDrill}`);
+    return parts.join(' | ').slice(0, 500);
   }
 
   async runPipeline({
@@ -730,6 +807,7 @@ export class CoachOrchestrator {
       azureAssessment
     });
 
+    const previousReport = this._getLatestVaultReport(profileId);
     const validatedReport = buildLocalCoachDraft({
       meetingId,
       profileId,
@@ -740,7 +818,8 @@ export class CoachOrchestrator {
       acousticMetrics: acousticWithPace,
       rawAiReport: aiResult?.rawReport || null,
       hasAudio: Boolean(audioMeta),
-      pronunciationProfile
+      pronunciationProfile,
+      previousReport
     });
 
     if (reservationId) {
@@ -878,7 +957,8 @@ export class CoachOrchestrator {
       durationMs: st.durationMs || 0,
       acousticMetrics: st.vadMetrics || null,
       rawAiReport: combinedRaw,
-      hasAudio: true
+      hasAudio: true,
+      previousReport: this._getLatestVaultReport(st.profileId)
     });
 
     if (st.reservationId) {
