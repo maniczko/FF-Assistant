@@ -24,7 +24,7 @@
     {"id": "h15", "cat": "question_to_user", "lang": "en", "meeting": "1:1", "text": "Just to confirm, the price includes maintenance?", "expect": "auto"},
     {"id": "h16", "cat": "question_to_user", "lang": "pl", "meeting": "group", "text": "Iwo, ty prowadzisz ten projekt, prawda? Kiedy będzie demo?", "expect": "auto"},
     {"id": "h17", "cat": "question_to_user", "lang": "en", "meeting": "group", "text": "Over to you, Iwo. What's your take?", "expect": "auto"},
-    {"id": "h18", "cat": "question_to_user", "lang": "pl", "meeting": "group", "text": "A jak to wygląda u ciebie?", "prevSelf": true, "expect": "auto"},
+    {"id": "h18", "cat": "question_to_user", "lang": "pl", "meeting": "group", "text": "A jak to wygląda u ciebie?", "prevSelf": true, "expect": "offer", "note": "FF-114: in a group, turn order alone does not prove the addressee"},
 
     {"id": "h19", "cat": "action_to_user", "lang": "pl", "meeting": "1:1", "text": "Podeślij mi proszę link do repozytorium.", "expect": "auto"},
     {"id": "h20", "cat": "action_to_user", "lang": "pl", "meeting": "1:1", "text": "Będę wdzięczny za informację do czwartku.", "expect": "auto"},

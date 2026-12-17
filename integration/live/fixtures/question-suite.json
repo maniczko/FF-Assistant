@@ -53,9 +53,9 @@
     {"id": "q44", "cat": "question_to_user", "lang": "pl", "meeting": "group", "text": "Pytanie do Iwo: kiedy będzie gotowa wycena?", "expect": "auto"},
     {"id": "q45", "cat": "question_to_user", "lang": "pl", "meeting": "group", "text": "Jak oceniasz to ryzyko, Iwo?", "expect": "auto"},
     {"id": "q46", "cat": "question_to_user", "lang": "en", "meeting": "group", "text": "Iwo, what do you think about the new scope?", "expect": "auto"},
-    {"id": "q47", "cat": "question_to_user", "lang": "pl", "meeting": "group", "text": "A co ty na to?", "prevSelf": true, "expect": "auto"},
-    {"id": "q48", "cat": "question_to_user", "lang": "pl", "meeting": "group", "text": "Możesz to rozwinąć?", "prevSelf": true, "expect": "auto"},
-    {"id": "q49", "cat": "question_to_user", "lang": "en", "meeting": "group", "text": "Could you elaborate on that?", "prevSelf": true, "expect": "auto"},
+    {"id": "q47", "cat": "question_to_user", "lang": "pl", "meeting": "group", "text": "A co ty na to?", "prevSelf": true, "expect": "offer", "note": "FF-114: in a group, turn order alone does not prove the addressee"},
+    {"id": "q48", "cat": "question_to_user", "lang": "pl", "meeting": "group", "text": "Możesz to rozwinąć?", "prevSelf": true, "expect": "offer", "note": "FF-114: in a group, turn order alone does not prove the addressee"},
+    {"id": "q49", "cat": "question_to_user", "lang": "en", "meeting": "group", "text": "Could you elaborate on that?", "prevSelf": true, "expect": "offer", "note": "FF-114: in a group, turn order alone does not prove the addressee"},
     {"id": "q50", "cat": "question_to_user", "lang": "pl", "meeting": "group", "text": "Iwo, a jak wygląda sprawa z licencjami?", "expect": "auto"},
 
     {"id": "a01", "cat": "action_to_user", "lang": "pl", "meeting": "1:1", "text": "Prześlij proszę ofertę do piątku.", "expect": "auto"},

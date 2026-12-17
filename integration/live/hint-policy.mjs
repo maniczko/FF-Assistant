@@ -18,7 +18,8 @@ import { createHash } from 'node:crypto';
 export const POLICY_DEFAULTS = Object.freeze({
   cooldownMs: 20_000,
   windowMs: 600_000,
-  maxPerWindow: 6,          // auto starts + offers shown per 10 minutes
+  maxPerWindow: 6,          // automatic starts per 10 minutes
+  maxOffersPerWindow: 10,   // FF-116 offers shown per 10 minutes (an offer sends nothing; it only costs attention)
   dedupeWindowMs: 300_000,
   dedupeThreshold: 0.6,
   echoWindowMs: 120_000,
@@ -91,20 +92,26 @@ export function createHintPolicy({ now = Date.now, ...options } = {}) {
     return out;
   }
 
-  function start(turn, classification, key, t, extra = {}) {
+  function start(turn, classification, key, t, extra = {}, kind = 'auto') {
     const jobId = `j${++seq}`;
     const invalidate = [...(extra.invalidate || []), ...invalidateShown('superseded')];
     active = { jobId, turnId: turn.turnId, key, startedAt: t };
-    triggers.push({ turnId: turn.turnId, key, at: t, kind: 'auto' });
-    count('start');
+    if (kind === 'accepted') {
+      // The trigger is already recorded as an offer; mark it so the auto budget and cooldown ignore it.
+      const rec = triggers.find(x => x.turnId === turn.turnId && x.kind === 'offer');
+      if (rec) rec.kind = 'accepted'; else triggers.push({ turnId: turn.turnId, key, at: t, kind });
+    } else triggers.push({ turnId: turn.turnId, key, at: t, kind });
+    count(kind === 'accepted' ? 'start_accepted' : 'start');
     return Object.freeze({ action: 'start', jobId, turnId: turn.turnId, intent: classification.intent,
       cancel: Object.freeze(extra.cancel || []), invalidate: Object.freeze(invalidate) });
   }
 
   function admit(turn, classification, key, t, extra) {
     const recent = triggers.filter(x => t - x.at < o.windowMs);
-    if (recent.length >= o.maxPerWindow) return drop('budget');
-    if (classification.trigger === 'offer') {
+    const isOffer = classification.trigger === 'offer';
+    if (isOffer ? recent.filter(x => x.kind !== 'auto').length >= o.maxOffersPerWindow
+      : recent.filter(x => x.kind === 'auto').length >= o.maxPerWindow) return drop(isOffer ? 'offer_budget' : 'budget');
+    if (isOffer) {
       triggers.push({ turnId: turn.turnId, key, at: t, kind: 'offer' });
       count('offer');
       return Object.freeze({ action: 'offer', turnId: turn.turnId, intent: classification.intent,
@@ -157,6 +164,24 @@ export function createHintPolicy({ now = Date.now, ...options } = {}) {
       }
       return admit(turn, classification, key, t, extra);
     },
+
+    /**
+     * FF-116: the user accepted an offer for `turn`. The user asked for it, so the auto cooldown,
+     * budget and queue do not apply; the single-flight rule does: a running job is cancelled.
+     */
+    accept(turn, classification) {
+      const t = now();
+      prune(t);
+      if (paused) return drop('paused');
+      if (!turn || turn.isSelf) return drop('invalid');
+      const extra = { cancel: [] };
+      if (active) { extra.cancel.push({ jobId: active.jobId, reason: 'superseded_by_user' }); count('cancel_superseded_by_user'); active = null; }
+      if (queued) { queued = null; count('drop_superseded'); }
+      return start(turn, classification, topicKey(turn.text), t, extra, 'accepted');
+    },
+
+    /** The user dismissed an offer: it stays recorded, so the same question is not offered again (dedupe). */
+    dismiss() { count('offer_dismissed'); },
 
     /** A closed turn was corrected (turn.revised). Returns jobs to cancel / hints to invalidate. */
     revise(turnId) {

@@ -90,7 +90,7 @@ test('FF-115 validity: expiry, revised question while generating, late result, e
   assert.deepEqual([echo.action, echo.reason], ['drop', 'echo_of_hint']);
 
   // revision of the source question while the answer is being generated
-  const pipeline = createAutoTriggerPipeline({ selfSpeakerLabels: ['Ja'], participants: P2 });
+  const pipeline = createAutoTriggerPipeline({ selfSpeakerLabels: ['Ja'], participants: P2, mode: 'auto' });
   pipeline.ingest({ chunkId: 'q', speakerLabel: 'Klient', text: 'Czy możemy przesunąć termin o tydzień?', startSeconds: 0, endSeconds: 2 }, 2000);
   const [started] = pipeline.poll(3000).filter(x => x.type === 'hint.start');
   assert.ok(started);
@@ -103,7 +103,7 @@ test('FF-115 validity: expiry, revised question while generating, late result, e
   assert.deepEqual([late.deliver, late.reason], [false, 'stale_job'], 'the answer to the old wording is never shown');
 });
 
-test('FF-115: afterthought replaces the hint, offers obey the budget, own speech never triggers', () => {
+test('FF-115: afterthought replaces the hint, offers obey their own budget, own speech never triggers', () => {
   let now = 0;
   const p = createHintPolicy({ now: () => now });
   const s = p.consider(T('t1', 'Wyślesz mi raport?'), AUTO);
@@ -113,11 +113,25 @@ test('FF-115: afterthought replaces the hint, offers obey the budget, own speech
   assert.deepEqual(after.cancel.map(c => c.jobId), [s.jobId]);
 
   now = 100_000;
-  const q = createHintPolicy({ now: () => now, maxPerWindow: 3 });
+  const q = createHintPolicy({ now: () => now, maxOffersPerWindow: 3 });
   const res = ['Kto prowadzi integrację z bankiem?', 'Jaki jest termin odbioru dokumentacji?', 'Ile kosztuje dodatkowa licencja?', 'Gdzie jest repozytorium testów?']
     .map((text, i) => { now = 100_000 + i * 30_000; return q.consider(T(`o${i}`, text), OFFER); });
   assert.deepEqual(res.map(r => r.action), ['offer', 'offer', 'offer', 'drop']);
-  assert.equal(res[3].reason, 'budget');
+  assert.equal(res[3].reason, 'offer_budget');
+  // FF-116: offers have their own budget; a spent offer budget does not block an automatic hint.
+  now += 30_000;
+  assert.equal(q.consider(T('o9', 'Wyślesz mi umowę do piątku?'), AUTO).action, 'start');
+  // …and automatic hints do not use up the offer budget.
+  now = 0;
+  const b = createHintPolicy({ now: () => now, maxOffersPerWindow: 1 });
+  for (const [i, text] of ['Wyślesz mi raport kosztów?', 'Przygotujesz prezentację dla zarządu?'].entries()) {
+    now = i * 60_000;
+    const s = b.consider(T(`a${i}`, text), AUTO);
+    assert.equal(s.action, 'start');
+    b.complete(s.jobId, { ok: true });
+  }
+  now = 130_000;
+  assert.equal(b.consider(T('b1', 'Kto prowadzi integrację z bankiem?'), OFFER).action, 'offer');
 
   assert.equal(createHintPolicy().consider(T('x', 'Czy to działa?', { isSelf: true }), AUTO).reason, 'own_speech');
   assert.ok(similarity(topicKey('Czy możemy przesunąć termin o tydzień?'), topicKey('Przesuniemy termin o tydzień?')) >= 0.6);
@@ -144,7 +158,7 @@ test('FF-115: an afterthought re-runs the hint on the merged question; a second 
 });
 
 test('FF-115 LC-Q21: pause cancels work and analyses nothing; stop forgets history', () => {
-  const pipeline = createAutoTriggerPipeline({ selfSpeakerLabels: ['Ja'], participants: P2 });
+  const pipeline = createAutoTriggerPipeline({ selfSpeakerLabels: ['Ja'], participants: P2, mode: 'auto' });
   pipeline.ingest({ chunkId: 'a', speakerLabel: 'Klient', text: 'Kto zatwierdza budżet na drugi etap?', startSeconds: 0, endSeconds: 2 }, 2000);
   const [s] = pipeline.poll(3000).filter(x => x.type === 'hint.start');
   const paused = pipeline.pause();

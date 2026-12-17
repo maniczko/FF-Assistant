@@ -8,7 +8,9 @@ import { fileURLToPath } from 'node:url';
 import { loadSuite } from '../live/eval-question-suite.mjs';
 import { replayConversation } from './live-replay-helper.mjs';
 
-export function simulatePilotHour(suitePath, { minutes = 60, questionEveryMin = 5 } = {}) {
+// mode 'auto' (FF-115/117) or 'semi' (FF-116). In semi mode a simulated user decides on each offer:
+// accept = 'questions' clicks only offers on real questions, 'all' clicks every offer, 'none' clicks nothing.
+export function simulatePilotHour(suitePath, { minutes = 60, questionEveryMin = 5, mode = 'auto', accept = 'questions' } = {}) {
   const suite = loadSuite(suitePath);
   const questions = suite.items.filter(i => i.cat === 'question_to_user' && i.meeting === '1:1');
   const distractors = suite.items.filter(i => i.expect === 'none' && i.meeting === '1:1' && !i.self && !i.overlap && !i.incomplete);
@@ -29,9 +31,10 @@ export function simulatePilotHour(suitePath, { minutes = 60, questionEveryMin = 
       script.push({ speaker: 'Klient', text: distractors[d++ % distractors.length].text, at });
     }
   }
-  const r = replayConversation(script, { participants: ['Ja', 'Klient'] });
   // Map each action back to the utterance(s) it came from via chunk ids (u<index>).
   const kindOf = a => (a.chunkIds.map(c => truth.get(Number(c.slice(1)))).includes('question') ? 'question' : 'other');
+  const acceptOffer = mode !== 'semi' || accept === 'none' ? null : (accept === 'all' ? () => true : o => kindOf(o) === 'question');
+  const r = replayConversation(script, { participants: ['Ja', 'Klient'], mode, acceptOffer });
   const startedOn = r.starts.map(kindOf);
   const offeredOn = r.offers.map(kindOf);
   const cancelled = r.cancels.length;
@@ -44,6 +47,7 @@ export function simulatePilotHour(suitePath, { minutes = 60, questionEveryMin = 
   const unwantedOffer = offeredOn.filter(v => v !== 'question').length;
   const per10 = x => Math.round((x / (minutes / 10)) * 100) / 100;
   return {
+    mode, accept: mode === 'semi' ? accept : null, paidRequests: r.starts.length,
     minutes, utterances: script.length, questions: asked, distractorPool: distractors.length,
     hintsStarted: r.starts.length, questionsAnswered: hit, recall: Math.round((hit / asked) * 1000) / 1000,
     unwantedAuto, unwantedAutoPer10Min: per10(unwantedAuto), unwantedOffer, unwantedOfferPer10Min: per10(unwantedOffer),
@@ -54,6 +58,10 @@ export function simulatePilotHour(suitePath, { minutes = 60, questionEveryMin = 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const base = new URL('../live/fixtures/', import.meta.url);
   for (const f of ['question-suite.json', 'question-suite-holdout.json']) {
-    console.log(f, JSON.stringify(simulatePilotHour(fileURLToPath(new URL(f, base))), null, 1));
+    for (const [mode, accept] of [['auto'], ['semi', 'questions'], ['semi', 'none'], ['semi', 'all']]) {
+      const r = simulatePilotHour(fileURLToPath(new URL(f, base)), { mode, accept });
+      const { policy, ...rest } = r;
+      console.log(f, JSON.stringify(rest));
+    }
   }
 }

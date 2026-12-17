@@ -40,7 +40,8 @@ const IMPERATIVE = /\b(prosze o|prosilbym o|prosilabym o|wyslij|przeslij|podesli
 const NEED_BY = /\b(potrzebuje(?:my)?|potrzebowal(?:bym|abym|ibysmy)|we need|i need)\b(?!\s+to\b).*\b(do|na|przed|by|before|until)\s+(jutra|dzis|dzisiaj|konca|poniedzialku|wtorku|srody|czwartku|piatku|soboty|niedzieli|tomorrow|today|eod|end of|monday|tuesday|wednesday|thursday|friday|\d)/;
 
 // Not a request for help: small talk, meeting logistics, back-channel.
-const SMALLTALK = /^(?:(?:a|i|no)\s+)?(jak sie (?:masz|macie|czujesz)|co slychac|jak (?:minal|tam) (?:weekend|urlop|dzien)|how are (?:you|things)|how(?:'s| is| was) (?:it going|your (?:day|weekend))|sorry,? (?:can|could) you repeat|(?:czy )?(?:slychac|widac) mnie|(?:czy )?(?:slyszycie|slyszysz|widzicie|widzisz) mnie|(?:czy )?(?:widzicie|widzisz) (?:moj|mój) ekran|(?:czy )?moge (?:udostepnic|pokazac|wspoldzielic) (?:ekran|prezentacje|slajdy)|can i share (?:my )?(?:screen|slides)|can (?:you|everyone) (?:hear|see) (?:me|my screen)|do you see my screen|is my (?:screen|audio) (?:ok|visible)|(?:jestescie|jestesmy)(?: (?:wszyscy|juz|juz wszyscy|w komplecie))?[?.!]*$|are we all here|mozemy zaczynac|can we start|zaczynamy)\b/;
+// A greeting in front ('Dzień dobry, możemy zaczynać?') does not change what the sentence is.
+const SMALLTALK = /^(?:(?:dzien dobry|dobry wieczor|czesc|hej|witam|witajcie|hello|hi|good morning|good afternoon)[,!.]?\s+(?:\p{L}+,\s+)?)?(?:(?:a|i|no)\s+)?(jak sie (?:masz|macie|czujesz)|co slychac|jak (?:minal|tam) (?:weekend|urlop|dzien)|how are (?:you|things)|how(?:'s| is| was) (?:it going|your (?:day|weekend))|sorry,? (?:can|could) you repeat|(?:czy )?(?:slychac|widac) mnie|(?:czy )?(?:slyszycie|slyszysz|widzicie|widzisz) mnie|(?:czy )?(?:widzicie|widzisz) (?:moj|mój) ekran|(?:czy )?moge (?:udostepnic|pokazac|wspoldzielic) (?:ekran|prezentacje|slajdy)|can i share (?:my )?(?:screen|slides)|can (?:you|everyone) (?:hear|see) (?:me|my screen)|do you see my screen|is my (?:screen|audio) (?:ok|visible)|(?:jestescie|jestesmy)(?: (?:wszyscy|juz|juz wszyscy|w komplecie))?[?.!]*$|are we all here|mozemy zaczynac|can we start|zaczynamy)\b/u;
 const BACKCHANNEL = /^(tak|nie|no|aha|okej|ok|jasne|serio|naprawde|prawda|right|really|yes|no|yeah|ok(?:ay)?|sure|got it|exactly|dokladnie|rozumiem|mhm|hmm)[.?!]*$/;
 // Rhetorical / discourse questions.
 const TAG_Q = /(,\s*|\s)(prawda|nie|no nie|tak|wiesz|wiecie|right|isn'?t it|aren'?t they|don'?t you think|you know|yeah|ok|okej)\s*\?\s*$/;
@@ -54,6 +55,12 @@ const SECOND_SG = /\b(mozesz|moglbys|moglabys|masz|wiesz|myslisz|sadzisz|uwazasz
 // Bare 'was' is left out: it is also English 'was'. 'dla was', 'u was' … still count.
 const SECOND_PL = /\b(mozecie|macie|wiecie|myslicie|sadzicie|uwazacie|zrobicie|wyslecie|chcecie|planujecie|wasz|wasza|wasze|wam|(?:dla|u|od|do|przez|z) was)\b/;
 const EN_YOU = /\b(you|your|yours)\b/;
+
+// FF-114: the speaker label is a hint, not proof.
+// Fireflies' placeholder labels for speakers it could not identify.
+const GENERIC_LABEL = /^(?:speaker|mowca|uczestnik|participant|unknown|nieznany|guest|gosc)\s*[-_#]?\s*\d*$/;
+// A question someone else asked, passed on ("Szef zapytał, czy zdążycie…"): who must answer is not clear.
+const REPORTED_Q = /\b(?:zapytal|zapytala|spytal|spytala|pytal|pytala|pyta|pytaja|asked|asks|was asking|is asking|wants to know|chce wiedziec|chca wiedziec)\b(?:\s+\p{L}+){0,3}\s*[:,]?\s*["„“]?\s*(?:czy|whether|if|co|kiedy|jak|ile|what|when|how)\b/u;
 
 // 'No i co teraz? Teraz czekamy…' – the next sentence opens with a content word of the question: the speaker answers it.
 function echoesQuestion(question, next) {
@@ -96,12 +103,22 @@ function nameForms(name) {
  * @param {{ selfNames?: string[], participants?: string[], previousSpeakerIsSelf?: boolean }} [ctx]
  *   selfNames: how others address the user (first name, nickname); participants: all speaker labels in the meeting;
  *   previousSpeakerIsSelf: the turn just before this one was the user's (a 2nd-person reply is then most likely to them).
+ *   rosterDeclared: participants come from the meeting's declared list, not only from labels seen so far
+ *   (default: true when participants are given). FF-114: without it a "1:1" may just be a third person who has not spoken.
+ * @returns frozen { intent, addressee, trigger, confidence, reasons, addresseeBasis, uncertain, uncertainty }
  */
-export function classifyTurn(turn, { selfNames = [], participants = [], previousSpeakerIsSelf = false } = {}) {
+export function classifyTurn(turn, { selfNames = [], participants = [], previousSpeakerIsSelf = false, rosterDeclared } = {}) {
   const reasons = [];
+  const uncertainty = [];
+  // addresseeBasis: how the addressee was found — 'explicit' (a name or a group marker in the
+  // text), 'inferred' (only from speaker labels / turn order), 'none' (not found).
+  let addresseeBasis = 'none';
   const result = (intent, addressee, trigger, confidence) => Object.freeze({
     intent, addressee, trigger, confidence: Math.round(Math.max(0, Math.min(1, confidence)) * 100) / 100,
-    reasons: Object.freeze(reasons.slice())
+    reasons: Object.freeze(reasons.slice()),
+    addresseeBasis,
+    uncertain: uncertainty.length > 0,
+    uncertainty: Object.freeze(uncertainty.slice())
   });
   if (!turn || typeof turn.text !== 'string') return result('none', 'unknown', 'none', 0);
   if (turn.isSelf) { reasons.push('own_speech'); return result('none', 'unknown', 'none', 1); }
@@ -159,15 +176,35 @@ export function classifyTurn(turn, { selfNames = [], participants = [], previous
   const otherForms = new Set(others.flatMap(nameForms));
   let addressee = 'unknown';
   const voc = [...vocativeNames(sentences[focusIdx]), ...(focusIdx > 0 ? vocativeNames(sentences[0]) : [])];
-  if (voc.some(n => selfForms.has(n))) { addressee = 'user'; reasons.push('named_user'); }
-  else if (voc.some(n => otherForms.has(n))) { addressee = 'other'; reasons.push('named_other'); }
-  else if (GROUP.test(focus) || REQUEST_2PL.test(focus) || SECOND_PL.test(focus)) { addressee = 'group'; reasons.push('group_address'); }
+  const namesUser = voc.some(n => selfForms.has(n));
+  const namesOther = voc.some(n => otherForms.has(n));
+  if (namesUser && namesOther) { addressee = 'group'; addresseeBasis = 'explicit'; reasons.push('named_user_and_other'); uncertainty.push('conflicting_names'); }
+  else if (namesUser) { addressee = 'user'; addresseeBasis = 'explicit'; reasons.push('named_user'); }
+  else if (namesOther) { addressee = 'other'; addresseeBasis = 'explicit'; reasons.push('named_other'); }
+  else if (GROUP.test(focus) || REQUEST_2PL.test(focus) || SECOND_PL.test(focus)) { addressee = 'group'; addresseeBasis = 'explicit'; reasons.push('group_address'); }
   else if (SECOND_SG.test(focus) || EN_YOU.test(focus)) { reasons.push('second_person'); }
 
   const listeners = new Set(participants.filter(Boolean)).size; // includes the user
   const oneToOne = listeners > 0 && listeners <= 2;
-  if (addressee === 'unknown' && oneToOne) { addressee = 'user'; reasons.push('one_to_one'); }
-  else if (addressee === 'unknown' && previousSpeakerIsSelf && reasons.includes('second_person')) { addressee = 'user'; reasons.push('follows_user_turn'); }
+  const declared = rosterDeclared ?? participants.length > 0;
+  if (addressee === 'unknown' && oneToOne) {
+    addressee = 'user'; addresseeBasis = 'inferred'; reasons.push('one_to_one');
+    // Only two speaker labels seen so far, but nobody said who is in the meeting: a third
+    // person may simply not have spoken yet.
+    if (!declared) uncertainty.push('roster_unknown');
+  } else if (addressee === 'unknown' && previousSpeakerIsSelf && reasons.includes('second_person')) {
+    addressee = 'user'; addresseeBasis = 'inferred'; reasons.push('follows_user_turn');
+    // In a group the only evidence is that the user spoke last; the labels may be wrong.
+    uncertainty.push('turn_order_only');
+  }
+  if (addressee === 'unknown') uncertainty.push('addressee_unknown');
+
+  // FF-114: the speaker label is only a hint.
+  const label = fold(turn.speakerLabel || '').trim();
+  const labelLooksLikeUser = Boolean(label) && selfForms.has(firstName(turn.speakerLabel));
+  if (labelLooksLikeUser) uncertainty.push('label_resembles_user');   // e.g. 'Iwo (telefon)': probably the user on a 2nd device
+  if (label && GENERIC_LABEL.test(label)) uncertainty.push('generic_speaker_label');
+  if (REPORTED_Q.test(focus)) uncertainty.push('reported_question');
 
   let confidence = 0.55;
   if (reasons.includes('question_mark')) confidence += 0.2;
@@ -185,6 +222,16 @@ export function classifyTurn(turn, { selfNames = [], participants = [], previous
   if (turn.speakerKnown === false || turn.speakerLabel == null) { reasons.push('speaker_unknown'); confidence -= 0.2; if (trigger === 'auto') trigger = 'offer'; }
   if (turn.endsAs === 'incomplete') { reasons.push('turn_incomplete'); confidence -= 0.15; if (trigger === 'auto') trigger = 'offer'; }
   if (turn.closedBy === 'max_length') { reasons.push('long_monologue'); if (trigger === 'auto') trigger = 'offer'; }
+  if (turn.overlap) uncertainty.push('overlap');
+  if (turn.speakerKnown === false || turn.speakerLabel == null) uncertainty.push('speaker_unknown');
+
+  // FF-114: when the addressee is uncertain there is no automatic hint, at most an offer.
+  // A label that looks like the user is most likely the user's own speech: stay silent.
+  if (uncertainty.length) {
+    confidence -= 0.1;
+    if (uncertainty.includes('label_resembles_user')) trigger = 'none';
+    else if (trigger === 'auto') trigger = 'offer';
+  }
 
   return result(intent, addressee, trigger, confidence);
 }
