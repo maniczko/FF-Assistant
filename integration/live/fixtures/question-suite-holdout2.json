@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "about": "Second held-out set, written on 2026-12-17 BEFORE the offer-noise work (FF-116 follow-up) and before looking at which sentences produce false offers. Run once after the changes; results are reported as-is and not tuned on. Same label semantics as question-suite.json.",
+  "selfNames": ["Iwo"],
+  "meetings": {
+    "1:1": ["Ja", "Klient"],
+    "group": ["Ja", "Klient", "Marek Nowak", "Anna Kowalska"]
+  },
+  "items": [
+    {"id": "k01", "cat": "question_to_user", "lang": "pl", "meeting": "1:1", "text": "Na jakim etapie jest podpisanie aneksu?", "expect": "auto"},
+    {"id": "k02", "cat": "question_to_user", "lang": "pl", "meeting": "1:1", "text": "Czy wasz system obsługuje logowanie przez Active Directory?", "expect": "auto"},
+    {"id": "k03", "cat": "question_to_user", "lang": "pl", "meeting": "1:1", "text": "Ile realnie potrwa wdrożenie u nas?", "expect": "auto"},
+    {"id": "k04", "cat": "question_to_user", "lang": "pl", "meeting": "1:1", "text": "Co proponujesz zrobić z zaległymi zgłoszeniami?", "expect": "auto"},
+    {"id": "k05", "cat": "question_to_user", "lang": "pl", "meeting": "1:1", "text": "Dobrze rozumiem, że licencje rozliczacie rocznie?", "expect": "auto"},
+    {"id": "k06", "cat": "question_to_user", "lang": "pl", "meeting": "1:1", "text": "A gdyby trzeba było dodać drugi oddział, to ile by to kosztowało?", "expect": "auto"},
+    {"id": "k07", "cat": "question_to_user", "lang": "pl", "meeting": "1:1", "text": "Jaki macie czas reakcji na zgłoszenia krytyczne?", "expect": "auto"},
+    {"id": "k08", "cat": "question_to_user", "lang": "pl", "meeting": "1:1", "text": "Kto u was będzie naszym opiekunem po wdrożeniu?", "expect": "auto"},
+    {"id": "k09", "cat": "question_to_user", "lang": "en", "meeting": "1:1", "text": "How do you handle data retention after the contract ends?", "expect": "auto"},
+    {"id": "k10", "cat": "question_to_user", "lang": "en", "meeting": "1:1", "text": "Is there a sandbox we could use before go-live?", "expect": "auto"},
+    {"id": "k11", "cat": "question_to_user", "lang": "en", "meeting": "1:1", "text": "What would you recommend for a team of our size?", "expect": "auto"},
+    {"id": "k12", "cat": "question_to_user", "lang": "pl", "meeting": "1:1", "text": "Mam jeszcze pytanie o kary umowne. Jak to wygląda w praktyce?", "expect": "auto"},
+    {"id": "k13", "cat": "question_to_user", "lang": "pl", "meeting": "group", "text": "Iwo, czy ten termin jest dla ciebie realny?", "expect": "auto"},
+    {"id": "k14", "cat": "question_to_user", "lang": "pl", "meeting": "1:1", "text": "Czy to oznacza, że musimy zmienić serwer?", "expect": "auto"},
+    {"id": "k15", "cat": "question_to_user", "lang": "pl", "meeting": "1:1", "text": "Po której stronie leży konfiguracja VPN?", "expect": "auto"},
+    {"id": "k16", "cat": "question_to_user", "lang": "pl", "meeting": "1:1", "text": "Skąd wiadomo, że te dane są aktualne?", "expect": "auto"},
+    {"id": "k17", "cat": "action_to_user", "lang": "pl", "meeting": "1:1", "text": "Proszę o przesłanie cennika jeszcze dzisiaj.", "expect": "auto"},
+    {"id": "k18", "cat": "action_to_user", "lang": "pl", "meeting": "1:1", "text": "Zrobisz mi krótkie podsumowanie po spotkaniu?", "expect": "auto"},
+    {"id": "k19", "cat": "action_to_user", "lang": "en", "meeting": "1:1", "text": "Please share the security questionnaire by Monday.", "expect": "auto"},
+    {"id": "k20", "cat": "action_to_user", "lang": "pl", "meeting": "1:1", "text": "Daj proszę znać, jak tylko dostaniesz odpowiedź od prawników.", "expect": "auto"},
+
+    {"id": "k21", "cat": "rhetorical", "lang": "pl", "meeting": "1:1", "text": "No i co z tego, że jest tańsze? Jakość się liczy.", "expect": "none"},
+    {"id": "k22", "cat": "rhetorical", "lang": "pl", "meeting": "1:1", "text": "Czy to ma sens? Moim zdaniem tak.", "expect": "none"},
+    {"id": "k23", "cat": "rhetorical", "lang": "pl", "meeting": "1:1", "text": "Jak to się mówi? Lepiej późno niż wcale.", "expect": "none"},
+    {"id": "k24", "cat": "rhetorical", "lang": "pl", "meeting": "1:1", "text": "Kto by się tego spodziewał, prawda?", "expect": "none"},
+    {"id": "k25", "cat": "rhetorical", "lang": "pl", "meeting": "1:1", "text": "Po co to komplikować?", "expect": "none"},
+    {"id": "k26", "cat": "rhetorical", "lang": "pl", "meeting": "1:1", "text": "Ile razy już o tym rozmawialiśmy? Chyba z pięć.", "expect": "none"},
+    {"id": "k27", "cat": "rhetorical", "lang": "en", "meeting": "1:1", "text": "Why reinvent the wheel?", "expect": "none"},
+    {"id": "k28", "cat": "rhetorical", "lang": "en", "meeting": "1:1", "text": "Who knows what next year brings?", "expect": "none"},
+    {"id": "k29", "cat": "rhetorical", "lang": "en", "meeting": "1:1", "text": "Does it matter? Not really.", "expect": "none"},
+    {"id": "k30", "cat": "rhetorical", "lang": "pl", "meeting": "1:1", "text": "I wiesz, co się okazało? Serwer stał w szafie bez chłodzenia.", "expect": "none"},
+
+    {"id": "k31", "cat": "smalltalk", "lang": "pl", "meeting": "1:1", "text": "Przepraszam, zerwało mi połączenie, możesz powtórzyć?", "expect": "none"},
+    {"id": "k32", "cat": "smalltalk", "lang": "pl", "meeting": "1:1", "text": "Masz chwilę jeszcze, czy musimy kończyć?", "expect": "none"},
+    {"id": "k33", "cat": "smalltalk", "lang": "pl", "meeting": "1:1", "text": "Jak tam po świętach?", "expect": "none"},
+    {"id": "k34", "cat": "smalltalk", "lang": "en", "meeting": "1:1", "text": "Sorry, you're on mute. Can you unmute?", "expect": "none"},
+    {"id": "k35", "cat": "smalltalk", "lang": "pl", "meeting": "1:1", "text": "Widzisz już prezentację?", "expect": "none"},
+    {"id": "k36", "cat": "smalltalk", "lang": "en", "meeting": "1:1", "text": "Did you have a good weekend?", "expect": "none"},
+
+    {"id": "k37", "cat": "statement", "lang": "pl", "meeting": "1:1", "text": "Zastanawialiśmy się nad tym długo i zostajemy przy obecnym dostawcy.", "expect": "none"},
+    {"id": "k38", "cat": "statement", "lang": "pl", "meeting": "1:1", "text": "Kiedy byliśmy u was w biurze, wszystko działało szybciej.", "expect": "none"},
+    {"id": "k39", "cat": "statement", "lang": "pl", "meeting": "1:1", "text": "Nie wiem, czy zarząd to zaakceptuje, ale spróbujemy.", "expect": "none"},
+    {"id": "k40", "cat": "statement", "lang": "en", "meeting": "1:1", "text": "What we saw last quarter was a big drop in tickets.", "expect": "none"},
+    {"id": "k41", "cat": "statement", "lang": "pl", "meeting": "1:1", "text": "Pytałem już o to waszego handlowca i dostałem odpowiedź.", "expect": "none"},
+    {"id": "k42", "cat": "statement", "lang": "pl", "meeting": "1:1", "text": "Jak skończymy testy, wrócimy z listą poprawek.", "expect": "none"},
+
+    {"id": "k43", "cat": "to_other", "lang": "pl", "meeting": "group", "text": "Anno, kiedy wyślesz zestawienie kosztów?", "expect": "none"},
+    {"id": "k44", "cat": "to_other", "lang": "pl", "meeting": "group", "text": "Marek, sprawdzisz logi z wczoraj?", "expect": "none"},
+    {"id": "k45", "cat": "to_other", "lang": "en", "meeting": "group", "text": "Anna, could you walk us through the numbers?", "expect": "none"},
+
+    {"id": "k46", "cat": "group_question", "lang": "pl", "meeting": "group", "text": "Czy ktoś ma jeszcze uwagi do harmonogramu?", "expect": "offer"},
+    {"id": "k47", "cat": "group_question", "lang": "en", "meeting": "group", "text": "Does anyone know when the audit starts?", "expect": "offer"}
+  ]
+}
