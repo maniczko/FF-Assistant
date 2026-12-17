@@ -60,8 +60,31 @@ try {
     $out4 = & $installer -InstallRoot $installRoot -ProfileRoot $profileRoot -DisableAutostart -AutostartStartupDir $startupDir
     if (Test-Path -LiteralPath $shimPath) { throw 'DisableAutostart failed to remove startup shim' }
 
+    # 5. Cold-start benchmark telemetry (FF-248): installed Start-Windows-LiveManual -DesktopMode Demo
+    $benchTelPath = Join-Path $tmpBase 'startup-telemetry.json'
+    $benchLauncher = Join-Path ([string]$mf3.currentTarget) 'scripts\Start-Windows-LiveManual.ps1'
+    $benchProc = New-Object System.Diagnostics.ProcessStartInfo
+    $benchProc.FileName = 'powershell.exe'
+    $benchProc.Arguments = '-NoLogo -NoProfile -STA -ExecutionPolicy Bypass -File "' + $benchLauncher + '" -DesktopMode Demo'
+    $benchProc.UseShellExecute = $false
+    $benchProc.CreateNoWindow = $true
+    $benchProc.EnvironmentVariables['FF_STARTUP_TELEMETRY_PATH'] = $benchTelPath
+    $benchProc.EnvironmentVariables['FF_STARTUP_BENCH_EXIT'] = '1'
+    $benchProc.EnvironmentVariables['FF_INSTANCE_MUTEX_NAME'] = ('Local\FfAssistant-Bench-' + [guid]::NewGuid().ToString('N'))
+    $benchProc.EnvironmentVariables['LOCALAPPDATA'] = (Join-Path $tmpBase 'BenchLocalAppData')
+    $bp = [System.Diagnostics.Process]::Start($benchProc)
+    if (-not $bp.WaitForExit(15000)) {
+        try { $bp.Kill() } catch {}
+        throw 'Startup benchmark timed out after 15s'
+    }
+    if ($bp.ExitCode -ne 0) { throw ('Startup benchmark failed exitCode=' + $bp.ExitCode) }
+    if (-not (Test-Path -LiteralPath $benchTelPath)) { throw 'Missing startup-telemetry.json' }
+    $tel = [IO.File]::ReadAllText($benchTelPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
+    if ([double]$tel.time_to_ui_ms -gt 5000) { throw ('time_to_ui_ms exceeded 5000ms SLA: ' + $tel.time_to_ui_ms) }
+    if ([double]$tel.time_to_worker_ms -gt 7000) { throw ('time_to_worker_ms exceeded 7000ms SLA: ' + $tel.time_to_worker_ms) }
+
     $null = $out1, $out2, $out3, $out4
-    Write-Output 'PASS: Installer (0.8.3-p0.12), SHA-256 checksums, update config preservation, rollback, and autostart verified'
+    Write-Output ('PASS: Installer (0.8.3-p0.12), SHA-256 checksums, update config preservation, rollback, autostart & cold-start SLA verified (time_to_ui_ms=' + $tel.time_to_ui_ms + ', time_to_worker_ms=' + $tel.time_to_worker_ms + ')')
 } finally {
     if (Test-Path -LiteralPath $tmpBase) { Remove-Item -LiteralPath $tmpBase -Recurse -Force -ErrorAction SilentlyContinue }
 }

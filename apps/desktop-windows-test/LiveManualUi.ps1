@@ -180,6 +180,10 @@ function global:Register-FfLiveManualUi {
         CachedBudgetDiagUtc = [DateTime]::MinValue
         FirefliesFixProcess = $null
         FirefliesFixTimer = $null
+        StartupT0Ms = $(if ([string]$env:FF_LAUNCH_T0_MS -match '^\d+$') { [long]$env:FF_LAUNCH_T0_MS } else { [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() })
+        UiShownMs = $null
+        WorkerSpawnMs = $null
+        WorkerReadyMs = $null
         CommandsEditorProcess = $null
         CommandsEditorTimer = $null
         ClipboardAssistTimer = $null
@@ -197,6 +201,8 @@ function global:Register-FfLiveManualUi {
         SubmitCardAdHocFn = $null
         ActionShortcuts = $null
         MouseHook = $null
+        StartSessionFn = $null
+        PrepareNoticeFn = $null
     }
 
     $commandsConfigPath = if ($isDesktop) {
@@ -811,6 +817,7 @@ public static class FfStdoutWakeup {
     }.GetNewClosure())
     & $wpfNotice.SetCommands $state.CommandDefs ([string]$state.CommandDefs[0].Id) $false
     & $wpfNotice.SetActionShortcuts $state.ActionShortcuts
+    $state.PrepareNoticeFn = $wpfNotice.Prepare
     $Form.Tag = @{ WpfNotification = $wpfNotice; ConfigPath = $commandsConfigPath }
 
     $resetStream = {
@@ -966,8 +973,30 @@ public static class FfStdoutWakeup {
         }
     }.GetNewClosure()
 
-    if ($Form.Visible) { & $applyResponsiveLayout; & $wpfNotice.Prepare }
-    else { $Form.Add_Shown({ & $applyResponsiveLayout; & $wpfNotice.Prepare }.GetNewClosure()) }
+    if ($Form.Visible) {
+        & $applyResponsiveLayout
+        & $wpfNotice.Prepare
+    } else {
+        $Form.Add_Shown({
+            if ($null -eq $state.UiShownMs) {
+                $state.UiShownMs = [Math]::Max(0, [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - $state.StartupT0Ms)
+            }
+            & $applyResponsiveLayout
+            $prepTimer = New-Object Windows.Forms.Timer
+            $prepTimer.Interval = 40
+            $prepTimer.Tag = @{ Form = $Form; State = $state }
+            $prepTimer.Add_Tick({
+                param($s, $e)
+                $null = $e
+                $ctx = $s.Tag
+                try { $s.Stop(); $s.Dispose() } catch {}
+                if ($null -ne $ctx -and -not $ctx.Form.IsDisposed -and -not $ctx.State.Closing -and $null -ne $ctx.State.PrepareNoticeFn) {
+                    & $ctx.State.PrepareNoticeFn
+                }
+            })
+            $prepTimer.Start()
+        }.GetNewClosure())
+    }
 
     # Friendly, non-sensitive Polish labels; raw internal error codes stay in logs only.
     $errorMessages = @{
@@ -1876,6 +1905,7 @@ public static class FfStdoutWakeup {
             & $terminate 'nie uruchomiono workera; brak połączenia.'
         }
     }.GetNewClosure()
+    $state.StartSessionFn = $start
 
     $stop = {
         if ($null -eq $state.Process) { return }
@@ -3361,6 +3391,43 @@ public static class FfStdoutWakeup {
                                     $Status.Text += (' | Cennik wygasa za ' + $bStartup.DaysLeft + ' dni (' + $bStartup.ValidUntil + ').')
                                 }
                             } catch {}
+                        }
+                        $state.Connected = $true
+                        if ($null -eq $state.WorkerReadyMs) {
+                            $state.WorkerReadyMs = [Math]::Max(0, [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - $state.StartupT0Ms)
+                            $telPath = if (-not [string]::IsNullOrWhiteSpace($env:FF_STARTUP_TELEMETRY_PATH)) { $env:FF_STARTUP_TELEMETRY_PATH } else { Join-Path (Join-Path $env:LOCALAPPDATA 'FfAssistant-P0') 'startup-telemetry.json' }
+                            try {
+                                $telDir = Split-Path -Parent $telPath
+                                if ($telDir -and -not [IO.Directory]::Exists($telDir)) { [void][IO.Directory]::CreateDirectory($telDir) }
+                                $telObj = [ordered]@{
+                                    schemaVersion = 1
+                                    mode = $latencyMode
+                                    time_to_ui_ms = $state.UiShownMs
+                                    time_to_worker_ms = $state.WorkerReadyMs
+                                    recordedAtUtc = [DateTime]::UtcNow.ToString('o')
+                                }
+                                $telJson = ($telObj | ConvertTo-Json -Depth 3)
+                                $tw = New-Object System.IO.StreamWriter($telPath, $false, [Text.UTF8Encoding]::new($false))
+                                try { $tw.Write($telJson) } finally { $tw.Dispose() }
+                            } catch {}
+                            if ([string]$env:FF_STARTUP_BENCH_EXIT -eq '1' -and -not $Form.IsDisposed) {
+                                $benchExitTimer = New-Object Windows.Forms.Timer
+                                $benchExitTimer.Interval = 40
+                                $benchExitTimer.Tag = @{ Form = $Form; State = $state }
+                                $benchExitTimer.Add_Tick({
+                                    param($s, $e)
+                                    $null = $e
+                                    $ctx = $s.Tag
+                                    try { $s.Stop(); $s.Dispose() } catch {}
+                                    if ($null -eq $ctx) { return }
+                                    $ctx.State.ShutdownRequested = $true
+                                    $ctx.State.Closing = $true
+                                    try { if ($null -ne $ctx.State.Process -and -not $ctx.State.Process.HasExited) { $ctx.State.Process.Kill() } } catch {}
+                                    if (-not $ctx.Form.IsDisposed) { $ctx.Form.Close() }
+                                    try { [Windows.Forms.Application]::ExitThread() } catch {}
+                                })
+                                $benchExitTimer.Start()
+                            }
                         }
                         if ($isDesktop -and -not $technical -and -not $state.NotionPreSyncSent) {
                             $state.NotionPreSyncSent = $true
@@ -5094,6 +5161,16 @@ public static class FfStdoutWakeup {
     $Form.Tag.GetDiagnostics = $getComponentDiagnostics
     $Form.Tag.InvokeFixAction = $invokeFixAction
     $Form.Tag.MaybeAutoEnsureFireflies = $maybeAutoEnsureFireflies
+    if (-not $Form.Visible) {
+        $Form.Add_Shown({
+            if ($isDesktop -and $DesktopMode -eq 'Live') {
+                try { [void](& $maybeAutoEnsureFireflies) } catch {}
+                & $start
+            } elseif ([string]$env:FF_STARTUP_BENCH_EXIT -eq '1') {
+                & $start
+            }
+        }.GetNewClosure())
+    }
 
     $mountWpfMainHost = {
         $fForm = $Form
@@ -5474,7 +5551,24 @@ public static class FfStdoutWakeup {
     }.GetNewClosure()
 
     if ($Form.Visible) { & $mountWpfMainHost }
-    else { $Form.Add_Shown({ & $mountWpfMainHost }.GetNewClosure()) }
+    else {
+        $state | Add-Member -NotePropertyName MountWpfMainFn -NotePropertyValue $mountWpfMainHost -Force
+        $Form.Add_Shown({
+            $mt = New-Object Windows.Forms.Timer
+            $mt.Interval = 320
+            $mt.Tag = @{ Form = $Form; State = $state }
+            $mt.Add_Tick({
+                param($s, $e)
+                $null = $e
+                $ctx = $s.Tag
+                try { $s.Stop(); $s.Dispose() } catch {}
+                if ($null -ne $ctx -and -not $ctx.Form.IsDisposed -and -not $ctx.State.Closing -and -not $ctx.State.ShutdownRequested -and $null -ne $ctx.State.MountWpfMainFn) {
+                    & $ctx.State.MountWpfMainFn
+                }
+            })
+            $mt.Start()
+        }.GetNewClosure())
+    }
 
     $sessionSwitchHandler = [Microsoft.Win32.SessionSwitchEventHandler]{
         param($sender, $e)
@@ -5615,13 +5709,6 @@ public static class FfStdoutWakeup {
             $state.ShutdownEvent = $null
         }
     }
-    # Start the desktop session after the window is visible. Reuse the normal
-    # start handler so key checks and fast-mode consent remain in force.
-    if ($isDesktop -and $DesktopMode -eq 'Live') {
-        $Form.Add_Shown({
-            try { [void](& $maybeAutoEnsureFireflies) } catch {}
-            & $start
-        }.GetNewClosure())
-    }
+    # Worker start is triggered inside the first Shown handler above to run concurrently with WPF mount.
     $poll.Start()
 }

@@ -14,7 +14,7 @@ public static class FFGV4Clipboard { [DllImport("user32.dll")] public static ext
 $configPath=Join-Path (Join-Path $env:LOCALAPPDATA 'FirefliesGPT-v4') 'commands.json'
 $mutexName='Local\FirefliesGPT-V4'
 if ($DesktopMode) {
- $mutexName='Local\FfAssistant-P0'
+ $mutexName=if (-not [string]::IsNullOrWhiteSpace($env:FF_INSTANCE_MUTEX_NAME)) { [string]$env:FF_INSTANCE_MUTEX_NAME } else { 'Local\FfAssistant-P0' }
  $configPath=Join-Path $env:LOCALAPPDATA 'FfAssistant-P0\commands.json'
 }
 $mutex=New-Object Threading.Mutex($false,$mutexName)

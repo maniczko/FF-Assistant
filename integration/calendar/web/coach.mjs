@@ -24,9 +24,103 @@ let sdSessionCloudAi = false;
 let voiceBenchmarkMode = 'clevel';
 let activeFrameworkFilter = 'ALL';
 let activeAudioEl = null;
+let audioKeysBound = false;
 let lastConsumedHandoffTs = '';
 let pendingTrainingScenario = null;
 const abPracticeByRecord = new Map();
+
+function applyTheme(theme) {
+  const next = theme === 'light' ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', next);
+  try { localStorage.setItem('ff-coach-theme', next); } catch {}
+  const btn = $('themeToggle');
+  if (btn) btn.textContent = next === 'light' ? '🌙 Ciemny' : '☀ Jasny';
+  return next;
+}
+
+function formatClock(sec) {
+  const s = Math.max(0, Math.round(Number(sec) || 0));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+}
+
+function buildPostMeetingQueueSection(data) {
+  const items = Array.isArray(data.postMeetingQueue) ? data.postMeetingQueue : [];
+  if (!items.length) return null;
+  const list = el('div', '', 'form-stack');
+  for (const item of items) {
+    const qc = el('div', '', 'ff-queue-card');
+    const head = el('div', '', 'ff-queue-head');
+    const title = el('strong', item.title || item.id);
+    const metaBadges = el('div', '', 'btn-row');
+    const audioBadge = el('span', item.hasAudio
+      ? `Audio: ${item.matchedAudioName || 'WAV/MP3'}${item.matchedDeltaMs !== null && item.matchedDeltaMs !== undefined ? ` (±${Math.round(Number(item.matchedDeltaMs) / 1000)}s)` : ''}`
+      : 'Tylko transkrypcja', `gate-badge ${item.hasAudio ? 'gate-ok' : 'gate-na'}`);
+    const estText = item.estimateUsd !== null && item.estimateUsd !== undefined ? `$${Number(item.estimateUsd).toFixed(4)}` : 'szacunek po starcie';
+    const costBadge = el('span', `Koszt est.: ${estText}`, 'gate-badge gate-na');
+    metaBadges.append(audioBadge, costBadge);
+    head.append(title, metaBadges);
+
+    const profSel = el('select');
+    for (const [pid, label] of [['onedynamics', 'OneDynamics'], ['alfavox', 'Alfavox'], ['prywatne', 'Prywatne']]) {
+      const o = el('option', label);
+      o.value = pid;
+      if (item.profileId === pid) o.selected = true;
+      profSel.append(o);
+    }
+    const profRow = el('label', item.profileAmbiguous
+      ? 'Wykryto niejednoznaczny profil — potwierdź klienta: '
+      : 'Rozpoznany profil klienta: ');
+    profRow.append(profSel);
+
+    const recChk = el('input'); recChk.type = 'checkbox';
+    const aiChk = el('input'); aiChk.type = 'checkbox';
+    const l1 = el('label', '', 'form-inline'); l1.append(recChk, el('span', 'Zgoda na przetwarzanie spotkania w wybranym profilu'));
+    const l2 = el('label', '', 'form-inline'); l2.append(aiChk, el('span', 'Zgoda na analizę chmurową OpenAI'));
+
+    const btnRow = el('div', '', 'btn-row');
+    const runBtn = el('button', 'Analizuj (1-klik)', 'btn-primary');
+    const dismissBtn = el('button', 'Odrzuć');
+    runBtn.onclick = async () => {
+      if (!recChk.checked || !aiChk.checked) {
+        showToast('Zaznacz obie zgody (nagranie + OpenAI), aby analizować spotkanie z kolejki.');
+        return;
+      }
+      runBtn.disabled = true;
+      showToast(`Analizuję spotkanie „${item.title}”...`);
+      try {
+        const res = await coachApi({
+          action: 'analyze_post_meeting_candidate',
+          profileId: profSel.value,
+          candidateId: item.id,
+          recordingConsent: true,
+          cloudAiAuthorized: true
+        });
+        if (!res.ok) {
+          showToast(`Błąd analizy: ${res.reason || 'nieznany'}`);
+          runBtn.disabled = false;
+          return;
+        }
+        if (res.recordId) selectedRecordId = res.recordId;
+        showToast(`Zanalizowano spotkanie w profilu ${res.analyzedProfileId || profSel.value}.`);
+        void loadView('dashboard');
+      } catch (err) {
+        showToast(`Błąd kolejki: ${err.message}`);
+        runBtn.disabled = false;
+      }
+    };
+    dismissBtn.onclick = async () => {
+      await coachApi({ action: 'dismiss_post_meeting_candidate', profileId: $('profileSelect').value, candidateId: item.id });
+      showToast('Usunięto pozycję z kolejki post-meeting.');
+      void loadView(currentView);
+    };
+    btnRow.append(runBtn, dismissBtn);
+    qc.append(head, profRow, l1, l2, btnRow);
+    list.append(qc);
+  }
+  return cardSection(`Wykryte spotkania do analizy (${items.length})`, list);
+}
 
 function launchAbTrainingFromReport(spec = {}) {
   pendingTrainingScenario = {
@@ -161,10 +255,12 @@ function parseTimestampSecFromText(text) {
 function buildAudioPlayerBar(data, body) {
   activeAudioEl = null;
   if (!data.localAudioAvailable || !data.latestReport) return;
-  const bar = el('div', '', 'audio-bar');
-  const lbl = el('span', `Lokalny odsłuch (${data.latestRecordMeta?.title || data.latestReport.meetingId}):`, 'muted-text');
+  const wrap = el('div', '', 'ff-audio-player');
+  wrap.setAttribute('data-player-title', data.latestRecordMeta?.title || data.latestReport.meetingId || '');
+
   const audio = document.createElement('audio');
-  audio.controls = true;
+  audio.controls = false;
+  audio.hidden = true;
   audio.preload = 'metadata';
   const params = new URLSearchParams({
     t: token,
@@ -173,8 +269,116 @@ function buildAudioPlayerBar(data, body) {
   });
   audio.src = `/coach-audio?${params.toString()}`;
   activeAudioEl = audio;
-  bar.append(lbl, audio);
-  body.append(bar);
+
+  const head = el('div', '', 'ff-player-head');
+  const lbl = el('span', `Odtwarzacz Coach · ${data.latestRecordMeta?.title || data.latestReport.meetingId}`, 'ff-player-title');
+  const timeLbl = el('span', '00:00 / --:--', 'ff-player-time');
+  head.append(lbl, timeLbl);
+
+  const controls = el('div', '', 'ff-player-controls');
+  const playBtn = el('button', '▶ Odtwarzaj', 'ff-player-play');
+  playBtn.type = 'button';
+
+  const track = el('div', '', 'ff-player-track');
+  const range = document.createElement('input');
+  range.type = 'range';
+  range.min = '0';
+  range.max = '100';
+  range.step = '0.1';
+  range.value = '0';
+  range.className = 'ff-player-range';
+  range.setAttribute('aria-label', 'Pozycja nagrania audio');
+
+  const markersRow = el('div', '', 'ff-player-markers');
+  const markerMap = new Map();
+  for (const rw of (data.latestReport.executiveCoach?.rewrites || [])) {
+    if (rw?.timestampMs === undefined || rw?.timestampMs === null) continue;
+    const sec = Math.max(0, Math.round(Number(rw.timestampMs) / 1000));
+    if (!markerMap.has(sec)) markerMap.set(sec, rw.framework ? `[${rw.framework}]` : 'Korekta');
+  }
+  for (const eng of (data.latestReport.englishCoach?.items || [])) {
+    if (eng?.timestampMs === undefined || eng?.timestampMs === null) continue;
+    const sec = Math.max(0, Math.round(Number(eng.timestampMs) / 1000));
+    if (!markerMap.has(sec)) markerMap.set(sec, 'EN');
+  }
+  const pinButtons = [];
+  for (const [sec, tag] of Array.from(markerMap.entries()).sort((a, b) => a[0] - b[0]).slice(0, 8)) {
+    const pin = el('button', `${formatClock(sec)} ${tag}`, 'ff-player-pin');
+    pin.type = 'button';
+    pin.dataset.sec = String(sec);
+    pin.title = `Skocz do ${formatClock(sec)} (${tag})`;
+    pin.onclick = () => {
+      playAtSeconds(sec);
+      for (const p of pinButtons) p.classList.toggle('active', p === pin);
+    };
+    pinButtons.push(pin);
+    markersRow.append(pin);
+  }
+  track.append(range);
+  if (pinButtons.length) track.append(markersRow);
+
+  const speeds = el('div', '', 'ff-player-speeds');
+  const speedBtns = [];
+  for (const rate of [0.75, 1.0, 1.25]) {
+    const sb = el('button', `${rate}x`, rate === 1.0 ? 'ff-speed-btn active' : 'ff-speed-btn');
+    sb.type = 'button';
+    sb.onclick = () => {
+      audio.playbackRate = rate;
+      for (const b of speedBtns) b.classList.toggle('active', b === sb);
+    };
+    speedBtns.push(sb);
+    speeds.append(sb);
+  }
+
+  const syncTimeUi = () => {
+    const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
+    const cur = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
+    timeLbl.textContent = `${formatClock(cur)} / ${dur > 0 ? formatClock(dur) : '--:--'}`;
+    if (dur > 0) {
+      range.max = String(dur);
+      range.value = String(cur);
+    }
+    playBtn.textContent = audio.paused ? '▶ Odtwarzaj' : '⏸ Pauza';
+  };
+  playBtn.onclick = () => {
+    if (audio.paused) void audio.play().catch(() => {});
+    else audio.pause();
+    syncTimeUi();
+  };
+  range.oninput = () => {
+    audio.currentTime = Number(range.value) || 0;
+    syncTimeUi();
+  };
+  audio.addEventListener('loadedmetadata', syncTimeUi);
+  audio.addEventListener('timeupdate', syncTimeUi);
+  audio.addEventListener('play', syncTimeUi);
+  audio.addEventListener('pause', syncTimeUi);
+  audio.addEventListener('ended', syncTimeUi);
+
+  if (!audioKeysBound) {
+    audioKeysBound = true;
+    document.addEventListener('keydown', evt => {
+      if (!activeAudioEl || !activeAudioEl.isConnected) return;
+      const tag = evt.target && evt.target.tagName ? evt.target.tagName.toUpperCase() : '';
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON') return;
+      if (evt.code === 'Space') {
+        evt.preventDefault();
+        if (activeAudioEl.paused) void activeAudioEl.play().catch(() => {});
+        else activeAudioEl.pause();
+      } else if (evt.code === 'ArrowLeft') {
+        evt.preventDefault();
+        activeAudioEl.currentTime = Math.max(0, (activeAudioEl.currentTime || 0) - 5);
+      } else if (evt.code === 'ArrowRight') {
+        evt.preventDefault();
+        const maxT = Number.isFinite(activeAudioEl.duration) ? activeAudioEl.duration : (activeAudioEl.currentTime || 0) + 5;
+        activeAudioEl.currentTime = Math.min(maxT, (activeAudioEl.currentTime || 0) + 5);
+      }
+    });
+  }
+
+  controls.append(playBtn, track, speeds);
+  wrap.append(head, controls, audio);
+  body.append(wrap);
 }
 
 function playAtSeconds(sec) {
@@ -329,6 +533,8 @@ function parseDim(raw) {
 }
 
 function renderDashboard(data, body) {
+  const queueCard = buildPostMeetingQueueSection(data);
+  if (queueCard) body.append(queueCard);
   const rep = data.latestReport;
   if (!rep) {
     const kpis = el('div', '', 'kpi-grid');
@@ -1495,6 +1701,8 @@ function renderProgress(data, body) {
 }
 
 function renderAudioLibrary(data, body) {
+  const queueCard = buildPostMeetingQueueSection(data);
+  if (queueCard) body.append(queueCard);
   // 1. Fireflies Pro + Google Drive Cloud Session Catalog
   const ffWrap = el('div', '', 'form-stack');
   const topBar = el('div', '', 'btn-row');
@@ -1893,6 +2101,7 @@ function renderSettings(data, body) {
   `gate-badge ${oauthSt.connected ? 'gate-ok' : 'gate-na'}`);
   const cidInput = el('input');
   cidInput.type = 'text';
+  cidInput.value = cs.driveOauthClientId || cs.resolvedDriveClientId || '';
   cidInput.placeholder = 'Google OAuth Client ID (typ Desktop App, np. 12345-abc.apps.googleusercontent.com)';
   const csecInput = el('input');
   csecInput.type = 'password';
@@ -1994,10 +2203,22 @@ function renderSettings(data, body) {
   };
   const rowDir = el('div', '', 'btn-row'); rowDir.append(addDirBtn, saveTokBtn);
   const rowRet = el('div', '', 'btn-row'); rowRet.append(retSel, purgeNowBtn);
+  const detectLocalBtn = el('button', 'Wykryj foldery Google Drive / WASAPI (0-config)');
+  const detectInfo = el('p', '', 'muted-text');
+  detectLocalBtn.onclick = async () => {
+    const res = await coachApi({ action: 'auto_detect_drive_dirs', profileId: $('profileSelect').value });
+    if (res.ok) {
+      detectInfo.textContent = `Wykryto foldery (${(res.detectedAudioDirs || []).length}): znaleziono ${res.audioFilesCount ?? 0} plików MP3/WAV/M4A.`;
+      showToast(`Skan lokalny: ${res.audioFilesCount ?? 0} nagrań gotowych bez chmurowego OAuth.`);
+    }
+  };
   const oaStatusRow = el('div');
   oaStatusRow.append(oaStatusBadge);
   driveBox.append(
-    el('div', 'Jednorazowe logowanie Google Drive OAuth (drive.readonly + AES-GCM refresh token):', 'wallet-title'),
+    el('div', 'Ścieżka A (0-config, bez Google Cloud): Lokalny folder Google Drive / Fireflies / WASAPI', 'wallet-title'),
+    detectLocalBtn,
+    detectInfo,
+    el('div', 'Ścieżka B (opcjonalnie): Jednorazowe logowanie Google Drive OAuth (drive.readonly + AES-GCM refresh token):', 'wallet-title'),
     oaStatusRow,
     cidInput,
     csecInput,
@@ -2190,6 +2411,10 @@ async function loadView(view) {
       }
     }
     renderWallet(data.wallet);
+    try {
+      const savedTheme = localStorage.getItem('ff-coach-theme');
+      if (!savedTheme && data.coachSettings?.uiTheme) applyTheme(data.coachSettings.uiTheme);
+    } catch {}
     $('isolationBadge').textContent = `Izolacja AES-GCM: ${profileId}`;
     body.replaceChildren();
     if (REPORT_PICKER_VIEWS.has(view)) {
@@ -2234,4 +2459,25 @@ $('profileSelect').addEventListener('change', () => {
   selectedRecordId = '';
   void loadView(currentView);
 });
+
+try {
+  const initialTheme = localStorage.getItem('ff-coach-theme') || 'dark';
+  applyTheme(initialTheme);
+} catch {
+  applyTheme('dark');
+}
+
+const themeToggleBtn = $('themeToggle');
+if (themeToggleBtn) {
+  themeToggleBtn.addEventListener('click', () => {
+    const cur = document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+    const next = applyTheme(cur === 'light' ? 'dark' : 'light');
+    void coachApi({
+      action: 'update_coach_settings',
+      profileId: $('profileSelect').value,
+      uiTheme: next
+    }).catch(() => {});
+  });
+}
+
 void loadView('dashboard');

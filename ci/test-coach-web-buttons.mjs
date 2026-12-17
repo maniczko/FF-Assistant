@@ -177,6 +177,20 @@ try {
       profileSel.selectedIndex = 0;
       profileSel.dispatchEvent(new Event('change'));
     }
+    const themeBtn = document.getElementById('themeToggle');
+    let themeAfterToggle = null;
+    let themeRestored = null;
+    if (themeBtn) {
+      themeBtn.click();
+      clicked.push('themeToggle:1');
+      await new Promise((r) => setTimeout(r, 40));
+      themeAfterToggle = document.documentElement.getAttribute('data-theme');
+      themeBtn.click();
+      clicked.push('themeToggle:2');
+      await new Promise((r) => setTimeout(r, 40));
+      themeRestored = document.documentElement.getAttribute('data-theme');
+    }
+    const nativeAudioControlsCount = document.querySelectorAll('audio[controls]').length;
     const sidebar = document.getElementById('coachSidebar') || document.querySelector('.coach-sidebar');
     const sidebarRect = sidebar ? sidebar.getBoundingClientRect() : null;
     const sidebarScrollable = sidebar ? sidebar.scrollHeight > sidebar.clientHeight + 2 : false;
@@ -187,6 +201,9 @@ try {
       clicked,
       domViolations,
       reportBarWrongViews,
+      themeAfterToggle,
+      themeRestored,
+      nativeAudioControlsCount,
       sidebarScrollHeight: sidebar ? sidebar.scrollHeight : 0,
       sidebarBottom: sidebarRect ? Math.round(sidebarRect.bottom) : 0,
       viewportHeight: window.innerHeight,
@@ -202,6 +219,9 @@ try {
   assert.equal(report.sidebarScrollable, false, `Sidebar clipped vertically at ${report.viewportHeight}px (scrollHeight=${report.sidebarScrollHeight})`);
   assert.ok(report.sidebarBottom <= report.viewportHeight, `Sidebar bottom (${report.sidebarBottom}) exceeds viewportHeight (${report.viewportHeight})`);
   assert.equal(report.horizontalOverflow, false, 'Horizontal overflow detected at 1280x720');
+  assert.equal(report.themeAfterToggle, 'light', 'Expected themeToggle to switch to light');
+  assert.equal(report.themeRestored, 'dark', 'Expected second themeToggle click to restore dark');
+  assert.equal(report.nativeAudioControlsCount, 0, 'Native <audio controls> element must not be visible');
 
   // Also test Calendar UI (/#)
   await cdp('Page.navigate', { url: baseUrl });

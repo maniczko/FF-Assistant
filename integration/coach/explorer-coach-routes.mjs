@@ -10,6 +10,9 @@ import { spawn } from 'node:child_process';
 import { normalizeProfileId } from './profile-vault.mjs';
 import { summarizeProfileProgress } from './training-planner.mjs';
 import { preEstimateCoachCost } from './coach-budget-guard.mjs';
+import { inferProfileFromMetadata } from './coach-orchestrator.mjs';
+import { resolveDefaultDriveClientId } from './google-drive-oauth.mjs';
+import { findMatchingAudioByTimestamp, listLocalRecordingsInDirs } from './session-catalog.mjs';
 import { ingestManualMediaFile, extractAudioTrackWithWmf } from './manual-audio-source.mjs';
 import { computeVadAndAcoustics, readWavPcm16FromFile, compareVoiceAcoustics } from './vad-segmenter.mjs';
 import { runCoachBenchmark } from './benchmark-runner.mjs';
@@ -119,7 +122,9 @@ export function readCoachSettings(settingsPath) {
       ? path.join(process.env.LOCALAPPDATA, 'FfAssistant-P0', 'StreamDeck')
       : path.join(os.tmpdir(), 'FfAssistant-StreamDeck'),
     lastPurgeAtUtc: null,
-    lastPurgeDeletedCount: 0
+    lastPurgeDeletedCount: 0,
+    driveOauthClientId: '',
+    uiTheme: 'dark'
   };
   if (!settingsPath || !fs.existsSync(settingsPath)) return defaults;
   try {
@@ -130,7 +135,9 @@ export function readCoachSettings(settingsPath) {
       retentionDays: Number.isFinite(Number(raw?.retentionDays)) ? Math.max(0, Math.min(365, Math.round(Number(raw.retentionDays)))) : 7,
       streamDeckOutDir: raw?.streamDeckOutDir ? String(raw.streamDeckOutDir) : defaults.streamDeckOutDir,
       lastPurgeAtUtc: raw?.lastPurgeAtUtc || null,
-      lastPurgeDeletedCount: Number(raw?.lastPurgeDeletedCount || 0)
+      lastPurgeDeletedCount: Number(raw?.lastPurgeDeletedCount || 0),
+      driveOauthClientId: String(raw?.driveOauthClientId || '').trim(),
+      uiTheme: raw?.uiTheme === 'light' ? 'light' : 'dark'
     };
   } catch {
     return defaults;
@@ -146,7 +153,9 @@ export function writeCoachSettings(settingsPath, next) {
     retentionDays: Number.isFinite(Number(next?.retentionDays)) ? Math.max(0, Math.min(365, Math.round(Number(next.retentionDays)))) : 7,
     streamDeckOutDir: next?.streamDeckOutDir ? String(next.streamDeckOutDir) : null,
     lastPurgeAtUtc: next?.lastPurgeAtUtc || null,
-    lastPurgeDeletedCount: Number(next?.lastPurgeDeletedCount || 0)
+    lastPurgeDeletedCount: Number(next?.lastPurgeDeletedCount || 0),
+    driveOauthClientId: String(next?.driveOauthClientId || '').trim(),
+    uiTheme: next?.uiTheme === 'light' ? 'light' : 'dark'
   };
   fs.writeFileSync(settingsPath, JSON.stringify(safe, null, 2), 'utf8');
 }
@@ -262,6 +271,45 @@ export function createCoachApiHandler({
   let settings = readCoachSettings(settingsPath);
   const sharedDriveTokenRef = driveTokenRef || { value: String(process.env.GOOGLE_DRIVE_ACCESS_TOKEN || '') };
   const resolvedHandoffPath = handoffPath || (settingsPath ? path.join(path.dirname(settingsPath), 'pending-handoff.json') : null);
+  const resolvedQueuePath = settingsPath ? path.join(path.dirname(settingsPath), 'post-meeting-queue.json') : null;
+  let memoryPostQueue = [];
+  const readPostQueue = () => {
+    if (!resolvedQueuePath) return [...memoryPostQueue];
+    if (!fs.existsSync(resolvedQueuePath)) return [];
+    try {
+      const parsed = JSON.parse(fs.readFileSync(resolvedQueuePath, 'utf8'));
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  };
+  const writePostQueue = items => {
+    const normalized = (Array.isArray(items) ? items : []).slice(0, 30);
+    memoryPostQueue = normalized;
+    if (!resolvedQueuePath) return;
+    try {
+      fs.mkdirSync(path.dirname(resolvedQueuePath), { recursive: true });
+      fs.writeFileSync(resolvedQueuePath, JSON.stringify(normalized, null, 2), 'utf8');
+    } catch {}
+  };
+  const summarizeQueueItem = item => ({
+    id: item.id,
+    title: item.title,
+    source: item.source,
+    profileId: item.profileId,
+    profileAmbiguous: Boolean(item.profileAmbiguous),
+    profileCandidates: Array.isArray(item.profileCandidates) ? item.profileCandidates : [],
+    endedAtUtc: item.endedAtUtc,
+    durationMinutes: item.durationMinutes,
+    hasAudio: Boolean(item.hasAudio),
+    matchedAudioName: item.matchedAudio?.name || (item.wavPath ? path.basename(item.wavPath) : null),
+    matchedDeltaMs: item.matchedAudio?.deltaMs ?? null,
+    transcriptLength: Number(item.transcriptLength || 0),
+    estimateUsd: item.estimateUsd ?? null,
+    fullSyncUsd: item.fullSyncUsd ?? null,
+    createdAtUtc: item.createdAtUtc,
+    status: item.status || 'pending'
+  });
   const readFreshHandoff = () => {
     if (!resolvedHandoffPath || !fs.existsSync(resolvedHandoffPath)) return null;
     try {
@@ -396,6 +444,7 @@ export function createCoachApiHandler({
         previousReportMeta,
         localAudioAvailable: Boolean(localAudioPath),
         pendingHandoff: readFreshHandoff(),
+        postMeetingQueue: readPostQueue().filter(q => (q.status || 'pending') === 'pending').map(summarizeQueueItem),
         pendingBatchJobs: orchestrator && typeof orchestrator.listQueuedBatchJobs === 'function'
           ? orchestrator.listQueuedBatchJobs({ profileId })
           : [],
@@ -405,6 +454,9 @@ export function createCoachApiHandler({
           retentionDays: settings.retentionDays,
           streamDeckOutDir: settings.streamDeckOutDir,
           lastPurgeAtUtc: settings.lastPurgeAtUtc,
+          uiTheme: settings.uiTheme || 'dark',
+          driveOauthClientId: settings.driveOauthClientId || '',
+          resolvedDriveClientId: resolveDefaultDriveClientId({ settings, vault }),
           driveTokenConfigured: Boolean(sharedDriveTokenRef.value) || driveOauthStatus.connected,
           driveOauthStatus,
           azureSpeechConfigured: Boolean(process.env.AZURE_SPEECH_KEY && process.env.AZURE_SPEECH_REGION)
@@ -531,7 +583,7 @@ export function createCoachApiHandler({
       });
       const driveRes = args.includeDrive === false
         ? { ok: false, errorCode: 'drive_skipped', source: 'none', files: [] }
-        : await driveListFn();
+        : await driveListFn({ localDirs: getEffectiveAudioDirs(), driveAccessToken: sharedDriveTokenRef.value });
       const paired = pairSessionsWithDrive(ffRes.sessions, driveRes.files);
       const annotated = annotateSessionsWithVault({ sessions: paired, vault, profileId });
       const pendingCount = annotated.filter(s => s.isNewUnanalyzed).length;
@@ -556,7 +608,7 @@ export function createCoachApiHandler({
       const ffRes = ffKey
         ? await fetchRecentFirefliesMetadata({ apiKey: ffKey, limit: Number(args.limit || 50), fetchImpl })
         : { ok: false, errorCode: 'fireflies_key_missing', sessions: [] };
-      const driveRes = await driveListFn();
+      const driveRes = await driveListFn({ localDirs: getEffectiveAudioDirs(), driveAccessToken: sharedDriveTokenRef.value });
       const paired = pairSessionsWithDrive(ffRes.sessions, driveRes.files);
       const annotated = annotateSessionsWithVault({ sessions: paired, vault, profileId });
       const pending = annotated.filter(s => s.isNewUnanalyzed);
@@ -827,7 +879,7 @@ export function createCoachApiHandler({
         const ffRes = ffKey
           ? await fetchRecentFirefliesMetadata({ apiKey: ffKey, limit: 25, fetchImpl })
           : { ok: false, sessions: [] };
-        const driveRes = await driveListFn();
+        const driveRes = await driveListFn({ localDirs: getEffectiveAudioDirs(), driveAccessToken: sharedDriveTokenRef.value });
         const paired = pairSessionsWithDrive(ffRes.sessions, driveRes.files);
         const annotated = annotateSessionsWithVault({ sessions: paired, vault, profileId });
         const candidate = annotated.find(s => s.isNewUnanalyzed && s.driveMp3) || annotated.find(s => s.isNewUnanalyzed) || null;
@@ -941,6 +993,12 @@ export function createCoachApiHandler({
       if (args.driveAccessToken !== undefined) {
         sharedDriveTokenRef.value = String(args.driveAccessToken || '').trim();
       }
+      if (args.driveOauthClientId !== undefined) {
+        settings.driveOauthClientId = String(args.driveOauthClientId || '').trim();
+      }
+      if (args.uiTheme === 'dark' || args.uiTheme === 'light') {
+        settings.uiTheme = args.uiTheme;
+      }
       writeCoachSettings(settingsPath, settings);
       return {
         ok: true,
@@ -949,6 +1007,9 @@ export function createCoachApiHandler({
           detectedAudioDirs: getEffectiveAudioDirs(),
           retentionDays: settings.retentionDays,
           streamDeckOutDir: settings.streamDeckOutDir,
+          uiTheme: settings.uiTheme || 'dark',
+          driveOauthClientId: settings.driveOauthClientId || '',
+          resolvedDriveClientId: resolveDefaultDriveClientId({ settings, vault }),
           driveTokenConfigured: Boolean(sharedDriveTokenRef.value)
         }
       };
@@ -1066,11 +1127,17 @@ export function createCoachApiHandler({
     }
 
     if (action === 'connect_drive_oauth') {
-      const clientId = String(args.clientId || '').trim();
+      const clientId = resolveDefaultDriveClientId({
+        customClientId: args.clientId,
+        settings,
+        vault
+      });
       const clientSecret = String(args.clientSecret || '').trim();
       if (!clientId) {
         return { ok: false, reason: 'gdrive_oauth_client_id_required' };
       }
+      settings.driveOauthClientId = clientId;
+      writeCoachSettings(settingsPath, settings);
       const tokens = await oauthLoopbackFn({
         clientId,
         clientSecret,
@@ -1081,6 +1148,7 @@ export function createCoachApiHandler({
       return {
         ok: true,
         connected: true,
+        clientId,
         hasRefreshToken: Boolean(tokens.refreshToken),
         expiresAtUtc: tokens.expiresAtMs ? new Date(tokens.expiresAtMs).toISOString() : null
       };
@@ -1090,6 +1158,137 @@ export function createCoachApiHandler({
       clearDriveOAuthFromVault(vault);
       sharedDriveTokenRef.value = '';
       return { ok: true, connected: false };
+    }
+
+    if (action === 'auto_detect_drive_dirs') {
+      const dirs = getEffectiveAudioDirs();
+      const files = listLocalRecordingsInDirs({ dirs });
+      return {
+        ok: true,
+        detectedAudioDirs: dirs,
+        audioFilesCount: files.length,
+        sampleFiles: files.slice(0, 10)
+      };
+    }
+
+    if (action === 'enqueue_post_meeting_candidate') {
+      const candidateId = String(args.id || args.candidateId || crypto.randomUUID()).trim();
+      const rawWav = args.wavPath ? String(args.wavPath).trim() : '';
+      const wavExists = Boolean(rawWav && fs.existsSync(rawWav));
+      const transcriptText = String(args.transcriptText || args.text || '').trim();
+      const title = String(args.title || args.meetingTitle || (wavExists ? path.basename(rawWav) : 'Spotkanie')).trim();
+      const endedAtMs = args.endedAtMs
+        ? Number(args.endedAtMs)
+        : (args.endedAtUtc ? (Date.parse(String(args.endedAtUtc)) || Date.now()) : Date.now());
+      const profInfo = inferProfileFromMetadata({
+        explicitProfile: args.explicitProfile || args.profileId,
+        title,
+        fileName: wavExists ? path.basename(rawWav) : '',
+        attendees: Array.isArray(args.attendees) ? args.attendees : []
+      });
+      let effectiveWav = wavExists ? rawWav : null;
+      let matchedAudio = null;
+      if (!effectiveWav) {
+        const match = findMatchingAudioByTimestamp({
+          dirs: getEffectiveAudioDirs(),
+          targetTimestampMs: endedAtMs,
+          windowMinutes: Number(args.windowMinutes || 3)
+        });
+        if (match) {
+          effectiveWav = match.localPath || match.filePath;
+          matchedAudio = { source: 'local_drive_or_dir', filePath: effectiveWav, name: match.name, deltaMs: match.matchDiffMs };
+        }
+      }
+      let durationMinutes = Number(args.durationMinutes || 0);
+      if ((!Number.isFinite(durationMinutes) || durationMinutes <= 0) && effectiveWav && fs.existsSync(effectiveWav)) {
+        try {
+          durationMinutes = Number(ingestManualMediaFile({ filePath: effectiveWav }).durationMinutes || 0);
+        } catch {}
+      }
+      if (!Number.isFinite(durationMinutes) || durationMinutes <= 0) {
+        durationMinutes = Math.max(1, Math.round(Math.max(100, transcriptText.length) / 750));
+      }
+      let estimate = null;
+      if (budgetGuard) {
+        try {
+          estimate = preEstimateCoachCost({
+            config: budgetGuard.config,
+            modelId: args.modelId || budgetGuard.config.defaultModel,
+            audioMinutes: effectiveWav ? durationMinutes : 0,
+            textInputTokens: Math.max(400, Math.round(transcriptText.length / 3)),
+            maxOutputTokens: 2000
+          });
+        } catch {}
+      }
+      const item = {
+        id: candidateId,
+        title,
+        source: String(args.source || (effectiveWav ? 'local_audio' : 'desktop_session')),
+        profileId: profInfo.profileId,
+        profileAmbiguous: Boolean(profInfo.ambiguous),
+        profileCandidates: profInfo.matchedCandidates || [],
+        endedAtUtc: new Date(endedAtMs).toISOString(),
+        durationMinutes: Number(durationMinutes.toFixed(2)),
+        hasAudio: Boolean(effectiveWav),
+        wavPath: effectiveWav,
+        matchedAudio,
+        transcriptText,
+        transcriptLength: transcriptText.length,
+        estimateUsd: estimate?.selectedUsd ?? null,
+        fullSyncUsd: estimate?.fullSyncUsd ?? null,
+        createdAtUtc: new Date().toISOString(),
+        status: 'pending'
+      };
+      const existing = readPostQueue().filter(q => q.id !== item.id);
+      existing.unshift(item);
+      writePostQueue(existing);
+      return { ok: true, candidate: summarizeQueueItem(item) };
+    }
+
+    if (action === 'list_post_meeting_queue') {
+      const items = readPostQueue()
+        .filter(q => !args.onlyPending || (q.status || 'pending') === 'pending')
+        .filter(q => !args.filterByProfile || q.profileId === profileId)
+        .map(summarizeQueueItem);
+      return { ok: true, items };
+    }
+
+    if (action === 'dismiss_post_meeting_candidate') {
+      const candidateId = String(args.candidateId || args.id || '').trim();
+      const next = readPostQueue().filter(q => q.id !== candidateId);
+      writePostQueue(next);
+      return { ok: true, dismissedId: candidateId, remainingCount: next.length };
+    }
+
+    if (action === 'analyze_post_meeting_candidate') {
+      if (!orchestrator) throw Error('orchestrator_not_attached');
+      const candidateId = String(args.candidateId || args.id || '').trim();
+      if (!candidateId) throw Error('candidate_id_required');
+      const queue = readPostQueue();
+      const item = queue.find(q => q.id === candidateId);
+      if (!item) return { ok: false, reason: 'post_meeting_candidate_not_found' };
+      const recordingConsent = Boolean(args.recordingConsent);
+      const cloudAiAuthorized = Boolean(args.cloudAiAuthorized);
+      if (!recordingConsent || !cloudAiAuthorized) {
+        return { ok: false, reason: 'coach_consent_required' };
+      }
+      const targetProfile = args.profileId ? normalizeProfileId(args.profileId) : item.profileId;
+      const hasAudioFile = Boolean(item.wavPath && fs.existsSync(item.wavPath));
+      const result = await orchestrator.runPipeline({
+        meetingId: item.id,
+        title: item.title,
+        explicitProfile: targetProfile,
+        recordingConsent,
+        cloudAiAuthorized,
+        audioFilePath: hasAudioFile ? item.wavPath : null,
+        transcriptText: item.transcriptText || '',
+        language: args.language === 'en' ? 'en' : 'pl',
+        mode: hasAudioFile ? 'audio_plus_transcript' : 'text_only',
+        executionMode: args.executionMode === 'batch' ? 'batch' : 'sync',
+        modelId: args.modelId || undefined
+      });
+      writePostQueue(queue.filter(q => q.id !== candidateId));
+      return { ok: true, candidateId, analyzedProfileId: targetProfile, ...result };
     }
 
     throw Error(`unknown_coach_action:${action}`);

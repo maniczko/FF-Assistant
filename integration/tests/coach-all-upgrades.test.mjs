@@ -943,3 +943,109 @@ test('FF-244 / FF-245: TrainingPlanner persists passCriteria and rubric auditor 
   assert.equal(suite.goNoGo, 'NO_GO');
   assert.equal(suite.goCount, 0);
 });
+
+test('FF-250 / FF-247: 0-config local Drive scan, post-meeting queue with +/-3m audio match, consent gate, OAuth clientId & theme persistence', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ff-250-247-'));
+  const driveLocalDir = path.join(dir, 'MyDrive', 'Fireflies');
+  fs.mkdirSync(driveLocalDir, { recursive: true });
+  const matchedMp3 = path.join(driveLocalDir, 'alfavox-sync-recent.mp3');
+  fs.writeFileSync(matchedMp3, Buffer.from([0xff, 0xfb, 0x90, 0x00, 1, 2, 3, 4]));
+  const endedMs = Date.now();
+  fs.utimesSync(matchedMp3, new Date(endedMs - 45_000), new Date(endedMs - 45_000));
+
+  const vault = new CoachProfileVault({
+    rootDir: path.join(dir, 'vault'),
+    masterSecret: 'secret-ff250-247-0123456789'
+  });
+  const guard = new CoachBudgetGuard({
+    config: readCoachBudgetConfig(path.resolve('config/coach-budget-2026-12-13.json'), { today: '2026-12-14' }),
+    ledgerPath: path.join(dir, 'ledger.json')
+  });
+  const trainingPlanner = new TrainingPlanner({ vault });
+  const settingsPath = path.join(dir, 'coach-settings.json');
+  let pipelineCalls = 0;
+  const mockOrchestrator = {
+    async runPipeline(params) {
+      pipelineCalls += 1;
+      return {
+        recordId: 'rec-queue-1',
+        profileId: params.explicitProfile,
+        mode: params.mode
+      };
+    }
+  };
+  const api = createCoachApiHandler({
+    vault,
+    budgetGuard: guard,
+    trainingPlanner,
+    orchestrator: mockOrchestrator,
+    localAudioDirs: [driveLocalDir],
+    settingsPath,
+    oauthLoopbackFn: async ({ clientId }) => ({
+      clientId,
+      accessToken: 'acc-tok',
+      refreshToken: 'ref-tok',
+      expiresAtMs: Date.now() + 3600_000
+    })
+  });
+
+  // 1. 0-config local Drive auto-detect without OAuth
+  const scanRes = await api({ action: 'auto_detect_drive_dirs', profileId: 'alfavox' });
+  assert.equal(scanRes.ok, true);
+  assert.ok(scanRes.audioFilesCount >= 1);
+  assert.ok(scanRes.sampleFiles.some(f => f.name === 'alfavox-sync-recent.mp3'));
+
+  // 2. Ambiguous profile vs clear client match + +/- 3 min audio pairing + cost pre-estimate
+  const ambigRes = await api({
+    action: 'enqueue_post_meeting_candidate',
+    id: 'cand-ambig',
+    title: 'OneDynamics i Alfavox alignment',
+    endedAtMs: endedMs,
+    transcriptText: 'Iwo 00:10: Prosze o decyzje w sprawie architektury integracji.'
+  });
+  assert.equal(ambigRes.ok, true);
+  assert.equal(ambigRes.candidate.profileAmbiguous, true);
+  assert.equal(ambigRes.candidate.hasAudio, true);
+  assert.equal(ambigRes.candidate.matchedAudioName, 'alfavox-sync-recent.mp3');
+  assert.ok(ambigRes.candidate.estimateUsd !== null);
+
+  // 3. Explicit consent gate blocks analysis before user approval
+  const blockedRes = await api({
+    action: 'analyze_post_meeting_candidate',
+    candidateId: 'cand-ambig',
+    profileId: 'alfavox',
+    recordingConsent: false,
+    cloudAiAuthorized: true
+  });
+  assert.equal(blockedRes.ok, false);
+  assert.equal(blockedRes.reason, 'coach_consent_required');
+  assert.equal(pipelineCalls, 0);
+
+  // 4. Approved analysis removes item from queue
+  const runRes = await api({
+    action: 'analyze_post_meeting_candidate',
+    candidateId: 'cand-ambig',
+    profileId: 'alfavox',
+    recordingConsent: true,
+    cloudAiAuthorized: true
+  });
+  assert.equal(runRes.ok, true);
+  assert.equal(runRes.analyzedProfileId, 'alfavox');
+  assert.equal(pipelineCalls, 1);
+  const qAfter = await api({ action: 'list_post_meeting_queue', profileId: 'alfavox' });
+  assert.equal(qAfter.items.length, 0);
+
+  // 5. OAuth clientId + uiTheme persisted in settings (FF-250 & FF-247)
+  const oaRes = await api({ action: 'connect_drive_oauth', clientId: 'custom-cid.apps.googleusercontent.com' });
+  assert.equal(oaRes.ok, true);
+  const themeRes = await api({ action: 'update_coach_settings', uiTheme: 'light' });
+  assert.equal(themeRes.coachSettings.uiTheme, 'light');
+  const saved = readCoachSettings(settingsPath);
+  assert.equal(saved.driveOauthClientId, 'custom-cid.apps.googleusercontent.com');
+  assert.equal(saved.uiTheme, 'light');
+
+  // 6. Web player must use custom .ff-audio-player rather than native grey <audio controls>
+  const coachSrc = fs.readFileSync(path.resolve('integration/calendar/web/coach.mjs'), 'utf8');
+  assert.ok(coachSrc.includes('ff-audio-player'));
+  assert.equal(coachSrc.includes('audio.controls = true'), false);
+});

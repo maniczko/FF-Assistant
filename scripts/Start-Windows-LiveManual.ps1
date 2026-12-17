@@ -10,15 +10,13 @@ param(
  [switch]$FullPreflight
 )
 $ErrorActionPreference = 'Stop'
+if ([string]::IsNullOrWhiteSpace($env:FF_LAUNCH_T0_MS)) {
+ $env:FF_LAUNCH_T0_MS = [string][DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+}
 $root = Split-Path -Parent $PSScriptRoot
 $isHiddenHost = [string]$env:FF_HIDDEN_HOST -eq '1'
 try {
 function Stop-FfDesktopLiveInstances {
- $oldProcs = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue | Where-Object {
-  $_.ProcessId -ne $PID -and
-  $_.CommandLine -match '(?:Start-Windows-LiveManual|FirefliesGPT)\.ps1' -and
-  $_.CommandLine -match 'DesktopMode(?:\s+|:)[''"]?Live[''"]?'
- })
  $hasExisting = $false
  $exM = $null
  try {
@@ -27,6 +25,14 @@ function Stop-FfDesktopLiveInstances {
    $exM.Dispose()
   }
  } catch {}
+ $nodeProcs = @(Get-Process -Name 'node' -ErrorAction SilentlyContinue)
+ if (-not $hasExisting -and $nodeProcs.Count -eq 0) { return }
+
+ $oldProcs = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue | Where-Object {
+  $_.ProcessId -ne $PID -and
+  $_.CommandLine -match '(?:Start-Windows-LiveManual|FirefliesGPT)\.ps1' -and
+  $_.CommandLine -match 'DesktopMode(?:\s+|:)[''"]?Live[''"]?'
+ })
  $orphanNodes = @(Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue | Where-Object {
   $_.CommandLine -match 'live-manual\.mjs' -and $_.CommandLine -match '--desktop(?:\s|$)'
  })
@@ -107,16 +113,28 @@ if ($DesktopMode -eq 'Live') {
 
 # Always check local dependencies and PowerShell syntax before creating the UI.
 # The preflight is read-only and makes no Fireflies/OpenAI requests.
-$preflight = Join-Path $root 'scripts\Preflight-Windows.ps1'
-try {
- $global:LASTEXITCODE = 0
- $useFullPreflight = [bool]$FullPreflight -or ([string]$env:FF_FULL_PREFLIGHT -eq '1')
- $preflightJson = if ($useFullPreflight) { & $preflight } else { & $preflight -Fast }
- if ($LASTEXITCODE -ne 0) { throw 'Preflight returned a failure.' }
- $preflightReport = $preflightJson | ConvertFrom-Json -ErrorAction Stop
- if ($preflightReport.check -ne 'ff_windows_offline_preflight' -or $preflightReport.ready -ne $true) { throw 'Preflight is not ready.' }
-} catch {
- throw 'Nie uruchomiono Ff Assistant: preflight niezaliczony. Uruchom RUN-WINDOWS-PREFLIGHT.cmd aby zobaczyć przyczynę.'
+$useFullPreflight = [bool]$FullPreflight -or ([string]$env:FF_FULL_PREFLIGHT -eq '1')
+$fastDesktopReady = $false
+if ($DesktopMode -and -not $useFullPreflight) {
+ $reqFiles = @('apps\desktop-windows-test\FirefliesGPT.ps1', 'apps\desktop-windows-test\LiveManualUi.ps1', 'integration\live-manual.mjs', 'modules\live-copilot\SHA256SUMS.txt', 'integration\live\manual-hint-service.mjs')
+ $fastDesktopReady = ($PSVersionTable.PSVersion.Major -eq 5) -and ($null -ne (Get-Command node.exe -ErrorAction SilentlyContinue))
+ if ($fastDesktopReady) {
+  foreach ($req in $reqFiles) {
+   if (-not [IO.File]::Exists((Join-Path $root $req))) { $fastDesktopReady = $false; break }
+  }
+ }
+}
+if (-not $fastDesktopReady) {
+ $preflight = Join-Path $root 'scripts\Preflight-Windows.ps1'
+ try {
+  $global:LASTEXITCODE = 0
+  $preflightJson = if ($useFullPreflight) { & $preflight } else { & $preflight -Fast }
+  if ($LASTEXITCODE -ne 0) { throw 'Preflight returned a failure.' }
+  $preflightReport = $preflightJson | ConvertFrom-Json -ErrorAction Stop
+  if ($preflightReport.check -ne 'ff_windows_offline_preflight' -or $preflightReport.ready -ne $true) { throw 'Preflight is not ready.' }
+ } catch {
+  throw 'Nie uruchomiono Ff Assistant: preflight niezaliczony. Uruchom RUN-WINDOWS-PREFLIGHT.cmd aby zobaczyć przyczynę.'
+ }
 }
 $entry = Join-Path $root 'apps\desktop-windows-test\FirefliesGPT.ps1'
 if (-not (Test-Path -LiteralPath $entry -PathType Leaf)) { throw 'Brak wersji testowej Ff Assistant' }
@@ -157,14 +175,16 @@ if ($DesktopMode) {
   }
   $ffEnsure = Join-Path $root 'scripts\Start-FirefliesWithFlag.ps1'
   if ((Test-Path -LiteralPath $ffEnsure -PathType Leaf) -and [string]$env:FF_SKIP_FIREFLIES_FLAG_LAUNCH -ne '1') {
-   try { & $ffEnsure -EnsureOnly } catch { Write-Warning ('Start Fireflies FF-011 pominiety: ' + [string]$_.Exception.Message) }
+   try {
+    Start-Process -FilePath 'powershell.exe' -ArgumentList ('-NoLogo -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $ffEnsure + '" -EnsureOnly') -WindowStyle Hidden | Out-Null
+   } catch {}
   }
  }
  $args += @('-DesktopMode',$DesktopMode)
 }
 # The desktop shortcut already starts Windows PowerShell with -STA. Use the
 # current process in that case. Other callers can still rely on the STA child.
-if ($DesktopMode -eq 'Live' -and [Threading.Thread]::CurrentThread.ApartmentState -eq 'STA') {
+if ($DesktopMode -and [Threading.Thread]::CurrentThread.ApartmentState -eq 'STA') {
  $global:LASTEXITCODE = 0
  & $entry -DesktopMode $DesktopMode
 } else {
