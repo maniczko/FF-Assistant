@@ -170,6 +170,36 @@ Decyzja z 2026-12-17: szum zostaje na razie zaakceptowany, a propozycja ma nie p
 - `ci/test-offer-pill.ps1`, dodany do CI: pigułka pokazuje się bez fokusu, ma mały rozmiar, obsługuje akceptację, zamknięcie, wycofanie i wygaśnięcie.
 - **Kontrola mutacyjna** logiki propozycji: 9/9 celowych uszkodzeń wykrytych.
 
+## Klasyfikator FF-113/114 w trybie sugestii aplikacji
+
+**Zmiany**
+- **Odczyt ekranu (`windows-text-reader.mjs`)** zwraca teraz także pary `[mówca, wypowiedź]` (najwyżej 120). Zostają one w pamięci procesu roboczego i nie trafiają do żadnego zdarzenia ani zapytania.
+- **Sugestie (`auto-suggestions.mjs`, `classifyWithSpeaker`):**
+  - własne wypowiedzi użytkownika nigdy nie dają propozycji;
+  - kategorie „pytanie” i „pytanie do Ciebie” przechodzą tylko wtedy, gdy klasyfikator nie odrzuci wypowiedzi (retoryczne, z własną odpowiedzią, small talk, skierowane do innej osoby);
+  - pytanie retoryczne nie uruchamia też kategorii tematycznych, np. „Who doesn't love a good deadline?” nie daje propozycji o terminie;
+  - prośby bez znaku zapytania („Proszę o przesłanie cennika”) są teraz wyłapywane.
+- **Imię użytkownika** jest domyślnie „Iwo”, tak jak w istniejącej regule „pytanie do Ciebie”. Zmienia je `FF_SELF_NAMES`.
+  - Etykieta typu „Iwo (telefon)” to dla FF-114 tylko podobieństwo i daje ciszę, a nie „to ja”.
+
+**Pomiar (`node integration/live/eval-app-suggestions.mjs`)**
+
+Ten krok nie zmieniał klasyfikatora, więc liczby z nowego zestawu kontrolnego nie są zawyżone strojeniem.
+
+| Zestaw | Propozycje na wypowiedziach „none”: reguły → klasyfikator | Pytania i prośby do użytkownika: reguły → klasyfikator |
+|---|---|---|
+| Główny | 61,7% → **0%** | 78,3% → **100%** |
+| Pierwszy kontrolny | 68,4% → **21,1%** | 71,4% → **81,0%** |
+| Nowy kontrolny | 72,0% → **56,0%** | 85,0% → **95,0%** |
+
+Zostaje szum, z którym klasyfikator nie radzi sobie na nowych sformułowaniach: pytania retoryczne i small talk.
+
+**Testy**
+- Bramka klasyfikatora, w tym własne wypowiedzi, etykieta „Iwo (telefon)”, prośby bez „?”, zwroty do innej osoby i pytania retoryczne.
+- Etykiety mówców docierają do pętli obserwacji, a imiona nie wychodzą poza proces roboczy.
+- Test regresji na zestawach.
+- **Kontrola mutacyjna:** 7/7 celowych uszkodzeń wykrytych. Ósme, „ignoruj poprzedniego mówcę”, okazało się równoważne, bo w tym trybie wszystko jest propozycją. Ten martwy fragment usunąłem.
+
 ## Ograniczenia
 - Wszystkie dane są syntetyczne, napisane przez tego samego autora co reguły. Zestaw dwugłosowy powstał razem z regułami FF-114, więc jest zestawem strojenia, a nie kontrolnym.
 - Użytkownik w symulacji klika z 1,5 s opóźnieniem i nie myli się („klika tylko pytania”). Prawdziwe zachowanie trzeba zmierzyć.

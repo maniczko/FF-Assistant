@@ -2,6 +2,7 @@ import {createHash} from 'node:crypto';
 import {createMeetingIdentityResolver,extractExternalMeetingId} from '../capture/meeting-identity.mjs';
 import {evaluateNegotiationUtterance} from '../productivity/negotiation-assistant.mjs';
 import {suggestLiveEnglishPhrasing} from '../productivity/english-coach.mjs';
+import {classifyTurn} from './intent-classifier.mjs';
 
 const rules = [
   ['conflict', /sprzeczn|poprzedni termin|wcze[sś]niej ustal|previously agreed|contradict|contrairement|accord pr[ée]c[ée]dent/iu, 'Sprawdź datę i źródło poprzedniego ustalenia przed potwierdzeniem zmiany.'],
@@ -29,6 +30,35 @@ export function classify(line, enabled) {
   return null;
 }
 export const categories=rules.map(rule=>rule[0]);
+
+// FF-113/114 in the app's suggestion mode. The plain rules above treat any '?' as a question; the
+// intent classifier knows rhetorical, self-answered and small-talk questions, requests without a
+// question mark, the addressee and own speech. The speaker label from the screen is only a hint.
+const QUESTION_LIKE=new Set(['question','reply']);
+const NOT_A_REAL_QUESTION=new Set(['rhetorical_phrase','tag_question','self_answered','smalltalk_or_logistics','backchannel']);
+const questionRule=rules.find(rule=>rule[0]==='question');
+const foldName=s=>String(s||'').normalize('NFD').replace(/\p{M}/gu,'').replace(/\u0142/g,'l').replace(/\u0141/g,'L').toLowerCase().trim();
+const firstNameOf=label=>foldName(label).replace(/[^\p{L}\s-]/gu,' ').trim().split(/\s+/)[0]||'';
+export function isOwnLabel(label,{selfNames=[],selfLabels=[]}={}){
+  if(!label)return false;
+  if(selfLabels.some(x=>x===label))return true;
+  const first=firstNameOf(label);
+  // 'Iwo Kowalski' is the user; 'Iwo (telefon)' is left to FF-114 as a label that only resembles the user.
+  return Boolean(first)&&selfNames.some(n=>foldName(n)===first)&&!/[()]/.test(label);
+}
+export function classifyWithSpeaker(line,enabled,{speaker=null,selfNames=[],selfLabels=[],participants=[],previousSpeakerIsSelf=false}={}){
+  const isSelf=isOwnLabel(speaker,{selfNames,selfLabels});
+  if(isSelf)return null;                       // own speech never triggers (FF-115)
+  const cls=classifyTurn({text:line,speakerLabel:speaker,speakerKnown:Boolean(speaker),isSelf:false,endsAs:'complete',closedBy:'silence'},
+    {selfNames,participants,previousSpeakerIsSelf,rosterDeclared:false});
+  // A question the classifier recognised as rhetorical, self-answered or small talk is no topic event either
+  // ('Who doesn't love a good deadline?' must not fire the deadline rule).
+  if(cls.trigger==='none'&&/\?/.test(line)&&cls.reasons.some(x=>NOT_A_REAL_QUESTION.has(x)))return null;
+  const rule=classify(line,enabled);
+  if(rule&&QUESTION_LIKE.has(rule[0]))return cls.trigger==='none'?null:rule;
+  if(!rule&&enabled.includes('question')&&cls.trigger!=='none')return questionRule;   // e.g. a request without '?'
+  return rule;
+}
 export const optInCategories = Object.freeze(['negotiation', 'english']);
 export const allCategories = Object.freeze([...categories, ...optInCategories]);
 const hash=line=>createHash('sha256').update(line.trim().toLowerCase()).digest('hex');
@@ -167,9 +197,18 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
     r.seen=r.seen.filter(x=>at-x.at<600000);
     r.offered=r.offered.filter(x=>at-x<600000);
     if(r.recent.length>=3)return;
+    // Who said each line, from the speaker labels on screen (memory only).
+    const speakerOf=new Map();
+    for(const pair of Array.isArray(frame.speakers)?frame.speakers:[]){
+      if(Array.isArray(pair)&&typeof pair[0]==='string'&&typeof pair[1]==='string')speakerOf.set(pair[1].trim(),pair[0]);
+    }
+    const participants=[...new Set(speakerOf.values())];
+    const self={selfNames:r.selfNames,selfLabels:r.selfLabels};
     let selected;
-    for(const line of fresh.slice().reverse()){
-      const rule=classify(line,r.enabled);
+    for(let i=fresh.length-1;i>=0;i--){
+      const line=fresh[i];
+      // Turn order (previousSpeakerIsSelf) is left out: it only decides automatic vs offer, and here everything is an offer.
+      const rule=classifyWithSpeaker(line,r.enabled,{speaker:speakerOf.get(line)??null,...self,participants});
       if(!rule || r.muted.has(rule[0]))continue;
       const topic=describeTopic(line,rule[0]);
       const duplicate=r.seen.find(item=>sameTopic(item.topic,topic));
@@ -227,9 +266,9 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
     emit({type:'auto.suggestion',token:r.token,category:offer.category,text:result.text,sources:result.sources||[],offerId:offer.offerId});
   }
   return {
-    start({token,seconds,paid=false,notion=false,enabled=categories,confirm=false,offerTtlMs=30000,maxOffers=10}){
+    start({token,seconds,paid=false,notion=false,enabled=categories,confirm=false,offerTtlMs=30000,maxOffers=10,selfNames=[],selfLabels=[]}){
       if(run||pending||!/^[a-f0-9]{32}$/.test(token)||![30,60,180].includes(seconds)||!enabled.length||enabled.some(x=>!allCategories.includes(x)))return false;
-      run={token,interval:seconds*1000,paid,notion:paid&&notion,enabled,confirm:paid&&confirm,offerTtlMs,maxOffers,offer:null,offerSeq:0,offered:[],controller:new AbortController(),paused:false,recent:[],seen:[],muted:new Set(),requests:0};
+      run={token,interval:seconds*1000,paid,notion:paid&&notion,enabled,confirm:paid&&confirm,offerTtlMs,maxOffers,selfNames,selfLabels,offer:null,offerSeq:0,offered:[],controller:new AbortController(),paused:false,recent:[],seen:[],muted:new Set(),requests:0};
       status(run,'active','starting');schedule(run,0);return true;
     },
     pause,stop,

@@ -1,0 +1,36 @@
+/**
+ * FF-116/114: how many discreet offers the app's suggestion mode (auto-suggestions.mjs) would make on
+ * the question suites, with the plain rules ('rules') or with the FF-113/114 classifier ('classifier').
+ *   node integration/live/eval-app-suggestions.mjs
+ */
+import { fileURLToPath } from 'node:url';
+import { loadSuite } from './eval-question-suite.mjs';
+import { allCategories, classify, classifyWithSpeaker } from './auto-suggestions.mjs';
+
+export const SUITES = ['question-suite.json', 'question-suite-holdout.json', 'question-suite-holdout2.json'];
+
+export function evaluateAppSuggestions(file, { gate = 'classifier' } = {}) {
+  const suite = loadSuite(fileURLToPath(new URL('./fixtures/' + file, import.meta.url)));
+  let none = 0, noise = 0, toUser = 0, reached = 0;
+  const noisy = [], missed = [];
+  for (const item of suite.items) {
+    const speaker = item.self ? 'Ja' : (item.speakerUnknown ? null : (item.speaker || 'Klient'));
+    const rule = gate === 'rules'
+      ? classify(item.text, allCategories)
+      : classifyWithSpeaker(item.text, allCategories, {
+          speaker, selfNames: suite.selfNames, selfLabels: ['Ja'],
+          participants: suite.meetings[item.meeting], previousSpeakerIsSelf: Boolean(item.prevSelf)
+        });
+    if (item.expect === 'none') { none++; if (rule) { noise++; noisy.push(item.id); } }
+    if (item.cat === 'question_to_user' || item.cat === 'action_to_user') { toUser++; if (rule) reached++; else missed.push(item.id); }
+  }
+  return { file, gate, none, noise, noiseRate: noise / none, toUser, reached, recall: reached / toUser, noisy, missed };
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  const pct = x => (100 * x).toFixed(1) + '%';
+  for (const file of SUITES) for (const gate of ['rules', 'classifier']) {
+    const r = evaluateAppSuggestions(file, { gate });
+    console.log(`${file.padEnd(28)} ${gate.padEnd(10)} offers on 'none' ${r.noise}/${r.none} (${pct(r.noiseRate)})  questions/requests to the user reached ${r.reached}/${r.toUser} (${pct(r.recall)})`);
+  }
+}

@@ -124,6 +124,7 @@ export function validateDesktopCapture(data, { maxChars = 3000 } = {}) {
   if (!/^-?\d+(?:\.-?\d+)*$/.test(data.sourceId ?? '') || !Array.isArray(data.rows) || !data.rows.length) return unconfirmed;
   let lastSeconds = -1;
   const utterances = [];
+  const speakers = [];
   for (const raw of data.rows) {
     if (!Array.isArray(raw) || raw.some(x => typeof x !== 'string' || x.includes('\0') || x.length > 1000)) return unconfirmed;
     // Image/avatar, speaker label, time, then one or more pieces of speech.
@@ -135,10 +136,14 @@ export function validateDesktopCapture(data, { maxChars = 3000 } = {}) {
     const at = Number(hours ?? 0) * 3600 + Number(minutes) * 60 + Number(seconds);
     if (at < lastSeconds || row.slice(2).some(x => uiLabels.test(x))) return unconfirmed;
     utterances.push(row.slice(2).join(' '));
+    speakers.push([row[0], utterances.at(-1)]);
     lastSeconds = at;
   }
   return {ok:true,sourceId:data.sourceId,text:selectTranscriptContext(utterances.join('\n'), boundedMax),
-    utteranceCount:utterances.length,lastSeconds};
+    utteranceCount:utterances.length,lastSeconds,
+    // FF-114: [speaker label, utterance] pairs, kept in memory only, so automatic suggestions can tell
+    // who asked. The label is a hint (Fireflies may mislabel), never proof.
+    speakers:speakers.slice(-120)};
 }
 
 /** Keep one isolated UIA reader per session. Kill it when a call blocks. */

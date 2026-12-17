@@ -724,6 +724,8 @@ rl.on('line',async line=>{
           paid: startMatch[3] !== 'local',
           notion: startMatch[3].startsWith('notion'),
           confirm: !startMatch[3].endsWith('-now'),
+          // FF-114: whose speech is the user's own. Same default as the 'reply' rule; FF_SELF_NAMES overrides.
+          selfNames: String(process.env.FF_SELF_NAMES ?? 'Iwo').split(',').map(s => s.trim()).filter(s => /^[\p{L}][\p{L}' -]{0,39}$/u.test(s)).slice(0, 5),
           enabled: startMatch[4].split(',')
         });
         if (!ok) emit({ type: 'auto.status', token: startMatch[1], state: 'off', reason: 'unavailable' });

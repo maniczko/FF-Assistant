@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {categories,classify,createAutoSuggestions,createManualPriority} from '../live/auto-suggestions.mjs';
+import {categories,classify,classifyWithSpeaker,isOwnLabel,createAutoSuggestions,createManualPriority} from '../live/auto-suggestions.mjs';
 
 const cases={
   conflict:['Wcześniej ustalono inny termin.','That contradicts the contract.','Contrairement à notre accord.'],
@@ -271,4 +271,49 @@ test('FF-116 offer: the observation loop keeps running after an accepted offer',
   assert.ok(ui.includes('Bez kliknięcia nic nie jest wysyłane.'));
   const worker=readFileSync(new URL('../live-manual.mjs',import.meta.url),'utf8');
   assert.ok(/auto-accept' && \/\^o\\d\{1,6\}\$\//.test(worker),'worker accepts only offer ids');
+});
+// FF-113/114 in the app's suggestion mode.
+test('FF-114 app: the classifier gates question-like suggestions; own speech never triggers', () => {
+  const ctx={selfNames:['Iwo'],participants:['Iwo Żynda','Anna Kowalska']};
+  const c=(line,speaker='Anna Kowalska',extra={})=>classifyWithSpeaker(line,categories,{...ctx,speaker,...extra})?.[0]??'none';
+  assert.equal(c('Kiedy dostaniemy raport z testów?'),'question');
+  assert.equal(c('Kiedy dostaniemy raport z testów?','Iwo Żynda'),'none','own question');
+  assert.equal(c('Mamy ryzyko opóźnienia dostawy.','Iwo Żynda'),'none','own statement in a topic category');
+  assert.equal(c('Mamy ryzyko opóźnienia dostawy.'),'risk','topic categories still work for others');
+  assert.equal(c('Dlaczego to ważne? Bo klient płaci za czas reakcji.'),'none','self-answered question');
+  assert.equal(c('Who doesn\'t love a good deadline?'),'none','rhetorical question does not fire the deadline rule');
+  assert.equal(c('Dzień dobry, możemy zaczynać?'),'none','logistics');
+  assert.equal(c('Proszę o przesłanie cennika jeszcze dzisiaj.'),'question','a request without a question mark is now caught');
+  assert.equal(c('Marku, sprawdzisz logi z wczoraj?','Anna Kowalska',{participants:[...ctx.participants,'Marek Nowak']}),'none','asked to someone else');
+  assert.equal(c('Iwo, czy możesz potwierdzić termin?'),'reply');
+  // 'Iwo (telefon)' only resembles the user: FF-114 keeps quiet rather than guess.
+  assert.equal(isOwnLabel('Iwo (telefon)',{selfNames:['Iwo']}),false);
+  assert.equal(c('Czy możesz to wysłać?','Iwo (telefon)',{participants:[...ctx.participants,'Iwo (telefon)']}),'none');
+  // Unknown speaker (no labels on screen): question rules still apply, through the classifier.
+  assert.equal(c('Kiedy dostaniemy raport z testów?',null),'question');
+});
+test('FF-114 app: speaker labels from the screen reach the suggestion loop', async () => {
+  const f=fixture();
+  f.auto.start({token:'e'.repeat(32),seconds:60,paid:true,confirm:true,selfNames:['Iwo'],offerTtlMs:120000});
+  const say=async(speaker,text)=>{f.frame.speakers=[...(f.frame.speakers||[]),[speaker,text]];await f.tick(text);};
+  await f.tick();
+  await say('Iwo Żynda','Kiedy dostaniemy raport z testów bezpieczeństwa?');
+  assert.equal(f.events.filter(x=>x.type==='auto.offer').length,0,'the user\'s own question gets no offer');
+  await say('Anna Kowalska','Kiedy dostaniemy raport z testów bezpieczeństwa?');
+  assert.equal(f.events.filter(x=>x.type==='auto.offer').length,1,'the same question from the other person does');
+  await say('Anna Kowalska','Jak minął weekend?');
+  assert.equal(f.events.filter(x=>x.type==='auto.offer').length,1,'small talk gets none');
+  assert.ok(!JSON.stringify(f.events).includes('Anna'),'speaker names never leave the worker');
+});test('FF-114 app: measured on the question suites - fewer false offers and more questions reached than the plain rules', async () => {
+  const {evaluateAppSuggestions,SUITES}=await import('../live/eval-app-suggestions.mjs');
+  for(const file of SUITES){
+    const before=evaluateAppSuggestions(file,{gate:'rules'}),after=evaluateAppSuggestions(file,{gate:'classifier'});
+    assert.ok(after.noiseRate<before.noiseRate,`${file}: noise ${after.noiseRate} vs ${before.noiseRate}`);
+    assert.ok(after.recall>=before.recall,`${file}: recall ${after.recall} vs ${before.recall}`);
+  }
+  // Regression floors at the measured values (see docs/qa/FF-116-FF-114-semi-auto.md).
+  const main=evaluateAppSuggestions('question-suite.json');
+  assert.deepEqual([main.noise,main.recall],[0,1]);
+  const blind=evaluateAppSuggestions('question-suite-holdout2.json');
+  assert.ok(blind.noiseRate<=0.56&&blind.recall>=0.95,JSON.stringify(blind));
 });
