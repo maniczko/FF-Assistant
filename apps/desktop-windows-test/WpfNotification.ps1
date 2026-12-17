@@ -2445,7 +2445,8 @@ function global:New-FfWpfMainSurface {
         [scriptblock]$OnToggleAutoMemory,
         [scriptblock]$OnResetMemory,
         [scriptblock]$OnViewMemory,
-        [scriptblock]$OnProductivity
+        [scriptblock]$OnProductivity,
+        [scriptblock]$OnSettings
     )
     Initialize-FfWpfRuntime
 
@@ -2646,6 +2647,7 @@ function global:New-FfWpfMainSurface {
               <Button x:Name="BtnKnowledge" Style="{StaticResource FfMainNavBtn}" Content="Wiedza" AutomationProperties.Name="Wiedza"/>
               <Button x:Name="BtnProductivity" Style="{StaticResource FfMainNavBtn}" Content="Produktywno&#x015B;&#x0107;" Visibility="Collapsed" AutomationProperties.Name="Produktywno&#x015B;&#x0107;"/>
               <Button x:Name="BtnEmotion" Style="{StaticResource FfMainNavBtn}" Content="Ton" AutomationProperties.Name="Ton wypowiedzi"/>
+              <Button x:Name="BtnSettings" Style="{StaticResource FfMainNavBtn}" Content="Ustawienia" AutomationProperties.Name="Ustawienia"/>
               <Button x:Name="BtnApiKey" Style="{StaticResource FfMainNavBtn}" Visibility="Collapsed" AutomationProperties.Name="Klucz API">
                 <StackPanel x:Name="BtnApiKeyInner" Orientation="Horizontal" VerticalAlignment="Center">
                   <Ellipse x:Name="ApiKeyDot" Width="7" Height="7" Fill="#8A5000" Margin="0,0,6,0" VerticalAlignment="Center"/>
@@ -2740,7 +2742,7 @@ function global:New-FfWpfMainSurface {
               </Border>
             </Grid>
 
-            <StackPanel x:Name="SessionRail" Grid.Row="2" VerticalAlignment="Top">
+            <StackPanel x:Name="SessionRail" Grid.Row="2" VerticalAlignment="Top" Visibility="Collapsed">
               <Border Style="{StaticResource FfMainCard}" Margin="0,0,0,12">
                 <StackPanel>
                   <TextBlock Style="{StaticResource FfMainHeading}" Text="Sterowanie sesj&#x0105;" Margin="0,0,0,8"/>
@@ -2856,6 +2858,10 @@ function global:New-FfWpfMainSurface {
         }
     }
     $btnKnowledge = $root.FindName('BtnKnowledge')
+    $btnSettings = $root.FindName('BtnSettings')
+    if ($null -ne $btnSettings) {
+        if ($OnSettings) { $btnSettings.Add_Click({ & $OnSettings }.GetNewClosure()) }
+    }
     $btnProductivity = $root.FindName('BtnProductivity')
     if ($null -ne $btnProductivity) {
         if ($IsDesktop -and $OnProductivity) {
@@ -2976,10 +2982,10 @@ function global:New-FfWpfMainSurface {
         $navigation.BorderThickness = if ($hasSidebar) { [Windows.Thickness]::new(0,0,1,0) } else { [Windows.Thickness]::new(0,0,0,1) }
         [Windows.Controls.Grid]::SetColumn($navigation, $(if ($hasSidebar) { 0 } else { 1 }))
         [Windows.Controls.Grid]::SetRow($workspace, $(if ($hasSidebar) { 0 } else { 1 }))
-        $railWidth = if ($hasRail) { 246 } else { 0 }
-        $railGap = if ($hasRail) { 14 } else { 0 }
-        $workspaceLayout.ColumnDefinitions[1].Width = [Windows.GridLength]::new($railGap)
-        $workspaceLayout.ColumnDefinitions[2].Width = [Windows.GridLength]::new($railWidth)
+        $railWidth = 0
+        $railGap = 0
+        $workspaceLayout.ColumnDefinitions[1].Width = [Windows.GridLength]::new(0)
+        $workspaceLayout.ColumnDefinitions[2].Width = [Windows.GridLength]::new(0)
         [Windows.Controls.Grid]::SetColumn($sessionRail, $(if ($hasRail) { 2 } else { 0 }))
         [Windows.Controls.Grid]::SetRow($sessionRail, $(if ($hasRail) { 0 } else { 2 }))
         [Windows.Controls.Grid]::SetRowSpan($sessionRail, $(if ($hasRail) { 2 } else { 1 }))
@@ -3042,6 +3048,11 @@ function global:New-FfWpfMainSurface {
     Set-FfWpfBtnIconText -Button $btnCommands -IconName 'sliders' -Text 'Polecenia' -UseButtonForeground -IconSize 11
     Set-FfWpfBtnIconText -Button $btnEmotion -IconName 'wave' -Text 'Ton' -UseButtonForeground -IconSize 11
     Set-FfWpfBtnIconText -Button $btnKnowledge -IconName 'book' -Text 'Wiedza' -UseButtonForeground -IconSize 11
+    if ($null -ne $btnSettings) {
+        Set-FfWpfBtnIconText -Button $btnSettings -IconName 'sliders' -Text 'Ustawienia' -UseButtonForeground -IconSize 11
+        [Windows.Automation.AutomationProperties]::SetName($btnSettings, 'Ustawienia')
+        $btnSettings.ToolTip = 'Sterowanie sesja, klucze API i diagnostyka polaczen'
+    }
     if ($null -ne $btnProductivity) {
         Set-FfWpfBtnIconText -Button $btnProductivity -IconName 'check' -Text ('Produktywno' + [char]0x015B + [char]0x0107) -UseButtonForeground -IconSize 11
         [Windows.Automation.AutomationProperties]::SetName($btnProductivity, ('Produktywno' + [char]0x015B + [char]0x0107))
@@ -3596,10 +3607,13 @@ function global:New-FfWpfMainSurface {
             BtnCommands = $btnCommands
             BtnApiKey = $btnApiKey
             BtnEmotion = $btnEmotion
+            BtnSettings = $btnSettings
             BtnCalendar = $calendarButton
             BtnCoach = $btnCoach
             BtnKnowledge = $btnKnowledge
             BtnProductivity = $btnProductivity
+            SessionRail = $sessionRail
+            WorkspaceLayout = $workspaceLayout
             BtnSuggestions = $suggest
             BtnMinimizeTray = $btnMinimizeTray
             BtnDiagFireflies = $btnDiagFireflies

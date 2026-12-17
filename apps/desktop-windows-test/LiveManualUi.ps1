@@ -2271,7 +2271,7 @@ public static class FfStdoutWakeup {
         $fnWritePreviewP = $openNotionWritePreview
         $fnSafeUrlP = $openSafeNotionUrl
         if ($stRefP.ProductivityForm -and -not $stRefP.ProductivityForm.IsDisposed) {
-            & $stRefP.ProductivityForm.Activate
+            if ($stRefP.UnifiedEditor) { [void](& $stRefP.UnifiedEditor.ShowProductivity $stRefP.ProductivityForm) } else { & $stRefP.ProductivityForm.Activate }
             return
         }
         [void](Import-FfWpfDialogsModule)
@@ -2311,10 +2311,12 @@ public static class FfStdoutWakeup {
         }.GetNewClosure()) -OnOpenUrl ({
             param([string]$u)
             & $fnSafeUrlP $u
+        }.GetNewClosure()) -OnCloseEmbedded ({
+            if ($stRefP.UnifiedEditor) { [void](& $stRefP.UnifiedEditor.Leave) } else { & $stRefP.ProductivityForm.Close }
         }.GetNewClosure())
         if ($null -ne $stRefP.LastProductivityData) { & $stRefP.ProductivityForm.UpdateAnalysis $stRefP.LastProductivityData }
         if ($null -ne $stRefP.LastProductivityWeekly) { & $stRefP.ProductivityForm.UpdateWeekly $stRefP.LastProductivityWeekly }
-        & $stRefP.ProductivityForm.Show
+        if ($stRefP.UnifiedEditor) { [void](& $stRefP.UnifiedEditor.ShowProductivity $stRefP.ProductivityForm) } else { & $stRefP.ProductivityForm.Show }
         if ($stRefP.Connected -and $null -eq $stRefP.LastProductivityData) {
             $initOp = [Guid]::NewGuid().ToString('N')
             $stRefP.LastProductivityOpId = $initOp
@@ -5223,6 +5225,8 @@ public static class FfStdoutWakeup {
         $fOpenCoach = $openCoach
         $fOpenExternalCalendar = $openExternalCalendar
         $fOpenExternalCoach = $openExternalCoach
+        $fOpenFirefliesKey = $openFirefliesKeyDialog
+        $fOpenBudget = $openBudgetDialog
         $fOpenSafeNotionUrl = $openSafeNotionUrl
         $fApplyUpdatedCommands = $applyUpdatedCommands
 
@@ -5445,14 +5449,16 @@ public static class FfStdoutWakeup {
             }.GetNewClosure()) -OnViewMemory ({
                 if ($fForm.Tag -and $fForm.Tag.ContainsKey('OpenMemoryTimeline')) { [void](& $fForm.Tag.OpenMemoryTimeline) }
             }.GetNewClosure()) -OnProductivity ({
-                if ($fState.UnifiedEditor -and -not (& $fState.UnifiedEditor.Leave)) { return }
                 if (-not $fState.Connected) {
+                    if ($fState.UnifiedEditor -and -not (& $fState.UnifiedEditor.Leave)) { return }
                     $fStatus.Text = 'Najpierw uruchom sesję Desktop, aby otworzyć panel produktywności (FF-188..194).'
                     return
                 }
                 if ($fForm.Tag -is [hashtable] -and $fForm.Tag.ContainsKey('OpenProductivityWindow')) {
                     & $fForm.Tag.OpenProductivityWindow
                 }
+            }.GetNewClosure()) -OnSettings ({
+                if ($fState.UnifiedEditor) { [void](& $fState.UnifiedEditor.ShowSettings) }
             }.GetNewClosure()) -OnResetMemory ({
                 if ($fState.Connected -and -not $fState.Stopping -and $fIsDesktop) {
                     [void](& $fSendCommand 'memory-reset')
@@ -5490,7 +5496,7 @@ public static class FfStdoutWakeup {
             $editorError = { param($message) $fStatus.Text = 'Edytor: ' + $message }.GetNewClosure()
             . (Join-Path $Root 'scripts\EmbeddedCalendar.ps1')
             $calendarFactory = { [void](Import-FfNotionKnowledgeModule); New-FfEmbeddedCalendar -Root $fRoot -Offline ($fDesktopMode -ne 'Live') -OnOpenUrl $fOpenSafeNotionUrl -OnError $editorError }.GetNewClosure()
-            $fState.UnifiedEditor = New-FfUnifiedEditorView -CalendarFactory $calendarFactory -CalendarFallback $fOpenExternalCalendar -CoachFallback $fOpenExternalCoach -Surface $surface -Root $fRoot -ConfigPath $commandsConfigPath -AskOnLeave $askEditorLeave -OwnerForm $fForm -OnError $editorError -OnApply $fApplyUpdatedCommands -OnTone ({ $fEmo.PerformClick() }.GetNewClosure())
+            $fState.UnifiedEditor = New-FfUnifiedEditorView -CalendarFactory $calendarFactory -CalendarFallback $fOpenExternalCalendar -CoachFallback $fOpenExternalCoach -OnSettingsOpenAiKey ({ $fApi.PerformClick() }.GetNewClosure()) -OnSettingsFirefliesKey $fOpenFirefliesKey -OnSettingsBudget $fOpenBudget -Surface $surface -Root $fRoot -ConfigPath $commandsConfigPath -AskOnLeave $askEditorLeave -OwnerForm $fForm -OnError $editorError -OnApply $fApplyUpdatedCommands -OnTone ({ $fEmo.PerformClick() }.GetNewClosure())
             $fForm.Tag.UnifiedEditor = $fState.UnifiedEditor
             $fForm.Add_FormClosing({ if (-not $fState.ShutdownRequested -and $fState.UnifiedEditor -and -not (& $fState.UnifiedEditor.Leave)) { $_.Cancel = $true } }.GetNewClosure())
             $fState.WpfMainSurface = $surface
