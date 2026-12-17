@@ -29,17 +29,17 @@ header {
   background: rgba(25, 26, 40, 0.88);
   backdrop-filter: blur(14px);
   border-bottom: 1px solid var(--line-soft);
-  padding: 10px clamp(16px, 3vw, 36px);
+  padding: 6px clamp(16px, 3vw, 36px);
 }
 
 .coach-shell {
   display: grid;
-  grid-template-columns: 276px 1fr;
-  gap: 22px;
+  grid-template-columns: 256px 1fr;
+  gap: 18px;
   max-width: 1440px;
   margin: 0 auto;
-  padding: 22px clamp(16px, 2.5vw, 32px) 40px;
-  min-height: calc(100vh - 64px);
+  padding: 12px clamp(16px, 2.5vw, 32px) 32px;
+  min-height: calc(100vh - 54px);
   align-items: start;
 }
 
@@ -52,11 +52,11 @@ header {
 .coach-sidebar {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 8px;
   position: sticky;
-  top: 72px;
+  top: 56px;
   width: auto;
-  max-height: calc(100vh - 90px);
+  max-height: calc(100vh - 64px);
   overflow-y: auto;
   padding: 0;
 }
@@ -76,21 +76,55 @@ header {
   box-shadow: none;
 }
 
-.wallet-card,
-.streamdeck-panel,
-.kpi-card,
 .section-card,
-.rewrite-card {
+.streamdeck-panel,
+.kpi-card {
   background: linear-gradient(180deg, rgba(33, 35, 54, 0.72) 0%, rgba(25, 26, 40, 0.96) 100%);
   border: 1px solid var(--line-soft);
   border-radius: 14px;
-  padding: 16px 18px;
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+  padding: 15px 17px;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.24);
 }
 
-.wallet-card {
-  background: linear-gradient(145deg, rgba(114, 51, 216, 0.22) 0%, rgba(25, 26, 40, 0.96) 72%);
-  border-color: var(--line-strong);
+.kpi-card {
+  box-shadow: none;
+  padding: 13px 15px;
+}
+
+.streamdeck-panel {
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.2);
+  padding: 9px 10px;
+}
+
+.wallet-pill {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 4px 10px;
+  border-radius: 9px;
+  background: linear-gradient(145deg, rgba(114, 51, 216, 0.22) 0%, rgba(25, 26, 40, 0.96) 80%);
+  border: 1px solid var(--line-strong);
+  line-height: 1.15;
+}
+
+.wallet-pill-top {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.wallet-pill .wallet-balance {
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+  margin: 0;
+}
+
+.wallet-pill .wallet-meta {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
 }
 
 .section-card,
@@ -100,8 +134,10 @@ header {
 
 .rewrite-card {
   background: var(--surface-inset);
-  border-color: var(--line-soft);
-  padding: 14px 16px;
+  border: 1px solid rgba(198, 169, 255, 0.09);
+  border-radius: 11px;
+  padding: 13px 15px;
+  box-shadow: none;
 }
 
 .section-title {
@@ -142,25 +178,26 @@ header {
 .coach-nav {
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  padding: 8px;
+  gap: 1px;
+  padding: 5px;
   border: 1px solid var(--line-soft);
   background: var(--surface-1);
-  border-radius: 14px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+  border-radius: 13px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.2);
 }
 
 .coach-nav button {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   width: 100%;
   text-align: left;
-  border-radius: 9px;
-  padding: 9px 12px;
+  border-radius: 7px;
+  padding: 5px 9px;
   border: 1px solid transparent;
   background: transparent;
-  font-size: 13.5px;
+  font-size: 12.5px;
+  line-height: 1.25;
   color: var(--ink);
   transition: background 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
 }
@@ -181,14 +218,14 @@ header {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
-  font-size: 11px;
+  width: 20px;
+  height: 20px;
+  font-size: 10.5px;
   font-weight: 700;
-  border-radius: 6px;
+  border-radius: 5px;
   background: rgba(255, 255, 255, 0.05);
   color: var(--muted);
-  flex: 0 0 22px;
+  flex: 0 0 20px;
 }
 
 .coach-nav button.active .nav-ico {
@@ -197,8 +234,8 @@ header {
 }
 
 .streamdeck-panel h2 {
-  margin: 0 0 10px 0;
-  font-size: 11.5px;
+  margin: 0 0 6px 0;
+  font-size: 10.5px;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.06em;
@@ -208,16 +245,17 @@ header {
 .streamdeck-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 7px;
+  gap: 5px;
 }
 
 .streamdeck-grid button {
-  font-size: 12px;
-  padding: 9px 8px;
+  font-size: 11px;
+  padding: 5px 5px;
+  line-height: 1.2;
   text-align: center;
   background: var(--surface-inset);
   border: 1px solid var(--line-soft);
-  border-radius: 9px;
+  border-radius: 7px;
 }
 
 .streamdeck-grid button:hover {
@@ -420,15 +458,27 @@ header {
   margin-top: 10px;
 }
 
+.btn-primary {
+  background: linear-gradient(135deg, #7c3aed 0%, #6d28d9 100%);
+  border-color: #a78bfa;
+  color: #ffffff;
+  font-weight: 700;
+  box-shadow: 0 4px 14px rgba(124, 58, 237, 0.32);
+}
+
+.btn-primary:hover {
+  background: linear-gradient(135deg, #8b5cf6 0%, #7c3aed 100%);
+}
+
 .btn-accent {
-  background: rgba(198, 169, 255, 0.16);
-  border-color: var(--accent);
+  background: rgba(198, 169, 255, 0.14);
+  border-color: rgba(198, 169, 255, 0.45);
   color: var(--accent);
   font-weight: 600;
 }
 
 .btn-accent:hover {
-  background: rgba(198, 169, 255, 0.26);
+  background: rgba(198, 169, 255, 0.24);
 }
 
 .mini-btn {

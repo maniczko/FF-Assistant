@@ -396,6 +396,9 @@ export function createCoachApiHandler({
         previousReportMeta,
         localAudioAvailable: Boolean(localAudioPath),
         pendingHandoff: readFreshHandoff(),
+        pendingBatchJobs: orchestrator && typeof orchestrator.listQueuedBatchJobs === 'function'
+          ? orchestrator.listQueuedBatchJobs({ profileId })
+          : [],
         coachSettings: {
           customAudioDirs: settings.customAudioDirs,
           detectedAudioDirs: resolvedDirs,
@@ -637,12 +640,31 @@ export function createCoachApiHandler({
           userSpeaker: String(args.userSpeaker || 'Speaker 1'),
           language: args.language === 'en' ? 'en' : 'pl',
           mode: audioFilePath ? 'audio_plus_transcript' : 'text_only',
-          executionMode: args.executionMode === 'sync' ? 'sync' : 'batch'
+          executionMode: args.executionMode === 'batch' ? 'batch' : 'sync'
         });
         return { ok: true, slicedDurationMin, audioFallbackReason, result };
       } finally {
         try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
       }
+    }
+
+    if (action === 'list_batch_jobs') {
+      return {
+        ok: true,
+        jobs: orchestrator && typeof orchestrator.listQueuedBatchJobs === 'function'
+          ? orchestrator.listQueuedBatchJobs({ profileId })
+          : []
+      };
+    }
+
+    if (action === 'poll_coach_batch') {
+      if (!orchestrator || typeof orchestrator.pollBatchJob !== 'function') {
+        throw Error('orchestrator_not_attached');
+      }
+      const jobId = String(args.jobId || '').trim();
+      if (!jobId) throw Error('batch_job_id_required');
+      const result = await orchestrator.pollBatchJob({ jobId });
+      return { ok: true, result };
     }
 
     if (action === 'get_training_due') {

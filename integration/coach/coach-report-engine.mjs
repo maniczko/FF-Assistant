@@ -104,6 +104,40 @@ function clampRubricScore(v) {
   return Number(Math.min(5, Math.max(1, n)).toFixed(2));
 }
 
+export function normalizeExecutiveDimensions(rawDims = {}) {
+  const src = rawDims && typeof rawDims === 'object' ? rawDims : {};
+  const keys = Array.from(new Set([
+    'clarity',
+    'conciseness',
+    'executivePresence',
+    'decisionCommunication',
+    ...Object.keys(src)
+  ]));
+  const out = {};
+  for (const key of keys) {
+    const val = src[key];
+    if (val === undefined || val === null) continue;
+    if (typeof val === 'object') {
+      const score = clampRubricScore(val.score);
+      if (score === null) continue;
+      out[key] = {
+        score,
+        evidenceQuote: val.evidenceQuote ? assertCleanText(val.evidenceQuote, `dim_quote_${key}`) : '',
+        assessment: val.assessment ? assertCleanText(val.assessment, `dim_assess_${key}`) : ''
+      };
+    } else {
+      const score = clampRubricScore(val);
+      if (score === null) continue;
+      out[key] = {
+        score,
+        evidenceQuote: '',
+        assessment: ''
+      };
+    }
+  }
+  return out;
+}
+
 function extractNumbers(text) {
   return [...String(text ?? '').matchAll(/\b\d+(?:[.,:/-]\d+)*%?\b/g)].map(m => m[0]);
 }
@@ -198,6 +232,12 @@ export function buildLocalCoachDraft({
   const aiVoice = rawAiReport?.voiceCoach;
   const effectiveAudioMode = hasAudio && mode !== 'text_only' && mode !== 'pdf_only';
 
+  const normalizedDims = normalizeExecutiveDimensions(rawAiReport?.executiveCoach?.dimensions);
+  const dimScores = Object.values(normalizedDims).map(d => d.score).filter(s => Number.isFinite(s));
+  const fallbackExecScore = dimScores.length
+    ? Number((dimScores.reduce((a, b) => a + b, 0) / dimScores.length).toFixed(2))
+    : 3.8;
+
   const draft = {
     schemaVersion: COACH_SCHEMA_VERSION,
     reportId: `rep-${stableFingerprint(`${meetingId}:${profileId}`).slice(0, 12)}`,
@@ -208,10 +248,10 @@ export function buildLocalCoachDraft({
     rubricScale: '1-5_anchored',
     calibratedZeroToHundredReady: false,
     executiveCoach: {
-      overallScore: clampRubricScore(rawAiReport?.executiveCoach?.overallScore ?? 3.8),
+      overallScore: clampRubricScore(rawAiReport?.executiveCoach?.overallScore ?? fallbackExecScore),
       summary: assertCleanText(rawAiReport?.executiveCoach?.summary || 'Komunikat czytelny; warto zaczynac rekomendacje od BLUF.', 'executive_summary'),
       frameworksUsed: rawAiReport?.executiveCoach?.recommendedFrameworks || ['BLUF', 'PREP'],
-      dimensions: rawAiReport?.executiveCoach?.dimensions || {},
+      dimensions: normalizedDims,
       dominantHabit: rawAiReport?.executiveCoach?.dominantHabit
         ? {
             name: assertCleanText(rawAiReport.executiveCoach.dominantHabit.name || '', 'habit_name'),
@@ -348,6 +388,11 @@ export function validateAndNormalizeCoachReport(report, {
       objectiveMeasurements: null,
       subjectiveObservations: null
     };
+  }
+
+  // Enforce canonical dimensions structure across every report path
+  if (normalized.executiveCoach) {
+    normalized.executiveCoach.dimensions = normalizeExecutiveDimensions(normalized.executiveCoach.dimensions);
   }
 
   // Enforce 1-5 rubric unless benchmark proves 0-100 repeatability

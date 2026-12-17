@@ -57,6 +57,7 @@ try {
   edgeProc = spawn(edgePath, [
     '--headless=new',
     '--disable-gpu',
+    '--window-size=1280,720',
     `--remote-debugging-port=${cdpPort}`,
     `--user-data-dir=${userDataDir}`,
     coachUrl,
@@ -131,11 +132,21 @@ try {
 
   const report = await evalJs(`(async () => {
     const clicked = [];
+    const domViolations = [];
+    const reportBarWrongViews = [];
     const navBtns = Array.from(document.querySelectorAll('#coachNav [data-view]'));
     for (const btn of navBtns) {
+      const viewName = btn.getAttribute('data-view');
       btn.click();
-      clicked.push('nav:' + btn.getAttribute('data-view'));
+      clicked.push('nav:' + viewName);
       await new Promise((r) => setTimeout(r, 90));
+      const bodyText = document.body.innerText || '';
+      if (bodyText.includes('[object HTML') || bodyText.includes('[object HTMLElement')) {
+        domViolations.push(viewName);
+      }
+      if (['audio_library', 'settings', 'api_usage', 'progress'].includes(viewName) && document.querySelector('.report-bar')) {
+        reportBarWrongViews.push(viewName);
+      }
       // Click safe non-external buttons inside the rendered view (avoid OAuth loopback / destructive delete / recording mic)
       const viewButtons = Array.from(document.querySelectorAll('#viewBody button')).filter((b) => {
         if (b.disabled) return false;
@@ -166,11 +177,31 @@ try {
       profileSel.selectedIndex = 0;
       profileSel.dispatchEvent(new Event('change'));
     }
-    return { navCount: navBtns.length, sdCount: sdBtns.length, clickedCount: clicked.length, clicked };
+    const sidebar = document.getElementById('coachSidebar') || document.querySelector('.coach-sidebar');
+    const sidebarRect = sidebar ? sidebar.getBoundingClientRect() : null;
+    const sidebarScrollable = sidebar ? sidebar.scrollHeight > sidebar.clientHeight + 2 : false;
+    return {
+      navCount: navBtns.length,
+      sdCount: sdBtns.length,
+      clickedCount: clicked.length,
+      clicked,
+      domViolations,
+      reportBarWrongViews,
+      sidebarScrollHeight: sidebar ? sidebar.scrollHeight : 0,
+      sidebarBottom: sidebarRect ? Math.round(sidebarRect.bottom) : 0,
+      viewportHeight: window.innerHeight,
+      sidebarScrollable,
+      horizontalOverflow: document.documentElement.scrollWidth > window.innerWidth + 2
+    };
   })()`);
 
   assert.equal(report.navCount, 11, `Expected 11 Coach nav views, got ${report.navCount}`);
   assert.equal(report.sdCount, 6, `Expected 6 Stream Deck buttons, got ${report.sdCount}`);
+  assert.deepEqual(report.domViolations, [], `Raw DOM object string found on views: ${report.domViolations.join(', ')}`);
+  assert.deepEqual(report.reportBarWrongViews, [], `Report bar shown unexpectedly on: ${report.reportBarWrongViews.join(', ')}`);
+  assert.equal(report.sidebarScrollable, false, `Sidebar clipped vertically at ${report.viewportHeight}px (scrollHeight=${report.sidebarScrollHeight})`);
+  assert.ok(report.sidebarBottom <= report.viewportHeight, `Sidebar bottom (${report.sidebarBottom}) exceeds viewportHeight (${report.viewportHeight})`);
+  assert.equal(report.horizontalOverflow, false, 'Horizontal overflow detected at 1280x720');
 
   // Also test Calendar UI (/#)
   await cdp('Page.navigate', { url: baseUrl });

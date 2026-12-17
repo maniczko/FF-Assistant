@@ -231,7 +231,11 @@ async function coachApi(payload) {
 
 function el(tag, text = '', cls = '') {
   const node = document.createElement(tag);
-  if (text !== '' && text !== null && text !== undefined) node.textContent = text;
+  if (text instanceof Node) {
+    node.append(text);
+  } else if (text !== '' && text !== null && text !== undefined) {
+    node.textContent = text;
+  }
   if (cls) node.className = cls;
   return node;
 }
@@ -298,16 +302,17 @@ function scoreColorClass(score) {
 }
 
 function parseDim(raw) {
-  if (raw === null || raw === undefined) return { score: null, assessment: '' };
+  if (raw === null || raw === undefined) return { score: null, evidenceQuote: '', assessment: '' };
   if (typeof raw === 'object') {
     const s = Number(raw.score);
     return {
       score: Number.isFinite(s) ? s : null,
+      evidenceQuote: raw.evidenceQuote ? String(raw.evidenceQuote) : '',
       assessment: raw.assessment ? String(raw.assessment) : ''
     };
   }
   const n = Number(raw);
-  return { score: Number.isFinite(n) ? n : null, assessment: '' };
+  return { score: Number.isFinite(n) ? n : null, evidenceQuote: '', assessment: '' };
 }
 
 function renderDashboard(data, body) {
@@ -484,7 +489,7 @@ function renderDashboard(data, body) {
   if (rep.postMeetingSummary?.nextDayDrill) {
     const drillBox = el('div', '', 'form-stack');
     drillBox.append(el('p', rep.postMeetingSummary.nextDayDrill));
-    const goTrain = el('button', `Rozpocznij SM-2 (${data.duePlan?.dueTotalCount ?? 0} kart) →`, 'btn-accent mini-btn');
+    const goTrain = el('button', `Rozpocznij SM-2 (${data.duePlan?.dueTotalCount ?? 0} kart) →`, 'btn-primary mini-btn');
     goTrain.onclick = () => void loadView('training_center');
     drillBox.append(el('div', '', 'btn-row'));
     drillBox.lastChild.append(goTrain);
@@ -713,8 +718,10 @@ function renderVoiceCoach(data, body) {
         ? `Jakość nagrania OK · SNR: ${obj.snrDb ?? 'n/a'} dB · Kliping: ${obj.clippingRatioPct ?? 0}%`
         : `Uwaga na jakość audio (${(obj.qualityWarnings || []).join(', ')}) · SNR: ${obj.snrDb ?? 'n/a'} dB · Kliping: ${obj.clippingRatioPct ?? 0}% — wyniki F0/dB mogą wymagać powtórzenia w cichszym otoczeniu.`);
 
+  const qualWrap = el('div');
+  qualWrap.append(el('span', qualTxt, `gate-badge ${qualCls}`));
   body.append(cardSection('Pomiary obiektywne DSP ($0.00) na tle normy biznesowej',
-    el('div', el('span', qualTxt, `gate-badge ${qualCls}`)),
+    qualWrap,
     modeBar,
     benchList,
     el('p', `Średnia wysokość głosu F0: ${obj.pitchMeanHz ? `${obj.pitchMeanHz} Hz` : 'n/a'}${obj.fillerWordCount !== null && obj.fillerWordCount !== undefined ? ` · Wykryte wypełniacze (audio): ${obj.fillerWordCount}` : ''} · brak diagnoz medycznych.`, 'muted-text')
@@ -980,6 +987,7 @@ function renderExecutiveCoach(data, body) {
     fill.style.width = `${has ? Math.max(0, Math.min(100, (parsed.score / 5) * 100)) : 0}%`;
     track.append(fill);
     item.append(hdr, track);
+    if (parsed.evidenceQuote) item.append(el('div', `„${parsed.evidenceQuote}”`, 'muted-text'));
     if (parsed.assessment) item.append(el('p', parsed.assessment, 'muted-text'));
     dimGrid.append(item);
   }
@@ -1331,6 +1339,10 @@ function renderAudioLibrary(data, body) {
   for (const [val, txt] of [['auto', 'Automatycznie (MP3+Tekst jeśli dostępne, inaczej tekst)'], ['text_only', 'Tylko tekst (gpt-6.1-terra, najtańsze)']]) {
     const o = el('option', txt); o.value = val; modePicker.append(o);
   }
+  const ffExecPicker = el('select');
+  for (const [val, txt] of [['sync', 'Szybko (Sync — wynik od razu)'], ['batch', 'Oszczędnie (OpenAI Batch 24h · -50% ceny audio)']]) {
+    const o = el('option', txt); o.value = val; ffExecPicker.append(o);
+  }
   const ffRecChk = el('input'); ffRecChk.type = 'checkbox';
   const ffAiChk = el('input'); ffAiChk.type = 'checkbox';
   const ffEstBox = el('div', 'Wybierz spotkanie z listy powyżej, aby oszacować koszt.', 'quote-box');
@@ -1339,15 +1351,16 @@ function renderAudioLibrary(data, body) {
 
   const ffActionRow = el('div', '', 'btn-row');
   const ffEstBtn = el('button', 'Estymuj koszt spotkania');
-  const ffRunBtn = el('button', 'Analizuj wybrane spotkanie', 'btn-accent');
+  const ffRunBtn = el('button', 'Analizuj wybrane spotkanie', 'btn-primary');
   ffActionRow.append(ffEstBtn, ffRunBtn);
 
   const spkLabel = el('label', 'Twój mówca (wycięcie tylko Twoich minut):'); spkLabel.append(spkPicker);
   const modeLabel = el('label', 'Tryb analizy:'); modeLabel.append(modePicker);
+  const ffExecLabel = el('label', 'Kolejka / cena OpenAI:'); ffExecLabel.append(ffExecPicker);
   const c1 = el('label', '', 'form-inline'); c1.append(ffRecChk, el('span', 'Mam zgodę na nagrywanie/przetwarzanie w wybranym profilu'));
   const c2 = el('label', '', 'form-inline'); c2.append(ffAiChk, el('span', 'Zezwalam na wysyłkę do chmury OpenAI'));
   const pickedTitle = el('div', '', 'wallet-title');
-  ffSelectedBox.append(pickedTitle, spkLabel, modeLabel, c1, c2, ffActionRow, ffEstBox);
+  ffSelectedBox.append(pickedTitle, spkLabel, modeLabel, ffExecLabel, c1, c2, ffActionRow, ffEstBox);
 
   const renderSessionTable = () => {
     sessionList.replaceChildren();
@@ -1470,11 +1483,16 @@ function renderAudioLibrary(data, body) {
         driveFileId: pickedSession.driveMp3?.id || null,
         userSpeaker: spkPicker.value || 'Speaker 1',
         mode: modePicker.value === 'text_only' ? 'text_only' : 'auto',
-        executionMode: 'sync',
+        executionMode: ffExecPicker.value === 'batch' ? 'batch' : 'sync',
         recordingConsent: ffRecChk.checked,
         cloudAiAuthorized: ffAiChk.checked
       });
-      if (res.result?.status === 'completed') {
+      if (res.result?.status === 'queued_batch') {
+        ffEstBox.className = 'quote-box status-ok';
+        ffEstBox.textContent = `Zakolejkowano w OpenAI Batch API (-50% kosztu audio, ID: ${res.result.batchId}). Sprawdź wynik w sekcji „Kolejka OpenAI Batch 24h”.`;
+        showToast('Zadanie wysłane do OpenAI Batch 24h (-50%).');
+        void loadView('audio_library');
+      } else if (res.result?.status === 'completed') {
         selectedRecordId = '';
         ffEstBox.className = 'quote-box status-ok';
         ffEstBox.textContent = 'Raport gotowy i zapisany w Vault.';
@@ -1529,6 +1547,41 @@ function renderAudioLibrary(data, body) {
   ffWrap.append(topBar, ffStatus, sessionList, ffSelectedBox);
   body.append(cardSection('Spotkania z Fireflies Pro i Google Drive', ffWrap));
 
+  if (Array.isArray(data.pendingBatchJobs) && data.pendingBatchJobs.length) {
+    const bWrap = el('div', '', 'form-stack');
+    for (const job of data.pendingBatchJobs) {
+      const card = el('div', '', 'bench-row');
+      const hdr = el('div', '', 'bench-hdr');
+      hdr.append(
+        el('strong', `${job.title || job.meetingId} · Batch: ${job.batchId}`),
+        el('span', job.batchStatus || 'validating', 'gate-badge gate-na')
+      );
+      const pollBtn = el('button', 'Sprawdź status Batch (-50%)', 'mini-btn btn-accent');
+      pollBtn.onclick = async () => {
+        pollBtn.disabled = true;
+        try {
+          const r = await coachApi({ action: 'poll_coach_batch', profileId: $('profileSelect').value, jobId: job.jobId });
+          if (r.result?.status === 'completed') {
+            showToast('Raport Batch 24h gotowy i zapisany w Vault!');
+            selectedRecordId = '';
+            void loadView('dashboard');
+          } else {
+            showToast(`Status Batch: ${r.result?.batchStatus || r.result?.status}`);
+            void loadView('audio_library');
+          }
+        } catch (err) {
+          showToast(`Błąd sprawdzania Batch: ${formatCoachError(err.message)}`);
+        } finally {
+          pollBtn.disabled = false;
+        }
+      };
+      hdr.append(pollBtn);
+      card.append(hdr);
+      bWrap.append(card);
+    }
+    body.append(cardSection('Kolejka OpenAI Batch 24h (-50% kosztu audio)', bWrap));
+  }
+
   // 2. Local File Manual Import (plus pending handoff from FF Assistant WrapUp)
   const form = el('div', '', 'form-stack');
   const handoff = data.pendingHandoff;
@@ -1565,9 +1618,14 @@ function renderAudioLibrary(data, body) {
   const recLbl = el('label', '', 'form-inline'); recLbl.append(recChk, el('span', 'Mam zgodę na nagrywanie i analizę lokalną'));
   const aiLbl = el('label', '', 'form-inline'); aiLbl.append(aiChk, el('span', 'Zezwalam na wysyłkę do chmury OpenAI'));
 
+  const localExecSel = el('select');
+  for (const [val, txt] of [['sync', 'Szybko (Sync — wynik od razu)'], ['batch', 'Oszczędnie (OpenAI Batch 24h · -50% ceny audio)']]) {
+    const o = el('option', txt); o.value = val; localExecSel.append(o);
+  }
   const fpLabel = el('label', 'Ścieżka do pliku audio/wideo (.wav/.mp3/.m4a/.mp4):'); fpLabel.append(pathInput);
   const spLabel = el('label', 'Twój mówca:'); spLabel.append(speakerInput);
   const lnLabel = el('label', 'Język główny:'); lnLabel.append(langSelect);
+  const exLabel = el('label', 'Kolejka / cena OpenAI:'); exLabel.append(localExecSel);
   const txLabel = el('label', 'Transkrypcja (opcjonalnie):'); txLabel.append(textArea);
 
   const estBox = el('div', '', 'quote-box');
@@ -1589,7 +1647,7 @@ function renderAudioLibrary(data, body) {
     }
   };
 
-  const runBtn = el('button', 'Uruchom analizę (z bramką zgód i budżetu)', 'btn-accent');
+  const runBtn = el('button', 'Uruchom analizę (z bramką zgód i budżetu)', 'btn-primary');
   runBtn.onclick = async () => {
     runBtn.disabled = true;
     const prevLbl = runBtn.textContent;
@@ -1604,11 +1662,16 @@ function renderAudioLibrary(data, body) {
         transcriptText: textArea.value,
         userSpeaker: speakerInput.value.trim() || 'Iwo',
         language: langSelect.value,
-        executionMode: 'sync',
+        executionMode: localExecSel.value === 'batch' ? 'batch' : 'sync',
         recordingConsent: recChk.checked,
         cloudAiAuthorized: aiChk.checked
       });
-      if (res.result?.status === 'completed') {
+      if (res.result?.status === 'queued_batch') {
+        estBox.className = 'quote-box status-ok';
+        estBox.textContent = `Zakolejkowano w OpenAI Batch API (-50%, ID: ${res.result.batchId}).`;
+        showToast('Zadanie wysłane do OpenAI Batch 24h (-50%).');
+        void loadView('audio_library');
+      } else if (res.result?.status === 'completed') {
         selectedRecordId = '';
         showToast('Analiza zakończona i zapisana w Vault.');
         void loadView('dashboard');
@@ -1631,7 +1694,7 @@ function renderAudioLibrary(data, body) {
 
   const row = el('div', '', 'btn-row');
   row.append(estBtn, runBtn);
-  form.append(fpLabel, spLabel, lnLabel, txLabel, recLbl, aiLbl, row, estBox);
+  form.append(fpLabel, spLabel, lnLabel, exLabel, txLabel, recLbl, aiLbl, row, estBox);
   body.append(cardSection('Import pliku lokalnego i pre-estymator', form));
 }
 
@@ -1661,7 +1724,7 @@ function renderSettings(data, body) {
   csecInput.type = 'password';
   csecInput.placeholder = 'Google OAuth Client Secret (opcjonalne dla części aplikacji Desktop)';
   const oaBtnRow = el('div', '', 'btn-row');
-  const oaConnectBtn = el('button', 'Połącz Google Drive OAuth (1-klik w przeglądarce)', 'btn-accent');
+  const oaConnectBtn = el('button', 'Połącz Google Drive OAuth (1-klik w przeglądarce)', 'btn-primary');
   const oaDisconnectBtn = el('button', 'Rozłącz Google Drive OAuth');
   oaDisconnectBtn.disabled = !oauthSt.connected;
   oaConnectBtn.onclick = async () => {
@@ -1757,9 +1820,11 @@ function renderSettings(data, body) {
   };
   const rowDir = el('div', '', 'btn-row'); rowDir.append(addDirBtn, saveTokBtn);
   const rowRet = el('div', '', 'btn-row'); rowRet.append(retSel, purgeNowBtn);
+  const oaStatusRow = el('div');
+  oaStatusRow.append(oaStatusBadge);
   driveBox.append(
     el('div', 'Jednorazowe logowanie Google Drive OAuth (drive.readonly + AES-GCM refresh token):', 'wallet-title'),
-    el('div', oaStatusBadge),
+    oaStatusRow,
     cidInput,
     csecInput,
     oaBtnRow,
@@ -1873,7 +1938,9 @@ function renderApiUsage(data, body) {
     const badgeTxt = lb.calibratedZeroToHundredReady
       ? 'SKALA 0–100 SKALIBROWANA (Go/No-Go PASS w chmurze)'
       : `Skala tymczasowa 1–5 (${lb.mode} · rekomendowany wariant: ${lb.recommendedVariant || 'brak'})`;
-    bWrap.append(el('div', el('span', badgeTxt, `gate-badge ${badgeCls}`)));
+    const badgeRow = el('div');
+    badgeRow.append(el('span', badgeTxt, `gate-badge ${badgeCls}`));
+    bWrap.append(badgeRow);
     const bTbl = el('table', '', 'data-table');
     const btHead = el('thead');
     const bhr = el('tr');
@@ -1916,6 +1983,16 @@ const RENDERERS = {
   api_usage: renderApiUsage
 };
 
+const REPORT_PICKER_VIEWS = new Set([
+  'dashboard',
+  'meeting_review',
+  'voice_coach',
+  'executive_coach',
+  'english_coach',
+  'polish_coach',
+  'training_center'
+]);
+
 async function loadView(view) {
   currentView = view;
   $('viewTitle').textContent = VIEW_LABELS[view] || view;
@@ -1941,7 +2018,9 @@ async function loadView(view) {
     renderWallet(data.wallet);
     $('isolationBadge').textContent = `Izolacja AES-GCM: ${profileId}`;
     body.replaceChildren();
-    buildReportPicker(data, body);
+    if (REPORT_PICKER_VIEWS.has(view)) {
+      buildReportPicker(data, body);
+    }
     const renderer = RENDERERS[view] || renderDashboard;
     renderer(data, body);
   } catch (err) {
