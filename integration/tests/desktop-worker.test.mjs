@@ -774,3 +774,27 @@ test('FF-178: BOM on the first desktop command preserves the current suggestion 
     assert.fail('Missing suggestion baseline');
   } finally { output.close(); child.kill(); }
 });
+
+test('FF-116: worker accepts auto-accept/auto-dismiss only with an offer id; a stale click sends nothing', {timeout:8000}, async () => {
+  const child=spawn(process.execPath,[worker,'--desktop-demo'],{
+    env:{...process.env,NODE_OPTIONS:'',OPENAI_API_KEY:'',NOTION_API_KEY:''},stdio:['pipe','pipe','ignore']
+  });
+  const output=createInterface({input:child.stdout});
+  const token='d'.repeat(32);
+  const seen=[];
+  try {
+    child.stdin.write('auto-accept o1\n');                       // nothing running yet
+    child.stdin.write('auto-accept ../etc\nauto-dismiss o1 extra\n');   // malformed: ignored
+    child.stdin.write('auto-start '+token+' 30 paid question,action\n');
+    for await(const line of output){
+      const msg=JSON.parse(line);
+      if(!/^auto\./.test(msg.type)) continue;
+      seen.push(msg);
+      if(msg.type==='auto.status'&&msg.reason==='baseline'){ child.stdin.write('auto-accept o7\n'); continue; }
+      if(msg.type==='auto.offer.rejected'&&msg.offerId==='o7') break;
+    }
+    const rejected=seen.filter(m=>m.type==='auto.offer.rejected');
+    assert.deepEqual(rejected.map(m=>[m.offerId,m.reason]),[['o1','stopped'],['o7','withdrawn']]);
+    assert.equal(seen.some(m=>m.type==='auto.suggestion'),false);
+  } finally { output.close(); child.kill(); }
+});

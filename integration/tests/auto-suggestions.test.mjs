@@ -186,3 +186,89 @@ for(const boundary of ['external','ambiguous']) test('FF-196: background cannot 
   assert.equal(f.charged,0);
   assert.deepEqual(meetingIdentity.current(),before);
 });
+
+// FF-116: discreet offer - paid suggestions ask first, nothing is sent before a click.
+function offerFixture(opts={}){
+  const f=fixture(opts.fixture);
+  f.auto.start({token:'b'.repeat(32),seconds:60,paid:true,confirm:true,offerTtlMs:30000,...opts.start});
+  const of=type=>f.events.filter(x=>x.type===type);
+  return Object.assign(f,{offers:()=>of('auto.offer'),withdrawals:()=>of('auto.offer.withdraw'),rejected:()=>of('auto.offer.rejected')});
+}
+test('FF-116 offer: a question produces only an offer (no text, no paid request) until it is accepted',async()=>{
+  const f=offerFixture();await f.tick();
+  await f.tick('Kto zatwierdzi budżet na wdrożenie?');
+  assert.equal(f.charged,0);assert.equal(f.verified,0);assert.equal(f.cards().length,0);
+  const [o]=f.offers();
+  assert.deepEqual(Object.keys(o).sort(),['category','expiresAtMs','offerId','token','type']);
+  assert.ok(!JSON.stringify(f.events).includes('budżet'),'utterance text must not leave the worker before acceptance');
+  assert.equal(await f.auto.accept(o.offerId),true);
+  assert.equal(f.charged,1);assert.equal(f.verified,1);
+  assert.equal(f.cards().length,1);assert.equal(f.cards()[0].offerId,o.offerId);
+  // The accepted offer is gone: a second click sends nothing.
+  assert.equal(await f.auto.accept(o.offerId),false);
+  assert.equal(f.rejected().at(-1).reason,'withdrawn');assert.equal(f.charged,1);
+});
+test('FF-116 offer: ignored, dismissed, superseded and paused offers never cost anything',async()=>{
+  const f=offerFixture({start:{offerTtlMs:120000}});  // each tick is 60 s apart
+  await f.tick();
+  await f.tick('Kto zatwierdzi budżet na wdrożenie?');
+  const o1=f.offers()[0];
+  await f.tick('Ryzyko opóźnienia dostawy serwerów.');          // newer topic replaces the open offer
+  assert.deepEqual(f.withdrawals().map(w=>[w.offerId,w.reason]),[[o1.offerId,'superseded']]);
+  const o2=f.offers()[1];
+  // Clicking the replaced offer sends nothing, even though another offer is open.
+  assert.equal(await f.auto.accept(o1.offerId),false);assert.equal(f.rejected().at(-1).reason,'withdrawn');
+  assert.equal(f.auto.dismiss(o2.offerId),true);assert.equal(f.auto.dismiss(o2.offerId),false);
+  assert.equal(f.withdrawals().at(-1).reason,'dismissed');
+  // The dismissed topic is not offered again in the next minutes.
+  await f.tick('Ryzyko opóźnienia dostawy serwerów.');assert.equal(f.offers().length,2);
+  await f.tick('Kiedy dostaniemy raport z testów bezpieczeństwa?');
+  const o3=f.offers()[2];
+  f.auto.pause();assert.equal(f.withdrawals().at(-1).reason,'paused');
+  assert.equal(await f.auto.accept(o3.offerId),false);assert.equal(f.rejected().at(-1).reason,'paused');
+  assert.equal(f.charged,0);assert.equal(f.cards().length,0);
+});
+test('FF-116 offer: an offer expires; a late click is rejected and sends nothing',async()=>{
+  let clock=10000;
+  const f=offerFixture({fixture:{now:()=>clock}});
+  await f.tick();clock+=60000;await f.tick('Kto zatwierdzi budżet na wdrożenie?');
+  const o=f.offers()[0];
+  assert.equal(o.expiresAtMs,clock+30000);
+  clock=o.expiresAtMs;
+  assert.equal(await f.auto.accept(o.offerId),false);
+  assert.deepEqual(f.withdrawals().map(w=>w.reason),['expired']);
+  assert.equal(f.rejected().at(-1).reason,'expired');assert.equal(f.charged,0);
+});
+test('FF-116 offer: failed or empty generation after a click shows nothing; offers have their own budget',async()=>{
+  const f=offerFixture({fixture:{generate:async()=>({ok:false,code:'ai_timeout',attempted:true})},start:{maxOffers:2}});
+  await f.tick();await f.tick('Kto zatwierdzi budżet na wdrożenie?');
+  await f.auto.accept(f.offers()[0].offerId);
+  assert.equal(f.rejected().at(-1).reason,'ai_timeout');assert.equal(f.cards().length,0);
+  // Still running (a failed suggestion does not pause observation), and at most 2 offers per 10 minutes.
+  await f.tick('Ryzyko opóźnienia dostawy serwerów.');await f.tick('Kiedy dostaniemy raport z testów?');
+  assert.equal(f.offers().length,2);
+  // Local and immediate (paid-now) modes are unchanged.
+  const now=fixture();now.auto.start({token:'c'.repeat(32),seconds:60,paid:true});await now.tick();await now.tick('Kto zatwierdzi budżet?');
+  assert.equal(now.charged,1);assert.equal(now.events.filter(x=>x.type==='auto.offer').length,0);
+});
+test('FF-116 offer: the observation loop keeps running after an accepted offer',async()=>{
+  let release;
+  const f=offerFixture({fixture:{generate:()=>new Promise(r=>release=()=>r({ok:true,text:'Dopytaj o budżet.'}))}});
+  await f.tick();await f.tick('Kto zatwierdzi budżet na wdrożenie?');
+  const accepting=f.auto.accept(f.offers()[0].offerId);
+  await new Promise(r=>setImmediate(r));
+  await f.tick();                                   // the timer fires while the accepted request runs
+  release();await accepting;
+  assert.equal(f.cards().length,1);
+  await f.tick('Ryzyko opóźnienia dostawy serwerów.');
+  assert.equal(f.offers().length,2,'a new offer after the accepted one: the loop was rescheduled');
+});test('FF-116 offer: the desktop UI shows the offer pill and sends only the offer id back', async()=>{
+  const {readFileSync}=await import('node:fs');
+  const ui=readFileSync(new URL('../../apps/desktop-windows-test/LiveManualUi.ps1',import.meta.url),'utf8');
+  for(const needle of ["'auto.offer'","'auto.offer.withdraw'","'auto.offer.rejected'","New-FfWpfOfferPill","'auto-accept ' + $offerId","'auto-dismiss ' + $offerId","& $state.OfferPill.Close"])
+    assert.ok(ui.includes(needle),'missing in LiveManualUi.ps1: '+needle);
+  // The consent dialog now says nothing is sent without a click.
+  assert.ok(ui.includes('Bez kliknięcia nic nie jest wysyłane.'));
+  const worker=readFileSync(new URL('../live-manual.mjs',import.meta.url),'utf8');
+  assert.ok(/auto-accept' && \/\^o\\d\{1,6\}\$\//.test(worker),'worker accepts only offer ids');
+});

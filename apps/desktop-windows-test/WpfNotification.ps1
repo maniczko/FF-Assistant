@@ -3749,6 +3749,105 @@ function global:New-FfWpfMemoryTimelineWindow {
     & 'New-FfWpfMemoryTimelineWindow' @PSBoundParameters
 }
 
+# FF-116: discreet "prepare a hint?" offer. A small translucent pill in the corner that never takes
+# focus and disappears on its own. Clicking "Przygotuj" is the only way the utterance is sent.
+function global:Get-FfOfferCategoryLabel {
+    param([string]$Category)
+    $e = [char]0x0119
+    switch ($Category) {
+        'question' { return 'Pytanie' }
+        'reply' { return 'Pytanie do Ciebie' }
+        'action' { return "Zadanie lub termin" }
+        'risk' { return 'Ryzyko' }
+        'conflict' { return "Sprzeczno" + [char]0x015B + [char]0x0107 }
+        'language' { return "J${e}zyk" }
+        'negotiation' { return 'Negocjacje' }
+        'english' { return 'English' }
+        default { return 'Sugestia' }
+    }
+}
+
+function global:New-FfWpfOfferPill {
+    param(
+        [scriptblock]$OnAccept,
+        [scriptblock]$OnDismiss
+    )
+    Initialize-FfWpfRuntime
+    $xaml = @"
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="FF Assistant - propozycja" WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        ResizeMode="NoResize" SizeToContent="WidthAndHeight" ShowInTaskbar="False" ShowActivated="False" Topmost="True"
+        Focusable="False" Opacity="0.9">
+  <Border x:Name="PillBorder" CornerRadius="15" Background="#E615172D" BorderBrush="#524199" BorderThickness="1" Padding="10,5,6,5" Margin="6">
+    <StackPanel Orientation="Horizontal">
+      <Ellipse Width="7" Height="7" Fill="#A78BFA" VerticalAlignment="Center" Margin="0,0,8,0"/>
+      <TextBlock x:Name="PillText" Foreground="#D8D4F2" FontSize="12" VerticalAlignment="Center" Margin="0,0,10,0"/>
+      <Button x:Name="AcceptBtn" Focusable="False" Cursor="Hand" Padding="9,2" Margin="0,0,4,0" FontSize="11.5" FontWeight="SemiBold"
+              Foreground="#FFFFFF" Background="#6D4AE0" BorderThickness="0"/>
+      <Button x:Name="DismissBtn" Focusable="False" Cursor="Hand" Padding="6,1" FontSize="12" Foreground="#9A94C4" Background="Transparent" BorderThickness="0" Content="x"/>
+    </StackPanel>
+  </Border>
+</Window>
+"@
+    $reader = New-Object System.Xml.XmlNodeReader ([xml]$xaml)
+    $win = [Windows.Markup.XamlReader]::Load($reader)
+    $pillText = $win.FindName('PillText')
+    $acceptBtn = $win.FindName('AcceptBtn')
+    $dismissBtn = $win.FindName('DismissBtn')
+    $acceptBtn.Content = 'Przygotuj'
+    $acceptBtn.ToolTip = "Wy" + [char]0x015B + "lij ten fragment rozmowy do AI i przygotuj podpowied" + [char]0x017A
+    $dismissBtn.ToolTip = 'Zamknij propozycje'
+    $ctx = @{ Window = $win; OfferId = ''; Handle = [IntPtr]::Zero; Shown = $false }
+    $timer = New-Object System.Windows.Threading.DispatcherTimer
+    $win.Add_SourceInitialized({
+        $ctx.Handle = (New-Object System.Windows.Interop.WindowInteropHelper($win)).Handle
+        [FfWpfPopupWin32]::SetNoActivate($ctx.Handle, $true)
+    }.GetNewClosure())
+    $hide = {
+        $timer.Stop()
+        $ctx.OfferId = ''
+        if ($ctx.Shown) { $win.Hide(); $ctx.Shown = $false }
+    }.GetNewClosure()
+    $timer.Add_Tick({ & $hide }.GetNewClosure())
+    $acceptBtn.Add_Click({
+        $id = $ctx.OfferId
+        & $hide
+        if ($id -and $OnAccept) { & $OnAccept $id }
+    }.GetNewClosure())
+    $dismissBtn.Add_Click({
+        $id = $ctx.OfferId
+        & $hide
+        if ($id -and $OnDismiss) { & $OnDismiss $id }
+    }.GetNewClosure())
+    $show = {
+        param([string]$OfferId, [string]$Category, [int]$Seconds = 30)
+        if (-not $OfferId) { return }
+        $ctx.OfferId = $OfferId
+        $pillText.Text = (Get-FfOfferCategoryLabel $Category) + ' ' + [char]0x00B7 + ' przygotowa' + [char]0x0107 + ' podpowied' + [char]0x017A + '?'
+        if (-not $ctx.Shown) {
+            $win.Show(); $ctx.Shown = $true
+        }
+        $win.UpdateLayout()
+        $area = [System.Windows.SystemParameters]::WorkArea
+        $win.Left = $area.Right - $win.ActualWidth - 16
+        $win.Top = $area.Bottom - $win.ActualHeight - 16
+        $timer.Stop()
+        $timer.Interval = [TimeSpan]::FromSeconds([Math]::Max(1, [Math]::Min(120, $Seconds)))
+        $timer.Start()
+    }.GetNewClosure()
+    $withdraw = {
+        param([string]$OfferId)
+        if (-not $OfferId -or $OfferId -ceq $ctx.OfferId) { & $hide }
+    }.GetNewClosure()
+    return @{
+        Context = $ctx
+        Show = $show
+        Withdraw = $withdraw
+        Hide = $hide
+        Close = { & $hide; try { $win.Close() } catch {} }.GetNewClosure()
+    }
+}
 function global:Show-FfWpfClipboardActionDialog {
     param(
         $OwnerForm = $null,

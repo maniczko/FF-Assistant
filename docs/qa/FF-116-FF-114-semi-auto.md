@@ -140,7 +140,41 @@ Klasyfikator na nowym zestawie, na ślepo:
   - tani model w chmurze oceniający jedno zdanie: łamie zasadę FF-116 „nic nie wychodzi bez kliknięcia”;
   - pogodzenie się z szumem i dyskretny, nieprzeszkadzający wygląd propozycji.
 
+## Dyskretna propozycja w aplikacji (decyzja: opcja 3)
+
+Decyzja z 2026-12-17: szum zostaje na razie zaakceptowany, a propozycja ma nie przeszkadzać. Ocena znaczenia zdania wróci po testach na prawdziwych spotkaniach.
+
+**Co zrobiłem**
+- **Podpięcie do istniejącego trybu sugestii.** Propozycja działa w trybie sugestii aplikacji Windows (`createAutoSuggestions`, menu Sugestie). To ten tryb czyta tekst Fireflies z ekranu. Potok z FF-115/116 (strumień Fireflies Realtime) nadal nie jest podpięty do aplikacji, bo aplikacja nie korzysta jeszcze z tego strumienia.
+- **Płatne tryby `paid` i `notion` najpierw pytają.** Wypowiedź zostaje w pamięci procesu roboczego. Do interfejsu trafia tylko `auto.offer {offerId, category, expiresAtMs}`, bez tekstu. Fragment idzie do OpenAI dopiero po `auto-accept <offerId>`. Dotychczasowe zachowanie, czyli wysyłka od razu, zostaje pod `paid-now` i `notion-now`, ale nie ma go w menu.
+- **Pigułka w prawym dolnym rogu.** Rozmiar 335×43 px, półprzezroczysta, nie przejmuje fokusu i nie pojawia się na pasku zadań. Pokazuje kategorię i pytanie „przygotować podpowiedź?”, przycisk **Przygotuj** oraz ×. Sama znika po 30 s.
+- **Kiedy propozycja znika bez kosztów:**
+  - pojawi się nowsza propozycja;
+  - użytkownik ją zamknie, a wtedy ten sam temat nie wraca przez 10 minut;
+  - minie jej czas;
+  - użytkownik wstrzyma lub zatrzyma sugestie;
+  - zmieni się spotkanie.
+- **Kliknięcie spóźnione albo na nieaktualną propozycję** niczego nie wysyła i pokazuje na pasku stanu „nic nie wysłano”.
+- **Limit:** najwyżej 10 propozycji na 10 minut, osobno od limitu pokazanych podpowiedzi.
+- **Okno zgody** przy włączaniu płatnych sugestii mówi teraz, że bez kliknięcia nic nie jest wysyłane.
+
+**Testy**
+- `auto-suggestions.test.mjs`, przypadki „FF-116 offer”:
+  - bez kliknięcia 0 płatnych zapytań i brak tekstu w zdarzeniach;
+  - zastąpienie, zamknięcie, wygaśnięcie, pauza i kliknięcie nieaktualnej propozycji;
+  - nieudana generacja;
+  - osobny limit propozycji;
+  - pętla obserwacji wznawia się po akceptacji;
+  - stary tryb `paid-now` działa bez zmian.
+- `desktop-worker.test.mjs`: proces roboczy przyjmuje tylko identyfikatory `o<n>`, a nieaktualne kliknięcie jest odrzucane.
+- `ci/test-offer-pill.ps1`, dodany do CI: pigułka pokazuje się bez fokusu, ma mały rozmiar, obsługuje akceptację, zamknięcie, wycofanie i wygaśnięcie.
+- **Kontrola mutacyjna** logiki propozycji: 9/9 celowych uszkodzeń wykrytych.
+
 ## Ograniczenia
 - Wszystkie dane są syntetyczne, napisane przez tego samego autora co reguły. Zestaw dwugłosowy powstał razem z regułami FF-114, więc jest zestawem strojenia, a nie kontrolnym.
 - Użytkownik w symulacji klika z 1,5 s opóźnieniem i nie myli się („klika tylko pytania”). Prawdziwe zachowanie trzeba zmierzyć.
-- UI (przycisk „Przygotować podpowiedź?”) nie jest w tym PR. Potok wystawia `accept`, `dismiss` i zdarzenia, które UI ma podpiąć.
+- **Dyskretna propozycja działa w trybie sugestii aplikacji, który czyta tekst z ekranu.** Potok Fireflies Realtime z FF-115/116 (`accept`, `dismiss`, `hint.offer`) nadal czeka na podpięcie, dopóki aplikacja nie zacznie korzystać z tego strumienia.
+
+Wygląd propozycji (render z `ci/test-offer-pill.ps1`, skala 2×):
+
+![Dyskretna propozycja](FF-116-offer-pill.png)

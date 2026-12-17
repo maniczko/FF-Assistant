@@ -575,6 +575,9 @@ rl.on('line',async line=>{
         if (action === 'auto-pause' && !first) { automatic?.pause(); return; }
         if (action === 'auto-resume' && !first) { automatic?.resume(); return; }
         if (action === 'auto-mute' && !first) { automatic?.mute(); return; }
+        // FF-116: the user clicked (or closed) the discreet offer. Only an offer id is accepted.
+        if (action === 'auto-accept' && /^o\d{1,6}$/.test(first || '') && !second) { void automatic?.accept(first); return; }
+        if (action === 'auto-dismiss' && /^o\d{1,6}$/.test(first || '') && !second) { automatic?.dismiss(first); return; }
         if (action === 'prewarm' && !first) { generate?.prewarm?.(); return; }
         if (action === 'notion-status' && !first && notionService) { emit({ type: 'notion.status', ...notionService.status() }); return; }
         if (action === 'memory-status' && !first && meetingMemory) { emit({ type: 'memory.status', ...meetingMemory.getStats() }); return; }
@@ -711,14 +714,16 @@ rl.on('line',async line=>{
     await enqueueDesktopWork(async () => {
       if (ended) return;
     if (trimmed.startsWith('auto-start ')) {
-      const startMatch = /^auto-start ([a-f0-9]{32}) (30|60|180) (local|paid|notion) ([a-z,]{1,80})$/.exec(trimmed);
+      // paid/notion: FF-116 asks first (a discreet offer, nothing sent before a click); paid-now/notion-now: send at once.
+      const startMatch = /^auto-start ([a-f0-9]{32}) (30|60|180) (local|paid|notion|paid-now|notion-now) ([a-z,]{1,80})$/.exec(trimmed);
       if (startMatch) {
         if (modeDesktopDemo) demoTick = 0;
         const ok = automatic?.start({
           token: startMatch[1],
           seconds: Number(startMatch[2]),
           paid: startMatch[3] !== 'local',
-          notion: startMatch[3] === 'notion',
+          notion: startMatch[3].startsWith('notion'),
+          confirm: !startMatch[3].endsWith('-now'),
           enabled: startMatch[4].split(',')
         });
         if (!ok) emit({ type: 'auto.status', token: startMatch[1], state: 'off', reason: 'unavailable' });

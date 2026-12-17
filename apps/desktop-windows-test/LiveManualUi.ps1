@@ -97,6 +97,7 @@ function global:Register-FfLiveManualUi {
         AutoPaused = $false
         OnAutoControl = $null
         ClearAutoResult = $null
+        OfferPill = $null
         LayoutApplied = $false
         LastAskUtc = [DateTime]::MinValue
         DebounceMs = 350
@@ -1359,8 +1360,19 @@ public static class FfStdoutWakeup {
         } catch { return $false }
     }.GetNewClosure()
 
+    # FF-116: discreet offer. Nothing is sent to OpenAI until the user clicks "Przygotuj".
+    $state.OfferPill = New-FfWpfOfferPill -OnAccept ({
+        param([string]$offerId)
+        if (-not $state.AutoToken -or $state.AutoPaused) { return }
+        if (& $sendCommand ('auto-accept ' + $offerId)) { $Status.Text = 'Sugestie: przygotowuję podpowiedź…' }
+    }.GetNewClosure()) -OnDismiss ({
+        param([string]$offerId)
+        [void](& $sendCommand ('auto-dismiss ' + $offerId))
+    }.GetNewClosure())
+
     $state.ClearAutoResult = {
         param([bool]$ShowPaused)
+        if ($state.OfferPill) { & $state.OfferPill.Hide }
         if ($state.LastSourceLabel -ceq 'Automatyczna sugestia') {
             $state.LastAnswer = ''; $state.LastMarkdown = ''; $state.LastSourceLabel = ''; $state.LastCommandTitle = ''
             $state.NotionSources = @(); $state.NotionConflicts = @()
@@ -3319,6 +3331,31 @@ public static class FfStdoutWakeup {
                             & $wpfNotice.SetState 'Sugestie' 'Obserwacja wznowiona.' 'Automatyczna sugestia'
                         }
                         $Status.Text = 'Sugestie: ' + $msg.state + ' (' + $msg.reason + ')'
+                    }
+                } elseif ($msg.type -eq 'auto.offer') {
+                    # FF-116: only ids and a category arrive; the utterance stays in the worker.
+                    if ($state.Connected -and -not $state.Stopping -and -not $state.AutoPaused -and $state.AutoToken -and $msg.token -ceq $state.AutoToken -and $state.OfferPill -and [string]$msg.offerId -match '^o\d{1,6}$') {
+                        $ttl = 30
+                        if ($null -ne $msg.expiresAtMs) {
+                            $left = ([double]$msg.expiresAtMs - [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) / 1000
+                            if ($left -ge 1 -and $left -le 120) { $ttl = [int][Math]::Floor($left) }
+                        }
+                        & $state.OfferPill.Show ([string]$msg.offerId) ([string]$msg.category) $ttl
+                    }
+                } elseif ($msg.type -eq 'auto.offer.withdraw') {
+                    if ($state.OfferPill -and $state.AutoToken -and $msg.token -ceq $state.AutoToken) { & $state.OfferPill.Withdraw ([string]$msg.offerId) }
+                } elseif ($msg.type -eq 'auto.offer.rejected') {
+                    if ($state.OfferPill) { & $state.OfferPill.Withdraw ([string]$msg.offerId) }
+                    if ($state.AutoToken -and $msg.token -ceq $state.AutoToken) {
+                        $why = switch ([string]$msg.reason) {
+                            'expired' { 'propozycja wygasła' }
+                            'withdrawn' { 'propozycja nieaktualna' }
+                            'paused' { 'sugestie wstrzymane' }
+                            'nothing_to_suggest' { 'brak przydatnej podpowiedzi' }
+                            default { 'nie udało się przygotować podpowiedzi' }
+                        }
+                        $nothingSent = [string]$msg.reason -in @('expired','withdrawn','paused','stopped')
+                        $Status.Text = 'Sugestie: ' + $why + $(if ($nothingSent) { ' — nic nie wysłano.' } else { '.' })
                     }
                 } elseif ($msg.type -eq 'auto.usage') {
                     if ($state.AutoToken -and $msg.token -ceq $state.AutoToken -and -not $state.AutoPaused -and $null -ne $msg.estimate) {
@@ -5290,7 +5327,7 @@ public static class FfStdoutWakeup {
                     if (-not $enabled) { $fStatus.Text = 'Wybierz przynajmniej jedną kategorię.'; return }
                     if ($action -ne 'local') {
                         $info = if ($action -eq 'notion') { ' i fragmenty notatek przypiętego klienta z indeksu Notion' } else { '' }
-                        $choice = [System.Windows.MessageBox]::Show("Wysyłać nowe fragmenty transkrypcji$info do OpenAI automatycznie podczas tego spotkania? Analiza może zużywać budżet API.", 'Automatyczna wysyłka', 'YesNo', 'Question', 'No')
+                        $choice = [System.Windows.MessageBox]::Show("Włączyć sugestie z AI? Gdy padnie pytanie, w rogu ekranu pojawi się mała propozycja 'Przygotować podpowiedź?'. Dopiero jej kliknięcie wyśle ten fragment transkrypcji$info do OpenAI i zużyje budżet API. Bez kliknięcia nic nie jest wysyłane.", 'Sugestie z AI', 'YesNo', 'Question', 'No')
                         if ($choice -ne 'Yes') { return }
                     }
                     $token = [guid]::NewGuid().ToString('N')
@@ -5568,6 +5605,7 @@ public static class FfStdoutWakeup {
         if ($state.WpfElementHost -and -not $state.WpfElementHost.IsDisposed) { try { $state.WpfElementHost.Dispose() } catch {}; $state.WpfElementHost = $null }
         $poll.Dispose()
         & $wpfNotice.Close
+        if ($state.OfferPill) { & $state.OfferPill.Close; $state.OfferPill = $null }
         $popup.Close()
         $popup.Dispose()
         if ($state.TrayIcon) {

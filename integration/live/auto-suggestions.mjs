@@ -90,8 +90,16 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
   const identity=meetingIdentity ?? createMeetingIdentityResolver();
   let run, timer, pending;
   const status=(r,state,reason)=>emit({type:'auto.status',token:r.token,state,reason});
+  // FF-116 (confirm mode): a paid suggestion is first only a discreet offer. The utterance stays in
+  // memory, nothing leaves the computer until the user accepts. At most one offer is open at a time.
+  function withdrawOffer(r,reason){
+    if(!r?.offer)return;
+    emit({type:'auto.offer.withdraw',token:r.token,offerId:r.offer.offerId,reason});
+    r.offer=null;
+  }
   function stop(reason='stopped') {
     clearTimer(timer);
+    withdrawOffer(run,reason);
     if(run){run.controller.abort();status(run,'off',reason);}
     run=null;
     if(!meetingIdentity)identity.reset();
@@ -100,13 +108,16 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
     if(!run)return;
     run.resumeRequested=false;
     if(run.paused)return;
+    withdrawOffer(run,'paused');
     run.paused=true;clearTimer(timer);run.controller.abort();status(run,'paused',reason);
   }
   function schedule(r,delay){
     if(run===r&&!r.paused)timer=setTimer(()=>tick(r),delay);
   }
   function tick(r){
-    if(run!==r||r.paused||pending)return;
+    if(run!==r||r.paused)return;
+    // An accepted offer is being generated: pick the tick up again when it is done.
+    if(pending){if(r.accepting)r.skippedTick=true;return;}
     if(!canRead()){schedule(r,r.interval);return;}
     pending=cycle(r,r.controller.signal).catch(()=>{if(run===r)pause('read_error');})
       .finally(()=>{
@@ -151,8 +162,10 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
     if(!overlap){stop('continuity_lost');return;}
     const fresh=current.slice(overlap);
     const at=now();
+    if(r.offer&&at>=r.offer.expiresAt)withdrawOffer(r,'expired');
     r.recent=r.recent.filter(x=>at-x.at<600000);
     r.seen=r.seen.filter(x=>at-x.at<600000);
+    r.offered=r.offered.filter(x=>at-x<600000);
     if(r.recent.length>=3)return;
     let selected;
     for(const line of fresh.slice().reverse()){
@@ -169,6 +182,16 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
     const valid=()=>!signal.aborted&&run===r&&now()-frame.capturedAt<=120000;
     if(!valid())return;
     let result={text:localText,sources:[]};
+    if(r.paid&&r.confirm){
+      if(r.offered.length>=r.maxOffers)return;
+      // A newer question replaces the open offer.
+      withdrawOffer(r,'superseded');
+      const offerId='o'+(++r.offerSeq);
+      r.offer={offerId,line,category,topic,epoch:meta.epoch,capturedAt:frame.capturedAt,expiresAt:at+r.offerTtlMs};
+      r.seen.push({topic,at});r.offered.push(at);
+      emit({type:'auto.offer',token:r.token,offerId,category,expiresAtMs:r.offer.expiresAt});
+      return;
+    }
     if(r.paid){
       const checked=await reader.verify({signal,sourceId:r.source});
       if(!valid())return;
@@ -187,10 +210,26 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
     r.recent.push({topic,at});r.seen.push({topic,at});r.lastCategory=category;
     emit({type:'auto.suggestion',token:r.token,category,text:result.text,sources:result.sources||[]});
   }
+  // The user clicked the offer: only now is the utterance sent for a paid suggestion.
+  async function acceptOffer(r,offer,signal){
+    const valid=()=>!signal.aborted&&run===r&&!r.paused;
+    const checked=await reader.verify({signal,sourceId:r.source});
+    if(!valid())return;
+    if(!checked.ok){stop('source_changed');return;}
+    const result=await generate({context:offer.line.slice(-3000),meetingId:r.meeting,epoch:offer.epoch,category:offer.category,notion:r.notion,signal});
+    if(!valid())return;
+    if(result.attempted)r.requests++;
+    if(result.estimate)emit({type:'auto.usage',token:r.token,requests:r.requests,estimate:result.estimate});
+    if(!result.ok){emit({type:'auto.offer.rejected',token:r.token,offerId:offer.offerId,reason:result.code||'failed'});return;}
+    if(!result.text||result.text.trim()==='SKIP'){emit({type:'auto.offer.rejected',token:r.token,offerId:offer.offerId,reason:'nothing_to_suggest'});return;}
+    if(result.isCurrent&&!result.isCurrent()){pause('stale_notion_index');return;}
+    r.recent.push({topic:offer.topic,at:now()});r.lastCategory=offer.category;
+    emit({type:'auto.suggestion',token:r.token,category:offer.category,text:result.text,sources:result.sources||[],offerId:offer.offerId});
+  }
   return {
-    start({token,seconds,paid=false,notion=false,enabled=categories}){
+    start({token,seconds,paid=false,notion=false,enabled=categories,confirm=false,offerTtlMs=30000,maxOffers=10}){
       if(run||pending||!/^[a-f0-9]{32}$/.test(token)||![30,60,180].includes(seconds)||!enabled.length||enabled.some(x=>!allCategories.includes(x)))return false;
-      run={token,interval:seconds*1000,paid,notion:paid&&notion,enabled,controller:new AbortController(),paused:false,recent:[],seen:[],muted:new Set(),requests:0};
+      run={token,interval:seconds*1000,paid,notion:paid&&notion,enabled,confirm:paid&&confirm,offerTtlMs,maxOffers,offer:null,offerSeq:0,offered:[],controller:new AbortController(),paused:false,recent:[],seen:[],muted:new Set(),requests:0};
       status(run,'active','starting');schedule(run,0);return true;
     },
     pause,stop,
@@ -200,6 +239,32 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
       run.controller=new AbortController();run.paused=false;run.needsBaseline=true;status(run,'active','resumed');schedule(run,0);return true;
     },
     mute(){if(run?.lastCategory)run.muted.add(run.lastCategory);},
+    /** FF-116: the user accepted offer offerId. Late, withdrawn or paused offers send nothing. */
+    async accept(offerId){
+      const r=run;
+      const reject=reason=>{emit({type:'auto.offer.rejected',token:r?.token??null,offerId,reason});return false;};
+      if(!r)return reject('stopped');
+      if(r.paused)return reject('paused');
+      const offer=r.offer;
+      if(!offer||offer.offerId!==offerId)return reject('withdrawn');
+      if(now()>=offer.expiresAt){withdrawOffer(r,'expired');return reject('expired');}
+      r.offer=null;
+      while(pending)await pending;                 // never two reads or requests at once
+      if(run!==r||r.paused)return reject(run!==r?'stopped':'paused');
+      const signal=r.controller.signal;
+      r.accepting=true;
+      pending=acceptOffer(r,offer,signal).catch(()=>{if(run===r)emit({type:'auto.offer.rejected',token:r.token,offerId,reason:'failed'});})
+        .finally(()=>{
+          pending=null;r.accepting=false;
+          if(run===r&&!r.paused&&r.skippedTick){r.skippedTick=false;schedule(r,0);}
+        });
+      await pending;
+      return true;
+    },
+    dismiss(offerId){
+      if(!run?.offer||run.offer.offerId!==offerId)return false;
+      withdrawOffer(run,'dismissed');return true;
+    },
     async yieldToManual(){if(pending){pause('manual_priority');await pending;}}
   };
 }
