@@ -12,10 +12,10 @@ import { createAutoTriggerPipeline } from '../live/auto-trigger-pipeline.mjs';
 export function replayConversation(script, {
   selfSpeakerLabels = ['Ja'], selfNames = ['Iwo'], participants = [], policy = {}, turn = {},
   pollMs = 250, latencyMs = 400, genLatencyMs = 2500, wordsPerChunk = 4, endPaddingMs = 30000,
-  mode = 'auto', offerTtlMs, acceptOffer = null, acceptDelayMs = 1500, genOk = () => true,
+  mode = 'auto', offerTtlMs, offerHoldMs, acceptOffer = null, acceptDelayMs = 1500, genOk = () => true,
   hintTextFor = () => 'Potwierdź termin i właściciela zadania.', pipeline: given
 } = {}) {
-  const pipeline = given || createAutoTriggerPipeline({ selfSpeakerLabels, selfNames, participants, policy, turn, mode, ...(offerTtlMs ? { offerTtlMs } : {}) });
+  const pipeline = given || createAutoTriggerPipeline({ selfSpeakerLabels, selfNames, participants, policy, turn, mode, ...(offerTtlMs ? { offerTtlMs } : {}), ...(offerHoldMs !== undefined ? { offerHoldMs } : {}) });
   // Build chunk arrivals.
   const arrivals = [];
   script.forEach((u, i) => {

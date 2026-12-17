@@ -105,6 +105,41 @@ Rozmowa 1:1, 12 pytań do użytkownika, reszta to wypowiedzi „none” z danego
    - zmierzyć oba tryby na zanonimizowanych prawdziwych spotkaniach;
    - podjąć decyzję w FF-121.
 
+## Druga runda: zmniejszanie szumu propozycji
+
+### Metoda
+1. Najpierw powstał nowy zestaw kontrolny `question-suite-holdout2.json` (47 wypowiedzi). Napisałem go i zacommitowałem (8251a44) przed jakąkolwiek zmianą i przed sprawdzeniem, które zdania dają fałszywe propozycje.
+2. Poprawki wprowadziłem, patrząc tylko na zestaw główny i pierwszy kontrolny. **Ten pierwszy jest od tej chwili zestawem strojenia** i jego 86,4% nie jest już wynikiem na ślepo.
+3. Na nowym zestawie uruchomiłem kod raz i podaję wynik bez poprawek.
+
+### Zmiany
+- **Wstrzymanie propozycji (`offerHoldMs`, 1,2 s).** Propozycja powstaje niewidoczna i pokazuje się dopiero po chwili. Jeśli w tym czasie mówca mówi dalej albo Fireflies poprawi tekst, propozycja znika po cichu, bez zdarzenia. Akceptacji ukrytej propozycji nie da się wykonać. Koszt to 1,2 s później widoczna propozycja. Na płatne zapytania i na odpowiedzi nie ma to wpływu.
+- **Nowe reguły w klasyfikatorze:**
+  - angielskie pytania typu „…, wasn't it?” w ogólnej postaci;
+  - idiomy retoryczne („what could possibly go wrong”, „kto ma na to czas”);
+  - logistyka spotkania („czy wszyscy już są”, „na czym skończyliśmy”).
+
+### Wyniki
+| Zestaw | Niechciane propozycje / 10 min (semi), przed → po | Pytania z odpowiedzią |
+|---|---|---|
+| Główny (strojenie) | 0,83 → **0** | 12/12 |
+| Pierwszy kontrolny (teraz strojenie) | 5,17 → **0,83** | 10/12 |
+| **Nowy kontrolny, na ślepo** | 8,33 bez wstrzymania → **6,33** ze wstrzymaniem | 12/12 |
+
+Klasyfikator na nowym zestawie, na ślepo:
+- trafność 61,7%, **tyle samo co kod sprzed tej rundy**, czyli nowe reguły nie przeniosły się na nowe sformułowania;
+- retoryczne pytania: wykryte 2/10;
+- small talk i mechanika połączenia („zerwało mi połączenie, możesz powtórzyć?”, „did you have a good weekend?”): wykryte 0/6;
+- 3 pytania w rodzaju „Jaki macie czas reakcji?” w rozmowie 1:1 dają propozycję zamiast automatu, bo liczba mnoga jest czytana jako zwrot do grupy.
+
+### Wniosek
+- **Wstrzymanie działa ogólnie:** −24% fałszywych propozycji na ślepym zestawie, bez utraty trafień.
+- **Reguły słownikowe nie działają ogólnie.** Dobrze wypadają tylko na zdaniach, które widziałem.
+- **Cel QA (najwyżej 1 na 10 minut) jest nieosiągalny samymi regułami.** Potrzebna jest ocena znaczenia zdania. Każda droga do niej to decyzja produktowa:
+  - mały model lokalny: bez wysyłki tekstu, ale większa aplikacja i więcej pracy;
+  - tani model w chmurze oceniający jedno zdanie: łamie zasadę FF-116 „nic nie wychodzi bez kliknięcia”;
+  - pogodzenie się z szumem i dyskretny, nieprzeszkadzający wygląd propozycji.
+
 ## Ograniczenia
 - Wszystkie dane są syntetyczne, napisane przez tego samego autora co reguły. Zestaw dwugłosowy powstał razem z regułami FF-114, więc jest zestawem strojenia, a nie kontrolnym.
 - Użytkownik w symulacji klika z 1,5 s opóźnieniem i nie myli się („klika tylko pytania”). Prawdziwe zachowanie trzeba zmierzyć.

@@ -28,7 +28,7 @@ export const PIPELINE_MODES = Object.freeze(['semi', 'auto']);
 
 export function createAutoTriggerPipeline({
   selfSpeakerLabels = [], selfNames = [], participants = [], turn = {}, policy = {}, contextTurns = 2,
-  mode = 'semi', offerTtlMs = 30_000
+  mode = 'semi', offerTtlMs = 30_000, offerHoldMs = 1_200
 } = {}) {
   if (!PIPELINE_MODES.includes(mode)) throw new Error(`Unknown Live trigger mode: ${mode}`);
   let clock = 0;
@@ -39,7 +39,9 @@ export function createAutoTriggerPipeline({
   const recent = [];      // last few closed turns, for the generator's context
   const byTurn = new Map();
   const chunksOf = new Map();   // turnId -> source chunk ids (ids only), for evaluation and audit
-  const offers = new Map();     // offerId -> { offerId, turnId, turn, cls, expiresAt }
+  // offerId -> { offerId, turnId, turn, cls, chunkIds, visible, showAt, expiresAt }. An offer waits offerHoldMs
+  // unseen: if the speaker goes on talking (the turn is revised or continued) it is dropped before anyone sees it.
+  const offers = new Map();
   let offerSeq = 0;
   let lastSpeakerIsSelf = false;
   let paused = false;            // LC-Q21: while paused nothing is analysed or kept
@@ -48,11 +50,23 @@ export function createAutoTriggerPipeline({
   const emitInvalidate = (out, list) => { for (const c of list || []) out.push({ type: 'hint.invalidate', jobId: c.jobId, reason: c.reason }); };
   const ctxFor = prevSelf => ({ selfNames, participants: [...seen], previousSpeakerIsSelf: prevSelf, rosterDeclared: declaredRoster.length > 0 });
 
+  /** Remove matching offers; only offers already shown produce a withdraw event. */
   function withdraw(out, pred, reason) {
     for (const [id, of] of [...offers]) {
       if (!pred(of)) continue;
       offers.delete(id);
-      out.push({ type: 'hint.offer.withdraw', offerId: id, reason: typeof reason === 'function' ? reason(of) : reason });
+      if (of.visible) out.push({ type: 'hint.offer.withdraw', offerId: id, reason: typeof reason === 'function' ? reason(of) : reason });
+    }
+  }
+
+  function showDueOffers(out) {
+    for (const of of [...offers.values()].filter(x => !x.visible && clock >= x.showAt)) {
+      // One visible offer at a time: the newest question wins. An afterthought updates its offer.
+      withdraw(out, x => x.visible, x => (x.turnId === of.turn.continuationOf ? 'updated' : 'superseded'));
+      of.visible = true;
+      of.expiresAt = clock + offerTtlMs;
+      out.push({ type: 'hint.offer', offerId: of.offerId, turnId: of.turnId, chunkIds: of.chunkIds, intent: of.cls.intent,
+        suggested: of.cls.suggested, uncertain: Boolean(of.cls.uncertain), expiresAtMs: of.expiresAt });
     }
   }
 
@@ -75,13 +89,11 @@ export function createAutoTriggerPipeline({
     if (decision.action === 'start') {
       out.push({ type: 'hint.start', jobId: decision.jobId, turnId: decision.turnId, chunkIds, intent: decision.intent, context: contextFor(decision.turnId), accepted: false });
     } else if (decision.action === 'offer') {
-      // One visible offer at a time: the newest question wins. An afterthought updates its offer.
-      withdraw(out, () => true, of => (of.turnId === considered.continuationOf ? 'updated' : 'superseded'));
+      // A newer question replaces offers still on hold; a visible one is replaced when this one shows.
+      withdraw(out, x => !x.visible, 'superseded');
       const offerId = `o${++offerSeq}`;
-      const expiresAt = clock + offerTtlMs;
-      offers.set(offerId, { offerId, turnId: decision.turnId, turn: considered, cls, expiresAt });
-      out.push({ type: 'hint.offer', offerId, turnId: decision.turnId, chunkIds, intent: decision.intent,
-        suggested: cls.suggested, uncertain: Boolean(cls.uncertain), expiresAtMs: expiresAt });
+      offers.set(offerId, { offerId, turnId: decision.turnId, turn: considered, cls, chunkIds, visible: false, showAt: clock + offerHoldMs, expiresAt: Infinity });
+      if (offerHoldMs <= 0) showDueOffers(out);
     } else if (decision.action === 'queue') out.push({ type: 'hint.queued', turnId: decision.turnId, reason: decision.reason });
     else out.push({ type: 'trigger.dropped', turnId: t?.turnId ?? null, reason: decision.reason });
   }
@@ -134,7 +146,8 @@ export function createAutoTriggerPipeline({
 
   function tickPolicy() {
     const out = [];
-    withdraw(out, of => clock >= of.expiresAt, 'expired');
+    withdraw(out, of => of.visible && clock >= of.expiresAt, 'expired');
+    showDueOffers(out);
     const r = hp.tick();
     emitInvalidate(out, r.invalidate);
     if (r.start) onDecision(out, r.start, null, null, null);
@@ -164,7 +177,7 @@ export function createAutoTriggerPipeline({
       const out = [];
       if (paused) return [{ type: 'offer.rejected', offerId, reason: 'paused' }];
       const of = offers.get(offerId);
-      if (!of) return [{ type: 'offer.rejected', offerId, reason: 'withdrawn' }];
+      if (!of || !of.visible) return [{ type: 'offer.rejected', offerId, reason: 'withdrawn' }];
       if (clock >= of.expiresAt) {
         withdraw(out, x => x.offerId === offerId, 'expired');
         out.push({ type: 'offer.rejected', offerId, reason: 'expired' });

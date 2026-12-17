@@ -10,7 +10,7 @@ import { replayConversation } from './live-replay-helper.mjs';
 
 // mode 'auto' (FF-115/117) or 'semi' (FF-116). In semi mode a simulated user decides on each offer:
 // accept = 'questions' clicks only offers on real questions, 'all' clicks every offer, 'none' clicks nothing.
-export function simulatePilotHour(suitePath, { minutes = 60, questionEveryMin = 5, mode = 'auto', accept = 'questions' } = {}) {
+export function simulatePilotHour(suitePath, { minutes = 60, questionEveryMin = 5, mode = 'auto', accept = 'questions', offerHoldMs } = {}) {
   const suite = loadSuite(suitePath);
   const questions = suite.items.filter(i => i.cat === 'question_to_user' && i.meeting === '1:1');
   const distractors = suite.items.filter(i => i.expect === 'none' && i.meeting === '1:1' && !i.self && !i.overlap && !i.incomplete);
@@ -34,7 +34,7 @@ export function simulatePilotHour(suitePath, { minutes = 60, questionEveryMin = 
   // Map each action back to the utterance(s) it came from via chunk ids (u<index>).
   const kindOf = a => (a.chunkIds.map(c => truth.get(Number(c.slice(1)))).includes('question') ? 'question' : 'other');
   const acceptOffer = mode !== 'semi' || accept === 'none' ? null : (accept === 'all' ? () => true : o => kindOf(o) === 'question');
-  const r = replayConversation(script, { participants: ['Ja', 'Klient'], mode, acceptOffer });
+  const r = replayConversation(script, { participants: ['Ja', 'Klient'], mode, acceptOffer, offerHoldMs });
   const startedOn = r.starts.map(kindOf);
   const offeredOn = r.offers.map(kindOf);
   const cancelled = r.cancels.length;

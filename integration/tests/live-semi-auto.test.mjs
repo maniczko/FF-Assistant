@@ -7,7 +7,8 @@ import { replayConversation } from './live-replay-helper.mjs';
 import { simulatePilotHour } from './live-pilot-sim.mjs';
 import { fileURLToPath } from 'node:url';
 
-const HOLDOUT = fileURLToPath(new URL('../live/fixtures/question-suite-holdout.json', import.meta.url));
+// Written before the offer-noise work and run once, blind (see docs/qa/FF-116-FF-114-semi-auto.md).
+const HOLDOUT2 = fileURLToPath(new URL('../live/fixtures/question-suite-holdout2.json', import.meta.url));
 
 const P2 = ['Ja', 'Klient'];
 
@@ -86,7 +87,8 @@ function driver(opts = {}) {
   let n = 0;
   const say = (speaker, text, ms, id = `c${n++}`) => {
     const sec = ms / 1000;
-    return [...p.ingest({ chunkId: id, speakerLabel: speaker, text, startSeconds: sec - 2, endSeconds: sec }, ms), ...p.poll(ms + 1500)];
+    // The turn closes on silence (~1.5 s); an offer is shown after a further hold (offerHoldMs, 1.2 s).
+    return [...p.ingest({ chunkId: id, speakerLabel: speaker, text, startSeconds: sec - 2, endSeconds: sec }, ms), ...p.poll(ms + 1500), ...p.poll(ms + 3000)];
   };
   return { p, say };
 }
@@ -99,7 +101,7 @@ test('FF-116: offers expire, newer ones supersede, late or withdrawn offers are 
   const later = say('Klient', 'Ile kosztuje wdrożenie modułu raportów?', 20_000);
   assert.deepEqual(only(later, 'hint.offer.withdraw').map(w => [w.offerId, w.reason]), [[o1.offerId, 'superseded']]);
   const o2 = only(later, 'hint.offer')[0];
-  assert.deepEqual(p.accept(o1.offerId, 22_000), [{ type: 'offer.rejected', offerId: o1.offerId, reason: 'withdrawn' }]);
+  assert.deepEqual(p.accept(o1.offerId, 24_000), [{ type: 'offer.rejected', offerId: o1.offerId, reason: 'withdrawn' }]);
   // Accepting exactly at expiry is too late, and nothing is started.
   const atExpiry = p.accept(o2.offerId, o2.expiresAtMs);
   assert.deepEqual(atExpiry.map(a => [a.type, a.reason]), [['hint.offer.withdraw', 'expired'], ['offer.rejected', 'expired']]);
@@ -126,11 +128,13 @@ test('FF-116: dismiss, correction of the source, pause and stop withdraw the off
   // A corrected source turn withdraws its offer and offers the corrected question instead.
   const { p: q, say: say2 } = driver();
   const first = only(say2('Klient', 'Czy możesz przesłać ofertę do piątku?', 10_000, 'k1'), 'hint.offer')[0];
-  const fixed = q.ingest({ chunkId: 'k1', speakerLabel: 'Klient', text: 'Czy możesz przesłać ofertę do czwartku?', startSeconds: 8, endSeconds: 10 }, 12_000);
+  const fixed = q.ingest({ chunkId: 'k1', speakerLabel: 'Klient', text: 'Czy możesz przesłać ofertę do czwartku?', startSeconds: 8, endSeconds: 10 }, 14_000);
+  // The withdrawal is immediate; the corrected question is offered after the hold.
+  fixed.push(...q.poll(15_500));
   assert.deepEqual(only(fixed, 'hint.offer.withdraw').map(w => [w.offerId, w.reason]), [[first.offerId, 'source_revised']]);
   const second = only(fixed, 'hint.offer')[0];
   assert.ok(second && second.offerId !== first.offerId);
-  const st = q.accept(second.offerId, 13_000).find(a => a.type === 'hint.start');
+  const st = q.accept(second.offerId, 16_000).find(a => a.type === 'hint.start');
   assert.ok(st.context.includes('do czwartku') && !st.context.includes('do piątku'));
 
   // Pause withdraws the visible offer; accepting during pause sends nothing.
@@ -138,9 +142,9 @@ test('FF-116: dismiss, correction of the source, pause and stop withdraw the off
   const o3 = only(say3('Klient', 'Kiedy dostaniemy raport z testów?', 10_000), 'hint.offer')[0];
   const paused = r.pause();
   assert.deepEqual(paused.withdraw.map(w => [w.offerId, w.reason]), [[o3.offerId, 'paused']]);
-  assert.deepEqual(r.accept(o3.offerId, 11_000), [{ type: 'offer.rejected', offerId: o3.offerId, reason: 'paused' }]);
+  assert.deepEqual(r.accept(o3.offerId, 14_000), [{ type: 'offer.rejected', offerId: o3.offerId, reason: 'paused' }]);
   r.resume();
-  assert.equal(r.accept(o3.offerId, 12_000)[0].reason, 'withdrawn');
+  assert.equal(r.accept(o3.offerId, 15_000)[0].reason, 'withdrawn');
 
   const { p: s, say: say4 } = driver();
   const o4 = only(say4('Klient', 'Kiedy dostaniemy raport z testów?', 10_000), 'hint.offer')[0];
@@ -151,19 +155,19 @@ test('FF-116: dismiss, correction of the source, pause and stop withdraw the off
 test('FF-116: failure after acceptance, and a second acceptance while generating', () => {
   const { p, say } = driver();
   const o1 = only(say('Klient', 'Czy możesz przesłać umowę do piątku?', 10_000), 'hint.offer')[0];
-  const s1 = p.accept(o1.offerId, 11_000).find(a => a.type === 'hint.start');
-  const failed = p.complete(s1.jobId, { ok: false }, 14_000);
+  const s1 = p.accept(o1.offerId, 14_000).find(a => a.type === 'hint.start');
+  const failed = p.complete(s1.jobId, { ok: false }, 15_000);
   assert.deepEqual([failed.deliver, failed.reason], [false, 'failed']);
 
   const o2 = only(say('Klient', 'Ile kosztuje wdrożenie modułu raportów?', 20_000), 'hint.offer')[0];
-  const s2 = p.accept(o2.offerId, 21_000).find(a => a.type === 'hint.start');
-  const o3 = only(say('Klient', 'Kto zatwierdza zmiany w zakresie projektu?', 23_000), 'hint.offer')[0];
-  const acts = p.accept(o3.offerId, 25_000);
+  const s2 = p.accept(o2.offerId, 24_000).find(a => a.type === 'hint.start');
+  const o3 = only(say('Klient', 'Kto zatwierdza zmiany w zakresie projektu?', 26_000), 'hint.offer')[0];
+  const acts = p.accept(o3.offerId, 30_000);
   // The user asked for the newer one: the running job is cancelled, never two at once.
   assert.deepEqual(only(acts, 'hint.cancel').map(c => [c.jobId, c.reason]), [[s2.jobId, 'superseded_by_user']]);
   const s3 = only(acts, 'hint.start')[0];
-  assert.equal(p.complete(s2.jobId, { ok: true }, 26_000).reason, 'stale_job');
-  assert.equal(p.complete(s3.jobId, { ok: true, hintText: 'Zmiany zatwierdza komitet sterujący.' }, 27_000).deliver, true);
+  assert.equal(p.complete(s2.jobId, { ok: true }, 31_000).reason, 'stale_job');
+  assert.equal(p.complete(s3.jobId, { ok: true, hintText: 'Zmiany zatwierdza komitet sterujący.' }, 32_000).deliver, true);
   // Accepted hints do not use up the automatic budget.
   assert.equal(p.stats().start, undefined);
   assert.equal(p.stats().start_accepted, 3);
@@ -182,7 +186,7 @@ test('FF-116/FF-114: in auto mode clear questions start at once; uncertain ones 
   assert.equal(only(a2, 'hint.start').length, 0);
   const off = only(a2, 'hint.offer')[0];
   assert.deepEqual([off.uncertain, off.suggested], [true, 'offer']);
-  assert.equal(only(q.accept(off.offerId, 11_000), 'hint.start').length, 1);
+  assert.equal(only(q.accept(off.offerId, 14_000), 'hint.start').length, 1);
   assert.throws(() => createAutoTriggerPipeline({ mode: 'always' }), /Unknown Live trigger mode/);
 });
 
@@ -214,10 +218,29 @@ test('FF-114: speaker label is only a hint - flags and reasons', () => {
   assert.ok(!JSON.stringify(c4).includes('wysłać'));
 });
 
-test('FF-116: 60-minute pilot on held-out distractors - semi vs auto (measured, see docs/qa/FF-116-FF-114-semi-auto.md)', () => {
-  const auto = simulatePilotHour(HOLDOUT, { mode: 'auto' });
-  const semi = simulatePilotHour(HOLDOUT, { mode: 'semi', accept: 'questions' });
-  const idle = simulatePilotHour(HOLDOUT, { mode: 'semi', accept: 'none' });
+test('FF-116: an offer waits a moment unseen - a corrected turn never flashes an offer', () => {
+  const { p } = driver();
+  const acts = [
+    ...p.ingest({ chunkId: 'k1', speakerLabel: 'Klient', text: 'Czy możesz przesłać ofertę do piątku?', startSeconds: 8, endSeconds: 10 }, 10_000),
+    ...p.poll(11_500)                                  // turn closed, offer created but still on hold
+  ];
+  assert.equal(only(acts, 'hint.offer').length, 0);
+  assert.equal(p.pendingOffers, 1);
+  assert.equal(p.accept('o1', 11_600)[0].reason, 'withdrawn', 'an offer on hold cannot be accepted');
+  // Fireflies corrects the text within the hold: the hidden offer goes quietly, no withdraw event.
+  acts.push(...p.ingest({ chunkId: 'k1', speakerLabel: 'Klient', text: 'Czy możesz przesłać ofertę do czwartku?', startSeconds: 8, endSeconds: 10 }, 12_000));
+  acts.push(...p.poll(13_000), ...p.poll(14_000));
+  assert.equal(only(acts, 'hint.offer.withdraw').length, 0);
+  const shown = only(acts, 'hint.offer');
+  assert.equal(shown.length, 1, 'only the corrected question is ever shown');
+  assert.ok(only(p.accept(shown[0].offerId, 15_000), 'hint.start')[0].context.includes('do czwartku'));
+});
+
+test('FF-116: 60-minute pilot on a blind held-out set - semi vs auto (measured, see docs/qa/FF-116-FF-114-semi-auto.md)', () => {
+  const auto = simulatePilotHour(HOLDOUT2, { mode: 'auto' });
+  const semi = simulatePilotHour(HOLDOUT2, { mode: 'semi', accept: 'questions' });
+  const noHold = simulatePilotHour(HOLDOUT2, { mode: 'semi', accept: 'questions', offerHoldMs: 0 });
+  const idle = simulatePilotHour(HOLDOUT2, { mode: 'semi', accept: 'none' });
   // Without a click nothing is paid for, whatever the classifier thinks.
   assert.equal(idle.paidRequests, 0);
   // A user who accepts only real questions pays only for those and sees no unwanted hint.
@@ -226,6 +249,9 @@ test('FF-116: 60-minute pilot on held-out distractors - semi vs auto (measured, 
   // Offers have their own budget, so false alarms no longer starve real questions.
   assert.ok(semi.recall > auto.recall, `${semi.recall} vs ${auto.recall}`);
   assert.ok(semi.paidRequests < auto.paidRequests);
-  // Honest about the noise: the false alarms are still there, as offers (QA target is <= 1 per 10 min).
+  // The hold drops offers on turns the speaker goes on with (self-answered questions), at no recall cost.
+  assert.ok(semi.unwantedOfferPer10Min < noHold.unwantedOfferPer10Min, `${semi.unwantedOfferPer10Min} vs ${noHold.unwantedOfferPer10Min}`);
+  assert.equal(semi.recall, noHold.recall);
+  // Honest about the noise: on new wording the false alarms remain (QA target is <= 1 per 10 min).
   assert.ok(semi.unwantedOfferPer10Min > 1, 'if this starts passing, update the report: the offer noise target may be met');
 });
