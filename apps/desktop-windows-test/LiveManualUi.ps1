@@ -759,7 +759,7 @@ public static class FfStdoutWakeup {
         Start-Process -FilePath 'powershell.exe' -ArgumentList $argsText -WindowStyle Hidden
     }.GetNewClosure()
 
-    $openCoach = {
+    $openExternalCoach = {
         param([string]$HandoffB64 = '')
         $file = Join-Path $Root 'scripts\Start-MeetingCalendar.ps1'
         $argsText = '-NoProfile -STA -ExecutionPolicy Bypass -File "' + $file + '" -Coach'
@@ -771,6 +771,21 @@ public static class FfStdoutWakeup {
         } finally {
             $env:FF_COACH_HANDOFF_B64 = $prevHandoff
         }
+    }.GetNewClosure()
+
+    $openCoach = {
+        param([string]$HandoffB64 = '')
+        if ($state.UnifiedEditor -and $state.UnifiedEditor.ShowCoach) {
+            if (-not $Form.Visible -or $state.MinimizedToTray -or $Form.WindowState -eq [Windows.Forms.FormWindowState]::Minimized) {
+                $Form.Show()
+                $state.MinimizedToTray = $false
+                if ($Form.WindowState -eq [Windows.Forms.FormWindowState]::Minimized) { $Form.WindowState = [Windows.Forms.FormWindowState]::Normal }
+                $Form.Activate()
+            }
+            [void](& $state.UnifiedEditor.ShowCoach $HandoffB64)
+            return
+        }
+        & $openExternalCoach $HandoffB64
     }.GetNewClosure()
 
     $openCalendar = {
@@ -5207,6 +5222,7 @@ public static class FfStdoutWakeup {
         $fOpenCalendar = $openCalendar
         $fOpenCoach = $openCoach
         $fOpenExternalCalendar = $openExternalCalendar
+        $fOpenExternalCoach = $openExternalCoach
         $fOpenSafeNotionUrl = $openSafeNotionUrl
         $fApplyUpdatedCommands = $applyUpdatedCommands
 
@@ -5474,7 +5490,7 @@ public static class FfStdoutWakeup {
             $editorError = { param($message) $fStatus.Text = 'Edytor: ' + $message }.GetNewClosure()
             . (Join-Path $Root 'scripts\EmbeddedCalendar.ps1')
             $calendarFactory = { [void](Import-FfNotionKnowledgeModule); New-FfEmbeddedCalendar -Root $fRoot -Offline ($fDesktopMode -ne 'Live') -OnOpenUrl $fOpenSafeNotionUrl -OnError $editorError }.GetNewClosure()
-            $fState.UnifiedEditor = New-FfUnifiedEditorView -CalendarFactory $calendarFactory -CalendarFallback $fOpenExternalCalendar -Surface $surface -Root $fRoot -ConfigPath $commandsConfigPath -AskOnLeave $askEditorLeave -OwnerForm $fForm -OnError $editorError -OnApply $fApplyUpdatedCommands -OnTone ({ $fEmo.PerformClick() }.GetNewClosure())
+            $fState.UnifiedEditor = New-FfUnifiedEditorView -CalendarFactory $calendarFactory -CalendarFallback $fOpenExternalCalendar -CoachFallback $fOpenExternalCoach -Surface $surface -Root $fRoot -ConfigPath $commandsConfigPath -AskOnLeave $askEditorLeave -OwnerForm $fForm -OnError $editorError -OnApply $fApplyUpdatedCommands -OnTone ({ $fEmo.PerformClick() }.GetNewClosure())
             $fForm.Tag.UnifiedEditor = $fState.UnifiedEditor
             $fForm.Add_FormClosing({ if (-not $fState.ShutdownRequested -and $fState.UnifiedEditor -and -not (& $fState.UnifiedEditor.Leave)) { $_.Cancel = $true } }.GetNewClosure())
             $fState.WpfMainSurface = $surface

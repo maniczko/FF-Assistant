@@ -222,12 +222,18 @@ try {
     Pump-Ui 60
     [void]$clickedReport.Add('Main.ToggleFast')
 
-    # 5. Coach & Calendar top-level buttons
+    # 5. Coach & Calendar top-level buttons (embedded inside FF Assistant WebView2, or fallback to Start-MeetingCalendar.ps1)
     $launchBeforeCoach = $script:launchedProcesses.Count
     Invoke-WpfClick $ctrl.BtnCoach 'Main.BtnCoach'
     [void]$clickedReport.Add('Main.BtnCoach')
-    if ($script:launchedProcesses.Count -le $launchBeforeCoach -or $script:launchedProcesses[$script:launchedProcesses.Count - 1].ArgumentList -notmatch 'Start-MeetingCalendar\.ps1.*-Coach') {
-        throw 'Main.BtnCoach did not invoke Start-MeetingCalendar.ps1 -Coach.'
+    Pump-Ui 120
+    $coachEmbeddedOk = ($sessState.UnifiedEditor -and $sessState.UnifiedEditor.State.IsCoach)
+    $coachFallbackOk = ($script:launchedProcesses.Count -gt $launchBeforeCoach -and $script:launchedProcesses[$script:launchedProcesses.Count - 1].ArgumentList -match 'Start-MeetingCalendar\.ps1.*-Coach')
+    if (-not $coachEmbeddedOk -and -not $coachFallbackOk) {
+        throw 'Main.BtnCoach did not open embedded Coach or fallback Start-MeetingCalendar.ps1 -Coach.'
+    }
+    if ($sessState.UnifiedEditor -and $sessState.UnifiedEditor.Leave) {
+        [void](& $sessState.UnifiedEditor.Leave)
     }
 
     Invoke-WpfClick $ctrl.BtnCalendar 'Main.BtnCalendar'
@@ -363,8 +369,13 @@ try {
             Invoke-WpfClick $wuCtrl[$wuBtn] ("WrapUp.$wuBtn")
             [void]$clickedReport.Add("WrapUp.$wuBtn")
             if ($wuBtn -eq 'CoachBtn') {
-                if ($script:launchedProcesses.Count -le $beforeCnt -or $script:launchedProcesses[$script:launchedProcesses.Count - 1].ArgumentList -notmatch 'Start-MeetingCalendar\.ps1.*-Coach') {
-                    throw 'WrapUp.CoachBtn did not launch Coach.'
+                Pump-Ui 80
+                $wuCoachOk = ($sessState.UnifiedEditor -and $sessState.UnifiedEditor.State.IsCoach) -or ($script:launchedProcesses.Count -gt $beforeCnt -and $script:launchedProcesses[$script:launchedProcesses.Count - 1].ArgumentList -match 'Start-MeetingCalendar\.ps1.*-Coach')
+                if (-not $wuCoachOk) {
+                    throw 'WrapUp.CoachBtn did not open Coach.'
+                }
+                if ($sessState.UnifiedEditor -and $sessState.UnifiedEditor.Leave) {
+                    [void](& $sessState.UnifiedEditor.Leave)
                 }
             }
         }
@@ -452,9 +463,13 @@ try {
         if ($null -eq $coachMi) { throw 'Missing Executive Coach item in TrayMenu.' }
         $beforeTrayCoach = $script:launchedProcesses.Count
         $coachMi.PerformClick()
-        Pump-Ui 80
+        Pump-Ui 120
         [void]$clickedReport.Add('TrayMenu.ExecutiveCoach')
-        if ($script:launchedProcesses.Count -le $beforeTrayCoach) { throw 'TrayMenu.ExecutiveCoach did not invoke Start-MeetingCalendar.ps1 -Coach.' }
+        $trayCoachOk = ($sessState.UnifiedEditor -and $sessState.UnifiedEditor.State.IsCoach) -or ($script:launchedProcesses.Count -gt $beforeTrayCoach)
+        if (-not $trayCoachOk) { throw 'TrayMenu.ExecutiveCoach did not open Coach.' }
+        if ($sessState.UnifiedEditor -and $sessState.UnifiedEditor.Leave) {
+            [void](& $sessState.UnifiedEditor.Leave)
+        }
 
         $calMi = @($sessState.TrayMenu.Items | Where-Object { [string]$_.Text -match 'Kalendarz' })[0]
         if ($null -ne $calMi) { $calMi.PerformClick(); Pump-Ui 80; [void]$clickedReport.Add('TrayMenu.Kalendarz') }

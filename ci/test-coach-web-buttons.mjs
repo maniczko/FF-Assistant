@@ -223,6 +223,21 @@ try {
   assert.equal(report.themeRestored, 'dark', 'Expected second themeToggle click to restore dark');
   assert.equal(report.nativeAudioControlsCount, 0, 'Native <audio controls> element must not be visible');
 
+  // Verify embedded desktop WebView2 mode defaults to light theme & hides duplicate brand header
+  const embeddedUrl = coachUrl.replace('/coach-ui#', '/coach-ui?embedded=1#');
+  await cdp('Page.navigate', { url: embeddedUrl });
+  await new Promise((r) => setTimeout(r, 900));
+  const embReport = await evalJs(`(() => ({
+    embeddedAttr: document.documentElement.getAttribute('data-embedded'),
+    themeAttr: document.documentElement.getAttribute('data-theme'),
+    brandVisible: !!document.querySelector('header .brand') && getComputedStyle(document.querySelector('header .brand')).display !== 'none',
+    backLinkVisible: !!document.querySelector('header a.nav-link') && getComputedStyle(document.querySelector('header a.nav-link')).display !== 'none'
+  }))()`);
+  assert.equal(embReport.embeddedAttr, '1', 'Embedded mode must set data-embedded=1');
+  assert.equal(embReport.themeAttr, 'light', 'Embedded mode must default to light theme matching FF Assistant WPF');
+  assert.equal(embReport.brandVisible, false, 'Embedded mode must hide duplicate brand header');
+  assert.equal(embReport.backLinkVisible, false, 'Embedded mode must hide duplicate back link');
+
   // Also test Calendar UI (/#)
   await cdp('Page.navigate', { url: baseUrl });
   await new Promise((r) => setTimeout(r, 1200));

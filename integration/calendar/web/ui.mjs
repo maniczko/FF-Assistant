@@ -2,8 +2,13 @@ import {dayOf,timeOf,today,plus,monday,month,range,monthGrid,format,filterRows,m
 const $=id=>document.getElementById(id);
 const token=location.hash.slice(1) || sessionStorage.getItem('ff-session');
 if(token) sessionStorage.setItem('ff-session',token);
+const isEmbedded = location.search.includes('embedded=1') || sessionStorage.getItem('ff-embedded') === '1';
+if (isEmbedded) {
+  sessionStorage.setItem('ff-embedded', '1');
+  document.documentElement.setAttribute('data-embedded', '1');
+}
 history.replaceState(null,'','/');
-const p={mode:'month',day:today(),filters:{},theme:matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light',group:'day',order:'desc'};
+const p={mode:'month',day:today(),filters:{},theme:isEmbedded?'light':(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'),group:'day',order:'desc'};
 let rows=[],status={},matches=null,searchVersion=0,selection=new Set(),panelId='',panelVersion=0,dayPanel='',pendingSave=Promise.resolve(),searchTimer;
 const messages={notion_token_required:'Dodaj token w FF Assistant → Wiedza.',notion_no_sources:'Dodaj katalog spotkań do źródeł w FF Assistant → Wiedza.',catalog_not_found:'Katalog spotkań jest poza zakresem wybranym w ustawieniach Wiedza.',ambiguous_catalog:'Wybierz jeden katalog w ustawieniach Wiedza.',notion_unauthorized:'Notion odmówiło dostępu. Sprawdź połączenie w ustawieniach Wiedza.',notion_not_found:'Strona jest niedostępna w Notion.',notion_unavailable:'Notion jest offline.',notion_timeout:'Minął czas oczekiwania na Notion.',notion_rate_limited:'Notion osiągnęło limit zapytań. Spróbuj ponownie później.',pricing_unavailable:'Sprawdź model i cennik w ustawieniach budżetu FF Assistant.',budget_input_too_large:'Zakres przekracza limit wejścia w budżecie FF Assistant.',scope_too_large:'Wybierz krótszy okres lub mniej spotkań.',openai_key_required:'Dodaj klucz OpenAI w ustawieniach FF Assistant.',incomplete_note:'Odczyt notatki jest niepełny.',unknown_meeting:'Spotkanie jest poza aktualnym katalogiem.'};
 const explain=e=>messages[e.message] || 'Operacja nie powiodła się ('+e.message+').';
@@ -152,12 +157,12 @@ function indexDialog(){const out=dialog('Indeksowanie treści'),list=filtered();
     for(const m of list){if(stop||!$('dialog').open)break;progress.textContent='Odczyt '+(done+1)+' / '+list.length;try{await api('detail',{id:m.id,full:true});}catch(e){errors++;if(/unauthorized|offline|unavailable|rate_limited/.test(e.message))stop=true;}done++;}
     progress.textContent='Odczytano: '+(done-errors)+' · Błędy: '+errors;await reload(false);},'accent');out.append(start,cancel,progress);}
 async function reload(initial){const s=await api('state');rows=s.rows;status=s;
-  if(initial&&s.prefs)Object.assign(p,s.prefs);p.filters||={};$('query').value=p.filters.q||'';
+  if(initial&&s.prefs)Object.assign(p,s.prefs);if(isEmbedded&&!sessionStorage.getItem('ff-cal-embedded-theme'))p.theme='light';p.filters||={};$('query').value=p.filters.q||'';
   selection=new Set([...selection].filter(id=>rows.some(r=>r.id===id)));renderFilters();updateStatus();if(p.filters.q)await search();else render();}
 $('views').onclick=e=>{if(e.target.dataset.mode){p.mode=e.target.dataset.mode;save();closePanel();}};
 for(const [id,direction] of [['prev',-1],['next',1]])$(id).onclick=()=>{p.day=p.mode==='week'?plus(p.day,7*direction):month(p.day,direction);save();closePanel();};
 $('today').onclick=()=>{p.day=today();save();showDay(p.day);};
-$('theme').onclick=()=>{p.theme=p.theme==='dark'?'light':'dark';save();render();};
+$('theme').onclick=()=>{p.theme=p.theme==='dark'?'light':'dark';if(isEmbedded)sessionStorage.setItem('ff-cal-embedded-theme',p.theme);save();render();};
 $('filters').onclick=()=>{$('more').hidden=!$('more').hidden;$('filters').setAttribute('aria-expanded',String(!$('more').hidden));};
 $('query').oninput=e=>{p.filters.q=e.target.value;++searchVersion;clearTimeout(searchTimer);searchTimer=setTimeout(()=>{save();search();},180);};
 $('ask').onclick=()=>aiDialog();

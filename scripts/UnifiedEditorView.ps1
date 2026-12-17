@@ -12,7 +12,8 @@ function global:New-FfUnifiedEditorView {
         [scriptblock]$OnApply,
         [scriptblock]$OnTone,
         [scriptblock]$CalendarFactory,
-        [scriptblock]$CalendarFallback
+        [scriptblock]$CalendarFallback,
+        [scriptblock]$CoachFallback
     )
     . (Join-Path $Root 'scripts\EmbeddedCommandEditor.ps1')
     $workspace = $Surface.Root.FindName('MainWorkspace')
@@ -23,7 +24,7 @@ function global:New-FfUnifiedEditorView {
     [Windows.Controls.Grid]::SetColumn($page, 1)
     [Windows.Controls.Grid]::SetRow($page, [Windows.Controls.Grid]::GetRow($workspace))
     [void]$shell.Children.Add($page)
-    $state = [pscustomobject]@{ Editor = $null; IsOpen = $false; IsKnowledge = $false; IsTone = $false; IsCalendar = $false; KnowledgeView = $null; ToneView = $null; Calendar = $null }
+    $state = [pscustomobject]@{ Editor = $null; IsOpen = $false; IsKnowledge = $false; IsTone = $false; IsCalendar = $false; IsCoach = $false; KnowledgeView = $null; ToneView = $null; Calendar = $null }
     $navItems = $Surface.Root.FindName('MainNavItems')
     $markNavigation = {
         param([string]$active)
@@ -31,6 +32,7 @@ function global:New-FfUnifiedEditorView {
             assistant = if ($navItems -and $navItems.Children.Count -gt 0) { $navItems.Children[0] } else { $null }
             commands = $Surface.Root.FindName('BtnCommands')
             calendar = $Surface.Root.FindName('BtnCalendar')
+            coach = $Surface.Root.FindName('BtnCoach')
             knowledge = $Surface.Root.FindName('BtnKnowledge')
             productivity = $Surface.Root.FindName('BtnProductivity')
             tone = $Surface.Root.FindName('BtnEmotion')
@@ -52,7 +54,7 @@ function global:New-FfUnifiedEditorView {
             if ($null -eq $state.Editor) {
                 $state.Editor = New-FfEmbeddedCommandEditor -Root $Root -ConfigPath $ConfigPath -AskOnLeave $AskOnLeave -OwnerForm $OwnerForm -OnError $OnError -OnSaved $OnApply
             }
-            if ($state.IsKnowledge -or $state.IsTone -or $state.IsCalendar) { $page.Content = $null; $page.ClearValue([Windows.FrameworkElement]::MinHeightProperty); $state.IsKnowledge = $false; $state.IsTone = $false; $state.IsCalendar = $false }
+            if ($state.IsKnowledge -or $state.IsTone -or $state.IsCalendar -or $state.IsCoach) { $page.Content = $null; $page.ClearValue([Windows.FrameworkElement]::MinHeightProperty); $state.IsKnowledge = $false; $state.IsTone = $false; $state.IsCalendar = $false; $state.IsCoach = $false }
             $page.Content = $state.Editor.View
             $workspace.Visibility = [Windows.Visibility]::Collapsed
             $page.Visibility = [Windows.Visibility]::Visible
@@ -61,12 +63,12 @@ function global:New-FfUnifiedEditorView {
             return $true
         } catch {
             $page.Content = $null; $page.ClearValue([Windows.FrameworkElement]::MinHeightProperty); $page.Visibility = [Windows.Visibility]::Collapsed
-            $workspace.Visibility = [Windows.Visibility]::Visible; $state.IsOpen = $false; $state.IsKnowledge = $false; $state.IsTone = $false; $state.IsCalendar = $false
+            $workspace.Visibility = [Windows.Visibility]::Visible; $state.IsOpen = $false; $state.IsKnowledge = $false; $state.IsTone = $false; $state.IsCalendar = $false; $state.IsCoach = $false
             if ($OnError) { & $OnError ([string]$_.Exception.Message) }; return $false
         }
     }.GetNewClosure()
     $leave = {
-        if ($state.IsKnowledge -or $state.IsTone -or $state.IsCalendar) {
+        if ($state.IsKnowledge -or $state.IsTone -or $state.IsCalendar -or $state.IsCoach) {
             $page.Content = $null
             $page.ClearValue([Windows.FrameworkElement]::MinHeightProperty)
             $page.Visibility = [Windows.Visibility]::Collapsed
@@ -74,6 +76,7 @@ function global:New-FfUnifiedEditorView {
             $state.IsKnowledge = $false
             $state.IsTone = $false
             $state.IsCalendar = $false
+            $state.IsCoach = $false
             & $markNavigation 'assistant'
             return $true
         }
@@ -156,12 +159,45 @@ function global:New-FfUnifiedEditorView {
             $page.Visibility = [Windows.Visibility]::Visible
             $state.IsCalendar = $true
             & $markNavigation 'calendar'
-            & $state.Calendar.Start
+            if ($state.Calendar.Navigate) { & $state.Calendar.Navigate 'calendar' } else { & $state.Calendar.Start }
             return $true
         } catch {
             $page.Content = $null; $page.ClearValue([Windows.FrameworkElement]::MinHeightProperty); $page.Visibility = [Windows.Visibility]::Collapsed
             $workspace.Visibility = [Windows.Visibility]::Visible; $state.IsCalendar = $false
             if ($CalendarFallback) { & $CalendarFallback }
+            elseif ($OnError) { & $OnError ([string]$_.Exception.Message) }; return $false
+        }
+    }.GetNewClosure()
+    $showCoach = {
+        param([string]$HandoffB64 = '')
+        if (-not [string]::IsNullOrWhiteSpace($HandoffB64)) {
+            try {
+                $coachDir = Join-Path (Join-Path $env:LOCALAPPDATA 'FfAssistant-P0') 'Coach'
+                [void][IO.Directory]::CreateDirectory($coachDir)
+                $hJson = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($HandoffB64))
+                [IO.File]::WriteAllText((Join-Path $coachDir 'pending-handoff.json'), $hJson, [Text.UTF8Encoding]::new($false))
+            } catch {}
+        }
+        if ($state.IsCoach) {
+            if ($state.Calendar -and $state.Calendar.Navigate) { & $state.Calendar.Navigate 'coach' }
+            return $true
+        }
+        if (-not (& $leave)) { return $false }
+        try {
+            if (-not $CalendarFactory) { throw 'Coach factory unavailable.' }
+            if ($null -eq $state.Calendar) { $state.Calendar = & $CalendarFactory }
+            $page.Content = $state.Calendar.View
+            $page.MinHeight = 600
+            $workspace.Visibility = [Windows.Visibility]::Collapsed
+            $page.Visibility = [Windows.Visibility]::Visible
+            $state.IsCoach = $true
+            & $markNavigation 'coach'
+            if ($state.Calendar.Navigate) { & $state.Calendar.Navigate 'coach' } else { & $state.Calendar.Start }
+            return $true
+        } catch {
+            $page.Content = $null; $page.ClearValue([Windows.FrameworkElement]::MinHeightProperty); $page.Visibility = [Windows.Visibility]::Collapsed
+            $workspace.Visibility = [Windows.Visibility]::Visible; $state.IsCoach = $false
+            if ($CoachFallback) { & $CoachFallback $HandoffB64 }
             elseif ($OnError) { & $OnError ([string]$_.Exception.Message) }; return $false
         }
     }.GetNewClosure()
@@ -180,5 +216,5 @@ function global:New-FfUnifiedEditorView {
         }
     }
     & $markNavigation 'assistant'
-    return [pscustomobject]@{ Open = $open; Leave = $leave; ShowKnowledge = $showKnowledge; ShowTone = $showTone; ShowCalendar = $showCalendar; Dispose = $dispose; Page = $page; State = $state }
+    return [pscustomobject]@{ Open = $open; Leave = $leave; ShowKnowledge = $showKnowledge; ShowTone = $showTone; ShowCalendar = $showCalendar; ShowCoach = $showCoach; Dispose = $dispose; Page = $page; State = $state }
 }

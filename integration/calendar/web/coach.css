@@ -49,6 +49,25 @@
   box-shadow: 0 12px 30px rgba(35, 35, 53, 0.16);
 }
 
+:root[data-embedded="1"] header {
+  position: static;
+  background: transparent;
+  backdrop-filter: none;
+  border-bottom: 0;
+  padding: 6px clamp(14px, 2vw, 24px) 0;
+  justify-content: flex-end;
+}
+
+:root[data-embedded="1"] header .brand,
+:root[data-embedded="1"] header a.nav-link {
+  display: none;
+}
+
+:root[data-embedded="1"] .coach-sidebar {
+  top: 12px;
+  max-height: calc(100vh - 28px);
+}
+
 body {
   background: radial-gradient(1200px 600px at 15% -10%, rgba(114, 51, 216, 0.16), transparent 60%),
               radial-gradient(900px 500px at 95% 0%, rgba(198, 169, 255, 0.08), transparent 55%),

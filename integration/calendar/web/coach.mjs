@@ -1,7 +1,12 @@
 const $ = id => document.getElementById(id);
 const token = location.hash.slice(1) || sessionStorage.getItem('ff-session') || '';
 if (token) sessionStorage.setItem('ff-session', token);
-if (location.hash) history.replaceState(null, '', '/coach-ui');
+const isEmbedded = location.search.includes('embedded=1') || sessionStorage.getItem('ff-embedded') === '1';
+if (isEmbedded) {
+  sessionStorage.setItem('ff-embedded', '1');
+  document.documentElement.setAttribute('data-embedded', '1');
+}
+if (location.hash || location.search) history.replaceState(null, '', '/coach-ui');
 
 const VIEW_LABELS = {
   dashboard: 'Dashboard',
@@ -2412,8 +2417,10 @@ async function loadView(view) {
     }
     renderWallet(data.wallet);
     try {
-      const savedTheme = localStorage.getItem('ff-coach-theme');
-      if (!savedTheme && data.coachSettings?.uiTheme) applyTheme(data.coachSettings.uiTheme);
+      const savedTheme = isEmbedded
+        ? localStorage.getItem('ff-coach-embedded-theme')
+        : localStorage.getItem('ff-coach-theme');
+      if (!savedTheme && !isEmbedded && data.coachSettings?.uiTheme) applyTheme(data.coachSettings.uiTheme);
     } catch {}
     $('isolationBadge').textContent = `Izolacja AES-GCM: ${profileId}`;
     body.replaceChildren();
@@ -2461,10 +2468,12 @@ $('profileSelect').addEventListener('change', () => {
 });
 
 try {
-  const initialTheme = localStorage.getItem('ff-coach-theme') || 'dark';
+  const initialTheme = isEmbedded
+    ? (localStorage.getItem('ff-coach-embedded-theme') || 'light')
+    : (localStorage.getItem('ff-coach-theme') || 'dark');
   applyTheme(initialTheme);
 } catch {
-  applyTheme('dark');
+  applyTheme(isEmbedded ? 'light' : 'dark');
 }
 
 const themeToggleBtn = $('themeToggle');
@@ -2472,11 +2481,16 @@ if (themeToggleBtn) {
   themeToggleBtn.addEventListener('click', () => {
     const cur = document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
     const next = applyTheme(cur === 'light' ? 'dark' : 'light');
-    void coachApi({
-      action: 'update_coach_settings',
-      profileId: $('profileSelect').value,
-      uiTheme: next
-    }).catch(() => {});
+    try {
+      if (isEmbedded) localStorage.setItem('ff-coach-embedded-theme', next);
+    } catch {}
+    if (!isEmbedded) {
+      void coachApi({
+        action: 'update_coach_settings',
+        profileId: $('profileSelect').value,
+        uiTheme: next
+      }).catch(() => {});
+    }
   });
 }
 
