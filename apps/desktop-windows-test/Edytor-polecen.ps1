@@ -1262,7 +1262,7 @@ $exportBtn.Add_Click({
         if ($(if ($Embedded) { $dlg.ShowDialog() } else { $dlg.ShowDialog($win) }) -eq $true) {
             & $saveFields
             Export-FirefliesCommands -Path $dlg.FileName -Commands @($commands.ToArray())
-            & $setStatusMsg 'Wyeksportowano konfigurację poleceń (bez kluczy API).' $fgAccentBrush
+            & $setStatusMsg 'Wyeksportowano polecenia. Sprawdź treść przed udostępnieniem — może zawierać dane poufne.' $fgAccentBrush
         }
     } catch {
         & $setStatusMsg ([string]$_.Exception.Message) $fgErrBrush
