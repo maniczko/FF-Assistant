@@ -5,6 +5,7 @@ $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $root 'apps\desktop-windows-test\WpfNotification.ps1')
 . (Join-Path $root 'scripts\UnifiedEditorView.ps1')
 . (Join-Path $root 'scripts\NotionKnowledgeWindow.ps1')
+. (Join-Path $root 'scripts\WpfDialogs.ps1')
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ('ff-unified-surface-' + [guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($tmp)
 try {
@@ -96,17 +97,77 @@ try {
             }
             if ($bad.Count -gt 0) { throw ($label + ' clips: ' + ($bad -join '; ')) }
         }.GetNewClosure()
+
+        # Production readiness R0-4: embedded modules use the shell's light palette. Every visible
+        # text must stay readable on the background it is actually drawn on (WCAG 2.1: 4.5:1, or
+        # 3:1 for large text). Faded content (disabled, placeholders) is skipped.
+        $luminance = {
+            param([Windows.Media.Color]$c)
+            $parts = foreach ($v in $c.R, $c.G, $c.B) { $s = $v / 255.0; if ($s -le 0.03928) { $s / 12.92 } else { [Math]::Pow(($s + 0.055) / 1.055, 2.4) } }
+            0.2126 * $parts[0] + 0.7152 * $parts[1] + 0.0722 * $parts[2]
+        }
+        $unreadable = {
+            param([string]$label, $root = $page)
+            [void]$window.Dispatcher.Invoke([Action]{}, [Windows.Threading.DispatcherPriority]::ApplicationIdle)
+            $surface.Root.UpdateLayout()
+            $bad = New-Object Collections.Generic.List[string]
+            $queue = New-Object Collections.Generic.Queue[object]
+            $queue.Enqueue($root)
+            while ($queue.Count -gt 0) {
+                $node = $queue.Dequeue()
+                if ($node -is [Windows.UIElement] -and -not $node.IsVisible) { continue }
+                $pieces = @()
+                if ($node -is [Windows.Controls.TextBox]) { $pieces += ,@($node.Text, $node.Foreground) }
+                elseif ($node -is [Windows.Controls.TextBlock]) {
+                    if ($node.Inlines.Count -eq 0) { $pieces += ,@($node.Text, $node.Foreground) }
+                    $stack = New-Object Collections.Generic.Stack[object]
+                    foreach ($inl in $node.Inlines) { $stack.Push($inl) }
+                    while ($stack.Count -gt 0) {
+                        $inl = $stack.Pop()
+                        if ($inl -is [Windows.Documents.Run]) { $pieces += ,@($inl.Text, $inl.Foreground) }
+                        elseif ($inl -is [Windows.Documents.Span]) { foreach ($child in $inl.Inlines) { $stack.Push($child) } }
+                    }
+                }
+                foreach ($piece in $pieces) {
+                $text = [string]$piece[0]; $fg = $piece[1]
+                if (-not [string]::IsNullOrWhiteSpace($text) -and $fg -is [Windows.Media.SolidColorBrush]) {
+                    $faded = $false; $bg = $null; $p = $node
+                    while ($null -ne $p -and $null -eq $bg) {
+                        if ($p -is [Windows.UIElement] -and $p.Opacity -lt 0.99) { $faded = $true; break }
+                        $brush = if ($p -is [Windows.Controls.Border]) { $p.Background } elseif ($p -is [Windows.Controls.Panel]) { $p.Background } elseif ($p -is [Windows.Controls.Control] -and $p -ne $node) { $p.Background } else { $null }
+                        if ($brush -is [Windows.Media.GradientBrush]) { $bg = $brush.GradientStops[0].Color }
+                        elseif ($brush -is [Windows.Media.SolidColorBrush] -and $brush.Color.A -eq 255 -and $brush.Opacity -ge 0.99) { $bg = $brush.Color }
+                        $p = [Windows.Media.VisualTreeHelper]::GetParent($p)
+                    }
+                    if (-not $faded -and $null -ne $bg -and $fg.Opacity -ge 0.99 -and $fg.Color.A -eq 255) {
+                        $l1 = & $luminance $fg.Color; $l2 = & $luminance $bg
+                        $ratio = ([Math]::Max($l1, $l2) + 0.05) / ([Math]::Min($l1, $l2) + 0.05)
+                        $large = $node.FontSize -ge 24 -or ($node.FontSize -ge 18.66 -and $node.FontWeight.ToOpenTypeWeight() -ge 700)
+                        if ($ratio -lt $(if ($large) { 3.0 } else { 4.5 })) {
+                            $short = if ($text.Length -gt 24) { $text.Substring(0, 24) + '...' } else { $text }
+                            $bad.Add(('"{0}" {1} on {2} = {3:0.00}:1' -f $short, $fg.Color, $bg, $ratio))
+                        }
+                    }
+                }
+                }
+                for ($i = 0; $i -lt [Windows.Media.VisualTreeHelper]::GetChildrenCount($node); $i++) { $queue.Enqueue([Windows.Media.VisualTreeHelper]::GetChild($node, $i)) }
+            }
+            if ($bad.Count -gt 0) { throw ($label + ' has unreadable text: ' + (($bad | Select-Object -Unique) -join '; ')) }
+        }.GetNewClosure()
         foreach ($width in @(1120, 780, 520)) {
             $surface.Root.Width = $width
             $window.Width = $width + 40
             if (-not (& $unified.Open)) { throw 'Commands page did not open.' }
             & $clipped "Commands at $width"
+            & $unreadable "Commands at $width"
             $unified.State.Editor.Editor.TabActionsBtn.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
             & $clipped "Command shortcuts at $width"
+            & $unreadable "Command shortcuts at $width"
             $unified.State.Editor.Editor.TabCommandsBtn.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
             if (-not (& $unified.Leave)) { throw 'Commands page did not close.' }
             if (-not (& $unified.ShowKnowledge $knowledge)) { throw 'Knowledge page did not open.' }
             & $clipped "Knowledge at $width"
+            & $unreadable "Knowledge at $width"
             $knSearch = $knowledge.Window.FindName('KnSearchBox')
             $knStatus = $knowledge.Window.FindName('KnIndexStatus')
             $knStatus.Text = 'Stan: zsynchronizowano | Zakres: Wybrane zrodla | Notatki: 3 (10 fragmentow) | Ostatnia synchronizacja: 18 gru, 10:45'
@@ -115,11 +176,26 @@ try {
             if ($knStatus.ActualHeight -gt 3.2 * $knStatus.FontSize * 1.4) { throw "Knowledge status wraps to $([Math]::Round($knStatus.ActualHeight / ($knStatus.FontSize * 1.33))) lines at $width." }
             $knowledge.Window.FindName('KnTabConfigBtn').RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
             & $clipped "Knowledge sources at $width"
+            & $unreadable "Knowledge sources at $width"
             $knowledge.Window.FindName('KnTabSearchBtn').RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
             [void](& $unified.Leave)
         }
+        $productivity = New-FfWpfProductivityWindow -Client 'Acme' -MeetingTitle 'QA Demo' -OnSaveToNotion { param($a, $b, $c) $null = $a, $b, $c }
+        $surface.Root.Width = 1120; $window.Width = 1160
+        if (-not (& $unified.ShowProductivity $productivity)) { throw 'Productivity page did not open.' }
+        & $unreadable 'Productivity'
+        [void](& $unified.Leave)
+        # Light dialogs render Markdown and Notion source chips in the shell palette as well.
+        $md = "## Decyzje`n- **Termin:** piatek [N1]`n  - podpunkt`n> Zrodlo: transkrypt`n`n1. Krok [link](https://example.com)`n`n| A | B |`n|---|---|`n| 1 | ``kod`` |"
+        $full = New-FfWpfFullResultWindow -Title 'Wynik' -Source 'Desktop + Notion' -Markdown $md -NotionClient 'Alfa' -NotionSources @([pscustomobject]@{ id = 'N1'; title = 'Notatka'; meetingDate = '2026-12-01'; evidenceKind = 'notatka'; url = 'https://www.notion.so/x' })
+        $wrap = New-FfWpfWrapUpWindow -Title 'Podsumowanie' -SummaryMarkdown $md -ActionItemsMarkdown '- [ ] Jan: oferta' -NotionClient 'Alfa'
+        foreach ($dialog in @(@('Full result', $full), @('Wrap-up', $wrap))) {
+            $dw = if ($dialog[1] -is [Windows.Window]) { $dialog[1] } else { $dialog[1].Window }
+            $dw.ShowActivated = $false; $dw.Show()
+            try { & $unreadable $dialog[0] $dw } finally { $dw.Close() }
+        }
         & $unified.Dispose
         if ($choice.CalendarDisposed -ne 1) { throw 'Calendar was not disposed.' }
-        Write-Output 'PASS: editor is hosted on main surface, save/cancel transitions work, embedded Commands and Knowledge fit 1120, 780 and 520 DIP, Calendar and Coach stay above the footer.'
+        Write-Output 'PASS: editor is hosted on main surface, save/cancel transitions work, embedded Commands and Knowledge fit 1120, 780 and 520 DIP and, with Productivity, keep readable text in the shell palette, Calendar and Coach stay above the footer.'
     } finally { $window.Close() }
 } finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }

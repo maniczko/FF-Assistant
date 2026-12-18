@@ -59,7 +59,8 @@
 }
 
 :root[data-embedded="1"] header .brand,
-:root[data-embedded="1"] header a.nav-link {
+:root[data-embedded="1"] header a.nav-link,
+:root[data-embedded="1"] #themeToggle {
   display: none;
 }
 
