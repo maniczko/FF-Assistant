@@ -1261,6 +1261,15 @@ $exportBtn.Add_Click({
     try {
         if ($(if ($Embedded) { $dlg.ShowDialog() } else { $dlg.ShowDialog($win) }) -eq $true) {
             & $saveFields
+            $previewJson = Get-FirefliesExportJson -Commands @($commands.ToArray())
+            $previewWindow = New-FirefliesExportPreviewWindow -Json $previewJson
+            if ($previewWindow.ShowDialog() -ne $true) {
+                & $setStatusMsg 'Anulowano eksport.' $fgMutedBrush
+                return
+            }
+            if ((Get-FirefliesExportJson -Commands @($commands.ToArray())) -cne $previewJson) {
+                throw 'Polecenia zmieniły się podczas podglądu. Uruchom eksport ponownie.'
+            }
             Export-FirefliesCommands -Path $dlg.FileName -Commands @($commands.ToArray())
             & $setStatusMsg 'Wyeksportowano polecenia. Sprawdź treść przed udostępnieniem — może zawierać dane poufne.' $fgAccentBrush
         }
