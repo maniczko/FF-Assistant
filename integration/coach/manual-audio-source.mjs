@@ -14,7 +14,7 @@ export const SUPPORTED_AUDIO_EXTENSIONS = Object.freeze([
 ]);
 
 export const MAX_FILES_API_BYTES = 100 * 1024 * 1024;
-export const MAX_INLINE_AUDIO_BYTES = 50 * 1024 * 1024;
+export const MAX_INLINE_AUDIO_BYTES = 12 * 1024 * 1024;
 
 function parseWavBuffer(buf, totalFileSize = buf.length) {
   if (buf.length < 44) return { valid: false, reason: 'wav_header_too_short' };

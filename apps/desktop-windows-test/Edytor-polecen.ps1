@@ -8,6 +8,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Commands.ps1')
 . (Join-Path $PSScriptRoot 'WpfNotification.ps1')
 Initialize-FfWpfRuntime
+if (-not $Embedded) { [void](Set-FfProcessAppIdentity) }
 
 if ([string]::IsNullOrWhiteSpace($ConfigPath)) {
     $ConfigPath = Join-Path (Join-Path $env:LOCALAPPDATA 'FfAssistant-P0') 'commands.json'
@@ -519,6 +520,33 @@ $xaml = @'
               <Button Grid.Column="3" x:Name="FfEdActCalendarClr" Style="{StaticResource FfEdSecBtn}" Content="Wyczy&#x015B;&#x0107;"/>
             </Grid>
 
+            <Grid Margin="0,4,0,6">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="260"/><ColumnDefinition Width="190"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <TextBlock Grid.Column="0" Text="Zatrzymaj odczyt (audio):" Foreground="#D6D9EE" FontSize="12.5" VerticalAlignment="Center"/>
+              <TextBox Grid.Column="1" x:Name="FfEdActStopAudio" Style="{StaticResource FfEdTextBox}" Margin="0,0,8,0"/>
+              <Button Grid.Column="2" x:Name="FfEdActStopAudioRec" Style="{StaticResource FfEdSecBtn}" Content="Nagraj" Margin="0,0,6,0"/>
+              <Button Grid.Column="3" x:Name="FfEdActStopAudioClr" Style="{StaticResource FfEdSecBtn}" Content="Wyczy&#x015B;&#x0107;"/>
+            </Grid>
+            <Grid Margin="0,4,0,6">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="260"/><ColumnDefinition Width="190"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <TextBlock Grid.Column="0" Text="Pauza / wzn&#x00F3;w Live:" Foreground="#D6D9EE" FontSize="12.5" VerticalAlignment="Center"/>
+              <TextBox Grid.Column="1" x:Name="FfEdActPauseLive" Style="{StaticResource FfEdTextBox}" Margin="0,0,8,0"/>
+              <Button Grid.Column="2" x:Name="FfEdActPauseLiveRec" Style="{StaticResource FfEdSecBtn}" Content="Nagraj" Margin="0,0,6,0"/>
+              <Button Grid.Column="3" x:Name="FfEdActPauseLiveClr" Style="{StaticResource FfEdSecBtn}" Content="Wyczy&#x015B;&#x0107;"/>
+            </Grid>
+            <Grid Margin="0,4,0,6">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="260"/><ColumnDefinition Width="190"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <TextBlock Grid.Column="0" Text="Wycisz / w&#x0142;&#x0105;cz d&#x017A;wi&#x0119;k:" Foreground="#D6D9EE" FontSize="12.5" VerticalAlignment="Center"/>
+              <TextBox Grid.Column="1" x:Name="FfEdActMuteAudio" Style="{StaticResource FfEdTextBox}" Margin="0,0,8,0"/>
+              <Button Grid.Column="2" x:Name="FfEdActMuteAudioRec" Style="{StaticResource FfEdSecBtn}" Content="Nagraj" Margin="0,0,6,0"/>
+              <Button Grid.Column="3" x:Name="FfEdActMuteAudioClr" Style="{StaticResource FfEdSecBtn}" Content="Wyczy&#x015B;&#x0107;"/>
+            </Grid>
             <TextBlock x:Name="FfEdActWarn" Text="" Foreground="#9FA4C6" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0"/>
           </StackPanel>
         </Border>
@@ -542,6 +570,9 @@ $xaml = @'
                   <ComboBoxItem Content="Przypnij / odepnij kart&#x0119;"/>
                   <ComboBoxItem Content="Otw&#x00F3;rz pe&#x0142;ny wynik"/>
                   <ComboBoxItem Content="Przetw&#x00F3;rz zaznaczony tekst / schowek"/>
+                  <ComboBoxItem Content="Zatrzymaj odczyt (audio)"/>
+                  <ComboBoxItem Content="Pauza / wzn&#x00F3;w Live"/>
+                  <ComboBoxItem Content="Wycisz / w&#x0142;&#x0105;cz d&#x017A;wi&#x0119;k"/>
                 </ComboBox>
               </StackPanel>
               <StackPanel Grid.Column="2">
@@ -555,6 +586,9 @@ $xaml = @'
                   <ComboBoxItem Content="Przypnij / odepnij kart&#x0119;"/>
                   <ComboBoxItem Content="Otw&#x00F3;rz pe&#x0142;ny wynik"/>
                   <ComboBoxItem Content="Przetw&#x00F3;rz zaznaczony tekst / schowek"/>
+                  <ComboBoxItem Content="Zatrzymaj odczyt (audio)"/>
+                  <ComboBoxItem Content="Pauza / wzn&#x00F3;w Live"/>
+                  <ComboBoxItem Content="Wycisz / w&#x0142;&#x0105;cz d&#x017A;wi&#x0119;k"/>
                 </ComboBox>
               </StackPanel>
             </Grid>
@@ -658,6 +692,9 @@ $actPinClr = $wpfRoot.FindName('FfEdActPinClr')
 $actFullClr = $wpfRoot.FindName('FfEdActFullClr')
 $actClipClr = $wpfRoot.FindName('FfEdActClipClr')
 $actCalendarClr = $wpfRoot.FindName('FfEdActCalendarClr')
+$actStopAudioBox = $wpfRoot.FindName('FfEdActStopAudio'); $actStopAudioRec = $wpfRoot.FindName('FfEdActStopAudioRec'); $actStopAudioClr = $wpfRoot.FindName('FfEdActStopAudioClr')
+$actPauseLiveBox = $wpfRoot.FindName('FfEdActPauseLive'); $actPauseLiveRec = $wpfRoot.FindName('FfEdActPauseLiveRec'); $actPauseLiveClr = $wpfRoot.FindName('FfEdActPauseLiveClr')
+$actMuteAudioBox = $wpfRoot.FindName('FfEdActMuteAudio'); $actMuteAudioRec = $wpfRoot.FindName('FfEdActMuteAudioRec'); $actMuteAudioClr = $wpfRoot.FindName('FfEdActMuteAudioClr')
 $mouseHookChk = $wpfRoot.FindName('FfEdMouseHookChk')
 $mouseX1Box = $wpfRoot.FindName('FfEdMouseX1')
 $mouseX2Box = $wpfRoot.FindName('FfEdMouseX2')
@@ -674,7 +711,7 @@ Set-FfWpfBtnIconText -Button $recordBtn -IconName 'wave' -Text 'Nagraj skrót' -
 Set-FfWpfBtnIconText -Button $clearShortcutBtn -IconName 'close' -Text 'Wyczyść' -IconHex '#C8CCE6' -IconSize 11
 Set-FfWpfBtnIconText -Button $discardBtn -IconName 'undo' -Text 'Odrzuć zmiany' -IconHex '#C8CCE6' -IconSize 11.5
 Set-FfWpfBtnIconText -Button $save -IconName 'check' -Text 'Zapisz' -IconHex '#FFFFFF' -IconSize 12.5
-foreach ($rb in @($actAdHocRec, $actCopyRec, $actRefreshRec, $actPinRec, $actFullRec, $actClipRec, $actCalendarRec)) {
+foreach ($rb in @($actAdHocRec, $actCopyRec, $actRefreshRec, $actPinRec, $actFullRec, $actClipRec, $actCalendarRec, $actStopAudioRec, $actPauseLiveRec, $actMuteAudioRec)) {
     Set-FfWpfBtnIconText -Button $rb -IconName 'wave' -Text 'Nagraj' -IconHex '#C4B5FD' -IconSize 11
 }
 
@@ -711,6 +748,9 @@ $actionFieldMap = @(
     @{ prop = 'openFull';        label = ('Pe' + [char]0x0142 + 'ny wynik');            box = $actFullBox;     rec = $actFullRec;     clr = $actFullClr }
     @{ prop = 'clipboardAssist'; label = 'Zaznaczony tekst / schowek';                  box = $actClipBox;     rec = $actClipRec;     clr = $actClipClr }
     @{ prop = 'openCalendar'; label = 'Kalendarz spotkan'; box = $actCalendarBox; rec = $actCalendarRec; clr = $actCalendarClr }
+    @{ prop = 'stopAudio'; label = 'Zatrzymaj odczyt (audio)'; box = $actStopAudioBox; rec = $actStopAudioRec; clr = $actStopAudioClr }
+    @{ prop = 'pauseLive'; label = ('Pauza / wzn' + [char]0x00F3 + 'w Live'); box = $actPauseLiveBox; rec = $actPauseLiveRec; clr = $actPauseLiveClr }
+    @{ prop = 'muteAudio'; label = ('Wycisz / w' + [char]0x0142 + [char]0x0105 + 'cz d' + [char]0x017A + 'wi' + [char]0x0119 + 'k'); box = $actMuteAudioBox; rec = $actMuteAudioRec; clr = $actMuteAudioClr }
 )
 
 $setStatusMsg = {
@@ -752,6 +792,9 @@ $getActionShortcutsDraft = {
         openFull = [string]$actFullBox.Text
         openCalendar = [string]$actCalendarBox.Text
         clipboardAssist = [string]$actClipBox.Text
+        stopAudio = [string]$actStopAudioBox.Text
+        pauseLive = [string]$actPauseLiveBox.Text
+        muteAudio = [string]$actMuteAudioBox.Text
         mouseHookEnabled = [bool]$mouseHookChk.IsChecked
         mouseXButton1 = [string]$mouseActionOrder[$x1Idx]
         mouseXButton2 = [string]$mouseActionOrder[$x2Idx]
@@ -1260,8 +1303,17 @@ $exportBtn.Add_Click({
     try {
         if ($(if ($Embedded) { $dlg.ShowDialog() } else { $dlg.ShowDialog($win) }) -eq $true) {
             & $saveFields
+            $previewJson = Get-FirefliesExportJson -Commands @($commands.ToArray())
+            $previewWindow = New-FirefliesExportPreviewWindow -Json $previewJson
+            if ($previewWindow.ShowDialog() -ne $true) {
+                & $setStatusMsg 'Anulowano eksport.' $fgMutedBrush
+                return
+            }
+            if ((Get-FirefliesExportJson -Commands @($commands.ToArray())) -cne $previewJson) {
+                throw 'Polecenia zmieniły się podczas podglądu. Uruchom eksport ponownie.'
+            }
             Export-FirefliesCommands -Path $dlg.FileName -Commands @($commands.ToArray())
-            & $setStatusMsg 'Wyeksportowano konfigurację poleceń (bez kluczy API).' $fgAccentBrush
+            & $setStatusMsg 'Wyeksportowano polecenia. Sprawdź treść przed udostępnieniem — może zawierać dane poufne.' $fgAccentBrush
         }
     } catch {
         & $setStatusMsg ([string]$_.Exception.Message) $fgErrBrush

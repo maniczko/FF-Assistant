@@ -6,6 +6,8 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName PresentationFramework
 $root = Split-Path -Parent $PSScriptRoot
+# FF-119: an isolated (missing) profile file gives the defaults and never touches the user's settings.
+$env:FF_SUGGESTION_PROFILE_FILE = Join-Path ([IO.Path]::GetTempPath()) ('ff-suggestion-profile-' + [guid]::NewGuid().ToString('N') + '.json')
 . (Join-Path $root 'apps/desktop-windows-test/LiveManualUi.ps1')
 
 $form = New-Object Windows.Forms.Form

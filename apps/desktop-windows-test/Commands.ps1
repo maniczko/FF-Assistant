@@ -135,6 +135,10 @@ function global:ConvertTo-NormalizedFirefliesCommand {
     if ($null -eq $effortProp) { $effortProp = $Command.PSObject.Properties['reasoningEffort'] }
     $reasoningEffort = ConvertTo-NormalizedFirefliesReasoningEffort ([string]$(if ($null -ne $effortProp) { $effortProp.Value } else { '' }))
     $normShortcut = ConvertTo-NormalizedFirefliesShortcut ([string]$Command.Shortcut)
+    $windowProp = $Command.PSObject.Properties['WindowSeconds']
+    $windowSeconds = if ($null -ne $windowProp -and $null -ne $windowProp.Value -and
+        ($windowProp.Value -is [int] -or $windowProp.Value -is [long]) -and
+        [int]$windowProp.Value -in @(30,60,120)) { [int]$windowProp.Value } else { $null }
     return [pscustomobject]@{
         Id = $id.Trim()
         Name = ([string]$Command.Name).Trim()
@@ -155,6 +159,7 @@ function global:ConvertTo-NormalizedFirefliesCommand {
         UseNotion = $useNotion
         NotionMode = $notionMode
         NotionLimit = $notionLimit
+        WindowSeconds = $windowSeconds
     }
 }
 function global:Get-FirefliesCommandTemplates {
@@ -168,6 +173,9 @@ function global:Get-FirefliesCommandTemplates {
         [pscustomobject]@{Id='wnioski';Name='Wnioski i ryzyka';Prompt='Wyciągnij wyłącznie wnioski wspierane materiałem. Odróżnij fakty od hipotez, wskaż ryzyka/niejasności, brakujące dane do potwierdzenia i rekomendowany następny krok.';Shortcut='';Enabled=$false;Profile='extended';OutputMode='both';Language='pl';Style='structured';Length='standard';Role='pm-sm';Model='';ReasoningEffort='auto';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14;UseNotion=$false;NotionMode='auto';NotionLimit=5},
         [pscustomobject]@{Id='ton';Name='Analiza tonu (Emotion)';Prompt='Analizuj wyłącznie obserwowalne cechy języka i możliwy odbiór wypowiedzi („może brzmieć...”), przytaczając dokładne cytaty ze źródła i podając neutralniejszą alternatywę. Nie stawiaj diagnoz psychologicznych ani ocen osoby.';Shortcut='';Enabled=$false;Profile='extended';OutputMode='both';Language='pl';Style='structured';Length='standard';Role='neutral';Model='';ReasoningEffort='auto';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14;UseNotion=$false;NotionMode='auto';NotionLimit=5},
         [pscustomobject]@{Id='notion-context';Name='Podpowiedź z Notion (ze źródłami)';Prompt='Odpowiedz krótko na ostatnie pytanie z bieżącej rozmowy, wykorzystując wyłącznie potwierdzone fakty z notatek Notion ([N1], [N2]...). Wyraźnie oznacz status (decyzja/propozycja/zadanie/niepotwierdzone) i wskaż konflikty źródeł; przy braku trafień napisz: Brak danych w Notion.';Shortcut='';Enabled=$false;Profile='extended';OutputMode='both';Language='auto';Style='structured';Length='standard';Role='pm-sm';Model='';ReasoningEffort='auto';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14;UseNotion=$true;NotionMode='reply';NotionLimit=5}
+        [pscustomobject]@{Id='template-ask-risk';Name='Dopytaj o ryzyko';Prompt='Zaproponuj jedno konkretne pytanie o ryzyko, zależności, termin lub odpowiedzialność, wynikające wyłącznie z kontekstu. Nie wymyślaj faktów.';Shortcut='';Enabled=$false;Profile='short';OutputMode='widget';Language='auto';Style='plain';Length='brief';Role='auto';Model='';ReasoningEffort='auto';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14;UseNotion=$false;NotionMode='auto';NotionLimit=5}
+        [pscustomobject]@{Id='template-next-step';Name='Ustal konkret';Prompt='Zaproponuj krótkie zdanie prowadzące do ustalenia następnego działania. Nie wymyślaj dat, kosztów ani właścicieli.';Shortcut='';Enabled=$false;Profile='short';OutputMode='widget';Language='auto';Style='plain';Length='brief';Role='auto';Model='';ReasoningEffort='auto';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14;UseNotion=$false;NotionMode='auto';NotionLimit=5}
+        [pscustomobject]@{Id='template-translate-last-fr';Name='Ostatnie zdanie po francusku';Prompt='Na podstawie kontekstu przetłumacz na naturalny francuski wyłącznie ostatnie zdanie ostatniej wypowiedzi. Zachowaj znaczenie, liczby, nazwy własne i przeczenia. Nie dopowiadaj faktów. Zwróć wyłącznie tłumaczenie tego zdania.';Shortcut='';Enabled=$false;Profile='short';OutputMode='widget';Language='fr';Style='plain';Length='brief';Role='neutral';Model='';ReasoningEffort='auto';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14;UseNotion=$false;NotionMode='auto';NotionLimit=5}
     )
 }
 function global:Get-DefaultFirefliesCommands {
@@ -176,6 +184,9 @@ function global:Get-DefaultFirefliesCommands {
         [pscustomobject]@{Id='translate-fr';Name='Przetłumacz na francuski';Prompt='Przetłumacz podany fragment rozmowy na naturalny, profesjonalny język francuski. Zachowaj znaczenie, nazwy własne, daty i liczby. Zwróć wyłącznie gotowe tłumaczenie po francusku.';Shortcut='Ctrl+Alt+2';Enabled=$true;Profile='extended';OutputMode='both';Language='fr';Style='plain';Role='neutral';Model='';ReasoningEffort='auto';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14},
         [pscustomobject]@{Id='assess-risk';Name='Oszacuj ryzyko';Prompt='Wskaż w krótkiej liście wypunktowanej główne ryzyka, niejasności, zależności i brakujące ustalenia wynikające wyłącznie z tego fragmentu rozmowy oraz 1 konkretne pytanie zabezpieczające. Nie wymyślaj faktów.';Shortcut='Ctrl+Alt+3';Enabled=$true;Profile='extended';OutputMode='both';Language='auto';Style='structured';Role='auto';Model='';ReasoningEffort='auto';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14},
         [pscustomobject]@{Id='answer-short';Name='Odpowiedz krótko';Prompt='Zaproponuj jedno lub dwa krótkie, naturalne zdania do powiedzenia w odpowiedzi na ostatnie pytanie. Jeśli rozmowa nie zawiera pytania, zaproponuj jedno użyteczne dopytanie.';Shortcut='Ctrl+Alt+7';Enabled=$true;Profile='short';OutputMode='widget';Language='auto';Style='plain';Role='auto';Model='';ReasoningEffort='auto';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14}
+        [pscustomobject]@{Id='ask-risk';Name='Dopytaj o ryzyko';Prompt='Zaproponuj jedno konkretne pytanie o ryzyko, zależności, termin lub odpowiedzialność, wynikające wyłącznie z kontekstu. Nie wymyślaj faktów.';Shortcut='';Enabled=$true;Profile='short';OutputMode='widget';Language='auto';Style='plain';Role='auto';Model='';ReasoningEffort='auto';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14}
+        [pscustomobject]@{Id='next-step';Name='Ustal konkret';Prompt='Zaproponuj krótkie zdanie prowadzące do ustalenia następnego działania. Nie wymyślaj dat, kosztów ani właścicieli.';Shortcut='';Enabled=$true;Profile='short';OutputMode='widget';Language='auto';Style='plain';Role='auto';Model='';ReasoningEffort='auto';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14}
+        [pscustomobject]@{Id='translate-last-fr';Name='Ostatnie zdanie po francusku';Prompt='Na podstawie kontekstu przetłumacz na naturalny francuski wyłącznie ostatnie zdanie ostatniej wypowiedzi. Zachowaj znaczenie, liczby, nazwy własne i przeczenia. Nie dopowiadaj faktów. Zwróć wyłącznie tłumaczenie tego zdania.';Shortcut='';Enabled=$true;Profile='short';OutputMode='widget';Language='fr';Style='plain';Role='neutral';Model='';ReasoningEffort='auto';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14}
     )
 }
 function global:ConvertTo-NormalizedFirefliesShortcut {
@@ -228,6 +239,10 @@ function global:Assert-FirefliesCommands {
     if ($null -eq $Commands -or $Commands.Count -eq 0 -or $Commands.Count -gt 200) { throw 'Nieprawidłowa liczba poleceń (wymagane 1–200).' }
     $ids=@{}; $shortcuts=@{}
     foreach($c in $Commands) {
+        $windowProp = $c.PSObject.Properties['WindowSeconds']
+        if ($null -ne $windowProp -and $null -ne $windowProp.Value -and
+            (($windowProp.Value -isnot [int] -and $windowProp.Value -isnot [long]) -or
+             [int]$windowProp.Value -notin @(30,60,120))) { throw 'Invalid WindowSeconds (30, 60 or 120).' }
         if ([string]$c.Id -notmatch '^[a-zA-Z0-9_-]{1,40}$' -or $ids.ContainsKey(([string]$c.Id).ToLowerInvariant())) { throw 'Identyfikatory poleceń muszą być unikalne.' }
         $ids[([string]$c.Id).ToLowerInvariant()]=$true
         if ([string]::IsNullOrWhiteSpace([string]$c.Name) -or ([string]$c.Name).Length -gt 80) { throw 'Nazwa polecenia jest pusta lub zbyt długa (maks. 80 znaków).' }
@@ -361,13 +376,17 @@ function global:Get-DefaultFirefliesActionShortcuts {
         togglePin = 'Ctrl+Alt+P'
         openFull = 'Ctrl+Alt+F'
         clipboardAssist = 'Ctrl+Alt+V'
+        # FF-125: three separate controls, global so they work in any card or text mode.
+        stopAudio = 'Ctrl+Alt+Shift+S'
+        pauseLive = 'Ctrl+Alt+Shift+P'
+        muteAudio = 'Ctrl+Alt+Shift+M'
         mouseHookEnabled = $false
         mouseXButton1 = 'none'
         mouseXButton2 = 'none'
     }
 }
 function global:Get-FirefliesAllowedMouseActions {
-    @('none', 'default_hint', 'adhoc_focus', 'refresh_capture', 'copy_answer', 'toggle_pin', 'open_full', 'clipboard_assist')
+    @('none', 'default_hint', 'adhoc_focus', 'refresh_capture', 'copy_answer', 'toggle_pin', 'open_full', 'clipboard_assist', 'stop_audio', 'pause_live', 'mute_audio')
 }
 function global:Get-FirefliesActionShortcutsPath {
     param([string]$CommandsPath = '')
@@ -415,6 +434,9 @@ function global:ConvertTo-NormalizedFirefliesActionShortcuts {
         togglePin = (& $readKeyField 'togglePin' $defaults.togglePin)
         openFull = (& $readKeyField 'openFull' $defaults.openFull)
         clipboardAssist = (& $readKeyField 'clipboardAssist' $defaults.clipboardAssist)
+        stopAudio = (& $readKeyField 'stopAudio' $defaults.stopAudio)
+        pauseLive = (& $readKeyField 'pauseLive' $defaults.pauseLive)
+        muteAudio = (& $readKeyField 'muteAudio' $defaults.muteAudio)
         mouseHookEnabled = $hookEnabled
         mouseXButton1 = (& $readMouseField 'mouseXButton1')
         mouseXButton2 = (& $readMouseField 'mouseXButton2')
@@ -442,6 +464,9 @@ function global:Assert-FirefliesActionShortcuts {
         togglePin = 'Przypnij / odepnij kart' + [char]0x0119
         openFull = 'Pe' + [char]0x0142 + 'ny wynik'
         clipboardAssist = 'Zaznaczony tekst / schowek'
+        stopAudio = 'Zatrzymaj odczyt (audio)'
+        pauseLive = 'Pauza / wzn' + [char]0x00F3 + 'w Live'
+        muteAudio = 'Wycisz / w' + [char]0x0142 + [char]0x0105 + 'cz d' + [char]0x017A + 'wi' + [char]0x0119 + 'k'
     }
     foreach ($k in $labels.Keys) {
         $sc = [string]$norm.$k
@@ -484,7 +509,9 @@ function global:Save-FirefliesActionShortcuts {
 }
 function global:Read-FirefliesCommands {
     param([Parameter(Mandatory=$true)][string]$Path)
-    if (![IO.File]::Exists($Path)) { return @(Get-DefaultFirefliesCommands) }
+    if (![IO.File]::Exists($Path)) {
+        return @(Get-DefaultFirefliesCommands | ForEach-Object { ConvertTo-NormalizedFirefliesCommand $_ })
+    }
     $raw = [IO.File]::ReadAllText($Path,[Text.Encoding]::UTF8)
     $parsed=ConvertFrom-Json -InputObject $raw
     $listSource = if ($null -ne $parsed -and $null -ne $parsed.PSObject.Properties['commands']) { $parsed.commands } else { $parsed }
@@ -493,14 +520,51 @@ function global:Read-FirefliesCommands {
     $migrated = @($rawList | ForEach-Object { ConvertTo-NormalizedFirefliesCommand $_ })
     return $migrated
 }
-function global:Export-FirefliesCommands {
-    param([Parameter(Mandatory=$true)][string]$Path,[Parameter(Mandatory=$true)][object[]]$Commands)
+function global:Get-FirefliesExportJson {
+    param([Parameter(Mandatory=$true)][object[]]$Commands)
     [void](Assert-FirefliesCommands $Commands)
     $normalized = @($Commands | ForEach-Object { ConvertTo-NormalizedFirefliesCommand $_ })
+    # Reject recognisable credentials before touching the destination file.
+    # This is not a detector for arbitrary private conversation text.
+    $credentialPattern = '(?i)\b(?:sk-(?:proj-)?[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[A-Z0-9]{16})\b'
+    $json=ConvertTo-Json -InputObject @($normalized) -Depth 5
+    if ($json -match $credentialPattern) { throw 'Export blocked: a command appears to contain a credential.' }
+    return $json
+}
+function global:Export-FirefliesCommands {
+    param([Parameter(Mandatory=$true)][string]$Path,[Parameter(Mandatory=$true)][object[]]$Commands)
+    $json = Get-FirefliesExportJson -Commands $Commands
     $directory=[IO.Path]::GetDirectoryName($Path)
     if (![IO.Directory]::Exists($directory)) { [void][IO.Directory]::CreateDirectory($directory) }
-    $json=ConvertTo-Json -InputObject @($normalized) -Depth 5
     [IO.File]::WriteAllText($Path,$json,(New-Object Text.UTF8Encoding($true)))
+}
+function global:New-FirefliesExportPreviewWindow {
+    param([Parameter(Mandatory=$true)][string]$Json)
+    $window = New-Object System.Windows.Window
+    $window.Title = 'Podgląd eksportu poleceń'
+    $window.Width = 800; $window.Height = 600; $window.MinWidth = 480; $window.MinHeight = 360
+    $window.WindowStartupLocation = 'CenterScreen'
+    $panel = New-Object System.Windows.Controls.DockPanel
+    $label = New-Object System.Windows.Controls.TextBlock
+    $label.Text = 'Sprawdź całą zawartość. Instrukcje mogą zawierać dane poufne.'
+    $label.Margin = '12,12,12,8'; $label.TextWrapping = 'Wrap'
+    [System.Windows.Controls.DockPanel]::SetDock($label, 'Top'); [void]$panel.Children.Add($label)
+    $buttons = New-Object System.Windows.Controls.StackPanel
+    $buttons.Orientation = 'Horizontal'; $buttons.HorizontalAlignment = 'Right'; $buttons.Margin = '12,8,12,12'
+    $cancel = New-Object System.Windows.Controls.Button
+    $cancel.Content = 'Anuluj'; $cancel.MinWidth = 100; $cancel.Margin = '0,0,8,0'; $cancel.IsCancel = $true
+    $cancel.Add_Click({ $window.DialogResult = $false }.GetNewClosure())
+    $accept = New-Object System.Windows.Controls.Button
+    $accept.Content = 'Zapisz eksport'; $accept.MinWidth = 120; $accept.IsDefault = $true
+    $accept.Add_Click({ $window.DialogResult = $true }.GetNewClosure())
+    [void]$buttons.Children.Add($cancel); [void]$buttons.Children.Add($accept)
+    [System.Windows.Controls.DockPanel]::SetDock($buttons, 'Bottom'); [void]$panel.Children.Add($buttons)
+    $text = New-Object System.Windows.Controls.TextBox
+    $text.Text = $Json; $text.IsReadOnly = $true; $text.AcceptsReturn = $true; $text.TextWrapping = 'Wrap'
+    $text.VerticalScrollBarVisibility = 'Auto'; $text.HorizontalScrollBarVisibility = 'Auto'; $text.Margin = '12,0,12,0'
+    [void]$panel.Children.Add($text); $window.Content = $panel
+    $window.Tag = [pscustomobject]@{ TextBox = $text; AcceptButton = $accept; CancelButton = $cancel }
+    return $window
 }
 function global:Import-FirefliesCommands {
     param([Parameter(Mandatory=$true)][string]$SourcePath,[Parameter(Mandatory=$true)][string]$TargetPath)

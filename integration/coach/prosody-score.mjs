@@ -1,0 +1,512 @@
+/**
+ * FF-255 / REQ-VC29 + REQ-VC30: journalist prosody analysis and the reading score ("partytura").
+ *
+ * Score markup (plain text, editable by hand):
+ *   /        short pause            //      long pause (ends the sentence unit)
+ *   ↑        anticadence (suspend)  ↓       cadence (close the thesis)
+ *   *słowo*  logical stress (may span words: *piętnaście procent*)
+ *   ^        breath in the pause     [przekonujesz]  sentence intent
+ *
+ * Measurement honesty (REQ-VC19): cadence, pauses, tempo and ending dynamics come only from the local
+ * acoustic analysis. Logical and word stress cannot be measured without word alignment, so they are shown
+ * only as AI observations anchored to a quote from the transcript, or as text hints. Without audio every
+ * acoustic item is "brak pomiaru akustycznego".
+ */
+
+export const SCORE_INTENTS = Object.freeze(['informujesz', 'ostrzegasz', 'przekonujesz', 'relacjonujesz']);
+export const NO_ACOUSTIC_MEASUREMENT = 'brak pomiaru akustycznego';
+
+export const WPM_REFERENCE = Object.freeze({
+  news: { label: 'serwis informacyjny', min: 150, max: 170 },
+  announcement: { label: 'zapowiedź', min: 140, max: 160 },
+  expert_comment: { label: 'komentarz ekspercki', min: 130, max: 155 },
+  interview: { label: 'wywiad / Q&A', min: 135, max: 160 },
+  executive: { label: 'prezentacja executive', min: 120, max: 145 },
+  meeting: { label: 'rozmowa na spotkaniu', min: 130, max: 165 }
+});
+
+export const SCORE_GENRES = Object.freeze([
+  { id: 'news', title: 'Serwis informacyjny', intent: 'informujesz',
+    text: 'Rada nadzorcza zatwierdziła dziś budżet na przyszły rok. Wydatki na rozwój wzrosną o piętnaście procent, do czterdziestu dwóch milionów złotych. Największa część trafi do zespołu obsługi klienta. Zarząd zapowiada pierwsze rekrutacje jeszcze w styczniu.' },
+  { id: 'announcement', title: 'Zapowiedź', intent: 'informujesz',
+    text: 'Za chwilę połączymy się z naszym biurem w Gdańsku. Opowiemy, jak nowy system planowania skrócił czas dostaw o trzy dni. A po przerwie: czy sztuczna inteligencja zmieni pracę działu finansów?' },
+  { id: 'expert_comment', title: 'Komentarz ekspercki', intent: 'przekonujesz',
+    text: 'Te liczby wyglądają dobrze, ale nie mówią wszystkiego. Marża rośnie tylko dlatego, że odłożyliśmy inwestycje. Jeśli nie wrócimy do nich w drugim kwartale, za rok zapłacimy za to utratą klientów.' },
+  { id: 'interview', title: 'Wywiad / Q&A', intent: 'relacjonujesz',
+    text: 'Pyta pan, dlaczego projekt się opóźnił. Odpowiem wprost: dostawca nie dotrzymał terminu, a my za późno to zauważyliśmy. Od marca każdy kamień milowy sprawdzamy co tydzień, nie co miesiąc.' },
+  { id: 'executive', title: 'Prezentacja executive', intent: 'przekonujesz',
+    text: 'Rekomenduję jedną decyzję: przenieśmy obsługę zamówień do jednego systemu do końca czerwca. To oszczędność dwóch milionów złotych rocznie i o połowę mniej reklamacji. Ryzyko jest jedno: krótki przestój w maju, który zaplanujemy na weekend.' }
+]);
+
+const STOPWORDS = new Set(('i a o w z na do od po za przez dla że to jest są był była było być się nie ale lub oraz czy jak tak już jeszcze ten ta te tego tej tym tych który która które których jego jej ich my wy oni ono co gdy gdzie bo więc też tylko '
+  + 'przy pod nad przed między u ze we ku jako aby żeby by mamy ma mają będzie będą').split(/\s+/));
+const CONJ_BREAK = new Set(['ale', 'lecz', 'jednak', 'więc', 'dlatego', 'ponieważ', 'bo', 'że', 'który', 'która', 'które', 'którzy', 'gdy', 'jeśli', 'jeżeli', 'aby', 'żeby', 'a']);
+const CONTRAST_CUES = new Set(['nie', 'tylko', 'jedynie', 'wyłącznie', 'aż', 'zaledwie', 'najważniejsze', 'kluczowe', 'jedną', 'jeden', 'jedno']);
+const NUMERAL_WORD = new RegExp('^(?:\\d[\\d.,]*%?|zero|jeden|jedna|jedno|jednego|jednej|jednym|jedną|dwa|dwie|dwóch|dwu|dwom|dwoma|dwun\\p{L}*|dwudzie\\p{L}*|dwie\\p{L}*|'
+  + 'trzy|trzech|trzem|trzema|trzyna\\p{L}*|trzydzie\\p{L}*|trzysta|trzeci\\p{L}*|czter\\p{L}*|czwart\\p{L}*|pięć\\p{L}*|pięćdzie\\p{L}*|piętna\\p{L}*|piąt\\p{L}*|'
+  + 'sześć\\p{L}*|szesna\\p{L}*|szóst\\p{L}*|siedem\\p{L}*|siedm\\p{L}*|siódm\\p{L}*|osiem\\p{L}*|ośmi\\p{L}*|ósm\\p{L}*|dziewię\\p{L}*|dziewiąt\\p{L}*|dziesię\\p{L}*|dziesiąt\\p{L}*|'
+  + 'sto|stu|set|tysi\\p{L}*|milion\\p{L}*|miliard\\p{L}*|procent\\p{L}*|półtor\\p{L}*|pierwsz\\p{L}*|połow\\p{L}*)$', 'iu');
+
+const bare = w => String(w).replace(/^[„"'(\[]+|[”"'),.;:!?…\]]+$/gu, '');
+const isNumberish = w => NUMERAL_WORD.test(bare(w));
+
+// ---------- Word stress (REQ-VC29) ----------
+
+const VOWELS = 'aąeęioóuy';
+function nuclei(word) {
+  const w = word.toLowerCase();
+  const idx = [];
+  for (let i = 0; i < w.length; i += 1) {
+    if (!VOWELS.includes(w[i])) continue;
+    if (w[i] === 'i' && i + 1 < w.length && VOWELS.includes(w[i + 1])) continue; // "i" before a vowel only softens
+    if (w[i] === 'u' && i > 0 && 'ae'.includes(w[i - 1])) continue; // au / eu diphthong-like
+    idx.push(i);
+  }
+  return idx;
+}
+
+// Consonant clusters that can begin a Polish syllable (maximal-onset syllabification for display only).
+const ONSETS = new Set(('pr br tr dr kr gr fr wr pl bl kl gl fl wł pł bł kł gł sł zł chł ch chr cz sz rz dz dż dź '
+  + 'st sk sp sm sn sł zd zg zb zm zn zw sw tw dw kw gw śl śr śc śm śn źr źd ść ćw cj sj zj nj tj dj pj bj rj mj lj '
+  + 'str strz spr skr skł zdr zgr zbr szk szcz szt szp szw szcz trz drz krz grz prz brz chrz wstr pstr ps').split(/\s+/));
+const DIGRAPHS = ['ch', 'cz', 'sz', 'rz', 'dz', 'dż', 'dź'];
+
+function isOnset(cluster) {
+  const c = cluster.toLowerCase();
+  if (!c) return true;
+  const core = c.endsWith('i') ? c.slice(0, -1) : c; // softening "i" before a vowel (dzie, sie, cie)
+  if (!core) return true;
+  if (core.length === 1 || DIGRAPHS.includes(core)) return true;
+  return ONSETS.has(core);
+}
+
+export function syllabify(word) {
+  const w = bare(word);
+  const n = nuclei(w);
+  if (n.length <= 1) return [w];
+  const parts = [];
+  let start = 0;
+  for (let k = 0; k < n.length - 1; k += 1) {
+    const from = n[k] + 1;
+    const to = n[k + 1];
+    let cut = to;
+    for (let i = from; i <= to; i += 1) {
+      if (isOnset(w.slice(i, to))) { cut = i; break; }
+    }
+    parts.push(w.slice(start, cut));
+    start = cut;
+  }
+  parts.push(w.slice(start));
+  return parts.filter(Boolean);
+}
+
+const STRESS_EXCEPTIONS = Object.freeze([
+  { re: /^(?:mate|fi|gra|poli|muzy|tech|logi|staty|informa|repu|bota|ety|prakty|dyna|klini|ceram|grafi)\p{L}*(?:yka|ika|yki|iki|ykę|ikę|yce|ice)$/iu, fromEnd: 3, why: 'wyrazy pochodzenia greckiego na -yka/-ika (akcent na trzeciej sylabie od końca)' },
+  { re: /^uniwersytet$/iu, fromEnd: 3, why: 'wymowa wzorcowa z akcentem na trzeciej sylabie od końca' },
+  { re: /^rzeczpospolit\p{L}$/iu, fromEnd: 3, why: 'wymowa wzorcowa z akcentem na trzeciej sylabie od końca' },
+  { re: /\p{L}(?:li|ły)byśmy$|\p{L}(?:li|ły)byście$/iu, fromEnd: 4, why: 'tryb przypuszczający, 1. i 2. os. lm. — akcent na czwartej sylabie od końca' },
+  { re: /\p{L}(?:li|ły)(?:by)$/iu, fromEnd: 3, why: 'tryb przypuszczający, 3. os. lm. — akcent na trzeciej sylabie od końca' },
+  { re: /\p{L}(?:li|ły)śmy$|\p{L}(?:li|ły)ście$/iu, fromEnd: 3, why: 'czas przeszły, 1. i 2. os. lm. — akcent na trzeciej sylabie od końca' },
+  { re: /^(?:czterysta|siedemset|osiemset|dziewięćset)$/iu, fromEnd: 3, why: 'liczebniki setek — akcent na pierwszej sylabie' }
+]);
+
+export function wordStressHint(word) {
+  const w = bare(word);
+  const syl = syllabify(w);
+  if (syl.length < 2) return { word: w, syllables: syl, stressedFromEnd: 1, display: w.toUpperCase(), exception: null };
+  const ex = STRESS_EXCEPTIONS.find(e => e.re.test(w));
+  const fromEnd = ex ? Math.min(ex.fromEnd, syl.length) : 2;
+  const idx = syl.length - fromEnd;
+  return {
+    word: w,
+    syllables: syl,
+    stressedFromEnd: fromEnd,
+    display: syl.map((s, i) => (i === idx ? s.toUpperCase() : s)).join('-'),
+    exception: ex ? ex.why : null
+  };
+}
+
+export function findStressExceptions(text, limit = 8) {
+  const seen = new Map();
+  for (const m of String(text || '').matchAll(/\p{L}{5,}/gu)) {
+    const hint = wordStressHint(m[0]);
+    if (!hint.exception) continue;
+    const key = hint.word.toLowerCase();
+    if (!seen.has(key)) seen.set(key, { ...hint, confidence: 'text_hint' });
+  }
+  return [...seen.values()].slice(0, limit);
+}
+
+// ---------- Score markup ----------
+
+export function parseScore(markup) {
+  const sentences = [];
+  let sentence = null;
+  let phrase = null;
+  let stressOpen = false;
+  const ensureSentence = () => {
+    if (!sentence) {
+      sentence = { intent: null, phrases: [] };
+      sentences.push(sentence);
+    }
+    return sentence;
+  };
+  const ensurePhrase = () => {
+    ensureSentence();
+    if (!phrase) {
+      phrase = { words: [], endPause: null, contour: null, breathAfter: false };
+      sentence.phrases.push(phrase);
+    }
+    return phrase;
+  };
+  const lastPhrase = () => {
+    for (let s = sentences.length - 1; s >= 0; s -= 1) {
+      const ps = sentences[s].phrases;
+      if (ps.length) return ps[ps.length - 1];
+    }
+    return null;
+  };
+  const tokens = String(markup || '').replace(/([↑↓^])/g, ' $1 ').replace(/(\/\/|\/)/g, ' $1 ').split(/\s+/).filter(Boolean);
+  for (let i = 0; i < tokens.length; i += 1) {
+    const tok = tokens[i];
+    if (tok === '//' || tok === '/') {
+      if (phrase) phrase.endPause = tok === '//' ? 'long' : 'short';
+      phrase = null;
+      if (tok === '//') sentence = null;
+      continue;
+    }
+    if (tok === '↑' || tok === '↓') {
+      const p = phrase || lastPhrase();
+      if (p) p.contour = tok === '↑' ? 'rise' : 'fall';
+      continue;
+    }
+    if (tok === '^') {
+      const p = phrase || lastPhrase();
+      if (p) p.breathAfter = true;
+      continue;
+    }
+    const intent = /^\[(\p{L}+)\]$/u.exec(tok);
+    if (intent && SCORE_INTENTS.includes(intent[1].toLowerCase())) {
+      if (phrase && phrase.words.length) { phrase = null; sentence = null; }
+      ensureSentence().intent = intent[1].toLowerCase();
+      continue;
+    }
+    let text = tok;
+    let stressed = stressOpen;
+    if (text.startsWith('*')) { stressOpen = true; stressed = true; text = text.slice(1); }
+    if (text.endsWith('*') || /\*[,.;:!?…”"]*$/.test(text)) { stressed = true; stressOpen = false; text = text.replace(/\*(?=[,.;:!?…”"]*$)/, ''); }
+    if (!text) continue;
+    ensurePhrase().words.push({ text, stressed });
+  }
+  const all = sentences.flatMap(s => s.phrases);
+  const stats = {
+    sentenceCount: sentences.length,
+    phraseCount: all.length,
+    wordCount: all.reduce((a, p) => a + p.words.length, 0),
+    stressedWords: all.reduce((a, p) => a + p.words.filter(w => w.stressed).length, 0),
+    pausesShort: all.filter(p => p.endPause === 'short').length,
+    pausesLong: all.filter(p => p.endPause === 'long').length,
+    rises: all.filter(p => p.contour === 'rise').length,
+    falls: all.filter(p => p.contour === 'fall').length,
+    breaths: all.filter(p => p.breathAfter).length
+  };
+  return { sentences, stats };
+}
+
+export function serializeScore(parsed) {
+  const out = [];
+  for (const s of parsed.sentences) {
+    const parts = [];
+    if (s.intent) parts.push(`[${s.intent}]`);
+    for (const p of s.phrases) {
+      const words = [];
+      for (let i = 0; i < p.words.length; i += 1) {
+        const w = p.words[i];
+        const prev = p.words[i - 1];
+        const next = p.words[i + 1];
+        let t = w.text;
+        if (w.stressed && !(prev && prev.stressed)) t = `*${t}`;
+        if (w.stressed && !(next && next.stressed)) t = /[,.;:!?…]$/.test(t) ? t.replace(/([,.;:!?…]+)$/, '*$1') : `${t}*`;
+        words.push(t);
+      }
+      parts.push(words.join(' '));
+      if (p.contour) parts.push(p.contour === 'rise' ? '↑' : '↓');
+      if (p.endPause) parts.push(p.endPause === 'long' ? '//' : '/');
+      if (p.breathAfter) parts.push('^');
+    }
+    out.push(parts.join(' '));
+  }
+  return out.join('\n');
+}
+
+function guessIntent(sentence) {
+  const s = sentence.toLowerCase();
+  if (/uwag|ryzyk|zagroż|nie wolno|ostrzeg|grozi|niebezpie|zapłacimy/.test(s)) return 'ostrzegasz';
+  if (/rekomend|propon|warto|powinni|zachęcam|przenieśmy|zróbmy|decyzj/.test(s)) return 'przekonujesz';
+  if (/\b(?:wczoraj|tydzień temu|odpowiem|zauważyliśmy|zdarzyło|był[aoy]?|powiedział)/.test(s)) return 'relacjonujesz';
+  return 'informujesz';
+}
+
+/** Rule-based score proposal ($0.00, offline). The UI labels it "propozycja automatyczna (reguły lokalne)". */
+export function proposeScore(text, { intent = null } = {}) {
+  const sentences = String(text || '').replace(/\s+/g, ' ').trim().split(/(?<=[.!?…])\s+/u).filter(Boolean);
+  const parsed = { sentences: [] };
+  let wordsSinceBreath = 0;
+  for (const sText of sentences) {
+    const words = sText.split(' ').filter(Boolean);
+    const isQuestion = /\?\s*$/.test(sText);
+    const s = { intent: intent && SCORE_INTENTS.includes(intent) ? intent : guessIntent(sText), phrases: [] };
+    let cur = { words: [], endPause: null, contour: null, breathAfter: false };
+    const close = (pause, contour) => {
+      if (!cur.words.length) return;
+      cur.endPause = pause;
+      cur.contour = contour;
+      wordsSinceBreath += cur.words.length;
+      if (pause === 'long' || wordsSinceBreath >= 14) {
+        cur.breathAfter = true;
+        wordsSinceBreath = 0;
+      }
+      s.phrases.push(cur);
+      cur = { words: [], endPause: null, contour: null, breathAfter: false };
+    };
+    words.forEach((w, i) => {
+      const lower = bare(w).toLowerCase();
+      if (CONJ_BREAK.has(lower) && cur.words.length >= 4) close('short', 'rise');
+      cur.words.push({ text: w, stressed: false });
+      const last = i === words.length - 1;
+      // Break at punctuation; force a break only in very long phrases and never right after a number
+      // (so "o trzy / dni" is not split from its unit).
+      const longPhrase = cur.words.length >= 11 && !isNumberish(w) && !isNumberish(words[i + 1] || '');
+      if (!last && (/[,;:–—]$/.test(w) || longPhrase)) close('short', 'rise');
+    });
+    close('long', isQuestion ? 'rise' : 'fall');
+
+    // Logical stress: numbers with their unit first, then the word after a contrast cue, else the last
+    // content word of the sentence (new information usually comes last in Polish news style).
+    const flat = s.phrases.flatMap(p => p.words);
+    let marked = false;
+    for (let i = 0; i < flat.length; i += 1) {
+      if (isNumberish(flat[i].text)) {
+        flat[i].stressed = true;
+        marked = true;
+      }
+    }
+    if (!marked) {
+      const cueIdx = flat.findIndex((w, i) => CONTRAST_CUES.has(bare(w.text).toLowerCase()) && i + 1 < flat.length);
+      if (cueIdx >= 0) {
+        const target = flat.slice(cueIdx + 1).find(w => {
+          const b = bare(w.text).toLowerCase();
+          return b.length >= 3 && !STOPWORDS.has(b) && b !== 'co';
+        });
+        if (target) {
+          target.stressed = true;
+          marked = true;
+        }
+      }
+    }
+    if (!marked) {
+      for (let i = flat.length - 1; i >= 0; i -= 1) {
+        const b = bare(flat[i].text).toLowerCase();
+        if (b.length >= 4 && !STOPWORDS.has(b)) { flat[i].stressed = true; break; }
+      }
+    }
+    parsed.sentences.push(s);
+  }
+  return serializeScore(parsed);
+}
+
+// ---------- Reading evaluation (score vs recorded take) ----------
+
+const contourWord = c => (c === 'rise' ? '↑ antykadencja' : c === 'fall' ? '↓ kadencja' : c === 'level' ? 'płasko' : 'brak pomiaru');
+
+export function evaluateScoreReading({ markup, analysis }) {
+  const parsed = parseScore(markup);
+  const segs = Array.isArray(analysis?.segments) ? analysis.segments : [];
+  const durationMs = Number(analysis?.durationMs || 0);
+  const speechMs = Number(analysis?.speechMs || 0);
+  const phrases = parsed.sentences.flatMap(s => s.phrases);
+  const sentenceUnits = parsed.sentences.map(s => ({
+    words: s.phrases.flatMap(p => p.words),
+    contour: s.phrases.length ? s.phrases[s.phrases.length - 1].contour : null,
+    endPause: 'long'
+  }));
+  const phraseUnits = phrases.map(p => ({ words: p.words, contour: p.contour, endPause: p.endPause }));
+  let units = null;
+  let alignment = 'none';
+  if (phraseUnits.length && segs.length === phraseUnits.length) { units = phraseUnits; alignment = 'phrase'; }
+  else if (sentenceUnits.length && segs.length === sentenceUnits.length) { units = sentenceUnits; alignment = 'sentence'; }
+
+  const overallWpm = speechMs > 0 ? Math.round(parsed.stats.wordCount / (speechMs / 60000)) : null;
+  const result = {
+    alignment,
+    segmentCount: segs.length,
+    phraseCount: phraseUnits.length,
+    sentenceCount: sentenceUnits.length,
+    wordCount: parsed.stats.wordCount,
+    durationSec: Number((durationMs / 1000).toFixed(1)),
+    overallWpm,
+    units: [],
+    numericWpm: null,
+    otherWpm: null,
+    contourMatchPct: null,
+    longPauseOkPct: null,
+    costUsd: 0
+  };
+  if (!units) {
+    result.note = `Nie dopasowano fraz: nagranie ma ${segs.length} odcinków mowy, partytura ${phraseUnits.length} fraz i ${sentenceUnits.length} zdań. Wydłuż pauzy // (≥ 0,5 s), aby pomiar fraz zadziałał.`;
+    return result;
+  }
+  let numW = 0; let numMs = 0; let othW = 0; let othMs = 0; let cmpN = 0; let cmpOk = 0; let lpN = 0; let lpOk = 0;
+  units.forEach((u, i) => {
+    const seg = segs[i];
+    const next = segs[i + 1];
+    const words = u.words.length;
+    const hasNumber = u.words.some(w => isNumberish(w.text));
+    const wpm = seg.durationMs > 0 ? Math.round(words / (seg.durationMs / 60000)) : null;
+    const actual = seg.ending?.contour || null;
+    const match = u.contour && actual ? ((u.contour === 'fall' && actual !== 'rise') || (u.contour === 'rise' && actual === 'rise')) : null;
+    const pauseAfterMs = next ? next.startMs - seg.endMs : null;
+    if (match !== null) { cmpN += 1; if (match) cmpOk += 1; }
+    if (u.endPause === 'long' && pauseAfterMs !== null) { lpN += 1; if (pauseAfterMs >= 500) lpOk += 1; }
+    if (hasNumber) { numW += words; numMs += seg.durationMs; } else { othW += words; othMs += seg.durationMs; }
+    result.units.push({
+      text: u.words.map(w => w.text).join(' '),
+      words,
+      wpm,
+      hasNumber,
+      intended: u.contour,
+      actual,
+      actualLabel: contourWord(actual),
+      contourMatch: match,
+      endingDropDb: seg.ending?.dropDb ?? null,
+      pauseAfterMs,
+      intendedPause: u.endPause
+    });
+  });
+  result.numericWpm = numMs ? Math.round(numW / (numMs / 60000)) : null;
+  result.otherWpm = othMs ? Math.round(othW / (othMs / 60000)) : null;
+  result.contourMatchPct = cmpN ? Math.round((cmpOk / cmpN) * 100) : null;
+  result.longPauseOkPct = lpN ? Math.round((lpOk / lpN) * 100) : null;
+  if (result.numericWpm && result.otherWpm && result.numericWpm > result.otherWpm * 1.15) {
+    result.note = `Na frazach z liczbami przyspieszasz (${result.numericWpm} vs ${result.otherWpm} słów/min) — postaw / przed liczbą i wymów ją wolniej.`;
+  }
+  return result;
+}
+
+// ---------- Report-level journalist prosody (REQ-VC29) ----------
+
+function anchoredAiObservations(aiProsody, transcriptLower) {
+  const out = [];
+  for (const o of Array.isArray(aiProsody?.observations) ? aiProsody.observations : []) {
+    const kind = String(o?.kind || '');
+    if (!['logical_stress', 'word_stress', 'number_tempo'].includes(kind)) continue;
+    const quote = String(o?.quote || '').trim();
+    if (!quote || !transcriptLower.includes(quote.toLowerCase())) continue;
+    const entry = { kind, quote: quote.slice(0, 240), confidence: 'ai_observation' };
+    if (kind === 'logical_stress') {
+      const actual = String(o?.stressedWord || '').trim();
+      const expected = String(o?.expectedWord || '').trim();
+      const n = Number(o?.sentenceIndex);
+      if (!actual || !expected || !quote.toLowerCase().includes(actual.toLowerCase()) || !quote.toLowerCase().includes(expected.toLowerCase())) continue;
+      entry.stressedWord = actual;
+      entry.expectedWord = expected;
+      entry.sentenceIndex = Number.isFinite(n) && n > 0 ? Math.round(n) : null;
+      entry.text = `${entry.sentenceIndex ? `W ${entry.sentenceIndex}. zdaniu` : 'W tym zdaniu'} akcentujesz „${actual}” zamiast „${expected}”, przez co gubi się sens.`;
+    } else {
+      entry.text = String(o?.note || '').slice(0, 300);
+    }
+    out.push(entry);
+  }
+  return out.slice(0, 8);
+}
+
+export function analyzeJournalistProsody({
+  mode = 'audio_plus_transcript',
+  hasAudio = false,
+  acousticMetrics = null,
+  transcriptText = '',
+  aiProsody = null,
+  genre = 'meeting'
+} = {}) {
+  const audio = Boolean(hasAudio && acousticMetrics && mode !== 'text_only' && mode !== 'pdf_only');
+  const transcriptLower = String(transcriptText || '').toLowerCase();
+  const reference = WPM_REFERENCE[genre] || WPM_REFERENCE.meeting;
+  const out = {
+    status: audio ? 'measured' : 'no_acoustic_measurement',
+    label: audio ? 'Pomiar lokalny z nagrania' : NO_ACOUSTIC_MEASUREMENT,
+    cadence: { status: NO_ACOUSTIC_MEASUREMENT },
+    pauses: { status: NO_ACOUSTIC_MEASUREMENT },
+    tempo: { status: NO_ACOUSTIC_MEASUREMENT, reference },
+    endings: { status: NO_ACOUSTIC_MEASUREMENT },
+    logicalStress: { status: 'not_measured', note: 'Akcent logiczny wymaga wyrównania słów do nagrania — pokazujemy tylko obserwacje AI zakotwiczone w cytacie.', observations: [] },
+    wordStress: { status: 'text_hint', exceptions: findStressExceptions(transcriptText) },
+    priorities: []
+  };
+  const ai = anchoredAiObservations(aiProsody, transcriptLower);
+  out.logicalStress.observations = audio ? ai.filter(o => o.kind === 'logical_stress') : [];
+  if (audio) out.logicalStress.status = out.logicalStress.observations.length ? 'ai_observation' : 'not_measured';
+
+  const candidates = [];
+  if (audio) {
+    const m = acousticMetrics;
+    const phrases = Number(m.phraseCount || 0);
+    const uptalk = Number(m.endingUptalkCount || 0);
+    out.cadence = { status: 'measured', phrases, anticadenceCount: uptalk, anticadencePct: phrases ? Math.round((uptalk / phrases) * 100) : null };
+    out.pauses = {
+      status: 'measured',
+      logicalOrPsychological: Number(m.rhetoricalCount || 0),
+      filled: Number(m.hesitationCount || 0),
+      avgPauseMs: m.avgPauseMs ?? null,
+      rhetoricalPauseRatioPct: m.rhetoricalPauseRatioPct ?? null
+    };
+    out.tempo = { status: m.paceWpm ? 'measured' : 'not_measured', wpm: m.paceWpm ?? null, variabilityPct: m.paceVariabilityPct ?? null, reference };
+    out.endings = { status: 'measured', fadeCount: Number(m.endingFadeCount || 0), cadenceDropPct: m.endingCadenceDropPct ?? 0, fadeDbAvg: m.endingFadeDbAvg ?? null };
+
+    if (phrases >= 3 && uptalk / phrases >= 0.3) {
+      candidates.push({ id: 'anticadence', severity: 5, source: 'measured',
+        title: 'Antykadencja na końcach tez',
+        evidence: `Intonacja wznosi się (↑) na końcu ${uptalk} z ${phrases} fraz.`,
+        cause: 'Brak domknięcia kadencji — zdania oznajmujące brzmią jak pytanie i osłabiają rekomendację.',
+        drill: 'Edytor Partytury: postaw ↓ przed każdym // i przeczytaj „Serwis informacyjny”, nagrywając Przed/Po.' });
+    }
+    if (Number(m.endingCadenceDropPct || 0) >= 40) {
+      candidates.push({ id: 'ending_fade', severity: 4, source: 'measured',
+        title: 'Gaśnięcie końcówek',
+        evidence: `Głośność spada o ≥ 6 dB na końcu ${m.endingCadenceDropPct}% fraz.`,
+        cause: 'Kończy się powietrze przed końcem frazy — ostatnie słowa (często kluczowe) giną.',
+        drill: 'Partytura z ^ (oddech) przed długą frazą i *akcentem* na ostatnim słowie tezy.' });
+    }
+    const minutes = Math.max(0.5, Number(m.speechMs || 0) / 60000 || (phrases * 3) / 60);
+    if (Number(m.hesitationCount || 0) / minutes > 6) {
+      candidates.push({ id: 'filled_pauses', severity: 3, source: 'measured',
+        title: 'Pauzy wypełniane „yyy”',
+        evidence: `${m.hesitationCount} zawahań (ok. ${Math.round(Number(m.hesitationCount) / minutes)}/min).`,
+        cause: 'Pauza w środku frazy jest wypełniana dźwiękiem zamiast ciszą — brzmi jak szukanie słów.',
+        drill: 'Zamień każde „yyy” na świadome / (0,5 s ciszy); ćwicz na tekście „Wywiad / Q&A”.' });
+    }
+    if (m.paceWpm && m.paceWpm > reference.max + 15) {
+      candidates.push({ id: 'tempo_fast', severity: 4, source: 'measured',
+        title: 'Za szybkie tempo',
+        evidence: `${m.paceWpm} słów/min przy orientacyjnym zakresie ${reference.min}–${reference.max} (${reference.label}).`,
+        cause: 'Tempo pod presją rośnie, zwłaszcza na liczbach i końcach zdań („gonienie końca zdania”).',
+        drill: 'Partytura: // po każdej liczbie i dacie; przeczytaj wolniej o 10–15%.' });
+    }
+    if (Number(m.rhetoricalCount || 0) === 0 && phrases >= 6) {
+      candidates.push({ id: 'no_logical_pause', severity: 3, source: 'measured',
+        title: 'Brak pauzy logicznej przed tezą',
+        evidence: `Żadna z ${phrases} fraz nie jest poprzedzona dłuższą pauzą.`,
+        cause: 'Kluczowa teza nie jest wydzielona — słuchacz nie wie, co jest najważniejsze.',
+        drill: 'Postaw // przed najważniejszym zdaniem i *akcent* na słowie niosącym sens.' });
+    }
+    for (const o of out.logicalStress.observations.slice(0, 2)) {
+      candidates.push({ id: 'logical_stress', severity: 4, source: 'ai_observation',
+        title: 'Akcent logiczny na niewłaściwym słowie',
+        quote: o.quote,
+        evidence: o.text,
+        cause: 'Akcent pada na słowo pomocnicze, a nie na to, które niesie nową informację.',
+        drill: `Partytura: oznacz *${o.expectedWord}* i przeczytaj zdanie 3 razy z pauzą / przed nim.` });
+    }
+  }
+  out.priorities = candidates.sort((a, b) => b.severity - a.severity).slice(0, 3);
+  return out;
+}

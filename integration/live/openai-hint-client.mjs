@@ -1,5 +1,6 @@
 /** FF-107: explicitly invoked Responses API call, no tools and no persistent response storage. */
 import https from 'node:https';
+import { rateLimitErrorCode, isQuotaErrorCode } from './api-availability.mjs';
 import { getCommand, normalizeCommandRole } from './commands.mjs';
 import { isolateUntrustedBlock } from '../notion/notion-privacy.mjs';
 const ENDPOINT = 'https://api.openai.com/v1/responses';
@@ -9,7 +10,9 @@ export function createPersistentHttpsTransport({
   idleSocketMs = 55000,
   httpsImpl = https,
   agent: passedAgent = null,
-  nowFn = () => Date.now()
+  nowFn = () => Date.now(),
+  setTimeoutFn = setTimeout,
+  clearTimeoutFn = clearTimeout
 } = {}) {
   const agent = passedAgent || new httpsImpl.Agent({
     keepAlive: true,
@@ -25,7 +28,7 @@ export function createPersistentHttpsTransport({
 
   function clearSocketTimer(meta) {
     if (meta && meta.timer) {
-      clearTimeout(meta.timer);
+      clearTimeoutFn(meta.timer);
       activeTimers.delete(meta.timer);
       meta.timer = null;
     }
@@ -88,15 +91,26 @@ export function createPersistentHttpsTransport({
     const meta = ensureMeta(sock);
     clearSocketTimer(meta);
     meta.idleAt = nowFn();
-    const timer = setTimeout(() => {
+    scheduleIdleEviction(sock, meta, idleSocketMs);
+  }
+
+  function scheduleIdleEviction(sock, meta, delayMs) {
+    const timer = setTimeoutFn(() => {
       activeTimers.delete(timer);
-      meta.timer = null;
-      if (closed || sock.destroyed) return;
-      if (isSocketInFreePool(sock) && meta.idleAt !== null && (nowFn() - meta.idleAt) >= idleSocketMs) {
+      if (meta.timer === timer) meta.timer = null;
+      if (closed || sock.destroyed || meta.idleAt === null) return;
+      if (!isSocketInFreePool(sock)) return;
+      const idleFor = nowFn() - meta.idleAt;
+      if (idleFor >= idleSocketMs) {
         evictSocketFromFreePool(sock);
+        return;
       }
-    }, idleSocketMs);
-    if (typeof timer.unref === 'function') timer.unref();
+      // setTimeout runs on libuv's millisecond monotonic clock while idleAt comes from
+      // nowFn (wall clock), so the timer can fire when idleFor is still a tick short of
+      // idleSocketMs. Re-arm for the remainder instead of leaving the socket idle forever.
+      scheduleIdleEviction(sock, meta, Math.max(1, idleSocketMs - idleFor));
+    }, delayMs);
+    if (typeof timer?.unref === 'function') timer.unref();
     meta.timer = timer;
     activeTimers.add(timer);
   }
@@ -278,7 +292,7 @@ export function createPersistentHttpsTransport({
   function close() {
     closed = true;
     prewarmPending = false;
-    for (const timer of activeTimers) clearTimeout(timer);
+    for (const timer of activeTimers) clearTimeoutFn(timer);
     activeTimers.clear();
     if (typeof agent.destroy === 'function') agent.destroy();
   }
@@ -470,6 +484,7 @@ async function* iterateBodyChunks(body, signal) {
 function mapSseFailureCode(evt) {
   const errObj = evt?.response?.error ?? evt?.error ?? evt;
   const code = String(errObj?.code || errObj?.type || '').toLowerCase();
+  if (isQuotaErrorCode(code)) return 'openai_quota_exhausted';
   if (code.includes('rate_limit') || code.includes('429')) return 'openai_rate_limited';
   if (code.includes('auth') || code.includes('invalid_api_key') || code.includes('permission')) return 'openai_unauthorized';
   return 'openai_request_failed';
@@ -777,7 +792,7 @@ export function createOpenAIHintGenerator({apiKey, model='gpt-5.4-mini', fetchIm
     }
     if (!response?.ok) {
       if (response?.status === 401 || response?.status === 403) throw Error('openai_unauthorized');
-      if (response?.status === 429) throw Error('openai_rate_limited');
+      if (response?.status === 429) throw Error(await rateLimitErrorCode(response));
       throw Error('openai_request_failed');
     }
     const contentType = String(response.headers?.get?.('content-type') || '');
@@ -864,7 +879,7 @@ export function createOpenAIHintGenerator({apiKey, model='gpt-5.4-mini', fetchIm
     }
     if (!res?.ok) {
       if (res?.status === 401 || res?.status === 403) throw Error('openai_unauthorized');
-      if (res?.status === 429) throw Error('openai_rate_limited');
+      if (res?.status === 429) throw Error(await rateLimitErrorCode(res));
       throw Error('openai_request_failed');
     }
     let payload;

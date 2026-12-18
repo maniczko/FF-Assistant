@@ -73,7 +73,7 @@ function freezeCommand(id, {
   outputMode = 'both', language = 'auto', style = 'plain', length = 'standard',
   triggerMode = 'manual', autoCopy = false, autoHideSeconds = 14, dualOutput = null,
   useNotion = false, notionMode = 'auto', notionLimit = 5, role = 'auto',
-  model = '', reasoningEffort = 'auto'
+  model = '', reasoningEffort = 'auto', windowSeconds = null
 }) {
   const isExtended = profile === 'extended';
   const normalizedOutputMode = OUTPUT_MODES.has(outputMode) ? outputMode : 'both';
@@ -108,6 +108,7 @@ function freezeCommand(id, {
     notionLimit: normalizedNotionLimit,
     model: normalizedModel,
     reasoningEffort: normalizedEffort,
+    ...([30, 60, 120].includes(windowSeconds) ? { windowSeconds } : {}),
     ...(typeof dualOutput === 'boolean' ? { dualOutput } : {}),
     maxOutputTokens: maxOutputTokens ?? (isExtended ? 900 : 240),
     maxAnswerChars: maxAnswerChars ?? (isExtended ? 4000 : 500),
@@ -148,6 +149,11 @@ export const COMMANDS = Object.freeze({
     maxOutputTokens: 900,
     maxAnswerChars: 3500,
     maxContextChars: 10000
+  }),
+  'translate-last-fr': freezeCommand('translate-last-fr', {
+    title: 'Przetłumacz ostatnie zdanie na francuski',
+    instruction: 'Na podstawie kontekstu przetłumacz na naturalny francuski wyłącznie ostatnie zdanie ostatniej wypowiedzi. Zachowaj znaczenie, liczby, nazwy własne i przeczenia. Nie dopowiadaj faktów. Zwróć wyłącznie tłumaczenie tego zdania.',
+    profile: 'short', outputMode: 'widget', language: 'fr', style: 'plain', dualOutput: false
   }),
   'translate-fr': freezeCommand('translate-fr', {
     title: 'Przetłumacz na francuski',
@@ -205,6 +211,7 @@ export function createCommandRegistry(entries = []) {
     const rawRole = raw.Role ?? raw.role ?? 'auto';
     const rawModel = raw.Model ?? raw.model ?? '';
     const rawEffort = raw.ReasoningEffort ?? raw.reasoningEffort ?? 'auto';
+    const rawWindow = raw.WindowSeconds ?? raw.windowSeconds ?? null;
     map[id] = freezeCommand(id, {
       title, instruction, profile,
       outputMode: OUTPUT_MODES.has(rawOutput) ? rawOutput : 'both',
@@ -220,6 +227,7 @@ export function createCommandRegistry(entries = []) {
       notionLimit: Number.isInteger(rawNotionLimit) ? rawNotionLimit : 5,
       model: typeof rawModel === 'string' ? rawModel.trim() : '',
       reasoningEffort: typeof rawEffort === 'string' ? rawEffort : 'auto',
+      windowSeconds: rawWindow,
       ...(typeof rawDual === 'boolean'
         ? { dualOutput: rawDual }
         : (typeof COMMANDS[id]?.dualOutput === 'boolean' ? { dualOutput: COMMANDS[id].dualOutput } : {}))

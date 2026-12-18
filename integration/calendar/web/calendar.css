@@ -70,6 +70,16 @@ header {
   background:var(--card);
   border-bottom:1px solid var(--line)
 }
+:root[data-embedded="1"] header {
+  background:transparent;
+  border-bottom:0;
+  padding:6px clamp(16px,3vw,32px) 0;
+  justify-content:flex-end
+}
+:root[data-embedded="1"] header .brand,
+:root[data-embedded="1"] header a.nav-link {
+  display:none
+}
 .brand {
   letter-spacing:.015em
 }

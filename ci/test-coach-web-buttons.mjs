@@ -57,6 +57,7 @@ try {
   edgeProc = spawn(edgePath, [
     '--headless=new',
     '--disable-gpu',
+    '--window-size=1280,720',
     `--remote-debugging-port=${cdpPort}`,
     `--user-data-dir=${userDataDir}`,
     coachUrl,
@@ -131,11 +132,21 @@ try {
 
   const report = await evalJs(`(async () => {
     const clicked = [];
+    const domViolations = [];
+    const reportBarWrongViews = [];
     const navBtns = Array.from(document.querySelectorAll('#coachNav [data-view]'));
     for (const btn of navBtns) {
+      const viewName = btn.getAttribute('data-view');
       btn.click();
-      clicked.push('nav:' + btn.getAttribute('data-view'));
+      clicked.push('nav:' + viewName);
       await new Promise((r) => setTimeout(r, 90));
+      const bodyText = document.body.innerText || '';
+      if (bodyText.includes('[object HTML') || bodyText.includes('[object HTMLElement')) {
+        domViolations.push(viewName);
+      }
+      if (['audio_library', 'settings', 'api_usage', 'progress'].includes(viewName) && document.querySelector('.report-bar')) {
+        reportBarWrongViews.push(viewName);
+      }
       // Click safe non-external buttons inside the rendered view (avoid OAuth loopback / destructive delete / recording mic)
       const viewButtons = Array.from(document.querySelectorAll('#viewBody button')).filter((b) => {
         if (b.disabled) return false;
@@ -166,11 +177,66 @@ try {
       profileSel.selectedIndex = 0;
       profileSel.dispatchEvent(new Event('change'));
     }
-    return { navCount: navBtns.length, sdCount: sdBtns.length, clickedCount: clicked.length, clicked };
+    const themeBtn = document.getElementById('themeToggle');
+    let themeAfterToggle = null;
+    let themeRestored = null;
+    if (themeBtn) {
+      themeBtn.click();
+      clicked.push('themeToggle:1');
+      await new Promise((r) => setTimeout(r, 40));
+      themeAfterToggle = document.documentElement.getAttribute('data-theme');
+      themeBtn.click();
+      clicked.push('themeToggle:2');
+      await new Promise((r) => setTimeout(r, 40));
+      themeRestored = document.documentElement.getAttribute('data-theme');
+    }
+    const nativeAudioControlsCount = document.querySelectorAll('audio[controls]').length;
+    const sidebar = document.getElementById('coachSidebar') || document.querySelector('.coach-sidebar');
+    const sidebarRect = sidebar ? sidebar.getBoundingClientRect() : null;
+    const sidebarScrollable = sidebar ? sidebar.scrollHeight > sidebar.clientHeight + 2 : false;
+    return {
+      navCount: navBtns.length,
+      sdCount: sdBtns.length,
+      clickedCount: clicked.length,
+      clicked,
+      domViolations,
+      reportBarWrongViews,
+      themeAfterToggle,
+      themeRestored,
+      nativeAudioControlsCount,
+      sidebarScrollHeight: sidebar ? sidebar.scrollHeight : 0,
+      sidebarBottom: sidebarRect ? Math.round(sidebarRect.bottom) : 0,
+      viewportHeight: window.innerHeight,
+      sidebarScrollable,
+      horizontalOverflow: document.documentElement.scrollWidth > window.innerWidth + 2
+    };
   })()`);
 
   assert.equal(report.navCount, 11, `Expected 11 Coach nav views, got ${report.navCount}`);
   assert.equal(report.sdCount, 6, `Expected 6 Stream Deck buttons, got ${report.sdCount}`);
+  assert.deepEqual(report.domViolations, [], `Raw DOM object string found on views: ${report.domViolations.join(', ')}`);
+  assert.deepEqual(report.reportBarWrongViews, [], `Report bar shown unexpectedly on: ${report.reportBarWrongViews.join(', ')}`);
+  assert.equal(report.sidebarScrollable, false, `Sidebar clipped vertically at ${report.viewportHeight}px (scrollHeight=${report.sidebarScrollHeight})`);
+  assert.ok(report.sidebarBottom <= report.viewportHeight, `Sidebar bottom (${report.sidebarBottom}) exceeds viewportHeight (${report.viewportHeight})`);
+  assert.equal(report.horizontalOverflow, false, 'Horizontal overflow detected at 1280x720');
+  assert.equal(report.themeAfterToggle, 'light', 'Expected themeToggle to switch to light');
+  assert.equal(report.themeRestored, 'dark', 'Expected second themeToggle click to restore dark');
+  assert.equal(report.nativeAudioControlsCount, 0, 'Native <audio controls> element must not be visible');
+
+  // Verify embedded desktop WebView2 mode defaults to light theme & hides duplicate brand header
+  const embeddedUrl = coachUrl.replace('/coach-ui#', '/coach-ui?embedded=1#');
+  await cdp('Page.navigate', { url: embeddedUrl });
+  await new Promise((r) => setTimeout(r, 900));
+  const embReport = await evalJs(`(() => ({
+    embeddedAttr: document.documentElement.getAttribute('data-embedded'),
+    themeAttr: document.documentElement.getAttribute('data-theme'),
+    brandVisible: !!document.querySelector('header .brand') && getComputedStyle(document.querySelector('header .brand')).display !== 'none',
+    backLinkVisible: !!document.querySelector('header a.nav-link') && getComputedStyle(document.querySelector('header a.nav-link')).display !== 'none'
+  }))()`);
+  assert.equal(embReport.embeddedAttr, '1', 'Embedded mode must set data-embedded=1');
+  assert.equal(embReport.themeAttr, 'light', 'Embedded mode must default to light theme matching FF Assistant WPF');
+  assert.equal(embReport.brandVisible, false, 'Embedded mode must hide duplicate brand header');
+  assert.equal(embReport.backLinkVisible, false, 'Embedded mode must hide duplicate back link');
 
   // Also test Calendar UI (/#)
   await cdp('Page.navigate', { url: baseUrl });

@@ -18,7 +18,9 @@ try {
     try {
         Register-FfLiveManualUi -Form $form -Status $status -Root $root -DesktopMode Demo -DesktopPreview $preview
         $form.Show()
-        [Windows.Forms.Application]::DoEvents()
+        # The notification/main surface is prepared on a short timer after Shown (faster first paint).
+        $until = [DateTime]::UtcNow.AddSeconds(5)
+        do { [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 20 } while (-not $form.Tag.WpfMainHost -and [DateTime]::UtcNow -lt $until)
         if (-not $form.Tag.WpfMainHost) { throw ('Main surface missing: ' + $status.Text) }
         $surface = $form.Tag.WpfMainHost
         $surface.Controls.BtnCommands.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))

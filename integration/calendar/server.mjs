@@ -72,6 +72,17 @@ export async function serveCalendar(archive, ai, {socketPath, coachHandler = nul
     if (req.headers.host !== new URL(origin).host || (req.headers.origin && req.headers.origin !== origin)) { res.writeHead(403).end(); return; }
     try {
       const reqUrl = new URL(req.url || '/', origin);
+      // FF-255: playback of reading-score takes; the path comes from server-held state, never the request.
+      if (req.method === 'GET' && reqUrl.pathname === '/coach-score-audio') {
+        if (reqUrl.searchParams.get('t') !== session) { res.writeHead(403).end(); return; }
+        if (typeof coachHandler !== 'function') { res.writeHead(404).end(); return; }
+        const r = await coachHandler({ action: 'resolve_score_take', take: reqUrl.searchParams.get('take') || '', profileId: reqUrl.searchParams.get('profileId') || 'prywatne' });
+        if (!r?.ok || !existsSync(r.path)) { res.writeHead(404).end(); return; }
+        const size = statSync(r.path).size;
+        res.writeHead(200, { 'Content-Type': 'audio/wav', 'Content-Length': String(size), 'Accept-Ranges': 'none' });
+        createReadStream(r.path).pipe(res);
+        return;
+      }
       if (req.method === 'GET' && reqUrl.pathname === '/favicon.ico') {
         const icon=await readFavicon();
         if (!icon) { res.writeHead(404).end(); return; }
@@ -79,11 +90,20 @@ export async function serveCalendar(archive, ai, {socketPath, coachHandler = nul
       }
       if (req.method === 'GET' && reqUrl.pathname === '/coach-audio') {
         if (reqUrl.searchParams.get('t') !== session) { res.writeHead(403).end(); return; }
-        const audioPath = resolveLocalAudioForReport({
-          meetingId: reqUrl.searchParams.get('meetingId') || '',
-          title: reqUrl.searchParams.get('title') || '',
-          localDirs: localAudioDirs
-        });
+        // FF-254: drill A/B takes are resolved from server-held state only (the request never carries a path).
+        const drillTake = reqUrl.searchParams.get('drillTake');
+        let audioPath = null;
+        if (drillTake) {
+          if (typeof coachHandler !== 'function') { res.writeHead(404).end(); return; }
+          const r = await coachHandler({ action: 'resolve_drill_take', take: drillTake, profileId: reqUrl.searchParams.get('profileId') || 'prywatne' });
+          audioPath = r?.ok ? r.path : null;
+        } else {
+          audioPath = resolveLocalAudioForReport({
+            meetingId: reqUrl.searchParams.get('meetingId') || '',
+            title: reqUrl.searchParams.get('title') || '',
+            localDirs: localAudioDirs
+          });
+        }
         if (!audioPath || !existsSync(audioPath)) { res.writeHead(404).end(); return; }
         const st = statSync(audioPath);
         const total = st.size;
@@ -319,6 +339,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       recordingsDir: localRecDir,
       localAudioDirs,
       settingsPath,
+      autoRecoverSpools: true,
       driveTokenRef,
       firefliesApiKey: process.env.FIREFLIES_API_KEY || '',
       driveListFn: () => listDriveRecordingsViaCli({

@@ -72,13 +72,15 @@ try {
         Assert-Layout ($tiles.Columns -eq $layout.cols) "Command tile columns $($tiles.Columns), expected $($layout.cols) at $($root.ActualWidth) DIP."
         Assert-Layout ([object]::ReferenceEquals($tiles.Children[0], $firstTile)) 'Resize must not replace command controls.'
         Assert-Layout ($scroll.ScrollableWidth -le 1) 'Main shell overflowed horizontally.'
-        foreach ($id in @('BtnSessionToggle', 'BtnCancel', 'BtnCoach', 'BtnDiagFireflies', 'AutoRole', 'FooterStatusText', 'BtnFooterFix', 'BtnMinimizeTray')) {
+        # Session controls and diagnostics (SessionRail) live in the Settings view since the 'Ustawienia' tab;
+        # on the main Assistant view the rail is collapsed and takes no width (its buttons: test-all-buttons-smoke).
+        Assert-Layout ($rail.Visibility -eq [Windows.Visibility]::Collapsed -and $rail.ActualWidth -eq 0) 'Session rail must stay collapsed on the main view.'
+        foreach ($id in @('BtnSessionToggle', 'BtnCancel', 'BtnCoach', 'FooterStatusText', 'BtnFooterFix', 'BtnMinimizeTray', 'BtnSettings')) {
             $control = $root.FindName($id)
             $origin = $control.TranslatePoint([Windows.Point]::new(0, 0), $root)
             Assert-Layout ($control.ActualWidth -gt 0 -and $origin.X -ge -1 -and $origin.X + $control.ActualWidth -le $root.ActualWidth + 1) "$id does not fit width $($layout.width)."
         }
         Assert-Layout ($surface.Controls.FooterStatus.ActualHeight -gt 20 -and $surface.Controls.FooterStatus.Text -eq $footerText) 'Footer status should display the complete wrapped text.'
-        Assert-Layout ($surface.Controls.DiagFirefliesText.ActualHeight -gt 20) 'Long diagnostics should wrap.'
     }
     Assert-Layout ($scroll.ScrollableHeight -gt 0) 'Overflow should scroll vertically.'
     Assert-Layout ([Windows.Automation.AutomationProperties]::GetName($firstTile) -match 'Wybrane.*Ctrl\+Alt\+1') 'Selected command should expose its shortcut.'

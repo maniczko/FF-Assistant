@@ -7,7 +7,7 @@ $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $root 'apps\desktop-windows-test\Commands.ps1')
 
 $defaults = @(Get-DefaultFirefliesCommands)
-if ($defaults.Count -ne 4) { throw ('Expected 4 default commands, got ' + $defaults.Count) }
+if ($defaults.Count -ne 7) { throw ('Expected 7 default commands, got ' + $defaults.Count) }
 if ($defaults[0].Id -cne 'summarize' -or $defaults[0].Shortcut -cne 'Ctrl+Alt+1' -or $defaults[0].Profile -cne 'extended') {
     throw 'Default command 0 mismatch'
 }
@@ -19,6 +19,9 @@ if ($defaults[2].Id -cne 'assess-risk' -or $defaults[2].Shortcut -cne 'Ctrl+Alt+
 }
 if ($defaults[3].Id -cne 'answer-short' -or $defaults[3].Shortcut -cne 'Ctrl+Alt+7' -or $defaults[3].Profile -cne 'short') {
     throw 'Default command 3 mismatch'
+}
+if ($defaults[4].Id -cne 'ask-risk' -or $defaults[5].Id -cne 'next-step' -or $defaults[6].Id -cne 'translate-last-fr' -or $defaults[4].Shortcut -or $defaults[5].Shortcut -or $defaults[6].Shortcut) {
+    throw 'Missing shortcut-free default live commands'
 }
 
 $n1 = ConvertTo-NormalizedFirefliesShortcut '  ctrl + alt + f12  '
@@ -99,6 +102,25 @@ try {
     }
     $ed = & (Join-Path $root 'apps\desktop-windows-test\Edytor-polecen.ps1') -ConfigPath $manyPath -PassThru
     try {
+        $previewJson = Get-FirefliesExportJson -Commands $readBack
+        $previewPath = Join-Path $tmpDir 'preview-check.json'
+        Export-FirefliesCommands -Path $previewPath -Commands $readBack
+        if ([IO.File]::ReadAllText($previewPath, [Text.Encoding]::UTF8) -cne $previewJson) { throw 'Preview differs from exported content.' }
+        $previewWin = New-FirefliesExportPreviewWindow -Json $previewJson
+        if ($previewWin.Tag.TextBox.Text -cne $previewJson -or -not $previewWin.Tag.TextBox.IsReadOnly -or -not $previewWin.Tag.CancelButton.IsCancel) {
+            throw 'Export preview must show the exact JSON read-only with a cancel action.'
+        }
+        $previewTimer = New-Object System.Windows.Threading.DispatcherTimer
+        $previewTimer.Interval = [TimeSpan]::FromMilliseconds(100)
+        $previewTimer.Add_Tick({ $previewTimer.Stop(); $previewWin.Tag.AcceptButton.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)) })
+        $previewTimer.Start()
+        if ($previewWin.ShowDialog() -ne $true) { throw 'Export preview acceptance failed.' }
+        $cancelWin = New-FirefliesExportPreviewWindow -Json $previewJson
+        $cancelTimer = New-Object System.Windows.Threading.DispatcherTimer
+        $cancelTimer.Interval = [TimeSpan]::FromMilliseconds(100)
+        $cancelTimer.Add_Tick({ $cancelTimer.Stop(); $cancelWin.Tag.CancelButton.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)) })
+        $cancelTimer.Start()
+        if ($cancelWin.ShowDialog() -eq $true) { throw 'Export preview cancellation failed.' }
         if (-not ($ed.Window -is [System.Windows.Window])) {
             throw 'Edytor-polecen must host natively inside System.Windows.Window (zero WinForms).'
         }
@@ -128,16 +150,19 @@ try {
             throw 'Editor did not persist selected Model / ReasoningEffort'
         }
         $templates = @(Get-FirefliesCommandTemplates)
-        if ($templates.Count -ne 9) {
-            throw ('Expected 9 command templates, got ' + $templates.Count)
+        if ($templates.Count -ne 12) {
+            throw ('Expected 12 command templates, got ' + $templates.Count)
+        }
+        foreach ($requiredId in @('template-ask-risk','template-next-step','template-translate-last-fr')) {
+            if (@($templates | Where-Object { $_.Id -ceq $requiredId }).Count -ne 1) { throw ('Missing template ' + $requiredId) }
         }
         foreach ($tpl in $templates) {
             if ($tpl.Enabled -ne $false -or $tpl.Shortcut -cne '') {
                 throw ('Template must start disabled and without shortcut: ' + $tpl.Id)
             }
         }
-        if ($ed.TemplateBox.Items.Count -ne 9) {
-            throw ('Expected 9 items in TemplateBox, got ' + $ed.TemplateBox.Items.Count)
+        if ($ed.TemplateBox.Items.Count -ne 12) {
+            throw ('Expected 12 items in TemplateBox, got ' + $ed.TemplateBox.Items.Count)
         }
         if ($migratedV4[0].UseNotion -ne $false) { throw 'Legacy v4 migration must keep UseNotion=false' }
         $ed.TemplateBox.SelectedIndex = 0

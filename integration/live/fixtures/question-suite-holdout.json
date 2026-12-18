@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "about": "FF-120 held-out set: written after the classifier was tuned on question-suite.json and run once without further tuning. Results are reported as-is. Same label semantics as question-suite.json.",
+  "selfNames": ["Iwo"],
+  "meetings": {
+    "1:1": ["Ja", "Klient"],
+    "group": ["Ja", "Klient", "Marek Nowak", "Anna Kowalska"]
+  },
+  "items": [
+    {"id": "h01", "cat": "question_to_user", "lang": "pl", "meeting": "1:1", "text": "Jak długo potrwa migracja danych historycznych?", "expect": "auto"},
+    {"id": "h02", "cat": "question_to_user", "lang": "pl", "meeting": "1:1", "text": "Czy w cenie jest szkolenie dla użytkowników?", "expect": "auto"},
+    {"id": "h03", "cat": "question_to_user", "lang": "pl", "meeting": "1:1", "text": "Co się stanie, jeśli dostawca nie zdąży?", "expect": "auto"},
+    {"id": "h04", "cat": "question_to_user", "lang": "pl", "meeting": "1:1", "text": "Jesteście w stanie dowieźć to do końca miesiąca?", "expect": "auto"},
+    {"id": "h05", "cat": "question_to_user", "lang": "pl", "meeting": "1:1", "text": "Rozumiem, że faktura przyjdzie w przyszłym tygodniu?", "expect": "auto"},
+    {"id": "h06", "cat": "question_to_user", "lang": "pl", "meeting": "1:1", "text": "Którędy idą dane między systemami", "expect": "auto"},
+    {"id": "h07", "cat": "question_to_user", "lang": "pl", "meeting": "1:1", "text": "Powiedz mi, jaki jest najgorszy scenariusz.", "expect": "auto"},
+    {"id": "h08", "cat": "question_to_user", "lang": "pl", "meeting": "1:1", "text": "A gdyby tak zacząć od pilotażu w jednym oddziale?", "expect": "auto"},
+    {"id": "h09", "cat": "question_to_user", "lang": "pl", "meeting": "1:1", "text": "No dobrze, to ile to wszystko kosztuje?", "expect": "auto"},
+    {"id": "h10", "cat": "question_to_user", "lang": "pl", "meeting": "1:1", "text": "Jak to wygląda od strony bezpieczeństwa", "expect": "auto"},
+    {"id": "h11", "cat": "question_to_user", "lang": "en", "meeting": "1:1", "text": "Can we push the go-live by two weeks?", "expect": "auto"},
+    {"id": "h12", "cat": "question_to_user", "lang": "en", "meeting": "1:1", "text": "Who's responsible for the data cleanup?", "expect": "auto"},
+    {"id": "h13", "cat": "question_to_user", "lang": "en", "meeting": "1:1", "text": "Are there any hidden costs we should know about?", "expect": "auto"},
+    {"id": "h14", "cat": "question_to_user", "lang": "en", "meeting": "1:1", "text": "Tell me more about the support model.", "expect": "auto"},
+    {"id": "h15", "cat": "question_to_user", "lang": "en", "meeting": "1:1", "text": "Just to confirm, the price includes maintenance?", "expect": "auto"},
+    {"id": "h16", "cat": "question_to_user", "lang": "pl", "meeting": "group", "text": "Iwo, ty prowadzisz ten projekt, prawda? Kiedy będzie demo?", "expect": "auto"},
+    {"id": "h17", "cat": "question_to_user", "lang": "en", "meeting": "group", "text": "Over to you, Iwo. What's your take?", "expect": "auto"},
+    {"id": "h18", "cat": "question_to_user", "lang": "pl", "meeting": "group", "text": "A jak to wygląda u ciebie?", "prevSelf": true, "expect": "offer", "note": "FF-114: in a group, turn order alone does not prove the addressee"},
+
+    {"id": "h19", "cat": "action_to_user", "lang": "pl", "meeting": "1:1", "text": "Podeślij mi proszę link do repozytorium.", "expect": "auto"},
+    {"id": "h20", "cat": "action_to_user", "lang": "pl", "meeting": "1:1", "text": "Będę wdzięczny za informację do czwartku.", "expect": "auto"},
+    {"id": "h21", "cat": "action_to_user", "lang": "en", "meeting": "1:1", "text": "Make sure the contract goes to legal today.", "expect": "auto"},
+
+    {"id": "h22", "cat": "group_question", "lang": "pl", "meeting": "group", "text": "Czy wszyscy zgadzają się z tym planem?", "expect": "offer"},
+    {"id": "h23", "cat": "group_question", "lang": "en", "meeting": "group", "text": "Any objections to moving forward?", "expect": "offer"},
+
+    {"id": "h24", "cat": "rhetorical", "lang": "pl", "meeting": "1:1", "text": "I co z tego wynika? Wynika, że trzeba działać szybciej.", "expect": "none"},
+    {"id": "h25", "cat": "rhetorical", "lang": "pl", "meeting": "1:1", "text": "Ale kto ma na to czas?", "expect": "none"},
+    {"id": "h26", "cat": "rhetorical", "lang": "pl", "meeting": "1:1", "text": "Fajnie by było, co nie?", "expect": "none"},
+    {"id": "h27", "cat": "rhetorical", "lang": "en", "meeting": "1:1", "text": "What could possibly go wrong?", "expect": "none"},
+    {"id": "h28", "cat": "rhetorical", "lang": "en", "meeting": "1:1", "text": "That was quick, wasn't it?", "expect": "none"},
+    {"id": "h29", "cat": "rhetorical", "lang": "pl", "meeting": "1:1", "text": "Po co nam kolejne narzędzie? Nie potrzebujemy go.", "expect": "none"},
+
+    {"id": "h30", "cat": "to_other", "lang": "pl", "meeting": "group", "text": "Anna, sprawdzisz to z działem prawnym?", "expect": "none"},
+    {"id": "h31", "cat": "to_other", "lang": "en", "meeting": "group", "text": "Marek, when is the next sprint review?", "expect": "none"},
+    {"id": "h32", "cat": "to_other", "lang": "pl", "meeting": "group", "text": "Mam prośbę do Anny: przygotuj zestawienie na jutro.", "expect": "none"},
+
+    {"id": "h33", "cat": "smalltalk", "lang": "pl", "meeting": "1:1", "text": "Przepraszam, zgubiłem połączenie. Na czym skończyliśmy?", "expect": "none"},
+    {"id": "h34", "cat": "smalltalk", "lang": "en", "meeting": "1:1", "text": "Sorry, you're on mute.", "expect": "none"},
+    {"id": "h35", "cat": "smalltalk", "lang": "pl", "meeting": "1:1", "text": "Dzień dobry, czy wszyscy już są?", "expect": "none"},
+
+    {"id": "h36", "cat": "statement", "lang": "pl", "meeting": "1:1", "text": "Jak tylko dostaniemy dane, zaczniemy testy.", "expect": "none"},
+    {"id": "h37", "cat": "statement", "lang": "pl", "meeting": "1:1", "text": "Kto pierwszy, ten lepszy, więc rezerwujemy termin.", "expect": "none"},
+    {"id": "h38", "cat": "statement", "lang": "en", "meeting": "1:1", "text": "How we got here is a long story.", "expect": "none"},
+    {"id": "h39", "cat": "statement", "lang": "pl", "meeting": "1:1", "text": "Musimy jeszcze ustalić, kto będzie właścicielem procesu.", "expect": "none"},
+    {"id": "h40", "cat": "statement", "lang": "en", "meeting": "1:1", "text": "We need to decide who owns the process.", "expect": "none"},
+    {"id": "h41", "cat": "statement", "lang": "pl", "meeting": "1:1", "text": "Dziękuję, to wszystko z mojej strony.", "expect": "none"},
+
+    {"id": "h42", "cat": "overlap", "lang": "pl", "meeting": "1:1", "text": "Ile osób będzie w zespole?", "overlap": true, "expect": "offer"},
+    {"id": "h43", "cat": "incomplete", "lang": "pl", "meeting": "1:1", "text": "A czy moglibyście w takim razie", "incomplete": true, "expect": "offer"},
+    {"id": "h44", "cat": "own_speech", "lang": "pl", "meeting": "1:1", "text": "Kiedy możecie przesłać ofertę?", "self": true, "expect": "none"}
+  ]
+}

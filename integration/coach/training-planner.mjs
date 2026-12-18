@@ -4,6 +4,7 @@
  */
 import crypto from 'node:crypto';
 import { HOURLY_RATE_PLN } from './coach-report-engine.mjs';
+import { buildArticulationCards } from './polish-orthophony.mjs';
 
 export const EXERCISE_CATEGORIES = Object.freeze([
   'diction',
@@ -180,10 +181,15 @@ export class TrainingPlanner {
 
     const candidateCards = [];
     if (report?.postMeetingSummary?.nextDayDrill) {
+      const ds = report.postMeetingSummary.drillSpec || {};
       candidateCards.push({
         category: 'bluf_summary',
         estimatedMinutes: 5,
         prompt: report.postMeetingSummary.nextDayDrill,
+        referenceAnswer: ds.referenceExcerpt || null,
+        passCriteria: ds.passCriteria || 'Czas <= 35 s · tempo 130–155 WPM · min. 2 pauzy >= 600 ms.',
+        targetDurationSec: Number(ds.targetDurationSec || 35),
+        referenceExcerpt: ds.referenceExcerpt || null,
         sourceReportId: report.reportId
       });
     }
@@ -193,6 +199,9 @@ export class TrainingPlanner {
         estimatedMinutes: 4,
         prompt: item.drillExercise || `Rewrite to Executive English: "${item.originalUtterance}"`,
         referenceAnswer: item.executiveVersion || item.correctedVersion,
+        passCriteria: 'Wypowiedz bez błędu kolokacji i zatrzymaj głos w dół na ostatnim słowie.',
+        targetDurationSec: 25,
+        referenceExcerpt: item.executiveVersion || item.correctedVersion,
         sourceReportId: report.reportId
       });
     }
@@ -201,8 +210,15 @@ export class TrainingPlanner {
         category: 'diction',
         estimatedMinutes: 4,
         prompt: 'Speak a 30-second executive status update keeping pauses >= 350ms before numbers.',
+        passCriteria: 'Zero zaników końcówek dB, tempo 130–155 WPM, pauzy >= 600 ms.',
+        targetDurationSec: 30,
+        referenceExcerpt: null,
         sourceReportId: report.reportId
       });
+    }
+    // FF-254: diction drills linked to the habits detected by the local Polish orthophony analysis.
+    for (const card of buildArticulationCards(report?.polishCoach?.orthophony)) {
+      candidateCards.push({ ...card, sourceReportId: report.reportId });
     }
     for (const rw of (report?.executiveCoach?.rewrites || []).slice(0, 2)) {
       candidateCards.push({
@@ -210,6 +226,9 @@ export class TrainingPlanner {
         estimatedMinutes: 5,
         prompt: `Deliver C-level (${rw.framework || 'BLUF'}) answer replacing: "${rw.originalUtterance}"`,
         referenceAnswer: rw.improvedExecutiveVersion,
+        passCriteria: 'Teza w pierwszych 5 sekundach (BLUF), zachowane liczby/terminy.',
+        targetDurationSec: 30,
+        referenceExcerpt: rw.improvedExecutiveVersion,
         sourceReportId: report.reportId
       });
     }
@@ -224,6 +243,9 @@ export class TrainingPlanner {
         estimatedMinutes: cand.estimatedMinutes,
         prompt: cand.prompt,
         referenceAnswer: cand.referenceAnswer || null,
+        passCriteria: cand.passCriteria || null,
+        targetDurationSec: cand.targetDurationSec || null,
+        referenceExcerpt: cand.referenceExcerpt || null,
         sourceReportId: cand.sourceReportId || null,
         repetitions: 0,
         intervalDays: 0,
@@ -244,6 +266,9 @@ export class TrainingPlanner {
     category = 'client_simulation',
     prompt,
     referenceAnswer = null,
+    passCriteria = null,
+    targetDurationSec = null,
+    referenceExcerpt = null,
     estimatedMinutes = 4,
     sourceReportId = null
   } = {}) {
@@ -264,6 +289,9 @@ export class TrainingPlanner {
       estimatedMinutes: Math.max(1, Math.min(15, Number(estimatedMinutes) || 4)),
       prompt: cleanPrompt,
       referenceAnswer: referenceAnswer ? String(referenceAnswer).trim().slice(0, 800) : null,
+      passCriteria: passCriteria ? String(passCriteria).trim().slice(0, 300) : null,
+      targetDurationSec: Number.isFinite(Number(targetDurationSec)) ? Math.max(10, Math.min(300, Math.round(Number(targetDurationSec)))) : null,
+      referenceExcerpt: referenceExcerpt ? String(referenceExcerpt).trim().slice(0, 800) : null,
       sourceReportId: sourceReportId || null,
       repetitions: 0,
       intervalDays: 0,

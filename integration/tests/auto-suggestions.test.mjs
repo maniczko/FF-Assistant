@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {categories,classify,createAutoSuggestions,createManualPriority} from '../live/auto-suggestions.mjs';
+import {categories,classify,classifyWithSpeaker,isOwnLabel,createAutoSuggestions,createManualPriority} from '../live/auto-suggestions.mjs';
 
 const cases={
   conflict:['Wcześniej ustalono inny termin.','That contradicts the contract.','Contrairement à notre accord.'],
@@ -185,4 +185,226 @@ for(const boundary of ['external','ambiguous']) test('FF-196: background cannot 
   assert.equal(f.events.at(-1).state,'off');
   assert.equal(f.charged,0);
   assert.deepEqual(meetingIdentity.current(),before);
+});
+
+// FF-116: discreet offer - paid suggestions ask first, nothing is sent before a click.
+function offerFixture(opts={}){
+  const f=fixture(opts.fixture);
+  f.auto.start({token:'b'.repeat(32),seconds:60,paid:true,confirm:true,offerTtlMs:30000,...opts.start});
+  const of=type=>f.events.filter(x=>x.type===type);
+  return Object.assign(f,{offers:()=>of('auto.offer'),withdrawals:()=>of('auto.offer.withdraw'),rejected:()=>of('auto.offer.rejected')});
+}
+test('FF-116 offer: a question produces only an offer (no text, no paid request) until it is accepted',async()=>{
+  const f=offerFixture();await f.tick();
+  await f.tick('Kto zatwierdzi budżet na wdrożenie?');
+  assert.equal(f.charged,0);assert.equal(f.verified,0);assert.equal(f.cards().length,0);
+  const [o]=f.offers();
+  assert.deepEqual(Object.keys(o).sort(),['category','expiresAtMs','offerId','token','type']);
+  assert.ok(!JSON.stringify(f.events).includes('budżet'),'utterance text must not leave the worker before acceptance');
+  assert.equal(await f.auto.accept(o.offerId),true);
+  assert.equal(f.charged,1);assert.equal(f.verified,1);
+  assert.equal(f.cards().length,1);assert.equal(f.cards()[0].offerId,o.offerId);
+  // The accepted offer is gone: a second click sends nothing.
+  assert.equal(await f.auto.accept(o.offerId),false);
+  assert.equal(f.rejected().at(-1).reason,'withdrawn');assert.equal(f.charged,1);
+});
+test('FF-116 offer: ignored, dismissed, superseded and paused offers never cost anything',async()=>{
+  const f=offerFixture({start:{offerTtlMs:120000}});  // each tick is 60 s apart
+  await f.tick();
+  await f.tick('Kto zatwierdzi budżet na wdrożenie?');
+  const o1=f.offers()[0];
+  await f.tick('Ryzyko opóźnienia dostawy serwerów.');          // newer topic replaces the open offer
+  assert.deepEqual(f.withdrawals().map(w=>[w.offerId,w.reason]),[[o1.offerId,'superseded']]);
+  const o2=f.offers()[1];
+  // Clicking the replaced offer sends nothing, even though another offer is open.
+  assert.equal(await f.auto.accept(o1.offerId),false);assert.equal(f.rejected().at(-1).reason,'withdrawn');
+  assert.equal(f.auto.dismiss(o2.offerId),true);assert.equal(f.auto.dismiss(o2.offerId),false);
+  assert.equal(f.withdrawals().at(-1).reason,'dismissed');
+  // The dismissed topic is not offered again in the next minutes.
+  await f.tick('Ryzyko opóźnienia dostawy serwerów.');assert.equal(f.offers().length,2);
+  await f.tick('Kiedy dostaniemy raport z testów bezpieczeństwa?');
+  const o3=f.offers()[2];
+  f.auto.pause();assert.equal(f.withdrawals().at(-1).reason,'paused');
+  assert.equal(await f.auto.accept(o3.offerId),false);assert.equal(f.rejected().at(-1).reason,'paused');
+  assert.equal(f.charged,0);assert.equal(f.cards().length,0);
+});
+test('FF-116 offer: an offer expires; a late click is rejected and sends nothing',async()=>{
+  let clock=10000;
+  const f=offerFixture({fixture:{now:()=>clock}});
+  await f.tick();clock+=60000;await f.tick('Kto zatwierdzi budżet na wdrożenie?');
+  const o=f.offers()[0];
+  assert.equal(o.expiresAtMs,clock+30000);
+  clock=o.expiresAtMs;
+  assert.equal(await f.auto.accept(o.offerId),false);
+  assert.deepEqual(f.withdrawals().map(w=>w.reason),['expired']);
+  assert.equal(f.rejected().at(-1).reason,'expired');assert.equal(f.charged,0);
+});
+test('FF-116 offer: failed or empty generation after a click shows nothing; offers have their own budget',async()=>{
+  const f=offerFixture({fixture:{generate:async()=>({ok:false,code:'ai_timeout',attempted:true})},start:{maxOffers:2}});
+  await f.tick();await f.tick('Kto zatwierdzi budżet na wdrożenie?');
+  await f.auto.accept(f.offers()[0].offerId);
+  assert.equal(f.rejected().at(-1).reason,'ai_timeout');assert.equal(f.cards().length,0);
+  // Still running (a failed suggestion does not pause observation), and at most 2 offers per 10 minutes.
+  await f.tick('Ryzyko opóźnienia dostawy serwerów.');await f.tick('Kiedy dostaniemy raport z testów?');
+  assert.equal(f.offers().length,2);
+  // Local and immediate (paid-now) modes are unchanged.
+  const now=fixture();now.auto.start({token:'c'.repeat(32),seconds:60,paid:true});await now.tick();await now.tick('Kto zatwierdzi budżet?');
+  assert.equal(now.charged,1);assert.equal(now.events.filter(x=>x.type==='auto.offer').length,0);
+});
+test('FF-116 offer: the observation loop keeps running after an accepted offer',async()=>{
+  let release;
+  const f=offerFixture({fixture:{generate:()=>new Promise(r=>release=()=>r({ok:true,text:'Dopytaj o budżet.'}))}});
+  await f.tick();await f.tick('Kto zatwierdzi budżet na wdrożenie?');
+  const accepting=f.auto.accept(f.offers()[0].offerId);
+  await new Promise(r=>setImmediate(r));
+  await f.tick();                                   // the timer fires while the accepted request runs
+  release();await accepting;
+  assert.equal(f.cards().length,1);
+  await f.tick('Ryzyko opóźnienia dostawy serwerów.');
+  assert.equal(f.offers().length,2,'a new offer after the accepted one: the loop was rescheduled');
+});test('FF-116 offer: the desktop UI shows the offer pill and sends only the offer id back', async()=>{
+  const {readFileSync}=await import('node:fs');
+  const ui=readFileSync(new URL('../../apps/desktop-windows-test/LiveManualUi.ps1',import.meta.url),'utf8');
+  for(const needle of ["'auto.offer'","'auto.offer.withdraw'","'auto.offer.rejected'","New-FfWpfOfferPill","'auto-accept ' + $offerId","'auto-dismiss ' + $offerId","& $state.OfferPill.Close"])
+    assert.ok(ui.includes(needle),'missing in LiveManualUi.ps1: '+needle);
+  // The consent dialog now says nothing is sent without a click.
+  assert.ok(ui.includes('Bez kliknięcia nic nie jest wysyłane.'));
+  const worker=readFileSync(new URL('../live-manual.mjs',import.meta.url),'utf8');
+  assert.ok(/auto-accept' && \/\^o\\d\{1,6\}\$\//.test(worker),'worker accepts only offer ids');
+});
+// FF-113/114 in the app's suggestion mode.
+test('FF-114 app: the classifier gates question-like suggestions; own speech never triggers', () => {
+  const ctx={selfNames:['Iwo'],participants:['Iwo Żynda','Anna Kowalska']};
+  const c=(line,speaker='Anna Kowalska',extra={})=>classifyWithSpeaker(line,categories,{...ctx,speaker,...extra})?.[0]??'none';
+  assert.equal(c('Kiedy dostaniemy raport z testów?'),'question');
+  assert.equal(c('Kiedy dostaniemy raport z testów?','Iwo Żynda'),'none','own question');
+  assert.equal(c('Mamy ryzyko opóźnienia dostawy.','Iwo Żynda'),'none','own statement in a topic category');
+  assert.equal(c('Mamy ryzyko opóźnienia dostawy.'),'risk','topic categories still work for others');
+  assert.equal(c('Dlaczego to ważne? Bo klient płaci za czas reakcji.'),'none','self-answered question');
+  assert.equal(c('Who doesn\'t love a good deadline?'),'none','rhetorical question does not fire the deadline rule');
+  assert.equal(c('Dzień dobry, możemy zaczynać?'),'none','logistics');
+  assert.equal(c('Proszę o przesłanie cennika jeszcze dzisiaj.'),'question','a request without a question mark is now caught');
+  assert.equal(c('Marku, sprawdzisz logi z wczoraj?','Anna Kowalska',{participants:[...ctx.participants,'Marek Nowak']}),'none','asked to someone else');
+  assert.equal(c('Iwo, czy możesz potwierdzić termin?'),'reply');
+  // 'Iwo (telefon)' only resembles the user: FF-114 keeps quiet rather than guess.
+  assert.equal(isOwnLabel('Iwo (telefon)',{selfNames:['Iwo']}),false);
+  assert.equal(c('Czy możesz to wysłać?','Iwo (telefon)',{participants:[...ctx.participants,'Iwo (telefon)']}),'none');
+  // Unknown speaker (no labels on screen): question rules still apply, through the classifier.
+  assert.equal(c('Kiedy dostaniemy raport z testów?',null),'question');
+});
+test('FF-114 app: speaker labels from the screen reach the suggestion loop', async () => {
+  const f=fixture();
+  f.auto.start({token:'e'.repeat(32),seconds:60,paid:true,confirm:true,selfNames:['Iwo'],offerTtlMs:120000});
+  const say=async(speaker,text)=>{f.frame.speakers=[...(f.frame.speakers||[]),[speaker,text]];await f.tick(text);};
+  await f.tick();
+  await say('Iwo Żynda','Kiedy dostaniemy raport z testów bezpieczeństwa?');
+  assert.equal(f.events.filter(x=>x.type==='auto.offer').length,0,'the user\'s own question gets no offer');
+  await say('Anna Kowalska','Kiedy dostaniemy raport z testów bezpieczeństwa?');
+  assert.equal(f.events.filter(x=>x.type==='auto.offer').length,1,'the same question from the other person does');
+  await say('Anna Kowalska','Jak minął weekend?');
+  assert.equal(f.events.filter(x=>x.type==='auto.offer').length,1,'small talk gets none');
+  assert.ok(!JSON.stringify(f.events).includes('Anna'),'speaker names never leave the worker');
+});test('FF-114 app: measured on the question suites - fewer false offers and more questions reached than the plain rules', async () => {
+  const {evaluateAppSuggestions,SUITES}=await import('../live/eval-app-suggestions.mjs');
+  for(const file of SUITES){
+    const before=evaluateAppSuggestions(file,{gate:'rules'}),after=evaluateAppSuggestions(file,{gate:'classifier'});
+    assert.ok(after.noiseRate<before.noiseRate,`${file}: noise ${after.noiseRate} vs ${before.noiseRate}`);
+    assert.ok(after.recall>=before.recall,`${file}: recall ${after.recall} vs ${before.recall}`);
+  }
+  // Regression floors at the measured values (see docs/qa/FF-116-FF-114-semi-auto.md).
+  const main=evaluateAppSuggestions('question-suite.json');
+  assert.deepEqual([main.noise,main.recall],[0,1]);
+  const blind=evaluateAppSuggestions('question-suite-holdout2.json');
+  assert.ok(blind.noiseRate<=0.56&&blind.recall>=0.95,JSON.stringify(blind));
+});
+// FF-119: per-category profile (level, threshold, detail, language).
+import {normalizeSuggestionProfile,defaultSuggestionProfile,encodeProfileArg,parseProfileArg,enabledCategories,PROFILE_CATEGORIES} from '../live/suggestion-profile.mjs';
+test('FF-119 profile: defaults, normalisation of a damaged file, and the auto-start argument round trip',()=>{
+  const d=defaultSuggestionProfile();
+  assert.deepEqual([...PROFILE_CATEGORIES].sort(),[...categories,'negotiation','english'].sort(),'every suggestion category has a profile');
+  assert.equal(d.seconds,60);
+  assert.deepEqual(d.categories.question,{level:'offer',threshold:'balanced',detail:'standard',language:'auto'});
+  assert.equal(d.categories.english.level,'off','live English coaching stays opt-in');
+  assert.deepEqual(enabledCategories(d),PROFILE_CATEGORIES.filter(c=>c!=='english'));
+  // Invalid values fall back per field; unknown categories and fields are dropped.
+  const n=normalizeSuggestionProfile({seconds:45,categories:{risk:{level:'auto',threshold:'paranoid',detail:'detailed',language:'de',extra:1},bogus:{level:'auto'},__proto__:{level:'auto'}}});
+  assert.equal(n.seconds,60);
+  assert.deepEqual(n.categories.risk,{level:'auto',threshold:'balanced',detail:'detailed',language:'auto'});
+  assert.equal('bogus' in n.categories,false);
+  assert.ok(Object.isFrozen(n)&&Object.isFrozen(n.categories.risk));
+  for(const bad of [null,'x',[],{categories:[]},{categories:'risk'}])assert.deepEqual(normalizeSuggestionProfile(bad),d);
+  const custom=normalizeSuggestionProfile({seconds:30,categories:{question:{level:'auto',threshold:'strict',detail:'brief',language:'en'}}});
+  assert.deepEqual(parseProfileArg(encodeProfileArg(custom)),custom);
+  for(const bad of ['',"a b",'!!!!','x'.repeat(5000),Buffer.from('{"version":2}').toString('base64'),Buffer.from('not json').toString('base64')])
+    assert.equal(parseProfileArg(bad),null,'refused: '+bad.slice(0,20));
+});
+test('FF-119 profile: each category uses its own level - off, discreet offer or sent at once - without changing the others',async()=>{
+  const f=fixture();
+  const calls=[];f.auto.start({token:'f'.repeat(32),seconds:60,paid:true,selfNames:['Iwo'],offerTtlMs:600000,profile:{categories:{
+    question:{level:'offer'},risk:{level:'auto',detail:'brief',language:'en'},action:{level:'off'},reply:{level:'off'}}}});
+  await f.tick();
+  await f.tick('Kiedy dostaniemy raport z testów bezpieczeństwa?');
+  assert.equal(f.events.filter(x=>x.type==='auto.offer').length,1,'question: offer');assert.equal(f.charged,0);
+  // FF-117: 'auto' sends at once only for a confident turn (a known speaker asking the user); a statement is an offer.
+  const riskAsk='Iwo, czy to ryzyko opóźnienia jest dla was akceptowalne?';
+  await f.tick('Mamy ryzyko opóźnienia dostawy serwerów.');
+  assert.equal(f.charged,0,'risk statement: not sent');assert.equal(f.events.at(-1).reason,'low_confidence');
+  // A different risk topic: the statement above already used up 'ryzyko opóźnienia' (topic dedupe).
+  const riskAsk2='Iwo, czy widzisz zagrożenie dla budżetu projektu?';
+  f.frame.speakers=[['Anna Kowalska',riskAsk2]];
+  await f.tick(riskAsk2);
+  assert.equal(f.charged,1,'risk: sent at once');assert.equal(f.cards().at(-1).category,'risk');
+  await f.tick('Wdrożenie produkcyjne planujemy w lutym.');
+  assert.equal(f.charged,1,'action: off');assert.equal(f.cards().length,1);
+  assert.equal(f.events.filter(x=>x.type==='auto.offer').length,2,'action: off means no offer either');
+  // The threshold reaches the loop: a strict risk waits until someone asks about it.
+  const s=fixture();
+  s.auto.start({token:'f'.repeat(32),seconds:60,paid:true,selfNames:['Iwo'],profile:{categories:{risk:{level:'auto',threshold:'strict'},action:{level:'off'},reply:{level:'off'}}}});
+  await s.tick();await s.tick('Mamy ryzyko opóźnienia dostawy serwerów.');
+  assert.equal(s.charged,0,'strict: a statement is not enough');
+  assert.equal(s.events.filter(x=>x.type==='auto.offer').length,0,'strict: not even an offer');
+  s.frame.speakers=[['Anna Kowalska',riskAsk]];
+  await s.tick(riskAsk);
+  assert.equal(s.charged,1,'strict: a question about the risk is');
+  // Detail and language reach generate only for the category that set them.
+  const g=fixture({generate:async args=>{calls.push(args);return {ok:true,text:'OK'};}});
+  g.auto.start({token:'f'.repeat(32),seconds:60,paid:true,selfNames:['Iwo'],offerTtlMs:600000,profile:{categories:{risk:{level:'auto',detail:'brief',language:'en'},reply:{level:'off'}}}});
+  g.frame.speakers=[['Anna Kowalska',riskAsk]];
+  await g.tick();await g.tick(riskAsk);
+  await g.tick('Kiedy dostaniemy raport z testów bezpieczeństwa?');
+  await g.auto.accept(g.events.find(x=>x.type==='auto.offer').offerId);
+  assert.deepEqual(calls.map(c=>[c.category,c.detail,c.language]),[['risk','brief','en'],['question','standard','auto']]);
+  // Without a profile nothing changes: no per-category style is sent, confirm applies to all.
+  const legacy=[];const h=fixture({generate:async args=>{legacy.push(args);return {ok:true,text:'OK'};}});
+  h.auto.start({token:'f'.repeat(32),seconds:60,paid:true});await h.tick();await h.tick('Mamy ryzyko opóźnienia dostawy serwerów.');
+  assert.equal(legacy.length,1);assert.equal('detail' in legacy[0]||'language' in legacy[0],false);
+});
+test('FF-119 profile: the threshold is per category - strict, balanced, sensitive',()=>{
+  const ctx={selfNames:['Iwo'],participants:['Iwo Żynda','Anna Kowalska','Marek Nowak'],speaker:'Anna Kowalska'};
+  const c=(line,th)=>classifyWithSpeaker(line,categories,{...ctx,thresholdOf:typeof th==='function'?th:()=>th})?.[0]??'none';
+  // Rhetorical: the plain rules fire, balanced and strict do not.
+  assert.equal(c("Who doesn't love a good deadline?",'sensitive'),'action');
+  assert.equal(c("Who doesn't love a good deadline?",'balanced'),'none');
+  // A statement about a risk: balanced and sensitive react, strict waits until someone asks.
+  assert.equal(c('Mamy ryzyko opóźnienia dostawy.','balanced'),'risk');
+  assert.equal(c('Mamy ryzyko opóźnienia dostawy.','strict'),'none');
+  assert.equal(c('Czy to ryzyko opóźnienia jest dla was akceptowalne?','strict'),'risk');
+  // Strict also needs the question to be for the user or the group, not an unknown addressee.
+  assert.equal(c('Kiedy dostaniemy raport z testów?','balanced'),'question');
+  assert.equal(c('Kiedy dostaniemy raport z testów?','strict'),'none');
+  assert.equal(c('Iwo, kiedy dostaniemy raport z testów?','strict'),'question');
+  // Own speech never triggers, even when sensitive.
+  assert.equal(classifyWithSpeaker('Mamy ryzyko opóźnienia dostawy.',categories,{...ctx,speaker:'Iwo Żynda',thresholdOf:()=>'sensitive'}),null);
+  // Per category: a sensitive risk does not loosen questions.
+  const mixed=cat=>cat==='risk'?'sensitive':'balanced';
+  assert.equal(c('Jak minął weekend?',mixed),'none');
+});
+test('FF-119 profile: measured thresholds on the question suites', async () => {
+  const {evaluateAppSuggestions,SUITES}=await import('../live/eval-app-suggestions.mjs');
+  for(const file of SUITES){
+    const [s,b,t]=['sensitive','balanced','strict'].map(threshold=>evaluateAppSuggestions(file,{threshold}));
+    assert.ok(s.noiseRate>=b.noiseRate&&b.noiseRate>=t.noiseRate,`${file}: noise must fall from sensitive to strict`);
+  }
+  const holdout=evaluateAppSuggestions('question-suite-holdout.json',{threshold:'strict'});
+  assert.ok(holdout.noise<=1&&holdout.reached>=17,JSON.stringify(holdout));
 });

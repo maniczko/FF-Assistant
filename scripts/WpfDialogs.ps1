@@ -2590,7 +2590,8 @@ function global:New-FfWpfProductivityWindow {
         [scriptblock]$OnCheckClosing = $null,
         [scriptblock]$OnCopyText = $null,
         [scriptblock]$OnSaveToNotion = $null,
-        [scriptblock]$OnOpenUrl = $null
+        [scriptblock]$OnOpenUrl = $null,
+        [scriptblock]$OnCloseEmbedded = $null
     )
     Initialize-FfWpfRuntime
     $xaml = @'
@@ -2918,9 +2919,9 @@ function global:New-FfWpfProductivityWindow {
             & $OnSaveToNotion $prState.MeetingTitle ($parts -join "`n`n") $prState.Client
         }
     }.GetNewClosure())
-    $closeBtn.Add_Click({ $win.Close() }.GetNewClosure())
+    $closeBtn.Add_Click({ if ($OnCloseEmbedded) { & $OnCloseEmbedded } else { $win.Close() } }.GetNewClosure())
     $win.Add_Closed({ $prState.IsDisposed = $true }.GetNewClosure())
-    $win.Add_PreviewKeyDown({ if ($_.Key -eq [System.Windows.Input.Key]::Escape) { $win.Close(); $_.Handled = $true } }.GetNewClosure())
+    $win.Add_PreviewKeyDown({ if ($_.Key -eq [System.Windows.Input.Key]::Escape) { if ($OnCloseEmbedded) { & $OnCloseEmbedded } else { $win.Close() }; $_.Handled = $true } }.GetNewClosure())
 
     $prState | Add-Member -NotePropertyName UpdateAnalysis -NotePropertyValue ({
         param($payload)

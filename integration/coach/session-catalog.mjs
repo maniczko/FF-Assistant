@@ -180,6 +180,51 @@ export function annotateSessionsWithVault({
   });
 }
 
+export function listLocalRecordingsInDirs({ dirs = [] } = {}) {
+  const localFound = [];
+  for (const dir of (Array.isArray(dirs) ? dirs : [])) {
+    try {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (!entry.isFile() || !/\.(?:mp3|wav|m4a)$/i.test(entry.name)) continue;
+        const full = path.join(dir, entry.name);
+        const st = fs.statSync(full);
+        localFound.push({
+          id: `local:${full}`,
+          name: entry.name,
+          localPath: full,
+          size: st.size,
+          sizeBytes: st.size,
+          sizeMiB: Number((st.size / (1024 * 1024)).toFixed(2)),
+          modifiedTime: st.mtime.toISOString(),
+          timestampMs: parseDriveRecordingTimestampMs(entry.name) ?? st.mtimeMs
+        });
+      }
+    } catch {}
+  }
+  return localFound.sort((a, b) => Number(b.timestampMs || 0) - Number(a.timestampMs || 0));
+}
+
+export function findMatchingAudioByTimestamp({
+  dirs = [],
+  targetTimestampMs = Date.now(),
+  windowMinutes = 3
+} = {}) {
+  const items = listLocalRecordingsInDirs({ dirs });
+  const maxDiffMs = Math.max(1, Number(windowMinutes) || 3) * 60_000;
+  let best = null;
+  let bestDiff = Infinity;
+  for (const it of items) {
+    const ts = Number(it.timestampMs);
+    if (!Number.isFinite(ts)) continue;
+    const diff = Math.abs(ts - Number(targetTimestampMs));
+    if (diff <= maxDiffMs && diff < bestDiff) {
+      bestDiff = diff;
+      best = { ...it, matchDiffMs: diff };
+    }
+  }
+  return best;
+}
+
 export async function listDriveRecordingsViaCli({
   folderId = DRIVE_RECORDINGS_FOLDER_ID,
   accountEmail = 'iwo.czajka@gmail.com',
@@ -192,7 +237,7 @@ export async function listDriveRecordingsViaCli({
   const normalizeList = items => {
     const byName = new Map();
     for (const f of (Array.isArray(items) ? items : [])) {
-      if (!/\.mp3$/i.test(String(f.name || '')) && f.mimeType !== 'audio/mpeg') continue;
+      if (!/\.(?:mp3|wav|m4a)$/i.test(String(f.name || '')) && f.mimeType !== 'audio/mpeg') continue;
       const key = String(f.name).toLowerCase();
       if (byName.has(key)) continue; // Keep local file priority when present in Downloads/Coach
       const sizeBytes = Number(f.size ?? f.sizeBytes ?? 0);
@@ -203,31 +248,15 @@ export async function listDriveRecordingsViaCli({
         sizeBytes,
         sizeMiB: Number((sizeBytes / (1024 * 1024)).toFixed(2)),
         modifiedTime: f.modifiedTime || null,
-        timestampMs: parseDriveRecordingTimestampMs(f.name)
+        timestampMs: parseDriveRecordingTimestampMs(f.name) ?? (f.timestampMs || null)
       });
     }
     return [...byName.values()]
       .sort((a, b) => (b.timestampMs || Date.parse(b.modifiedTime || 0)) - (a.timestampMs || Date.parse(a.modifiedTime || 0)));
   };
 
-  const localFound = [];
   const effectiveDirs = discoverLocalAudioDirectories({ baseLocalDirs: localDirs });
-  for (const dir of effectiveDirs) {
-    try {
-      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-        if (!entry.isFile() || !/\.(?:mp3|wav|m4a)$/i.test(entry.name)) continue;
-        const full = path.join(dir, entry.name);
-        const st = fs.statSync(full);
-        localFound.push({
-          id: `local:${full}`,
-          name: entry.name,
-          localPath: full,
-          size: st.size,
-          modifiedTime: st.mtime.toISOString()
-        });
-      }
-    } catch {}
-  }
+  const localFound = listLocalRecordingsInDirs({ dirs: effectiveDirs });
 
   try {
     const token = String(driveAccessToken || process.env.GOOGLE_DRIVE_ACCESS_TOKEN || '').trim();

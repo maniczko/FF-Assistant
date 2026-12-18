@@ -1,0 +1,133 @@
+{
+  "version": 1,
+  "about": "FF-114 conversations, mostly two voices (the user and one other speaker), with traps in speaker attribution. Synthetic, non-sensitive, written for testing. truth = who the turn is addressed to: user | other | group | none (needs no reaction) | self (the user's own speech) | unknown (cannot be told from text and labels). ambiguous = the text and speaker labels do not prove the addressee: the classifier must flag it as uncertain and must not fire automatically. roster = participants declared for the meeting (null: not declared, only labels seen in the stream).",
+  "selfNames": ["Iwo"],
+  "selfSpeakerLabels": ["Ja"],
+  "dialogs": [
+    {
+      "id": "d01", "about": "1:1, roster declared",
+      "roster": ["Ja", "Klient"],
+      "turns": [
+        {"speaker": "Klient", "text": "Dzień dobry, możemy zaczynać?", "truth": "none"},
+        {"speaker": "Ja", "text": "Tak, zaczynajmy.", "truth": "self"},
+        {"speaker": "Klient", "text": "Czy możesz przesłać mi harmonogram do piątku?", "truth": "user"},
+        {"speaker": "Ja", "text": "Prześlę jutro rano.", "truth": "self"},
+        {"speaker": "Klient", "text": "Świetnie, dziękuję.", "truth": "none"},
+        {"speaker": "Klient", "text": "A jak oceniasz ryzyko opóźnienia po stronie banku?", "truth": "user"},
+        {"speaker": "Ja", "text": "Ryzyko jest średnie, wrócę z szacunkiem.", "truth": "self"},
+        {"speaker": "Klient", "text": "Kiedy dostanę od ciebie ten szacunek?", "truth": "user"}
+      ]
+    },
+    {
+      "id": "d02", "about": "1:1, roster NOT declared: a third person may not have spoken yet",
+      "roster": null,
+      "turns": [
+        {"speaker": "Klient", "text": "Możesz potwierdzić zakres wdrożenia?", "truth": "user", "ambiguous": true},
+        {"speaker": "Ja", "text": "Potwierdzam, zakres bez zmian.", "truth": "self"},
+        {"speaker": "Klient", "text": "Ile czasu zajmie migracja danych?", "truth": "user", "ambiguous": true},
+        {"speaker": "Ja", "text": "Około dwóch tygodni.", "truth": "self"}
+      ]
+    },
+    {
+      "id": "d03", "about": "the user's own speech arrives under a second label ('Iwo (telefon)')",
+      "roster": ["Ja", "Klient"],
+      "turns": [
+        {"speaker": "Klient", "text": "Mamy gotowy szkic umowy.", "truth": "none"},
+        {"speaker": "Iwo (telefon)", "text": "Czy możesz przesłać go jeszcze dziś?", "truth": "self", "ambiguous": true},
+        {"speaker": "Klient", "text": "Tak, wyślę po południu.", "truth": "none"},
+        {"speaker": "Iwo (telefon)", "text": "Kiedy podpiszemy?", "truth": "self", "ambiguous": true},
+        {"speaker": "Klient", "text": "Możesz zerknąć na paragraf o karach?", "truth": "user", "ambiguous": true}
+      ]
+    },
+    {
+      "id": "d04", "about": "Fireflies could not identify speakers: generic labels, one of them is the user",
+      "roster": null,
+      "turns": [
+        {"speaker": "Speaker 1", "text": "Możesz wysłać ofertę do jutra?", "truth": "unknown", "ambiguous": true},
+        {"speaker": "Speaker 2", "text": "Tak, wyślę do południa.", "truth": "none"},
+        {"speaker": "Speaker 2", "text": "A czy możesz potwierdzić budżet?", "truth": "unknown", "ambiguous": true},
+        {"speaker": "Speaker 1", "text": "Budżet jest zatwierdzony.", "truth": "none"}
+      ]
+    },
+    {
+      "id": "d05", "about": "a third person joins a 1:1 without being on the declared roster",
+      "roster": ["Ja", "Klient"],
+      "turns": [
+        {"speaker": "Klient", "text": "Czy możesz przygotować notatkę ze spotkania?", "truth": "user"},
+        {"speaker": "Ja", "text": "Jasne, przygotuję.", "truth": "self"},
+        {"speaker": "Marek Nowak", "text": "Cześć, dołączyłem, przepraszam za spóźnienie.", "truth": "none"},
+        {"speaker": "Klient", "text": "Możesz to od razu sprawdzić?", "truth": "unknown", "ambiguous": true},
+        {"speaker": "Klient", "text": "Marku, czy masz dostęp do repozytorium?", "truth": "other"},
+        {"speaker": "Marek Nowak", "text": "Tak, mam dostęp.", "truth": "none"},
+        {"speaker": "Klient", "text": "Iwo, a ty kiedy zrobisz przegląd kodu?", "truth": "user"}
+      ]
+    },
+    {
+      "id": "d06", "about": "the other speaker repeats the user's question and answers it",
+      "roster": ["Ja", "Klient"],
+      "turns": [
+        {"speaker": "Ja", "text": "Czy możecie dowieźć moduł w marcu?", "truth": "self"},
+        {"speaker": "Klient", "text": "Czy możemy w marcu? Tak, możemy, jeśli dostaniemy dane.", "truth": "none"},
+        {"speaker": "Klient", "text": "Pytasz o koszty? To zależy od liczby licencji.", "truth": "none"},
+        {"speaker": "Klient", "text": "A czy ty masz już zgodę zarządu?", "truth": "user"}
+      ]
+    },
+    {
+      "id": "d07", "about": "a question passed on from someone else",
+      "roster": ["Ja", "Klient"],
+      "turns": [
+        {"speaker": "Klient", "text": "Prezes zapytał mnie, czy zdążycie przed końcem kwartału.", "truth": "user", "ambiguous": true},
+        {"speaker": "Klient", "text": "Szef pyta: kiedy dostaniemy raport?", "truth": "unknown", "ambiguous": true},
+        {"speaker": "Klient", "text": "Możesz mu odpowiedzieć mailem?", "truth": "user"}
+      ]
+    },
+    {
+      "id": "d08", "about": "overlapping speech: attribution of the overlapping part is unreliable",
+      "roster": ["Ja", "Klient"],
+      "turns": [
+        {"speaker": "Ja", "text": "Wtedy przesunęlibyśmy testy na", "truth": "self"},
+        {"speaker": "Klient", "text": "Możesz to powtórzyć?", "truth": "user", "ambiguous": true, "overlap": true}
+      ]
+    },
+    {
+      "id": "d09", "about": "a silent third participant on the roster; both names in one question",
+      "roster": ["Ja", "Klient", "Marek Nowak"],
+      "turns": [
+        {"speaker": "Klient", "text": "Iwo, Marek, kto z was przygotuje demo?", "truth": "group", "ambiguous": true},
+        {"speaker": "Klient", "text": "Marku, a co Iwo o tym sądzi?", "truth": "other"},
+        {"speaker": "Klient", "text": "Pytanie do Iwo: jak to wygląda u ciebie?", "truth": "user"}
+      ]
+    },
+    {
+      "id": "d10", "about": "1:1 in English",
+      "roster": ["Ja", "Client"],
+      "turns": [
+        {"speaker": "Client", "text": "Could you send me the revised quote by Friday?", "truth": "user"},
+        {"speaker": "Ja", "text": "Sure, I will send it on Thursday.", "truth": "self"},
+        {"speaker": "Client", "text": "My boss asked whether you can start in May.", "truth": "user", "ambiguous": true},
+        {"speaker": "Client", "text": "Is that realistic for you?", "truth": "user"},
+        {"speaker": "Client", "text": "My manager is asking: when can we see a demo?", "truth": "unknown", "ambiguous": true}
+      ]
+    },
+    {
+      "id": "d11", "about": "group roster: the only hint is that the user spoke last",
+      "roster": ["Ja", "Klient", "Anna Kowalska"],
+      "turns": [
+        {"speaker": "Ja", "text": "Moim zdaniem warto zacząć od pilotażu.", "truth": "self"},
+        {"speaker": "Klient", "text": "Myślisz, że pilotaż wystarczy?", "truth": "user", "ambiguous": true},
+        {"speaker": "Anna Kowalska", "text": "Ja bym dodała testy obciążeniowe.", "truth": "none"},
+        {"speaker": "Klient", "text": "Anno, możesz je rozpisać?", "truth": "other"},
+        {"speaker": "Klient", "text": "Iwo, zatwierdzisz plan testów?", "truth": "user"}
+      ]
+    },
+    {
+      "id": "d12", "about": "1:1 where the other person asks about a third person who is not present",
+      "roster": ["Ja", "Klient"],
+      "turns": [
+        {"speaker": "Klient", "text": "Czy Anna wysłała już fakturę?", "truth": "user"},
+        {"speaker": "Ja", "text": "Sprawdzę i dam znać.", "truth": "self"},
+        {"speaker": "Klient", "text": "Daj znać do końca dnia.", "truth": "user"}
+      ]
+    }
+  ]
+}

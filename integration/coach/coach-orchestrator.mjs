@@ -14,6 +14,209 @@ import { buildLocalCoachDraft, extractSpeakerTurnSpans } from './coach-report-en
 import { remapSlicedNotesToOriginal } from './session-catalog.mjs';
 import { analyzeEnglishPronunciationLocal, assessWithAzureSpeech } from './pronunciation-engine.mjs';
 
+const DIMENSION_ENTRY_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['score', 'evidenceQuote', 'assessment'],
+  properties: {
+    score: { type: 'number', minimum: 1, maximum: 5 },
+    evidenceQuote: { type: 'string' },
+    assessment: { type: 'string' }
+  }
+};
+
+export const TERRA_REPORT_JSON_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['executiveCoach', 'englishCoach', 'polishCoach', 'meetingPerformanceCoach', 'postMeetingSummary'],
+  properties: {
+    executiveCoach: {
+      type: 'object',
+      additionalProperties: false,
+      required: [
+        'overallScore',
+        'summary',
+        'recommendedFrameworks',
+        'dimensions',
+        'dominantHabit',
+        'continuityCheck',
+        'rewrites'
+      ],
+      properties: {
+        overallScore: { type: 'number', minimum: 1, maximum: 5 },
+        summary: { type: 'string' },
+        recommendedFrameworks: { type: 'array', items: { type: 'string' } },
+        dimensions: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['clarity', 'conciseness', 'executivePresence', 'decisionCommunication'],
+          properties: {
+            clarity: DIMENSION_ENTRY_SCHEMA,
+            conciseness: DIMENSION_ENTRY_SCHEMA,
+            executivePresence: DIMENSION_ENTRY_SCHEMA,
+            decisionCommunication: DIMENSION_ENTRY_SCHEMA
+          }
+        },
+        dominantHabit: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['name', 'count', 'businessImpact', 'weeklyRule'],
+          properties: {
+            name: { type: 'string' },
+            count: { type: 'integer' },
+            businessImpact: { type: 'string' },
+            weeklyRule: { type: 'string' }
+          }
+        },
+        continuityCheck: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['previousFocus', 'observedOnThisMeeting', 'verdict'],
+          properties: {
+            previousFocus: { type: 'string' },
+            observedOnThisMeeting: { type: 'string' },
+            verdict: { type: 'string', enum: ['Poprawa', 'Bez zmian', 'Regres', 'Brak danych'] }
+          }
+        },
+        rewrites: {
+          type: 'array',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            required: [
+              'timestampMs',
+              'originalUtterance',
+              'improvedExecutiveVersion',
+              'directiveVersion',
+              'collaborativeVersion',
+              'powerPhrase',
+              'interlocutorEffect',
+              'framework',
+              'category',
+              'weaknessReason',
+              'rationale'
+            ],
+            properties: {
+              timestampMs: { type: ['integer', 'null'] },
+              originalUtterance: { type: 'string' },
+              improvedExecutiveVersion: { type: 'string' },
+              directiveVersion: { type: 'string' },
+              collaborativeVersion: { type: 'string' },
+              powerPhrase: { type: 'string' },
+              interlocutorEffect: { type: 'string' },
+              framework: { type: 'string' },
+              category: { type: 'string' },
+              weaknessReason: { type: 'string' },
+              rationale: { type: 'string' }
+            }
+          }
+        }
+      }
+    },
+    englishCoach: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['items'],
+      properties: {
+        items: {
+          type: 'array',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            required: [
+              'originalUtterance',
+              'correctedVersion',
+              'professionalVersion',
+              'executiveVersion',
+              'errorExplanation',
+              'grammarRule',
+              'additionalExamples',
+              'drillExercise',
+              'asrSuspect'
+            ],
+            properties: {
+              originalUtterance: { type: 'string' },
+              correctedVersion: { type: 'string' },
+              professionalVersion: { type: 'string' },
+              executiveVersion: { type: 'string' },
+              errorExplanation: { type: 'string' },
+              grammarRule: { type: 'string' },
+              additionalExamples: { type: 'array', items: { type: 'string' } },
+              drillExercise: { type: 'string' },
+              asrSuspect: { type: 'boolean' }
+            }
+          }
+        }
+      }
+    },
+    polishCoach: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['status', 'overallScore', 'dictionScore', 'clarityScore', 'corpSpeakCount', 'observations', 'rewrites'],
+      properties: {
+        status: { type: 'string', enum: ['evaluated', 'not_applicable'] },
+        overallScore: { type: 'number', minimum: 1, maximum: 5 },
+        dictionScore: { type: 'null' },
+        clarityScore: { type: 'number', minimum: 1, maximum: 5 },
+        corpSpeakCount: { type: 'integer' },
+        observations: { type: 'array', items: { type: 'string' } },
+        rewrites: {
+          type: 'array',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['timestampMs', 'originalUtterance', 'conciseVersion', 'executiveVersion', 'category', 'rationale'],
+            properties: {
+              timestampMs: { type: ['integer', 'null'] },
+              originalUtterance: { type: 'string' },
+              conciseVersion: { type: 'string' },
+              executiveVersion: { type: 'string' },
+              category: { type: 'string' },
+              rationale: { type: 'string' }
+            }
+          }
+        }
+      }
+    },
+    meetingPerformanceCoach: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['overallScore', 'goalAchieved', 'ownersAssigned', 'deadlinesSpecified', 'openDecisions', 'estimatedWasteMinutes', 'blufLatencyAvgSec', 'timeSavingTip'],
+      properties: {
+        overallScore: { type: 'number', minimum: 1, maximum: 5 },
+        goalAchieved: { type: 'boolean' },
+        ownersAssigned: { type: 'boolean' },
+        deadlinesSpecified: { type: 'boolean' },
+        openDecisions: { type: 'array', items: { type: 'string' } },
+        estimatedWasteMinutes: { type: 'number' },
+        blufLatencyAvgSec: { type: 'number' },
+        timeSavingTip: { type: 'string' }
+      }
+    },
+    postMeetingSummary: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['topImprovements', 'topActions', 'nextDayDrill', 'drillSpec'],
+      properties: {
+        topImprovements: { type: 'array', items: { type: 'string' } },
+        topActions: { type: 'array', items: { type: 'string' } },
+        nextDayDrill: { type: 'string' },
+        drillSpec: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['title', 'passCriteria', 'targetDurationSec', 'referenceExcerpt'],
+          properties: {
+            title: { type: 'string' },
+            passCriteria: { type: 'string' },
+            targetDurationSec: { type: 'integer' },
+            referenceExcerpt: { type: 'string' }
+          }
+        }
+      }
+    }
+  }
+};
+
 export function buildHybridTerraInstruction({
   userSpeaker = 'Speaker 1',
   language = 'pl',
@@ -21,14 +224,25 @@ export function buildHybridTerraInstruction({
 } = {}) {
   const prevLine = continuityHint
     ? `\nPREVIOUS_LESSON_GOALS: ${continuityHint}\nCheck whether those goals improved in this meeting and fill executiveCoach.continuityCheck.`
-    : '';
-  return `Act as a senior 1-on-1 C-level Executive Communication Coach analyzing ONLY "${userSpeaker}" in this business meeting (language: ${language === 'en' ? 'English' : 'Polish/English matching transcript'}).${prevLine}
-Return STRICT JSON with keys:
+    : '\nNo prior lesson goals stored: set executiveCoach.continuityCheck.verdict to "Brak danych".';
+  return `Act as a senior 1-on-1 C-level Executive Communication, Rhetoric & Bilingual Coach analyzing ONLY "${userSpeaker}" in this business meeting (language: ${language === 'en' ? 'English' : 'Polish/English matching transcript'}).${prevLine}
+Scoring Rubric (1.0 to 5.0 in 0.5 steps — NEVER flatten every score to 3.0; differentiate genuine strengths from weaknesses using exact evidence):
+- 1.0–1.5: Critical ambiguity, no decision/thesis, passive hedging, loses room control.
+- 2.0–2.5: Operational detail dump before main point; reactive wording; unclear ownership.
+- 3.0–3.5: Workable mid-level communication, conveys facts but misses crisp C-level BLUF framing or contains filler/hedging.
+- 4.0–4.5: Clear BLUF recommendation, strong executive presence, concrete options/trade-offs, crisp closure.
+- 5.0: Board-ready precision; zero fluff; decisive ownership and deadlines.
+Return STRICT JSON matching the schema with keys:
 - executiveCoach: {
-    overallScore (1-5),
-    summary (Polish 1-on-1 verdict without exposing private names),
+    overallScore (1.0-5.0, step 0.5),
+    summary (Polish 1-on-1 verdict explaining score contrasts without exposing private names),
     recommendedFrameworks (array from BLUF/PREP/Pyramid/SCQA/STAR),
-    dimensions: { clarity, conciseness, executivePresence, decisionCommunication } (1-5 each),
+    dimensions: {
+      clarity: { score (1.0-5.0 step 0.5), evidenceQuote (verbatim quote from ${userSpeaker} or ""), assessment (concise Polish reason) },
+      conciseness: { score, evidenceQuote, assessment },
+      executivePresence: { score, evidenceQuote, assessment },
+      decisionCommunication: { score, evidenceQuote, assessment }
+    },
     dominantHabit: { name (e.g. "Miekki tryb proszacy / hedging"), count (integer occurrences across ${userSpeaker} turns), businessImpact (Polish), weeklyRule (1 concrete rule to break the habit) },
     continuityCheck: { previousFocus, observedOnThisMeeting, verdict ("Poprawa"|"Bez zmian"|"Regres"|"Brak danych") },
     rewrites: [{
@@ -45,35 +259,44 @@ Return STRICT JSON with keys:
       rationale
     }]
   }
-- polishCoach: { status: "evaluated", overallScore (1-5), dictionScore: null, clarityScore (1-5), corpSpeakCount, observations (array of rhetorical/stylistic/hedging findings in Polish — NEVER rate ASR transcription typos as diction errors!) }
-- meetingPerformanceCoach: { overallScore (1-5), goalAchieved (bool), ownersAssigned (bool), deadlinesSpecified (bool), openDecisions (array of 0-4 unclosed decisions in Polish), estimatedWasteMinutes (number) }
-- postMeetingSummary: { topImprovements (array of 3 in Polish), topActions (array of 3 actionable steps in Polish), nextDayDrill (1 concrete 5-min exercise in Polish) }
+- englishCoach: { items: [{ originalUtterance (EXACT verbatim English phrase spoken by ${userSpeaker}; empty array if no English spoken), correctedVersion, professionalVersion, executiveVersion, errorExplanation (identify PL->EN calques, tense/collocation issues, NEVER penalize Polish accent unless intelligibility breaks), grammarRule, additionalExamples (1-2 short examples), drillExercise, asrSuspect (true ONLY if awkward wording is likely an ASR transcription glitch rather than speaker error) }] }
+- polishCoach: { status: "evaluated", overallScore (1.0-5.0 step 0.5), dictionScore: null, clarityScore (1.0-5.0 step 0.5), corpSpeakCount, observations (array of rhetorical/stylistic/hedging findings in Polish — NEVER rate ASR transcription typos as diction errors!), rewrites: [{ timestampMs, originalUtterance (EXACT verbatim Polish quote from ${userSpeaker}), conciseVersion, executiveVersion, category ("skladnia"|"korpokalka"|"powtorzenie"|"precyzja"), rationale }] }
+- meetingPerformanceCoach: { overallScore (1.0-5.0 step 0.5), goalAchieved (bool), ownersAssigned (bool), deadlinesSpecified (bool), openDecisions (array of 0-4 unclosed decisions in Polish), estimatedWasteMinutes (realistic integer minutes recoverable from digressions/repeats/late BLUF, 0 only if zero digressions), blufLatencyAvgSec (estimated average seconds before main point/recommendation), timeSavingTip (concrete Polish sentence explaining how to shorten this meeting by X min) }
+- postMeetingSummary: { topImprovements (array of 3 in Polish), topActions (array of 3 actionable steps in Polish), nextDayDrill (1 concrete 5-min exercise in Polish), drillSpec: { title, passCriteria (measurable targets e.g. "czas <= 30 s, tempo 135-155 WPM, min. 2 pauzy >= 600 ms"), targetDurationSec (integer 20-90), referenceExcerpt (target script to speak aloud) } }
+- prosody: { observations (array of 0-5 { kind: "logical_stress", quote (verbatim sentence from SOURCE_TEXT), sentenceIndex (1-based within the user's turns), stressedWord (word the speaker stressed, present in quote), expectedWord (word carrying new information, present in quote) }) } — only when audio is available; leave empty otherwise
 Rules: NEVER invent quotes not present verbatim in SOURCE_TEXT; preserve all numbers/dates; NEVER output medical diagnoses; do not expose personal or client names.`;
 }
 
 export function buildHybridAstraInstruction({ userSpeaker = 'Speaker 1', vadMetrics = null } = {}) {
-  const dspHint = vadMetrics
-    ? `\nObjective DSP telemetry for this clip (use only as factual grounding, zero medical diagnoses): avgPause=${vadMetrics.avgPauseMs}ms, shortHesitations=${vadMetrics.hesitationCount ?? 0}, rhetoricalPauses=${vadMetrics.rhetoricalCount ?? 0}, longestBreathRun=${((vadMetrics.maxBreathRunMs || 0) / 1000).toFixed(1)}s, sentenceEndVolumeDrops=${vadMetrics.endingFadeCount ?? 0}, terminalUptalk=${vadMetrics.endingUptalkCount ?? 0}, pitchStdDev=${vadMetrics.pitchStdDevHz ?? 'n/a'}Hz, paceSpreadPct=${vadMetrics.paceVariabilityPct ?? 'n/a'}%.`
+  const qualityWarn = vadMetrics?.qualityGrade === 'poor'
+    ? '\nAUDIO_QUALITY_POOR: Input audio has severe noise or clipping. Do NOT fabricate acoustic praise; report the recording issue in timbreSummary and keep scores conservative.'
     : '';
-  return `Act as an experienced 1-on-1 Voice & Executive Presence Coach listening carefully to "${userSpeaker}". Focus ONLY on vocal delivery, breathing support, articulation, pace, pauses, intonation, monotony vs modulation, audible filler words ("yyy", "eee", "no", word repeats), and energy at sentence endings.${dspHint}
+  const dspHint = vadMetrics
+    ? `\nObjective DSP telemetry for this clip (use only as factual grounding, zero medical diagnoses): avgPause=${vadMetrics.avgPauseMs}ms, shortHesitations=${vadMetrics.hesitationCount ?? 0}, rhetoricalPauses=${vadMetrics.rhetoricalCount ?? 0}, longestBreathRun=${((vadMetrics.maxBreathRunMs || 0) / 1000).toFixed(1)}s, sentenceEndVolumeDrops=${vadMetrics.endingFadeCount ?? 0}, terminalUptalk=${vadMetrics.endingUptalkCount ?? 0}, pitchStdDev=${vadMetrics.pitchStdDevHz ?? 'n/a'}Hz, pitchStabilityPct=${vadMetrics.pitchStabilityPct ?? 'n/a'}%, spectralCentroidHz=${vadMetrics.spectralCentroidHz ?? 'n/a'}, warmthLowBandRatio=${vadMetrics.warmthLowBandRatio ?? 'n/a'}, paceSpreadPct=${vadMetrics.paceVariabilityPct ?? 'n/a'}%, paceSpikes=${vadMetrics.paceSpikeCount ?? 0}.${vadMetrics.phonation ? ` Phonation estimate: dominantOnset=${vadMetrics.phonation.dominantOnset ?? 'n/a'} (soft=${vadMetrics.phonation.counts.soft}, hard=${vadMetrics.phonation.counts.hard}, breathy=${vadMetrics.phonation.counts.breathy}), hnrDb=${vadMetrics.phonation.hnrDbMedian ?? 'n/a'}.` : ''}${qualityWarn}`
+    : '';
+  return `Act as an experienced 1-on-1 Voice, Resonance & Executive Presence Coach listening carefully to "${userSpeaker}". Focus ONLY on vocal delivery, chest resonance vs vocal tension/tightness, breathing support, articulation, pace stability under objection/pressure, pauses, intonation, monotony vs modulation, audible filler words ("yyy", "eee", "no", word repeats), and energy at sentence endings.${dspHint}
 Return STRICT JSON with key:
 - voiceCoach: {
     status: "evaluated",
     objectiveMeasurements: { fillerWordCount (integer count of audible filler words/hesitations heard in audio) },
     subjectiveObservations: {
-      dictionScore (1-5),
-      intonationScore (1-5),
-      sentenceEndingsQualityScore (1-5),
+      dictionScore (1.0-5.0),
+      intonationScore (1.0-5.0),
+      sentenceEndingsQualityScore (1.0-5.0),
+      timbreScore (1.0-5.0, chest placement/resonance & relaxed throat vs pinched/strained tone),
+      timbreSummary (1-2 concise Polish sentences describing vocal resonance, warmth vs tension and pace stability under pressure anchored in timestamps, zero medical diagnosis),
       strengthToKeep (1 concise Polish strength the speaker should preserve),
       motorFixes: [{
         title (Polish vocal/breathing issue name),
         rootCause (physical/breathing/tempo cause, zero medical diagnosis),
         drill (concrete 1-minute vocal/breathing exercise),
         targetCue (short verbal anchor before speaking)
-      }] (at most 2 top fixes),
+      }] (at most 2 top fixes; for a hard or breathy attack or jaw/larynx tension prefer jaw and larynx release drills),
+      phonationOnset: { dominant ("soft" | "hard" | "breathy"), examples: [{ time ("MM:SS"), type ("soft" | "hard" | "breathy") }] (0-5 phrase starts) },
       notes (array of 3-5 concrete Polish observations formatted strictly as "MM:SS–MM:SS – observation" relative to this clip)
     }
-  }`;
+  }
+Rules: NEVER recommend speaking lower, lowering the pitch or register, a "deeper" voice to sound more serious or authoritative, or pressing/forcing the larynx; work within the speaker's natural range. Zero medical diagnoses.`;
 }
 
 export function inferProfileFromMetadata({
@@ -140,30 +363,36 @@ export class CoachOrchestrator {
     }, null, 2), { encoding: 'utf8', mode: 0o600 });
   }
 
-  _loadPreviousCoachContext(profileId) {
+  _getLatestVaultReport(profileId) {
     try {
       const ids = this.vault.listProfileRecordIds({ profileId, kind: 'reports' });
       const recs = [];
       for (const id of ids) {
+        if (String(id).startsWith('__')) continue;
         try {
           const rec = this.vault.readEncryptedRecord({ profileId, kind: 'reports', recordId: id });
           if (rec?.report) recs.push(rec.report);
         } catch {}
       }
-      if (!recs.length) return '';
+      if (!recs.length) return null;
       recs.sort((a, b) => String(a.generatedAtUtc || '').localeCompare(String(b.generatedAtUtc || '')));
-      const latest = recs[recs.length - 1];
-      const parts = [];
-      if (latest.executiveCoach?.dominantHabit?.name) {
-        parts.push(`Main habit=${latest.executiveCoach.dominantHabit.name}`);
-      }
-      const imps = (latest.postMeetingSummary?.topImprovements || []).slice(0, 3);
-      if (imps.length) parts.push(`Goals=${imps.join('; ')}`);
-      if (latest.postMeetingSummary?.nextDayDrill) parts.push(`Drill=${latest.postMeetingSummary.nextDayDrill}`);
-      return parts.join(' | ').slice(0, 500);
+      return recs[recs.length - 1];
     } catch {
-      return '';
+      return null;
     }
+  }
+
+  _loadPreviousCoachContext(profileId) {
+    const latest = this._getLatestVaultReport(profileId);
+    if (!latest) return '';
+    const parts = [];
+    if (latest.executiveCoach?.dominantHabit?.name) {
+      parts.push(`Main habit=${latest.executiveCoach.dominantHabit.name}`);
+    }
+    const imps = (latest.postMeetingSummary?.topImprovements || []).slice(0, 3);
+    if (imps.length) parts.push(`Goals=${imps.join('; ')}`);
+    if (latest.postMeetingSummary?.nextDayDrill) parts.push(`Drill=${latest.postMeetingSummary.nextDayDrill}`);
+    return parts.join(' | ').slice(0, 500);
   }
 
   async runPipeline({
@@ -379,7 +608,8 @@ export class CoachOrchestrator {
         const continuityHint = this._loadPreviousCoachContext(profileId);
         const terraOut = await this.provider.analyze({
           transcriptText,
-          instruction: buildHybridTerraInstruction({ userSpeaker, language, continuityHint })
+          instruction: buildHybridTerraInstruction({ userSpeaker, language, continuityHint }),
+          responseSchema: TERRA_REPORT_JSON_SCHEMA
         });
         terraUsage = terraOut?.usage || null;
         this.budgetGuard.settle({ reservationId: terraReservationId, usage: terraUsage, failed: false, reportId: `${meetingId}-terra` });
@@ -392,6 +622,42 @@ export class CoachOrchestrator {
           mode: executionMode,
           instruction: buildHybridAstraInstruction({ userSpeaker, vadMetrics: vad?.objectiveMetrics || null })
         });
+        if (astraOut?.queued) {
+          const queuedState = {
+            status: 'queued_batch',
+            batchId: astraOut.batchId,
+            batchStatus: astraOut.batchStatus || 'validating',
+            inputFileId: astraOut.inputFileId || null,
+            uploadedFileId: astraOut.uploadedFileId || null,
+            reservationId,
+            profileId,
+            meetingId,
+            title: title || meetingId,
+            userSpeaker,
+            effectiveMode,
+            durationMs,
+            audioDurationMinutes: audioMeta?.durationMinutes ?? null,
+            clipsCount: clips.length,
+            spanMappings,
+            transcriptText,
+            vadMetrics: vad?.objectiveMetrics || null,
+            terraRawReport: terraOut?.rawReport || {},
+            estimate: est,
+            allowNotionSync: Boolean(allowNotionSync)
+          };
+          this._saveJobState(jobId, queuedState);
+          return {
+            status: 'queued_batch',
+            jobId,
+            batchId: astraOut.batchId,
+            batchStatus: queuedState.batchStatus,
+            inputFileId: astraOut.inputFileId || null,
+            uploadedFileId: astraOut.uploadedFileId || null,
+            meetingId,
+            profileId,
+            estimate: est
+          };
+        }
         const rawVc = structuredClone(astraOut?.rawReport?.voiceCoach || { status: 'evaluated', subjectiveObservations: { dictionScore: 3.5, intonationScore: 3.5, sentenceEndingsQualityScore: 3.5, notes: [] } });
         if (Array.isArray(spanMappings) && spanMappings.length && Array.isArray(rawVc?.subjectiveObservations?.notes)) {
           rawVc.subjectiveObservations.notes = remapSlicedNotesToOriginal(rawVc.subjectiveObservations.notes, spanMappings);
@@ -413,8 +679,11 @@ export class CoachOrchestrator {
           acousticMetrics: vad?.objectiveMetrics || null
         });
       } else if (effectiveMode === 'text_only' || effectiveMode === 'pdf_only') {
+        const continuityHint = this._loadPreviousCoachContext(profileId);
         aiResult = await activeProvider.analyze({
-          transcriptText
+          transcriptText,
+          instruction: buildHybridTerraInstruction({ userSpeaker, language, continuityHint }),
+          responseSchema: TERRA_REPORT_JSON_SCHEMA
         });
       } else {
         aiResult = await activeProvider.analyzeAudioClip({
@@ -422,6 +691,42 @@ export class CoachOrchestrator {
           transcriptText,
           mode: executionMode
         });
+        if (aiResult?.queued) {
+          const queuedState = {
+            status: 'queued_batch',
+            batchId: aiResult.batchId,
+            batchStatus: aiResult.batchStatus || 'validating',
+            inputFileId: aiResult.inputFileId || null,
+            uploadedFileId: aiResult.uploadedFileId || null,
+            reservationId,
+            profileId,
+            meetingId,
+            title: title || meetingId,
+            userSpeaker,
+            effectiveMode,
+            durationMs,
+            audioDurationMinutes: audioMeta?.durationMinutes ?? null,
+            clipsCount: clips.length,
+            spanMappings,
+            transcriptText,
+            vadMetrics: vad?.objectiveMetrics || null,
+            terraRawReport: null,
+            estimate: est,
+            allowNotionSync: Boolean(allowNotionSync)
+          };
+          this._saveJobState(jobId, queuedState);
+          return {
+            status: 'queued_batch',
+            jobId,
+            batchId: aiResult.batchId,
+            batchStatus: queuedState.batchStatus,
+            inputFileId: aiResult.inputFileId || null,
+            uploadedFileId: aiResult.uploadedFileId || null,
+            meetingId,
+            profileId,
+            estimate: est
+          };
+        }
       }
       checkCancel();
     } catch (err) {
@@ -505,6 +810,7 @@ export class CoachOrchestrator {
       azureAssessment
     });
 
+    const previousReport = this._getLatestVaultReport(profileId);
     const validatedReport = buildLocalCoachDraft({
       meetingId,
       profileId,
@@ -515,7 +821,8 @@ export class CoachOrchestrator {
       acousticMetrics: acousticWithPace,
       rawAiReport: aiResult?.rawReport || null,
       hasAudio: Boolean(audioMeta),
-      pronunciationProfile
+      pronunciationProfile,
+      previousReport
     });
 
     if (reservationId) {
@@ -579,5 +886,121 @@ export class CoachOrchestrator {
       vaultPath,
       notionSynced
     };
+  }
+
+  listQueuedBatchJobs({ profileId = null } = {}) {
+    if (!this.stateDir || !fs.existsSync(this.stateDir)) return [];
+    const out = [];
+    for (const f of fs.readdirSync(this.stateDir)) {
+      if (!f.endsWith('.state.json')) continue;
+      try {
+        const st = JSON.parse(fs.readFileSync(path.join(this.stateDir, f), 'utf8'));
+        if (st?.status === 'queued_batch' && (!profileId || st.profileId === profileId)) {
+          out.push({
+            jobId: f.replace(/\.state\.json$/, ''),
+            batchId: st.batchId,
+            batchStatus: st.batchStatus,
+            meetingId: st.meetingId,
+            title: st.title,
+            profileId: st.profileId,
+            updatedAtUtc: st.updatedAtUtc
+          });
+        }
+      } catch {}
+    }
+    return out.sort((a, b) => String(b.updatedAtUtc || '').localeCompare(String(a.updatedAtUtc || '')));
+  }
+
+  async pollBatchJob({ jobId } = {}) {
+    if (!this.stateDir) throw Error('state_dir_required');
+    const stateFile = path.join(this.stateDir, `${jobId}.state.json`);
+    if (!fs.existsSync(stateFile)) throw Error('batch_job_not_found');
+    const st = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+    if (st.status !== 'queued_batch') return st;
+
+    const batchProvider = this.audioProvider || this.provider;
+    if (!batchProvider || typeof batchProvider.fetchBatchResult !== 'function') {
+      throw Error('batch_provider_unavailable');
+    }
+    const fetched = await batchProvider.fetchBatchResult({
+      batchId: st.batchId,
+      inputFileId: st.inputFileId || null,
+      uploadedFileId: st.uploadedFileId || null
+    });
+
+    if (!fetched?.completed) {
+      if (fetched?.terminal) {
+        if (st.reservationId) {
+          this.budgetGuard.settle({ reservationId: st.reservationId, failed: true, errorCode: `batch_${fetched.status}` });
+        }
+        this._saveJobState(jobId, { ...st, status: 'failed', errorCode: `batch_${fetched.status}` });
+        return { status: 'failed', jobId, batchId: st.batchId, errorCode: `batch_${fetched.status}` };
+      }
+      this._saveJobState(jobId, { ...st, batchStatus: fetched?.status || st.batchStatus });
+      return { status: 'queued_batch', jobId, batchId: st.batchId, batchStatus: fetched?.status || st.batchStatus };
+    }
+
+    const rawVc = structuredClone(fetched.rawReport?.voiceCoach || {
+      status: 'evaluated',
+      subjectiveObservations: { dictionScore: 3.5, intonationScore: 3.5, sentenceEndingsQualityScore: 3.5, notes: [] }
+    });
+    if (Array.isArray(st.spanMappings) && st.spanMappings.length && Array.isArray(rawVc?.subjectiveObservations?.notes)) {
+      rawVc.subjectiveObservations.notes = remapSlicedNotesToOriginal(rawVc.subjectiveObservations.notes, st.spanMappings);
+    }
+    const combinedRaw = st.terraRawReport
+      ? { ...st.terraRawReport, voiceCoach: rawVc }
+      : (fetched.rawReport || { voiceCoach: rawVc });
+
+    const validatedReport = buildLocalCoachDraft({
+      meetingId: st.meetingId,
+      profileId: st.profileId,
+      mode: st.effectiveMode || 'audio_plus_transcript',
+      transcriptText: st.transcriptText || '',
+      userSpeaker: st.userSpeaker || 'Speaker 1',
+      durationMs: st.durationMs || 0,
+      acousticMetrics: st.vadMetrics || null,
+      rawAiReport: combinedRaw,
+      hasAudio: true,
+      previousReport: this._getLatestVaultReport(st.profileId)
+    });
+
+    if (st.reservationId) {
+      this.budgetGuard.settle({
+        reservationId: st.reservationId,
+        usage: fetched.usage || null,
+        failed: false,
+        reportId: validatedReport.reportId
+      });
+    }
+
+    const vaultPath = this.vault.saveEncryptedRecord({
+      profileId: st.profileId,
+      kind: 'reports',
+      recordId: `${st.meetingId}_${validatedReport.reportId}`,
+      payload: {
+        title: st.title || st.meetingId,
+        estimate: st.estimate || null,
+        speakerMinutesAnalyzed: st.audioDurationMinutes ?? null,
+        clipsCount: st.clipsCount || 1,
+        report: validatedReport
+      }
+    });
+
+    let notionSynced = false;
+    if (st.allowNotionSync && typeof this.notionSyncFn === 'function') {
+      await this.notionSyncFn({ profileId: st.profileId, meetingId: st.meetingId, report: validatedReport });
+      notionSynced = true;
+    }
+    if (typeof this.onProgressUpdated === 'function') {
+      await this.onProgressUpdated({ profileId: st.profileId, meetingId: st.meetingId, report: validatedReport });
+    }
+    this._saveJobState(jobId, {
+      status: 'completed',
+      profileId: st.profileId,
+      reportId: validatedReport.reportId,
+      batchId: st.batchId,
+      notionSynced
+    });
+    return { status: 'completed', jobId, batchId: st.batchId, report: validatedReport, vaultPath, notionSynced };
   }
 }

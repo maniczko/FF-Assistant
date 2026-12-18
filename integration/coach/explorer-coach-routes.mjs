@@ -10,11 +10,62 @@ import { spawn } from 'node:child_process';
 import { normalizeProfileId } from './profile-vault.mjs';
 import { summarizeProfileProgress } from './training-planner.mjs';
 import { preEstimateCoachCost } from './coach-budget-guard.mjs';
+import { inferProfileFromMetadata } from './coach-orchestrator.mjs';
+import { resolveDefaultDriveClientId } from './google-drive-oauth.mjs';
+import { findMatchingAudioByTimestamp, listLocalRecordingsInDirs } from './session-catalog.mjs';
 import { ingestManualMediaFile, extractAudioTrackWithWmf } from './manual-audio-source.mjs';
 import { computeVadAndAcoustics, readWavPcm16FromFile, compareVoiceAcoustics } from './vad-segmenter.mjs';
 import { runCoachBenchmark } from './benchmark-runner.mjs';
+import {
+  VOICE_BASELINE_KIND,
+  VOICE_DIAGNOSIS_TRIALS,
+  TRIAL_IDS,
+  READING_WORD_COUNT,
+  summarizeVoiceTrial,
+  buildVoiceBaselineProfile,
+  compareVoiceBaselines,
+  isRecalibrationDue
+} from './voice-baseline.mjs';
+import {
+  VOICE_WARMUP_KIND,
+  VOICE_WARMUP_RECORD_ID,
+  HUM_SYLLABLES,
+  VOICE_HYGIENE_CHECKLIST,
+  PHONIATRIC_ALERT,
+  planWarmup,
+  computeWarmthLowBandRatio,
+  emptyWarmupState,
+  recordSss,
+  recordHum,
+  recordHygiene,
+  recordWarmupSession,
+  summarizeWarmupState
+} from './voice-warmup.mjs';
 import { buildLocalCoachDraft } from './coach-report-engine.mjs';
+import {
+  VOICE_PROGRAM_KIND,
+  PROGRAM_STAGES,
+  EIGHT_STEP_LESSON,
+  STATION_CHECKLIST,
+  createProgramState,
+  computeProgramPosition,
+  adjustProgram,
+  buildDailySession,
+  recordProgramSession,
+  recordStationChecklist,
+  buildProgramCheckpoints
+} from './voice-program.mjs';
+import { ARTICULATION_EXERCISES, selectArticulationDrills } from './polish-orthophony.mjs';
 import { fetchFirefliesTranscriptDetail } from './fireflies-api-source.mjs';
+import {
+  SCORE_GENRES,
+  SCORE_INTENTS,
+  WPM_REFERENCE,
+  proposeScore,
+  parseScore,
+  findStressExceptions,
+  evaluateScoreReading
+} from './prosody-score.mjs';
 import {
   startDriveOAuthLoopback,
   loadDriveOAuthFromVault,
@@ -56,15 +107,82 @@ export const STREAM_DECK_ACTIONS = Object.freeze([
   'start_daily_drill'
 ]);
 
+const CAPTURE_SCRIPT = path.resolve('scripts/Start-WasapiCoachCapture.ps1');
+
+export function defaultCoachSpoolRoot() {
+  return process.env.LOCALAPPDATA
+    ? path.join(process.env.LOCALAPPDATA, 'FfAssistant-P0', 'coach-spool')
+    : path.join(os.tmpdir(), 'FfAssistant-coach-spool');
+}
+
+// FF-212: live state of the encrypted capture spool (segments, silence/mute, device loss) for the UI indicator.
+export function readCaptureSpoolStatus(spoolDir) {
+  if (!spoolDir) return null;
+  try {
+    const m = JSON.parse(fs.readFileSync(path.join(spoolDir, 'spool.json'), 'utf8').replace(/^﻿/, ''));
+    const events = Array.isArray(m.events) ? m.events : (m.events ? [m.events] : []);
+    const segments = Array.isArray(m.segments) ? m.segments : (m.segments ? [m.segments] : []);
+    return {
+      status: String(m.status || ''),
+      segments: segments.length,
+      silent: Boolean(m.silent),
+      deviceLost: Boolean(m.deviceLost),
+      levelSupported: m.levelSupported !== false,
+      updatedAtUtc: m.updatedAtUtc || null,
+      lastEvent: events.length ? events[events.length - 1] : null
+    };
+  } catch {
+    return null;
+  }
+}
+
+function isPidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); return true; } catch (err) { return err?.code === 'EPERM'; }
+}
+
+// FF-212: find spools left by a capture process that died (crash, reboot, killed) and assemble them.
+export function findInterruptedSpools(spoolRoot, { isAlive = isPidAlive } = {}) {
+  if (!spoolRoot || !fs.existsSync(spoolRoot)) return [];
+  const found = [];
+  for (const entry of fs.readdirSync(spoolRoot, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const dir = path.join(spoolRoot, entry.name);
+    try {
+      const m = JSON.parse(fs.readFileSync(path.join(dir, 'spool.json'), 'utf8').replace(/^﻿/, ''));
+      if (m.status === 'recording' && !isAlive(Number(m.pid))) found.push({ spoolDir: dir, manifest: m });
+    } catch {}
+  }
+  return found;
+}
+
+export function defaultRecoverSpool({ spoolDir, scriptPath = CAPTURE_SCRIPT }) {
+  return new Promise(resolveRec => {
+    const child = spawn('powershell.exe', [
+      '-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass',
+      '-File', scriptPath, '-RecoverSpoolDir', path.resolve(spoolDir), '-Json'
+    ], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+    let out = '';
+    child.stdout.on('data', chunk => { out += chunk; });
+    child.on('error', () => resolveRec({ ok: false, reason: 'recover_spawn_failed', spoolDir }));
+    child.on('exit', () => {
+      try { resolveRec(JSON.parse(out.trim())); } catch { resolveRec({ ok: false, reason: 'recover_output_invalid', spoolDir }); }
+    });
+  });
+}
+
 function defaultStartCapture({
+  profileId = '',
   wavPath,
   stopFlagPath,
+  spoolDir = '',
   maxSeconds = 300,
-  scriptPath = path.resolve('scripts/Start-WasapiCoachCapture.ps1')
+  scriptPath = CAPTURE_SCRIPT
 }) {
   fs.mkdirSync(path.dirname(wavPath), { recursive: true });
   fs.mkdirSync(path.dirname(stopFlagPath), { recursive: true });
   try { fs.rmSync(stopFlagPath, { force: true }); } catch {}
+  const resolvedSpool = path.resolve(spoolDir || `${wavPath}.spool`);
   const child = spawn('powershell.exe', [
     '-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass',
     '-File', scriptPath,
@@ -72,11 +190,13 @@ function defaultStartCapture({
     '-MaxSeconds', String(Math.max(5, Math.min(3600, Math.round(Number(maxSeconds) || 300)))),
     '-OutputWavPath', path.resolve(wavPath),
     '-StopFlagPath', path.resolve(stopFlagPath),
+    '-SpoolDir', resolvedSpool,
     '-Json'
-  ], { stdio: 'ignore', windowsHide: true });
+  ], { stdio: 'ignore', windowsHide: true, env: { ...process.env, FF_COACH_PROFILE_ID: String(profileId || '') } });
   return {
     pid: child.pid || null,
     wavPath: path.resolve(wavPath),
+    spoolDir: resolvedSpool,
     stopFlagPath: path.resolve(stopFlagPath),
     stop: async () => {
       fs.writeFileSync(stopFlagPath, 'stop', 'utf8');
@@ -88,7 +208,7 @@ function defaultStartCapture({
         const timer = setTimeout(() => {
           try { child.kill(); } catch {}
           resolveStop();
-        }, 5000);
+        }, 20000); // merging + decrypting long spools can take a few seconds; a kill leaves the spool for recovery
         child.once('exit', () => {
           clearTimeout(timer);
           resolveStop();
@@ -119,7 +239,9 @@ export function readCoachSettings(settingsPath) {
       ? path.join(process.env.LOCALAPPDATA, 'FfAssistant-P0', 'StreamDeck')
       : path.join(os.tmpdir(), 'FfAssistant-StreamDeck'),
     lastPurgeAtUtc: null,
-    lastPurgeDeletedCount: 0
+    lastPurgeDeletedCount: 0,
+    driveOauthClientId: '',
+    uiTheme: 'dark'
   };
   if (!settingsPath || !fs.existsSync(settingsPath)) return defaults;
   try {
@@ -130,7 +252,9 @@ export function readCoachSettings(settingsPath) {
       retentionDays: Number.isFinite(Number(raw?.retentionDays)) ? Math.max(0, Math.min(365, Math.round(Number(raw.retentionDays)))) : 7,
       streamDeckOutDir: raw?.streamDeckOutDir ? String(raw.streamDeckOutDir) : defaults.streamDeckOutDir,
       lastPurgeAtUtc: raw?.lastPurgeAtUtc || null,
-      lastPurgeDeletedCount: Number(raw?.lastPurgeDeletedCount || 0)
+      lastPurgeDeletedCount: Number(raw?.lastPurgeDeletedCount || 0),
+      driveOauthClientId: String(raw?.driveOauthClientId || '').trim(),
+      uiTheme: raw?.uiTheme === 'light' ? 'light' : 'dark'
     };
   } catch {
     return defaults;
@@ -146,7 +270,9 @@ export function writeCoachSettings(settingsPath, next) {
     retentionDays: Number.isFinite(Number(next?.retentionDays)) ? Math.max(0, Math.min(365, Math.round(Number(next.retentionDays)))) : 7,
     streamDeckOutDir: next?.streamDeckOutDir ? String(next.streamDeckOutDir) : null,
     lastPurgeAtUtc: next?.lastPurgeAtUtc || null,
-    lastPurgeDeletedCount: Number(next?.lastPurgeDeletedCount || 0)
+    lastPurgeDeletedCount: Number(next?.lastPurgeDeletedCount || 0),
+    driveOauthClientId: String(next?.driveOauthClientId || '').trim(),
+    uiTheme: next?.uiTheme === 'light' ? 'light' : 'dark'
   };
   fs.writeFileSync(settingsPath, JSON.stringify(safe, null, 2), 'utf8');
 }
@@ -255,13 +381,168 @@ export function createCoachApiHandler({
   driveListFn = listDriveRecordingsViaCli,
   driveDownloadFn = downloadDriveMp3ViaCli,
   mediaConvertFn = extractAudioTrackWithWmf,
-  captureStartFn = defaultStartCapture
+  captureStartFn = defaultStartCapture,
+  spoolRoot = null,
+  recoverSpoolFn = defaultRecoverSpool,
+  autoRecoverSpools = false
 } = {}) {
   let activeCapture = null;
   let lastTrainingWavPath = null;
+  const pendingVoiceTrials = new Map();
+  const readVoiceBaselineState = (profileId) => {
+    const ids = vault.listProfileRecordIds({ profileId, kind: VOICE_BASELINE_KIND }).sort();
+    const read = id => {
+      try { return vault.readEncryptedRecord({ profileId, kind: VOICE_BASELINE_KIND, recordId: id }); } catch { return null; }
+    };
+    const latest = ids.length ? read(ids[ids.length - 1]) : null;
+    const previous = ids.length > 1 ? read(ids[ids.length - 2]) : null;
+    return {
+      trials: VOICE_DIAGNOSIS_TRIALS,
+      pendingTrialIds: [...(pendingVoiceTrials.get(profileId)?.keys() || [])],
+      latest,
+      previous,
+      comparison: compareVoiceBaselines(previous, latest),
+      recalibrationDue: latest ? isRecalibrationDue(latest) : true,
+      historyCount: ids.length
+    };
+  };
+  // FF-256: 12-week programme state (encrypted, one record per profile) and its derived view.
+  const readProgramState = (profileId) => {
+    try { return vault.readEncryptedRecord({ profileId, kind: VOICE_PROGRAM_KIND, recordId: 'state' }); } catch { return null; }
+  };
+  const writeProgramState = (profileId, state) => vault.saveEncryptedRecord({ profileId, kind: VOICE_PROGRAM_KIND, recordId: 'state', payload: state });
+  const listBaselinesWithIds = (profileId) => vault.listProfileRecordIds({ profileId, kind: VOICE_BASELINE_KIND }).sort().map((id) => {
+    try { return { ...vault.readEncryptedRecord({ profileId, kind: VOICE_BASELINE_KIND, recordId: id }), recordId: id }; } catch { return null; }
+  }).filter(Boolean);
+  const readVoiceProgramView = (profileId) => {
+    const state = readProgramState(profileId);
+    const baselines = listBaselinesWithIds(profileId);
+    const latest = baselines[baselines.length - 1] || null;
+    return {
+      stages: PROGRAM_STAGES.map(s => ({ stage: s.stage, title: s.title, weeks: s.weeks, focus: s.focus })),
+      lesson: EIGHT_STEP_LESSON,
+      checklistItems: STATION_CHECKLIST,
+      checklist: state?.checklist || null,
+      started: Boolean(state?.startedAtUtc),
+      startedAtUtc: state?.startedAtUtc || null,
+      position: state ? computeProgramPosition(state) : null,
+      today: state?.startedAtUtc ? buildDailySession({ state, baseline: latest }) : null,
+      sessionsDone: state?.sessions?.length || 0,
+      lastSessionAtUtc: state?.sessions?.length ? state.sessions[state.sessions.length - 1].atUtc : null,
+      checkpoints: state?.startedAtUtc ? buildProgramCheckpoints({ state, baselines }) : null,
+      hasVoiceMap: Boolean(latest)
+    };
+  };
+  const readWarmupState = (profileId) => {
+    try {
+      const rec = vault.readEncryptedRecord({ profileId, kind: VOICE_WARMUP_KIND, recordId: VOICE_WARMUP_RECORD_ID });
+      if (rec?.kind === 'VoiceWarmupState') return { ...emptyWarmupState(profileId), ...rec };
+    } catch {}
+    return emptyWarmupState(profileId);
+  };
+  const writeWarmupState = (profileId, state) => vault.saveEncryptedRecord({
+    profileId,
+    kind: VOICE_WARMUP_KIND,
+    recordId: VOICE_WARMUP_RECORD_ID,
+    payload: state
+  });
+  const voiceWarmupPayload = (profileId, mode) => ({
+    plan: planWarmup(mode === 'quick' ? 'quick' : 'full'),
+    quickPlan: planWarmup('quick'),
+    humSyllables: HUM_SYLLABLES,
+    hygieneChecklist: VOICE_HYGIENE_CHECKLIST,
+    phoniatricAlert: PHONIATRIC_ALERT,
+    summary: summarizeWarmupState(readWarmupState(profileId)),
+    costUsd: 0
+  });
+  const effectiveSpoolRoot = spoolRoot || defaultCoachSpoolRoot();
+  const recoveredRecordings = [];
+  const recoverInterrupted = async () => {
+    const results = [];
+    for (const { spoolDir } of findInterruptedSpools(effectiveSpoolRoot)) {
+      let res;
+      try { res = await recoverSpoolFn({ spoolDir }); } catch { res = { ok: false, reason: 'recover_failed', spoolDir }; }
+      results.push(res);
+      if (res?.ok && res.outputPath) {
+        recoveredRecordings.push({ outputPath: res.outputPath, profileId: res.profileId || null, startedAtUtc: res.startedAtUtc || null });
+        if (!lastTrainingWavPath) lastTrainingWavPath = res.outputPath;
+      }
+    }
+    return results;
+  };
+  const recoveryReady = autoRecoverSpools ? recoverInterrupted().catch(() => []) : Promise.resolve([]);
   let settings = readCoachSettings(settingsPath);
+  // FF-254: per-profile A/B takes of articulation drills (server-held paths only, never from the request).
+  const drillTakes = new Map();
+  const articulationPayload = (profileId, latestReport) => {
+    const orth = latestReport?.polishCoach?.orthophony || null;
+    const recommended = orth?.recommendedDrillIds?.length
+      ? orth.recommendedDrillIds
+      : selectArticulationDrills(['sibilant_series', 'clusters', 'numerals']).map(d => d.id);
+    const takes = drillTakes.get(profileId) || null;
+    return {
+      exercises: ARTICULATION_EXERCISES,
+      recommendedDrillIds: recommended,
+      recommendedFromReport: Boolean(orth?.recommendedDrillIds?.length),
+      habits: orth?.habits || [],
+      takes: takes ? { drillId: takes.drillId, hasA: Boolean(takes.A), hasB: Boolean(takes.B) } : null,
+      costUsd: 0
+    };
+  };
   const sharedDriveTokenRef = driveTokenRef || { value: String(process.env.GOOGLE_DRIVE_ACCESS_TOKEN || '') };
   const resolvedHandoffPath = handoffPath || (settingsPath ? path.join(path.dirname(settingsPath), 'pending-handoff.json') : null);
+  // FF-255: reading-score "before/after" takes per profile (server-held recording paths only).
+  const scoreTakes = new Map();
+  const SCORE_KIND = 'prosody_scores';
+  const listScores = (profileId) => {
+    const out = [];
+    for (const id of vault.listProfileRecordIds({ profileId, kind: SCORE_KIND })) {
+      try {
+        const rec = vault.readEncryptedRecord({ profileId, kind: SCORE_KIND, recordId: id });
+        if (rec?.markup) out.push({ recordId: id, title: rec.title, genre: rec.genre, savedAtUtc: rec.savedAtUtc, stats: rec.stats, lastReading: rec.lastReading || null });
+      } catch {}
+    }
+    return out.sort((a, b) => String(b.savedAtUtc).localeCompare(String(a.savedAtUtc))).slice(0, 20);
+  };
+  const resolvedQueuePath = settingsPath ? path.join(path.dirname(settingsPath), 'post-meeting-queue.json') : null;
+  let memoryPostQueue = [];
+  const readPostQueue = () => {
+    if (!resolvedQueuePath) return [...memoryPostQueue];
+    if (!fs.existsSync(resolvedQueuePath)) return [];
+    try {
+      const parsed = JSON.parse(fs.readFileSync(resolvedQueuePath, 'utf8'));
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  };
+  const writePostQueue = items => {
+    const normalized = (Array.isArray(items) ? items : []).slice(0, 30);
+    memoryPostQueue = normalized;
+    if (!resolvedQueuePath) return;
+    try {
+      fs.mkdirSync(path.dirname(resolvedQueuePath), { recursive: true });
+      fs.writeFileSync(resolvedQueuePath, JSON.stringify(normalized, null, 2), 'utf8');
+    } catch {}
+  };
+  const summarizeQueueItem = item => ({
+    id: item.id,
+    title: item.title,
+    source: item.source,
+    profileId: item.profileId,
+    profileAmbiguous: Boolean(item.profileAmbiguous),
+    profileCandidates: Array.isArray(item.profileCandidates) ? item.profileCandidates : [],
+    endedAtUtc: item.endedAtUtc,
+    durationMinutes: item.durationMinutes,
+    hasAudio: Boolean(item.hasAudio),
+    matchedAudioName: item.matchedAudio?.name || (item.wavPath ? path.basename(item.wavPath) : null),
+    matchedDeltaMs: item.matchedAudio?.deltaMs ?? null,
+    transcriptLength: Number(item.transcriptLength || 0),
+    estimateUsd: item.estimateUsd ?? null,
+    fullSyncUsd: item.fullSyncUsd ?? null,
+    createdAtUtc: item.createdAtUtc,
+    status: item.status || 'pending'
+  });
   const readFreshHandoff = () => {
     if (!resolvedHandoffPath || !fs.existsSync(resolvedHandoffPath)) return null;
     try {
@@ -300,14 +581,23 @@ export function createCoachApiHandler({
     }
 
     if (action === 'get_recording_status') {
+      await recoveryReady;
       return {
         ok: true,
         recording: Boolean(activeCapture),
         activeProfileId: activeCapture?.profileId || null,
         startedAtUtc: activeCapture?.startedAtUtc || null,
         activeWavPath: activeCapture?.wavPath || null,
+        spool: activeCapture ? readCaptureSpoolStatus(activeCapture.spoolDir) : null,
+        recoveredRecordings: recoveredRecordings.slice(-5),
         lastTrainingWavPath
       };
+    }
+
+    if (action === 'recover_interrupted_recordings') {
+      await recoveryReady;
+      const results = await recoverInterrupted();
+      return { ok: true, results, recoveredRecordings: recoveredRecordings.slice(-5) };
     }
 
     const profileId = args.profileId ? normalizeProfileId(args.profileId) : 'prywatne';
@@ -315,10 +605,161 @@ export function createCoachApiHandler({
       throw Error('invalid_coach_profile');
     }
 
+    // FF-254: articulation drill base + A/B takes with local playback ($0.00).
+    if (action === 'get_articulation_drills') {
+      let latest = null;
+      const ids = vault.listProfileRecordIds({ profileId, kind: 'reports' }).filter(id => !String(id).startsWith('__'));
+      for (const id of ids) {
+        try {
+          const rec = vault.readEncryptedRecord({ profileId, kind: 'reports', recordId: id });
+          if (rec?.report && String(rec.report.generatedAtUtc || '') > String(latest?.generatedAtUtc || '')) latest = rec.report;
+        } catch {}
+      }
+      return { ok: true, ...articulationPayload(profileId, latest) };
+    }
+
+    if (action === 'save_drill_take') {
+      const take = String(args.take || '').toUpperCase();
+      if (take !== 'A' && take !== 'B') return { ok: false, reason: 'invalid_drill_take' };
+      const drillId = String(args.drillId || '');
+      if (!ARTICULATION_EXERCISES.some(ex => ex.id === drillId)) return { ok: false, reason: 'unknown_drill' };
+      if (!lastTrainingWavPath || !fs.existsSync(lastTrainingWavPath)) return { ok: false, reason: 'no_training_recording' };
+      const prev = drillTakes.get(profileId);
+      const entry = prev && prev.drillId === drillId ? { ...prev } : { drillId, A: null, B: null };
+      entry[take] = lastTrainingWavPath;
+      drillTakes.set(profileId, entry);
+      return { ok: true, drillId, hasA: Boolean(entry.A), hasB: Boolean(entry.B) };
+    }
+
+    if (action === 'resolve_drill_take') {
+      const take = String(args.take || '').toUpperCase();
+      const entry = drillTakes.get(profileId);
+      const p = entry && (take === 'A' || take === 'B') ? entry[take] : null;
+      return p && fs.existsSync(p) ? { ok: true, path: p } : { ok: false, reason: 'no_drill_take' };
+    }
+
+    if (action === 'compare_drill_takes') {
+      const entry = drillTakes.get(profileId);
+      if (!entry?.A || !entry?.B) return { ok: false, reason: 'drill_takes_incomplete' };
+      const a = readWavPcm16FromFile(entry.A);
+      const b = readWavPcm16FromFile(entry.B);
+      if (!a || !b) return { ok: false, reason: 'drill_take_unreadable' };
+      const before = computeVadAndAcoustics({ pcm16Samples: a.samples, sampleRateHz: a.sampleRateHz }).objectiveMetrics;
+      const after = computeVadAndAcoustics({ pcm16Samples: b.samples, sampleRateHz: b.sampleRateHz }).objectiveMetrics;
+      const pick = m => ({
+        syllableRateHz: m.syllableRateHz ?? null,
+        hesitationCount: m.hesitationCount ?? 0,
+        endingFadeCount: m.endingFadeCount ?? 0,
+        endingCadenceDropPct: m.endingCadenceDropPct ?? 0,
+        snrDb: m.snrDb ?? null,
+        qualityGrade: m.qualityGrade || null
+      });
+      return { ok: true, drillId: entry.drillId, before: pick(before), after: pick(after), costUsd: 0 };
+    }
+
+    // FF-255 / REQ-VC30: reading score editor ("Edytor Partytury"), local and $0.00.
+    if (action === 'get_score_editor') {
+      const takes = scoreTakes.get(profileId) || {};
+      return {
+        ok: true,
+        genres: SCORE_GENRES,
+        intents: SCORE_INTENTS,
+        wpmReference: WPM_REFERENCE,
+        history: listScores(profileId),
+        takes: { before: Boolean(takes.before), after: Boolean(takes.after) },
+        costUsd: 0
+      };
+    }
+
+    if (action === 'propose_score') {
+      const text = String(args.text || '').slice(0, 6000);
+      if (!text.trim()) return { ok: false, reason: 'score_text_required' };
+      const markup = proposeScore(text, { intent: args.intent || null });
+      return { ok: true, markup, parsed: parseScore(markup), stressHints: findStressExceptions(text), source: 'local_rules', costUsd: 0 };
+    }
+
+    if (action === 'parse_score') {
+      const markup = String(args.markup || '').slice(0, 8000);
+      const parsed = parseScore(markup);
+      const plain = parsed.sentences.flatMap(s => s.phrases.flatMap(p => p.words.map(w => w.text))).join(' ');
+      return { ok: true, parsed, stressHints: findStressExceptions(plain) };
+    }
+
+    if (action === 'save_score') {
+      const markup = String(args.markup || '').slice(0, 8000);
+      const parsed = parseScore(markup);
+      if (!parsed.stats.wordCount) return { ok: false, reason: 'score_empty' };
+      const recordId = args.recordId && /^sc-\d{15}$/.test(String(args.recordId)) ? String(args.recordId) : `sc-${String(Date.now()).padStart(15, '0')}`;
+      let lastReading = null;
+      try { lastReading = vault.readEncryptedRecord({ profileId, kind: SCORE_KIND, recordId })?.lastReading || null; } catch {}
+      vault.saveEncryptedRecord({
+        profileId,
+        kind: SCORE_KIND,
+        recordId,
+        payload: {
+          kind: 'ProsodyScore',
+          title: String(args.title || 'Partytura').slice(0, 120),
+          genre: String(args.genre || 'custom').slice(0, 40),
+          markup,
+          stats: parsed.stats,
+          savedAtUtc: new Date().toISOString(),
+          lastReading
+        }
+      });
+      return { ok: true, recordId, stats: parsed.stats, history: listScores(profileId) };
+    }
+
+    if (action === 'load_score') {
+      try {
+        const rec = vault.readEncryptedRecord({ profileId, kind: SCORE_KIND, recordId: String(args.recordId || '') });
+        if (rec?.markup) return { ok: true, recordId: String(args.recordId), ...rec };
+      } catch {}
+      return { ok: false, reason: 'score_not_found' };
+    }
+
+    if (action === 'save_score_take') {
+      const take = String(args.take || '');
+      if (take !== 'before' && take !== 'after') return { ok: false, reason: 'invalid_score_take' };
+      if (!lastTrainingWavPath || !fs.existsSync(lastTrainingWavPath)) return { ok: false, reason: 'no_training_recording' };
+      const entry = { ...(scoreTakes.get(profileId) || {}) };
+      entry[take] = lastTrainingWavPath;
+      scoreTakes.set(profileId, entry);
+      return { ok: true, take, before: Boolean(entry.before), after: Boolean(entry.after) };
+    }
+
+    if (action === 'resolve_score_take') {
+      const p = (scoreTakes.get(profileId) || {})[String(args.take || '')];
+      return p && fs.existsSync(p) ? { ok: true, path: p } : { ok: false, reason: 'no_score_take' };
+    }
+
+    if (action === 'evaluate_score_reading') {
+      const take = String(args.take || 'after');
+      const p = (scoreTakes.get(profileId) || {})[take];
+      if (!p) return { ok: false, reason: 'no_score_take' };
+      const pcm = readWavPcm16FromFile(p);
+      if (!pcm) return { ok: false, reason: 'score_take_unreadable' };
+      const analysis = computeVadAndAcoustics({ pcm16Samples: pcm.samples, sampleRateHz: pcm.sampleRateHz });
+      const reading = evaluateScoreReading({ markup: String(args.markup || ''), analysis });
+      if (args.recordId && /^sc-\d{15}$/.test(String(args.recordId))) {
+        try {
+          const rec = vault.readEncryptedRecord({ profileId, kind: SCORE_KIND, recordId: String(args.recordId) });
+          if (rec?.markup) {
+            vault.saveEncryptedRecord({
+              profileId,
+              kind: SCORE_KIND,
+              recordId: String(args.recordId),
+              payload: { ...rec, lastReading: { take, atUtc: new Date().toISOString(), overallWpm: reading.overallWpm, numericWpm: reading.numericWpm, contourMatchPct: reading.contourMatchPct, alignment: reading.alignment } }
+            });
+          }
+        } catch {}
+      }
+      return { ok: true, take, reading };
+    }
+
     if (action === 'get_progress') {
       const progress = summarizeProfileProgress({ vault, profileId });
       const benchmarks = trainingPlanner ? trainingPlanner.listBenchmarks({ profileId }) : [];
-      return { ok: true, progress, benchmarks };
+      return { ok: true, progress, benchmarks, voiceBaseline: readVoiceBaselineState(profileId) };
     }
 
     if (action === 'get_view_data') {
@@ -394,14 +835,24 @@ export function createCoachApiHandler({
         reportsIndex,
         activeRecordId: wantedRecordId,
         previousReportMeta,
+        articulation: (view === 'training_center' || view === 'polish_coach')
+          ? articulationPayload(profileId, activeRecord?.report)
+          : null,
         localAudioAvailable: Boolean(localAudioPath),
         pendingHandoff: readFreshHandoff(),
+        postMeetingQueue: readPostQueue().filter(q => (q.status || 'pending') === 'pending').map(summarizeQueueItem),
+        pendingBatchJobs: orchestrator && typeof orchestrator.listQueuedBatchJobs === 'function'
+          ? orchestrator.listQueuedBatchJobs({ profileId })
+          : [],
         coachSettings: {
           customAudioDirs: settings.customAudioDirs,
           detectedAudioDirs: resolvedDirs,
           retentionDays: settings.retentionDays,
           streamDeckOutDir: settings.streamDeckOutDir,
           lastPurgeAtUtc: settings.lastPurgeAtUtc,
+          uiTheme: settings.uiTheme || 'dark',
+          driveOauthClientId: settings.driveOauthClientId || '',
+          resolvedDriveClientId: resolveDefaultDriveClientId({ settings, vault }),
           driveTokenConfigured: Boolean(sharedDriveTokenRef.value) || driveOauthStatus.connected,
           driveOauthStatus,
           azureSpeechConfigured: Boolean(process.env.AZURE_SPEECH_KEY && process.env.AZURE_SPEECH_REGION)
@@ -419,11 +870,157 @@ export function createCoachApiHandler({
           .map(s => ({ id: s.id, kind: s.kind, label: s.label, clientHint: s.clientHint || '' })),
         recordingStatus: {
           recording: Boolean(activeCapture),
+          spool: activeCapture ? readCaptureSpoolStatus(activeCapture.spoolDir) : null,
           activeProfileId: activeCapture?.profileId || null,
           startedAtUtc: activeCapture?.startedAtUtc || null,
           lastTrainingWavPath
-        }
+        },
+        voiceBaseline: (view === 'training_center' || view === 'progress') ? readVoiceBaselineState(profileId) : null,
+        voiceProgram: (view === 'training_center' || view === 'progress' || view === 'voice_coach') ? readVoiceProgramView(profileId) : null,
+        voiceWarmup: view === 'training_center' ? voiceWarmupPayload(profileId, args.warmupMode) : null
       };
+    }
+
+    // FF-252: guided voice warm-up + voice hygiene. Local DSP only, no OpenAI budget ($0.00).
+    if (action === 'get_voice_warmup') {
+      return { ok: true, ...voiceWarmupPayload(profileId, args.warmupMode) };
+    }
+
+    if (action === 'save_sss_record') {
+      let result;
+      try {
+        result = recordSss(readWarmupState(profileId), args.seconds);
+      } catch (e) {
+        return { ok: false, reason: e.message };
+      }
+      writeWarmupState(profileId, result.state);
+      return { ok: true, isRecord: result.isRecord, sssBestSec: result.state.sssBestSec, costUsd: 0 };
+    }
+
+    if (action === 'analyze_hum') {
+      if (!args.recordingConsent) return { ok: false, reason: 'recording_consent_required', saved: false };
+      const syllable = String(args.syllable || '');
+      if (!HUM_SYLLABLES.includes(syllable)) return { ok: false, reason: 'invalid_hum_syllable' };
+      const wavPath = args.audioFilePath ? String(args.audioFilePath) : lastTrainingWavPath;
+      const pcm = wavPath ? readWavPcm16FromFile(wavPath) : null;
+      if (!pcm) return { ok: false, reason: 'no_hum_recording' };
+      const measurement = computeWarmthLowBandRatio({ pcm16Samples: pcm.samples, sampleRateHz: pcm.sampleRateHz });
+      if (measurement.warmthLowBandRatio === null) return { ok: false, reason: 'hum_too_quiet', measurement };
+      const result = recordHum(readWarmupState(profileId), { syllable, measurement });
+      writeWarmupState(profileId, result.state);
+      return { ok: true, measurement: result.entry, previous: result.previous, costUsd: 0 };
+    }
+
+    if (action === 'save_voice_hygiene') {
+      const state = recordHygiene(readWarmupState(profileId), { checks: args.checks || {}, date: args.date });
+      writeWarmupState(profileId, state);
+      return { ok: true, summary: summarizeWarmupState(state) };
+    }
+
+    if (action === 'complete_voice_warmup') {
+      const state = recordWarmupSession(readWarmupState(profileId), {
+        mode: args.warmupMode,
+        completedSteps: Array.isArray(args.completedSteps) ? args.completedSteps.map(String) : []
+      });
+      writeWarmupState(profileId, state);
+      return { ok: true, summary: summarizeWarmupState(state) };
+    }
+
+    // FF-251: 3-take voice diagnosis ("Mapa głosu"). Takes stay in memory until all 3 are analysed;
+    // only the finished, encrypted VoiceBaselineProfile is written to the profile vault.
+    // FF-256 / REQ-VC31: 12-week voice programme, daily 3-element session, checkpoints, station checklist.
+    if (action === 'get_voice_program') {
+      return { ok: true, voiceProgram: readVoiceProgramView(profileId) };
+    }
+
+    if (action === 'start_voice_program') {
+      const existing = readProgramState(profileId);
+      if (existing?.startedAtUtc && args.restart !== true) return { ok: false, reason: 'voice_program_already_started' };
+      const baselines = listBaselinesWithIds(profileId);
+      const state = createProgramState({ week0BaselineId: baselines.length ? baselines[baselines.length - 1].recordId : null });
+      if (existing?.checklist) state.checklist = existing.checklist;
+      writeProgramState(profileId, state);
+      return { ok: true, voiceProgram: readVoiceProgramView(profileId) };
+    }
+
+    if (action === 'adjust_voice_program') {
+      const state = readProgramState(profileId);
+      if (!state?.startedAtUtc) return { ok: false, reason: 'voice_program_not_started' };
+      writeProgramState(profileId, adjustProgram(state, Number(args.delta)));
+      return { ok: true, voiceProgram: readVoiceProgramView(profileId) };
+    }
+
+    if (action === 'complete_program_session') {
+      const state = readProgramState(profileId);
+      if (!state?.startedAtUtc) return { ok: false, reason: 'voice_program_not_started' };
+      try {
+        writeProgramState(profileId, recordProgramSession(state, { exerciseId: String(args.exerciseId || '') }));
+      } catch (e) {
+        return { ok: false, reason: e.message };
+      }
+      return { ok: true, voiceProgram: readVoiceProgramView(profileId) };
+    }
+
+    if (action === 'save_station_checklist') {
+      const state = recordStationChecklist(readProgramState(profileId) || { kind: 'VoiceProgramState', version: 1, sessions: [] }, { checkedIds: args.checkedIds });
+      writeProgramState(profileId, state);
+      return { ok: true, checklist: state.checklist };
+    }
+
+    if (action === 'get_voice_diagnosis') {
+      return { ok: true, ...readVoiceBaselineState(profileId) };
+    }
+
+    if (action === 'reset_voice_diagnosis') {
+      pendingVoiceTrials.delete(profileId);
+      return { ok: true, pendingTrialIds: [] };
+    }
+
+    if (action === 'analyze_voice_trial') {
+      if (!args.recordingConsent) {
+        pendingVoiceTrials.delete(profileId);
+        return { ok: false, reason: 'recording_consent_required', saved: false };
+      }
+      const trialId = String(args.trialId || '');
+      if (!TRIAL_IDS.includes(trialId)) return { ok: false, reason: 'unknown_voice_trial' };
+      const wavPath = args.audioFilePath ? String(args.audioFilePath) : lastTrainingWavPath;
+      const pcm = wavPath ? readWavPcm16FromFile(wavPath) : null;
+      if (!pcm) return { ok: false, reason: 'no_trial_recording' };
+      const analysis = computeVadAndAcoustics({ pcm16Samples: pcm.samples, sampleRateHz: pcm.sampleRateHz });
+      const trial = summarizeVoiceTrial({
+        trialId,
+        analysis,
+        wordCount: trialId === 'reading' ? READING_WORD_COUNT : null
+      });
+      const pending = pendingVoiceTrials.get(profileId) || new Map();
+      pending.set(trialId, trial);
+      pendingVoiceTrials.set(profileId, pending);
+      return {
+        ok: true,
+        trial,
+        pendingTrialIds: [...pending.keys()],
+        complete: TRIAL_IDS.every(id => pending.has(id))
+      };
+    }
+
+    if (action === 'save_voice_baseline') {
+      if (!args.recordingConsent) {
+        pendingVoiceTrials.delete(profileId);
+        return { ok: false, reason: 'recording_consent_required', saved: false };
+      }
+      const pending = pendingVoiceTrials.get(profileId);
+      const missing = TRIAL_IDS.filter(id => !pending?.has(id));
+      if (missing.length) return { ok: false, reason: 'voice_diagnosis_incomplete', missingTrialIds: missing };
+      const previous = readVoiceBaselineState(profileId).latest;
+      const baseline = buildVoiceBaselineProfile({ profileId, trials: [...pending.values()] });
+      vault.saveEncryptedRecord({
+        profileId,
+        kind: VOICE_BASELINE_KIND,
+        recordId: `vb-${String(Date.now()).padStart(15, '0')}`,
+        payload: baseline
+      });
+      pendingVoiceTrials.delete(profileId);
+      return { ok: true, saved: true, baseline, comparison: compareVoiceBaselines(previous, baseline) };
     }
 
     if (action === 'estimate_cost') {
@@ -528,7 +1125,7 @@ export function createCoachApiHandler({
       });
       const driveRes = args.includeDrive === false
         ? { ok: false, errorCode: 'drive_skipped', source: 'none', files: [] }
-        : await driveListFn();
+        : await driveListFn({ localDirs: getEffectiveAudioDirs(), driveAccessToken: sharedDriveTokenRef.value });
       const paired = pairSessionsWithDrive(ffRes.sessions, driveRes.files);
       const annotated = annotateSessionsWithVault({ sessions: paired, vault, profileId });
       const pendingCount = annotated.filter(s => s.isNewUnanalyzed).length;
@@ -553,7 +1150,7 @@ export function createCoachApiHandler({
       const ffRes = ffKey
         ? await fetchRecentFirefliesMetadata({ apiKey: ffKey, limit: Number(args.limit || 50), fetchImpl })
         : { ok: false, errorCode: 'fireflies_key_missing', sessions: [] };
-      const driveRes = await driveListFn();
+      const driveRes = await driveListFn({ localDirs: getEffectiveAudioDirs(), driveAccessToken: sharedDriveTokenRef.value });
       const paired = pairSessionsWithDrive(ffRes.sessions, driveRes.files);
       const annotated = annotateSessionsWithVault({ sessions: paired, vault, profileId });
       const pending = annotated.filter(s => s.isNewUnanalyzed);
@@ -637,12 +1234,31 @@ export function createCoachApiHandler({
           userSpeaker: String(args.userSpeaker || 'Speaker 1'),
           language: args.language === 'en' ? 'en' : 'pl',
           mode: audioFilePath ? 'audio_plus_transcript' : 'text_only',
-          executionMode: args.executionMode === 'sync' ? 'sync' : 'batch'
+          executionMode: args.executionMode === 'batch' ? 'batch' : 'sync'
         });
         return { ok: true, slicedDurationMin, audioFallbackReason, result };
       } finally {
         try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
       }
+    }
+
+    if (action === 'list_batch_jobs') {
+      return {
+        ok: true,
+        jobs: orchestrator && typeof orchestrator.listQueuedBatchJobs === 'function'
+          ? orchestrator.listQueuedBatchJobs({ profileId })
+          : []
+      };
+    }
+
+    if (action === 'poll_coach_batch') {
+      if (!orchestrator || typeof orchestrator.pollBatchJob !== 'function') {
+        throw Error('orchestrator_not_attached');
+      }
+      const jobId = String(args.jobId || '').trim();
+      if (!jobId) throw Error('batch_job_id_required');
+      const result = await orchestrator.pollBatchJob({ jobId });
+      return { ok: true, result };
     }
 
     if (action === 'get_training_due') {
@@ -667,6 +1283,9 @@ export function createCoachApiHandler({
         category: String(args.category || 'client_simulation'),
         prompt: String(args.prompt || ''),
         referenceAnswer: args.referenceAnswer ? String(args.referenceAnswer) : null,
+        passCriteria: args.passCriteria ? String(args.passCriteria) : null,
+        targetDurationSec: args.targetDurationSec !== undefined ? Number(args.targetDurationSec) : null,
+        referenceExcerpt: args.referenceExcerpt ? String(args.referenceExcerpt) : null,
         estimatedMinutes: Number(args.estimatedMinutes || 4),
         sourceReportId: args.sourceReportId ? String(args.sourceReportId) : null
       });
@@ -706,13 +1325,15 @@ export function createCoachApiHandler({
         const stamp = new Date().toISOString().replace(/[:.]/g, '-');
         const wavPath = path.join(recDir, `training-${profileId}-${stamp}.wav`);
         const stopFlagPath = path.join(os.tmpdir(), `ff-coach-stop-${crypto.randomUUID()}.flag`);
+        const spoolDir = path.join(effectiveSpoolRoot, path.basename(wavPath, '.wav'));
         const cap = captureStartFn({
           profileId,
           wavPath,
           stopFlagPath,
+          spoolDir,
           maxSeconds: Number(args.maxSeconds || 300)
         });
-        activeCapture = { ...cap, profileId, startedAtUtc: new Date().toISOString() };
+        activeCapture = { spoolDir, ...cap, profileId, startedAtUtc: new Date().toISOString() };
         return {
           ok: true,
           streamDeckAction: sdAction,
@@ -802,7 +1423,7 @@ export function createCoachApiHandler({
         const ffRes = ffKey
           ? await fetchRecentFirefliesMetadata({ apiKey: ffKey, limit: 25, fetchImpl })
           : { ok: false, sessions: [] };
-        const driveRes = await driveListFn();
+        const driveRes = await driveListFn({ localDirs: getEffectiveAudioDirs(), driveAccessToken: sharedDriveTokenRef.value });
         const paired = pairSessionsWithDrive(ffRes.sessions, driveRes.files);
         const annotated = annotateSessionsWithVault({ sessions: paired, vault, profileId });
         const candidate = annotated.find(s => s.isNewUnanalyzed && s.driveMp3) || annotated.find(s => s.isNewUnanalyzed) || null;
@@ -916,6 +1537,12 @@ export function createCoachApiHandler({
       if (args.driveAccessToken !== undefined) {
         sharedDriveTokenRef.value = String(args.driveAccessToken || '').trim();
       }
+      if (args.driveOauthClientId !== undefined) {
+        settings.driveOauthClientId = String(args.driveOauthClientId || '').trim();
+      }
+      if (args.uiTheme === 'dark' || args.uiTheme === 'light') {
+        settings.uiTheme = args.uiTheme;
+      }
       writeCoachSettings(settingsPath, settings);
       return {
         ok: true,
@@ -924,6 +1551,9 @@ export function createCoachApiHandler({
           detectedAudioDirs: getEffectiveAudioDirs(),
           retentionDays: settings.retentionDays,
           streamDeckOutDir: settings.streamDeckOutDir,
+          uiTheme: settings.uiTheme || 'dark',
+          driveOauthClientId: settings.driveOauthClientId || '',
+          resolvedDriveClientId: resolveDefaultDriveClientId({ settings, vault }),
           driveTokenConfigured: Boolean(sharedDriveTokenRef.value)
         }
       };
@@ -1041,11 +1671,17 @@ export function createCoachApiHandler({
     }
 
     if (action === 'connect_drive_oauth') {
-      const clientId = String(args.clientId || '').trim();
+      const clientId = resolveDefaultDriveClientId({
+        customClientId: args.clientId,
+        settings,
+        vault
+      });
       const clientSecret = String(args.clientSecret || '').trim();
       if (!clientId) {
         return { ok: false, reason: 'gdrive_oauth_client_id_required' };
       }
+      settings.driveOauthClientId = clientId;
+      writeCoachSettings(settingsPath, settings);
       const tokens = await oauthLoopbackFn({
         clientId,
         clientSecret,
@@ -1056,6 +1692,7 @@ export function createCoachApiHandler({
       return {
         ok: true,
         connected: true,
+        clientId,
         hasRefreshToken: Boolean(tokens.refreshToken),
         expiresAtUtc: tokens.expiresAtMs ? new Date(tokens.expiresAtMs).toISOString() : null
       };
@@ -1065,6 +1702,137 @@ export function createCoachApiHandler({
       clearDriveOAuthFromVault(vault);
       sharedDriveTokenRef.value = '';
       return { ok: true, connected: false };
+    }
+
+    if (action === 'auto_detect_drive_dirs') {
+      const dirs = getEffectiveAudioDirs();
+      const files = listLocalRecordingsInDirs({ dirs });
+      return {
+        ok: true,
+        detectedAudioDirs: dirs,
+        audioFilesCount: files.length,
+        sampleFiles: files.slice(0, 10)
+      };
+    }
+
+    if (action === 'enqueue_post_meeting_candidate') {
+      const candidateId = String(args.id || args.candidateId || crypto.randomUUID()).trim();
+      const rawWav = args.wavPath ? String(args.wavPath).trim() : '';
+      const wavExists = Boolean(rawWav && fs.existsSync(rawWav));
+      const transcriptText = String(args.transcriptText || args.text || '').trim();
+      const title = String(args.title || args.meetingTitle || (wavExists ? path.basename(rawWav) : 'Spotkanie')).trim();
+      const endedAtMs = args.endedAtMs
+        ? Number(args.endedAtMs)
+        : (args.endedAtUtc ? (Date.parse(String(args.endedAtUtc)) || Date.now()) : Date.now());
+      const profInfo = inferProfileFromMetadata({
+        explicitProfile: args.explicitProfile || args.profileId,
+        title,
+        fileName: wavExists ? path.basename(rawWav) : '',
+        attendees: Array.isArray(args.attendees) ? args.attendees : []
+      });
+      let effectiveWav = wavExists ? rawWav : null;
+      let matchedAudio = null;
+      if (!effectiveWav) {
+        const match = findMatchingAudioByTimestamp({
+          dirs: getEffectiveAudioDirs(),
+          targetTimestampMs: endedAtMs,
+          windowMinutes: Number(args.windowMinutes || 3)
+        });
+        if (match) {
+          effectiveWav = match.localPath || match.filePath;
+          matchedAudio = { source: 'local_drive_or_dir', filePath: effectiveWav, name: match.name, deltaMs: match.matchDiffMs };
+        }
+      }
+      let durationMinutes = Number(args.durationMinutes || 0);
+      if ((!Number.isFinite(durationMinutes) || durationMinutes <= 0) && effectiveWav && fs.existsSync(effectiveWav)) {
+        try {
+          durationMinutes = Number(ingestManualMediaFile({ filePath: effectiveWav }).durationMinutes || 0);
+        } catch {}
+      }
+      if (!Number.isFinite(durationMinutes) || durationMinutes <= 0) {
+        durationMinutes = Math.max(1, Math.round(Math.max(100, transcriptText.length) / 750));
+      }
+      let estimate = null;
+      if (budgetGuard) {
+        try {
+          estimate = preEstimateCoachCost({
+            config: budgetGuard.config,
+            modelId: args.modelId || budgetGuard.config.defaultModel,
+            audioMinutes: effectiveWav ? durationMinutes : 0,
+            textInputTokens: Math.max(400, Math.round(transcriptText.length / 3)),
+            maxOutputTokens: 2000
+          });
+        } catch {}
+      }
+      const item = {
+        id: candidateId,
+        title,
+        source: String(args.source || (effectiveWav ? 'local_audio' : 'desktop_session')),
+        profileId: profInfo.profileId,
+        profileAmbiguous: Boolean(profInfo.ambiguous),
+        profileCandidates: profInfo.matchedCandidates || [],
+        endedAtUtc: new Date(endedAtMs).toISOString(),
+        durationMinutes: Number(durationMinutes.toFixed(2)),
+        hasAudio: Boolean(effectiveWav),
+        wavPath: effectiveWav,
+        matchedAudio,
+        transcriptText,
+        transcriptLength: transcriptText.length,
+        estimateUsd: estimate?.selectedUsd ?? null,
+        fullSyncUsd: estimate?.fullSyncUsd ?? null,
+        createdAtUtc: new Date().toISOString(),
+        status: 'pending'
+      };
+      const existing = readPostQueue().filter(q => q.id !== item.id);
+      existing.unshift(item);
+      writePostQueue(existing);
+      return { ok: true, candidate: summarizeQueueItem(item) };
+    }
+
+    if (action === 'list_post_meeting_queue') {
+      const items = readPostQueue()
+        .filter(q => !args.onlyPending || (q.status || 'pending') === 'pending')
+        .filter(q => !args.filterByProfile || q.profileId === profileId)
+        .map(summarizeQueueItem);
+      return { ok: true, items };
+    }
+
+    if (action === 'dismiss_post_meeting_candidate') {
+      const candidateId = String(args.candidateId || args.id || '').trim();
+      const next = readPostQueue().filter(q => q.id !== candidateId);
+      writePostQueue(next);
+      return { ok: true, dismissedId: candidateId, remainingCount: next.length };
+    }
+
+    if (action === 'analyze_post_meeting_candidate') {
+      if (!orchestrator) throw Error('orchestrator_not_attached');
+      const candidateId = String(args.candidateId || args.id || '').trim();
+      if (!candidateId) throw Error('candidate_id_required');
+      const queue = readPostQueue();
+      const item = queue.find(q => q.id === candidateId);
+      if (!item) return { ok: false, reason: 'post_meeting_candidate_not_found' };
+      const recordingConsent = Boolean(args.recordingConsent);
+      const cloudAiAuthorized = Boolean(args.cloudAiAuthorized);
+      if (!recordingConsent || !cloudAiAuthorized) {
+        return { ok: false, reason: 'coach_consent_required' };
+      }
+      const targetProfile = args.profileId ? normalizeProfileId(args.profileId) : item.profileId;
+      const hasAudioFile = Boolean(item.wavPath && fs.existsSync(item.wavPath));
+      const result = await orchestrator.runPipeline({
+        meetingId: item.id,
+        title: item.title,
+        explicitProfile: targetProfile,
+        recordingConsent,
+        cloudAiAuthorized,
+        audioFilePath: hasAudioFile ? item.wavPath : null,
+        transcriptText: item.transcriptText || '',
+        language: args.language === 'en' ? 'en' : 'pl',
+        mode: hasAudioFile ? 'audio_plus_transcript' : 'text_only',
+        executionMode: args.executionMode === 'batch' ? 'batch' : 'sync',
+        modelId: args.modelId || undefined
+      });
+      writePostQueue(queue.filter(q => q.id !== candidateId));
+      return { ok: true, candidateId, analyzedProfileId: targetProfile, ...result };
     }
 
     throw Error(`unknown_coach_action:${action}`);

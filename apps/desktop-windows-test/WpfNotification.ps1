@@ -150,6 +150,43 @@ function global:New-FfBrandDrawingIcon {
     } catch {}
 }
 
+# Windows groups taskbar buttons by AppUserModelID. Without an explicit ID every
+# FF window inherits powershell.exe's identity, so the taskbar shows the
+# PowerShell icon even though the window itself carries the brand icon. Call this
+# before the first window is shown; the taskbar then uses the window's own icon.
+$global:FfTaskbarAppId = 'FfAssistant.Desktop.P0'
+
+function global:Initialize-FfAppIdentityInterop {
+    if ('FfAppIdentityWin32' -as [type]) { return $true }
+    try {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class FfAppIdentityWin32 {
+    [DllImport("shell32.dll", CharSet=CharSet.Unicode)] public static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
+    [DllImport("shell32.dll")] public static extern int GetCurrentProcessExplicitAppUserModelID(out IntPtr appId);
+    public static string Get() {
+        IntPtr p;
+        if (GetCurrentProcessExplicitAppUserModelID(out p) != 0 || p == IntPtr.Zero) { return null; }
+        try { return Marshal.PtrToStringUni(p); } finally { Marshal.FreeCoTaskMem(p); }
+    }
+}
+'@ -ErrorAction Stop
+        return $true
+    } catch { return $false }
+}
+
+function global:Set-FfProcessAppIdentity {
+    param([string]$AppId = $global:FfTaskbarAppId)
+    if (-not (Initialize-FfAppIdentityInterop)) { return $false }
+    try { return ([FfAppIdentityWin32]::SetCurrentProcessExplicitAppUserModelID($AppId) -eq 0) } catch { return $false }
+}
+
+function global:Get-FfProcessAppIdentity {
+    if (-not (Initialize-FfAppIdentityInterop)) { return }
+    try { return [FfAppIdentityWin32]::Get() } catch {}
+}
+
 function global:Get-FfBrandWpfImage {
     param([int]$Size = 32)
     $bytes = Get-FfBrandIconBytes
@@ -516,7 +553,10 @@ function global:ConvertFrom-FfInlineMarkdown {
             $rawUrl = $Matches[2]
             $parsedUri = $null
             if ([Uri]::TryCreate($rawUrl, [UriKind]::Absolute, [ref]$parsedUri) -and $parsedUri.Scheme -in @('http', 'https')) {
-                [void]$parts.Add(@{ text = $lbl; url = $parsedUri.AbsoluteUri; bold = $false; italic = $false; code = $false })
+                # FF-133: a model answer can carry a link planted in the transcript; the real host is always shown.
+                $linkHost = $parsedUri.IdnHost
+                $shown = if ($lbl.IndexOf($linkHost, [StringComparison]::OrdinalIgnoreCase) -ge 0) { $lbl } else { $lbl + ' (' + $linkHost + ')' }
+                [void]$parts.Add(@{ text = $shown; url = $parsedUri.AbsoluteUri; bold = $false; italic = $false; code = $false })
             } else {
                 [void]$parts.Add(@{ text = $tok; url = ''; bold = $false; italic = $false; code = $false })
             }
@@ -609,6 +649,7 @@ function global:Add-FfInlineRuns {
                 $linkRun = New-Object System.Windows.Documents.Run([string]$seg.text)
                 $link = New-Object System.Windows.Documents.Hyperlink($linkRun)
                 $link.NavigateUri = [Uri]$seg.url
+                $link.ToolTip = [string]$seg.url
                 $link.Foreground = New-FfWpfBrush '#93C5FD'
                 $link.Cursor = [System.Windows.Input.Cursors]::Hand
                 $link.Add_RequestNavigate({
@@ -2445,7 +2486,8 @@ function global:New-FfWpfMainSurface {
         [scriptblock]$OnToggleAutoMemory,
         [scriptblock]$OnResetMemory,
         [scriptblock]$OnViewMemory,
-        [scriptblock]$OnProductivity
+        [scriptblock]$OnProductivity,
+        [scriptblock]$OnSettings
     )
     Initialize-FfWpfRuntime
 
@@ -2646,6 +2688,7 @@ function global:New-FfWpfMainSurface {
               <Button x:Name="BtnKnowledge" Style="{StaticResource FfMainNavBtn}" Content="Wiedza" AutomationProperties.Name="Wiedza"/>
               <Button x:Name="BtnProductivity" Style="{StaticResource FfMainNavBtn}" Content="Produktywno&#x015B;&#x0107;" Visibility="Collapsed" AutomationProperties.Name="Produktywno&#x015B;&#x0107;"/>
               <Button x:Name="BtnEmotion" Style="{StaticResource FfMainNavBtn}" Content="Ton" AutomationProperties.Name="Ton wypowiedzi"/>
+              <Button x:Name="BtnSettings" Style="{StaticResource FfMainNavBtn}" Content="Ustawienia" AutomationProperties.Name="Ustawienia"/>
               <Button x:Name="BtnApiKey" Style="{StaticResource FfMainNavBtn}" Visibility="Collapsed" AutomationProperties.Name="Klucz API">
                 <StackPanel x:Name="BtnApiKeyInner" Orientation="Horizontal" VerticalAlignment="Center">
                   <Ellipse x:Name="ApiKeyDot" Width="7" Height="7" Fill="#8A5000" Margin="0,0,6,0" VerticalAlignment="Center"/>
@@ -2740,7 +2783,7 @@ function global:New-FfWpfMainSurface {
               </Border>
             </Grid>
 
-            <StackPanel x:Name="SessionRail" Grid.Row="2" VerticalAlignment="Top">
+            <StackPanel x:Name="SessionRail" Grid.Row="2" VerticalAlignment="Top" Visibility="Collapsed">
               <Border Style="{StaticResource FfMainCard}" Margin="0,0,0,12">
                 <StackPanel>
                   <TextBlock Style="{StaticResource FfMainHeading}" Text="Sterowanie sesj&#x0105;" Margin="0,0,0,8"/>
@@ -2856,6 +2899,10 @@ function global:New-FfWpfMainSurface {
         }
     }
     $btnKnowledge = $root.FindName('BtnKnowledge')
+    $btnSettings = $root.FindName('BtnSettings')
+    if ($null -ne $btnSettings) {
+        if ($OnSettings) { $btnSettings.Add_Click({ & $OnSettings }.GetNewClosure()) }
+    }
     $btnProductivity = $root.FindName('BtnProductivity')
     if ($null -ne $btnProductivity) {
         if ($IsDesktop -and $OnProductivity) {
@@ -2868,8 +2915,18 @@ function global:New-FfWpfMainSurface {
         if ($IsDesktop -and $OnSuggestions) {
             $suggest.Visibility = [System.Windows.Visibility]::Visible
             $menu = New-Object System.Windows.Controls.ContextMenu
-            $suggestionSettings = @{ Seconds = 60 }
+            # FF-119: restored from suggestion-profile.json; every change is saved at once.
+            $suggestionSettings = @{ Profile = (Read-FfSuggestionProfile); Refresh = $null }
+            $suggestionSettings.Seconds = [int]$suggestionSettings.Profile.seconds
             $categoryItems = @{}
+            $optionItems = New-Object System.Collections.ArrayList
+            $fieldLabels = [ordered]@{
+                level = [ordered]@{ Header = 'Poziom'; off = ('Wy' + [char]0x0142 + [char]0x0105 + 'czone'); offer = ('Propozycja (wysy' + [char]0x0142 + 'a po klikni' + [char]0x0119 + 'ciu)'); auto = ('Automatycznie (wysy' + [char]0x0142 + 'a od razu)') }
+                threshold = [ordered]@{ Header = ('Pr' + [char]0x00F3 + 'g'); strict = ('Ostro' + [char]0x017C + 'ny (tylko pytania i pro' + [char]0x015B + 'by)'); balanced = ('Zr' + [char]0x00F3 + 'wnowa' + [char]0x017C + 'ony'); sensitive = ('Czu' + [char]0x0142 + 'y (wi' + [char]0x0119 + 'cej propozycji)') }
+                detail = [ordered]@{ Header = ('Szczeg' + [char]0x00F3 + [char]0x0142 + 'owo' + [char]0x015B + [char]0x0107); brief = ('Kr' + [char]0x00F3 + 'tko'); standard = 'Standardowo'; detailed = ('Szczeg' + [char]0x00F3 + [char]0x0142 + 'owo') }
+                language = [ordered]@{ Header = ('J' + [char]0x0119 + 'zyk'); auto = 'Jak w rozmowie'; pl = 'Polski'; en = 'Angielski'; fr = 'Francuski' }
+            }
+            $levelShort = @{ off = ('wy' + [char]0x0142 + [char]0x0105 + 'czone'); offer = 'propozycja'; auto = 'automatycznie' }
             $catLabels = [ordered]@{
                 question = 'Pytania'
                 risk = 'Ryzyka'
@@ -2880,25 +2937,69 @@ function global:New-FfWpfMainSurface {
                 negotiation = 'Negocjacje i zakres (FF-194)'
                 english = ('Wsparcie EN na ' + [char]0x017C + 'ywo (opcja OFF dom.)')
             }
+            # Each category: its own level, threshold, detail and language (FF-119). The category item is
+            # checked when its level is not 'off'; changes apply from the next start of suggestions.
             foreach ($entry in $catLabels.GetEnumerator()) {
                 $item = New-Object System.Windows.Controls.MenuItem
-                $item.Header = $entry.Value
-                $item.IsCheckable = $true
-                $item.IsChecked = ($entry.Key -cne 'english')
-                $categoryItems[$entry.Key] = $item
+                $item.Tag = $entry.Value
+                $catKey = $entry.Key
+                foreach ($fEntry in $fieldLabels.GetEnumerator()) {
+                    $group = New-Object System.Windows.Controls.MenuItem
+                    $group.Header = $fEntry.Value.Header
+                    foreach ($oEntry in $fEntry.Value.GetEnumerator()) {
+                        if ($oEntry.Key -ceq 'Header') { continue }
+                        $opt = New-Object System.Windows.Controls.MenuItem
+                        $opt.Header = $oEntry.Value
+                        $opt.Tag = @{ Category = $catKey; Field = $fEntry.Key; Value = $oEntry.Key }
+                        $opt.Add_Click({
+                            param($sender, $e)
+                            $t = $sender.Tag
+                            $suggestionSettings.Profile.categories[$t.Category][$t.Field] = $t.Value
+                            [void](Save-FfSuggestionProfile $suggestionSettings.Profile)
+                            & $suggestionSettings.Refresh
+                        }.GetNewClosure())
+                        [void]$optionItems.Add($opt)
+                        [void]$group.Items.Add($opt)
+                    }
+                    [void]$item.Items.Add($group)
+                }
+                $categoryItems[$catKey] = $item
                 [void]$menu.Items.Add($item)
             }
             $period = New-Object System.Windows.Controls.MenuItem
             $periodPrefix = 'Odst' + [char]0x0119 + 'p odczytu'
-            $period.Header = ($periodPrefix + ' (60 s)')
             foreach ($s in @(30, 60, 180)) {
                 $item = New-Object System.Windows.Controls.MenuItem
                 $item.Header = "$s s"
                 $secVal = $s
-                $item.Add_Click({ $suggestionSettings.Seconds = $secVal; $period.Header = ($periodPrefix + ' (' + $secVal + ' s)') }.GetNewClosure())
+                $item.Add_Click({
+                    $suggestionSettings.Seconds = $secVal
+                    $suggestionSettings.Profile.seconds = $secVal
+                    [void](Save-FfSuggestionProfile $suggestionSettings.Profile)
+                    & $suggestionSettings.Refresh
+                }.GetNewClosure())
                 [void]$period.Items.Add($item)
             }
             [void]$menu.Items.Add($period)
+            $suggestionSettings.Refresh = {
+                $p = $suggestionSettings.Profile
+                foreach ($k in @($categoryItems.Keys)) {
+                    $lvl = [string]$p.categories[$k].level
+                    $categoryItems[$k].Header = ([string]$categoryItems[$k].Tag + ': ' + $levelShort[$lvl])
+                    $categoryItems[$k].IsChecked = ($lvl -cne 'off')
+                }
+                foreach ($o in $optionItems) {
+                    $o.IsChecked = ([string]$p.categories[$o.Tag.Category][$o.Tag.Field] -ceq $o.Tag.Value)
+                }
+                $period.Header = ($periodPrefix + ' (' + $suggestionSettings.Seconds + ' s)')
+            }.GetNewClosure()
+            & $suggestionSettings.Refresh
+            $suggestionArgs = {
+                $p = $suggestionSettings.Profile
+                $on = @($categoryItems.Keys | Where-Object { [string]$p.categories[$_].level -cne 'off' })
+                $autoCount = @($on | Where-Object { [string]$p.categories[$_].level -ceq 'auto' }).Count
+                return @(($on -join ','), (ConvertTo-FfSuggestionProfileArg $p), $autoCount)
+            }.GetNewClosure()
             $actionLabels = [ordered]@{
                 local = 'Rozpocznij lokalnie'
                 paid = ('Rozpocznij z OpenAI' + [char]0x2026)
@@ -2913,8 +3014,8 @@ function global:New-FfWpfMainSurface {
                 $item.Header = $entry.Value
                 $action = $entry.Key
                 $item.Add_Click({
-                    $enabled = @($categoryItems.Keys | Where-Object { $categoryItems[$_].IsChecked })
-                    & $OnSuggestions $action $suggestionSettings.Seconds ($enabled -join ',')
+                    $a = & $suggestionArgs
+                    & $OnSuggestions $action $suggestionSettings.Seconds $a[0] $a[1] $a[2]
                 }.GetNewClosure())
                 [void]$menu.Items.Add($item)
             }
@@ -2929,8 +3030,8 @@ function global:New-FfWpfMainSurface {
                 $pItem.Header = $pEntry.Value
                 $pAct = $pEntry.Key
                 $pItem.Add_Click({
-                    $enabled = @($categoryItems.Keys | Where-Object { $categoryItems[$_].IsChecked })
-                    & $OnSuggestions $pAct $suggestionSettings.Seconds ($enabled -join ',')
+                    $a = & $suggestionArgs
+                    & $OnSuggestions $pAct $suggestionSettings.Seconds $a[0] $a[1] $a[2]
                 }.GetNewClosure())
                 [void]$menu.Items.Add($pItem)
             }
@@ -2976,10 +3077,10 @@ function global:New-FfWpfMainSurface {
         $navigation.BorderThickness = if ($hasSidebar) { [Windows.Thickness]::new(0,0,1,0) } else { [Windows.Thickness]::new(0,0,0,1) }
         [Windows.Controls.Grid]::SetColumn($navigation, $(if ($hasSidebar) { 0 } else { 1 }))
         [Windows.Controls.Grid]::SetRow($workspace, $(if ($hasSidebar) { 0 } else { 1 }))
-        $railWidth = if ($hasRail) { 246 } else { 0 }
-        $railGap = if ($hasRail) { 14 } else { 0 }
-        $workspaceLayout.ColumnDefinitions[1].Width = [Windows.GridLength]::new($railGap)
-        $workspaceLayout.ColumnDefinitions[2].Width = [Windows.GridLength]::new($railWidth)
+        $railWidth = 0
+        $railGap = 0
+        $workspaceLayout.ColumnDefinitions[1].Width = [Windows.GridLength]::new(0)
+        $workspaceLayout.ColumnDefinitions[2].Width = [Windows.GridLength]::new(0)
         [Windows.Controls.Grid]::SetColumn($sessionRail, $(if ($hasRail) { 2 } else { 0 }))
         [Windows.Controls.Grid]::SetRow($sessionRail, $(if ($hasRail) { 0 } else { 2 }))
         [Windows.Controls.Grid]::SetRowSpan($sessionRail, $(if ($hasRail) { 2 } else { 1 }))
@@ -3042,6 +3143,11 @@ function global:New-FfWpfMainSurface {
     Set-FfWpfBtnIconText -Button $btnCommands -IconName 'sliders' -Text 'Polecenia' -UseButtonForeground -IconSize 11
     Set-FfWpfBtnIconText -Button $btnEmotion -IconName 'wave' -Text 'Ton' -UseButtonForeground -IconSize 11
     Set-FfWpfBtnIconText -Button $btnKnowledge -IconName 'book' -Text 'Wiedza' -UseButtonForeground -IconSize 11
+    if ($null -ne $btnSettings) {
+        Set-FfWpfBtnIconText -Button $btnSettings -IconName 'sliders' -Text 'Ustawienia' -UseButtonForeground -IconSize 11
+        [Windows.Automation.AutomationProperties]::SetName($btnSettings, 'Ustawienia')
+        $btnSettings.ToolTip = 'Sterowanie sesja, klucze API i diagnostyka polaczen'
+    }
     if ($null -ne $btnProductivity) {
         Set-FfWpfBtnIconText -Button $btnProductivity -IconName 'check' -Text ('Produktywno' + [char]0x015B + [char]0x0107) -UseButtonForeground -IconSize 11
         [Windows.Automation.AutomationProperties]::SetName($btnProductivity, ('Produktywno' + [char]0x015B + [char]0x0107))
@@ -3596,10 +3702,13 @@ function global:New-FfWpfMainSurface {
             BtnCommands = $btnCommands
             BtnApiKey = $btnApiKey
             BtnEmotion = $btnEmotion
+            BtnSettings = $btnSettings
             BtnCalendar = $calendarButton
             BtnCoach = $btnCoach
             BtnKnowledge = $btnKnowledge
             BtnProductivity = $btnProductivity
+            SessionRail = $sessionRail
+            WorkspaceLayout = $workspaceLayout
             BtnSuggestions = $suggest
             BtnMinimizeTray = $btnMinimizeTray
             BtnDiagFireflies = $btnDiagFireflies
@@ -3749,6 +3858,176 @@ function global:New-FfWpfMemoryTimelineWindow {
     & 'New-FfWpfMemoryTimelineWindow' @PSBoundParameters
 }
 
+# FF-119: per-category suggestion profile (level, threshold, detail, language) and the read interval.
+# Mirrors integration/live/suggestion-profile.mjs; the worker normalises it again. Saved on every change,
+# restored on start. A missing or damaged file gives the defaults (and is not overwritten until a change).
+function global:Get-FfSuggestionProfileSchema {
+    return [ordered]@{
+        Categories = @('question','risk','action','conflict','reply','language','negotiation','english')
+        level = @('off','offer','auto')
+        threshold = @('strict','balanced','sensitive')
+        detail = @('brief','standard','detailed')
+        language = @('auto','pl','en','fr')
+        Seconds = @(30,60,180)
+    }
+}
+function global:Get-FfSuggestionProfilePath {
+    if (-not [string]::IsNullOrWhiteSpace($env:FF_SUGGESTION_PROFILE_FILE)) { return [string]$env:FF_SUGGESTION_PROFILE_FILE }
+    return (Join-Path (Join-Path $env:LOCALAPPDATA 'FfAssistant-P0') 'suggestion-profile.json')
+}
+function global:ConvertTo-FfSuggestionProfile {
+    param($Raw)
+    $schema = Get-FfSuggestionProfileSchema
+    $get = {
+        param($o, [string]$k)
+        if ($o -is [System.Collections.IDictionary]) { if ($o.Contains($k)) { return $o[$k] } else { return $null } }
+        if ($null -ne $o -and $o -isnot [string] -and $o -isnot [array] -and $null -ne $o.PSObject.Properties[$k]) { return $o.$k }
+        return $null
+    }
+    $cats = & $get $Raw 'categories'
+    $secondsRaw = & $get $Raw 'seconds'
+    $seconds = 60
+    if (($secondsRaw -is [int] -or $secondsRaw -is [long]) -and [int]$secondsRaw -in $schema.Seconds) { $seconds = [int]$secondsRaw }
+    $out = [ordered]@{}
+    foreach ($c in $schema.Categories) {
+        $e = & $get $cats $c
+        $entry = [ordered]@{}
+        foreach ($field in @('level','threshold','detail','language')) {
+            $fallback = switch ($field) { 'level' { if ($c -ceq 'english') { 'off' } else { 'offer' } } 'threshold' { 'balanced' } 'detail' { 'standard' } default { 'auto' } }
+            $v = & $get $e $field
+            $entry[$field] = if ($v -is [string] -and $schema[$field] -ccontains $v) { $v } else { $fallback }
+        }
+        $out[$c] = $entry
+    }
+    return [ordered]@{ version = 1; seconds = $seconds; categories = $out }
+}
+function global:Read-FfSuggestionProfile {
+    param([string]$Path = (Get-FfSuggestionProfilePath))
+    try {
+        if ((Test-Path -LiteralPath $Path -PathType Leaf) -and (Get-Item -LiteralPath $Path).Length -le 65536) {
+            $raw = [IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8) | ConvertFrom-Json -ErrorAction Stop
+            if ($null -ne $raw -and $raw.PSObject.Properties['version'] -and $raw.version -eq 1) { return (ConvertTo-FfSuggestionProfile $raw) }
+        }
+    } catch { }
+    return (ConvertTo-FfSuggestionProfile $null)
+}
+function global:Save-FfSuggestionProfile {
+    param($SuggestionProfile, [string]$Path = (Get-FfSuggestionProfilePath))
+    try {
+        $dir = Split-Path -Parent $Path
+        if ($dir -and -not (Test-Path -LiteralPath $dir)) { [void](New-Item -ItemType Directory -Path $dir -Force) }
+        $json = (ConvertTo-FfSuggestionProfile $SuggestionProfile) | ConvertTo-Json -Depth 5 -Compress
+        $tmp = $Path + '.tmp'
+        [IO.File]::WriteAllText($tmp, $json, (New-Object Text.UTF8Encoding $false))
+        Move-Item -LiteralPath $tmp -Destination $Path -Force
+        return $true
+    } catch { return $false }
+}
+function global:ConvertTo-FfSuggestionProfileArg {
+    param($SuggestionProfile)
+    $json = (ConvertTo-FfSuggestionProfile $SuggestionProfile) | ConvertTo-Json -Depth 5 -Compress
+    return [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($json))
+}
+
+# FF-116: discreet "prepare a hint?" offer. A small translucent pill in the corner that never takes
+# focus and disappears on its own. Clicking "Przygotuj" is the only way the utterance is sent.
+function global:Get-FfOfferCategoryLabel {
+    param([string]$Category)
+    $e = [char]0x0119
+    switch ($Category) {
+        'question' { return 'Pytanie' }
+        'reply' { return 'Pytanie do Ciebie' }
+        'action' { return "Zadanie lub termin" }
+        'risk' { return 'Ryzyko' }
+        'conflict' { return "Sprzeczno" + [char]0x015B + [char]0x0107 }
+        'language' { return "J${e}zyk" }
+        'negotiation' { return 'Negocjacje' }
+        'english' { return 'English' }
+        default { return 'Sugestia' }
+    }
+}
+
+function global:New-FfWpfOfferPill {
+    param(
+        [scriptblock]$OnAccept,
+        [scriptblock]$OnDismiss
+    )
+    Initialize-FfWpfRuntime
+    $xaml = @"
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="FF Assistant - propozycja" WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        ResizeMode="NoResize" SizeToContent="WidthAndHeight" ShowInTaskbar="False" ShowActivated="False" Topmost="True"
+        Focusable="False" Opacity="0.9">
+  <Border x:Name="PillBorder" CornerRadius="15" Background="#E615172D" BorderBrush="#524199" BorderThickness="1" Padding="10,5,6,5" Margin="6">
+    <StackPanel Orientation="Horizontal">
+      <Ellipse Width="7" Height="7" Fill="#A78BFA" VerticalAlignment="Center" Margin="0,0,8,0"/>
+      <TextBlock x:Name="PillText" Foreground="#D8D4F2" FontSize="12" VerticalAlignment="Center" Margin="0,0,10,0"/>
+      <Button x:Name="AcceptBtn" Focusable="False" Cursor="Hand" Padding="9,2" Margin="0,0,4,0" FontSize="11.5" FontWeight="SemiBold"
+              Foreground="#FFFFFF" Background="#6D4AE0" BorderThickness="0"/>
+      <Button x:Name="DismissBtn" Focusable="False" Cursor="Hand" Padding="6,1" FontSize="12" Foreground="#9A94C4" Background="Transparent" BorderThickness="0" Content="x"/>
+    </StackPanel>
+  </Border>
+</Window>
+"@
+    $reader = New-Object System.Xml.XmlNodeReader ([xml]$xaml)
+    $win = [Windows.Markup.XamlReader]::Load($reader)
+    $pillText = $win.FindName('PillText')
+    $acceptBtn = $win.FindName('AcceptBtn')
+    $dismissBtn = $win.FindName('DismissBtn')
+    $acceptBtn.Content = 'Przygotuj'
+    $acceptBtn.ToolTip = "Wy" + [char]0x015B + "lij ten fragment rozmowy do AI i przygotuj podpowied" + [char]0x017A
+    $dismissBtn.ToolTip = 'Zamknij propozycje'
+    $ctx = @{ Window = $win; OfferId = ''; Handle = [IntPtr]::Zero; Shown = $false }
+    $timer = New-Object System.Windows.Threading.DispatcherTimer
+    $win.Add_SourceInitialized({
+        $ctx.Handle = (New-Object System.Windows.Interop.WindowInteropHelper($win)).Handle
+        [FfWpfPopupWin32]::SetNoActivate($ctx.Handle, $true)
+    }.GetNewClosure())
+    $hide = {
+        $timer.Stop()
+        $ctx.OfferId = ''
+        if ($ctx.Shown) { $win.Hide(); $ctx.Shown = $false }
+    }.GetNewClosure()
+    $timer.Add_Tick({ & $hide }.GetNewClosure())
+    $acceptBtn.Add_Click({
+        $id = $ctx.OfferId
+        & $hide
+        if ($id -and $OnAccept) { & $OnAccept $id }
+    }.GetNewClosure())
+    $dismissBtn.Add_Click({
+        $id = $ctx.OfferId
+        & $hide
+        if ($id -and $OnDismiss) { & $OnDismiss $id }
+    }.GetNewClosure())
+    $show = {
+        param([string]$OfferId, [string]$Category, [int]$Seconds = 30)
+        if (-not $OfferId) { return }
+        $ctx.OfferId = $OfferId
+        $pillText.Text = (Get-FfOfferCategoryLabel $Category) + ' ' + [char]0x00B7 + ' przygotowa' + [char]0x0107 + ' podpowied' + [char]0x017A + '?'
+        if (-not $ctx.Shown) {
+            $win.Show(); $ctx.Shown = $true
+        }
+        $win.UpdateLayout()
+        $area = [System.Windows.SystemParameters]::WorkArea
+        $win.Left = $area.Right - $win.ActualWidth - 16
+        $win.Top = $area.Bottom - $win.ActualHeight - 16
+        $timer.Stop()
+        $timer.Interval = [TimeSpan]::FromSeconds([Math]::Max(1, [Math]::Min(120, $Seconds)))
+        $timer.Start()
+    }.GetNewClosure()
+    $withdraw = {
+        param([string]$OfferId)
+        if (-not $OfferId -or $OfferId -ceq $ctx.OfferId) { & $hide }
+    }.GetNewClosure()
+    return @{
+        Context = $ctx
+        Show = $show
+        Withdraw = $withdraw
+        Hide = $hide
+        Close = { & $hide; try { $win.Close() } catch {} }.GetNewClosure()
+    }
+}
 function global:Show-FfWpfClipboardActionDialog {
     param(
         $OwnerForm = $null,
