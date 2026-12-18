@@ -157,9 +157,9 @@ function indexDialog(){const out=dialog('Indeksowanie treści'),list=filtered();
     for(const m of list){if(stop||!$('dialog').open)break;progress.textContent='Odczyt '+(done+1)+' / '+list.length;try{await api('detail',{id:m.id,full:true});}catch(e){errors++;if(/unauthorized|offline|unavailable|rate_limited/.test(e.message))stop=true;}done++;}
     progress.textContent='Odczytano: '+(done-errors)+' · Błędy: '+errors;await reload(false);},'accent');out.append(start,cancel,progress);}
 async function reload(initial){const s=await api('state');rows=s.rows;status=s;
-  if(initial&&s.prefs)Object.assign(p,s.prefs);if(isEmbedded&&!sessionStorage.getItem('ff-cal-embedded-theme'))p.theme='light';p.filters||={};$('query').value=p.filters.q||'';
+  if(initial&&s.prefs)Object.assign(p,s.prefs);if(initial&&isEmbedded&&!p.modeChosen&&matchMedia('(max-width: 700px)').matches)p.mode='list';if(isEmbedded&&!sessionStorage.getItem('ff-cal-embedded-theme'))p.theme='light';p.filters||={};$('query').value=p.filters.q||'';
   selection=new Set([...selection].filter(id=>rows.some(r=>r.id===id)));renderFilters();updateStatus();if(p.filters.q)await search();else render();}
-$('views').onclick=e=>{if(e.target.dataset.mode){p.mode=e.target.dataset.mode;save();closePanel();}};
+$('views').onclick=e=>{if(e.target.dataset.mode){p.mode=e.target.dataset.mode;p.modeChosen=true;save();closePanel();}};
 for(const [id,direction] of [['prev',-1],['next',1]])$(id).onclick=()=>{p.day=p.mode==='week'?plus(p.day,7*direction):month(p.day,direction);save();closePanel();};
 $('today').onclick=()=>{p.day=today();save();showDay(p.day);};
 $('theme').onclick=()=>{p.theme=p.theme==='dark'?'light':'dark';if(isEmbedded)sessionStorage.setItem('ff-cal-embedded-theme',p.theme);save();render();};

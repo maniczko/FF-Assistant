@@ -70,14 +70,8 @@ header {
   background:var(--card);
   border-bottom:1px solid var(--line)
 }
+/* Inside FF Assistant the app owns the brand, navigation and settings: no second header. */
 :root[data-embedded="1"] header {
-  background:transparent;
-  border-bottom:0;
-  padding:6px clamp(16px,3vw,32px) 0;
-  justify-content:flex-end
-}
-:root[data-embedded="1"] header .brand,
-:root[data-embedded="1"] header a.nav-link {
   display:none
 }
 .brand {
@@ -235,8 +229,7 @@ nav button {
 }
 .grid {
   display:grid;
-  grid-template-columns:repeat(7,minmax(0,1fr));
-  min-width:575px
+  grid-template-columns:repeat(7,minmax(0,1fr))
 }
 .weekday {
   font-size:12px;
@@ -471,10 +464,31 @@ textarea {
     max-width:45%
   }
 }
-@media(max-width:520px) {
+@media(max-width:700px) {
   .heading {
     align-items:flex-start;
-    flex-direction:column
+    flex-direction:column;
+    gap:8px
+  }
+  .heading-tools {
+    justify-content:flex-start
+  }
+  .navigation h2 {
+    margin:0 8px 0 4px;
+    font-size:18px
+  }
+  .weekday {
+    padding:9px 6px
+  }
+  .cell {
+    padding:5px 3px
+  }
+  .event {
+    font-size:11px;
+    padding:2px 4px
+  }
+  .event time {
+    display:block
   }
 }
 @media(prefers-reduced-motion:reduce) {

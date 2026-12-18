@@ -238,6 +238,49 @@ try {
   assert.equal(embReport.brandVisible, false, 'Embedded mode must hide duplicate brand header');
   assert.equal(embReport.backLinkVisible, false, 'Embedded mode must hide duplicate back link');
 
+  // FF Assistant at 150% scaling gives the embedded pages about 505-560 CSS px and, in a 780x680 px
+  // window, 266 px of height (measured). The WebView is fitted to that visible area, so each page
+  // must scroll as one and never be wider than the view.
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 520, height: 266, deviceScaleFactor: 1, mobile: false });
+  await new Promise((r) => setTimeout(r, 400));
+  const narrowCoach = await evalJs(`(() => {
+    const sidebar = document.getElementById('coachSidebar');
+    return {
+      sidebarScrolls: sidebar.scrollHeight > sidebar.clientHeight + 2,
+      navDirection: getComputedStyle(document.getElementById('coachNav')).flexDirection,
+      horizontalOverflow: document.documentElement.scrollWidth > window.innerWidth + 1
+    };
+  })()`);
+  assert.equal(narrowCoach.sidebarScrolls, false, 'Embedded Coach at 520 px: view list has its own scrollbar');
+  assert.equal(narrowCoach.navDirection, 'row', 'Embedded Coach at 520 px: view list must wrap as a strip');
+  assert.equal(narrowCoach.horizontalOverflow, false, 'Embedded Coach at 520 px overflows horizontally');
+
+  await cdp('Page.navigate', { url: baseUrl.replace('/#', '/?embedded=1#') });
+  const calDeadline = Date.now() + 8000;
+  while (Date.now() < calDeadline && !(await evalJs(`!!document.querySelector('#views button.active')`))) await new Promise((r) => setTimeout(r, 120));
+  const narrowCalendar = await evalJs(`(async () => {
+    const out = {
+      headerShown: getComputedStyle(document.querySelector('header')).display !== 'none',
+      defaultMode: document.querySelector('#views button.active')?.dataset.mode
+    };
+    document.querySelector('#views [data-mode=month]').click();
+    await new Promise((r) => setTimeout(r, 150));
+    const canvas = document.getElementById('canvas');
+    const days = canvas.querySelectorAll('.weekday');
+    out.weekdays = days.length;
+    out.lastDayInside = days.length === 7 && days[6].getBoundingClientRect().right <= canvas.getBoundingClientRect().right + 1;
+    out.canvasScrolls = canvas.scrollWidth > canvas.clientWidth + 1;
+    out.horizontalOverflow = document.documentElement.scrollWidth > window.innerWidth + 1;
+    return out;
+  })()`);
+  assert.equal(narrowCalendar.headerShown, false, 'Embedded Calendar must not show its own header with a second Settings');
+  assert.equal(narrowCalendar.defaultMode, 'list', 'Embedded Calendar at 520 px must open in the List view');
+  assert.equal(narrowCalendar.weekdays, 7, 'Month view must render 7 weekdays');
+  assert.equal(narrowCalendar.lastDayInside, true, 'Month view at 520 px cuts Sunday');
+  assert.equal(narrowCalendar.canvasScrolls, false, 'Month view at 520 px scrolls sideways');
+  assert.equal(narrowCalendar.horizontalOverflow, false, 'Embedded Calendar at 520 px overflows horizontally');
+  await cdp('Emulation.clearDeviceMetricsOverride');
+
   // Also test Calendar UI (/#)
   await cdp('Page.navigate', { url: baseUrl });
   await new Promise((r) => setTimeout(r, 1200));
