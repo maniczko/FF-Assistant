@@ -12,7 +12,11 @@ function global:New-FfUnifiedEditorView {
         [scriptblock]$OnApply,
         [scriptblock]$OnTone,
         [scriptblock]$CalendarFactory,
-        [scriptblock]$CalendarFallback
+        [scriptblock]$CalendarFallback,
+        [scriptblock]$CoachFallback,
+        [scriptblock]$OnSettingsOpenAiKey,
+        [scriptblock]$OnSettingsFirefliesKey,
+        [scriptblock]$OnSettingsBudget
     )
     . (Join-Path $Root 'scripts\EmbeddedCommandEditor.ps1')
     $workspace = $Surface.Root.FindName('MainWorkspace')
@@ -23,7 +27,7 @@ function global:New-FfUnifiedEditorView {
     [Windows.Controls.Grid]::SetColumn($page, 1)
     [Windows.Controls.Grid]::SetRow($page, [Windows.Controls.Grid]::GetRow($workspace))
     [void]$shell.Children.Add($page)
-    $state = [pscustomobject]@{ Editor = $null; IsOpen = $false; IsKnowledge = $false; IsTone = $false; IsCalendar = $false; KnowledgeView = $null; ToneView = $null; Calendar = $null }
+    $state = [pscustomobject]@{ Editor = $null; IsOpen = $false; IsKnowledge = $false; IsTone = $false; IsCalendar = $false; IsCoach = $false; IsProductivity = $false; IsSettings = $false; KnowledgeView = $null; ProductivityView = $null; SettingsView = $null; ToneView = $null; Calendar = $null }
     $navItems = $Surface.Root.FindName('MainNavItems')
     $markNavigation = {
         param([string]$active)
@@ -31,9 +35,11 @@ function global:New-FfUnifiedEditorView {
             assistant = if ($navItems -and $navItems.Children.Count -gt 0) { $navItems.Children[0] } else { $null }
             commands = $Surface.Root.FindName('BtnCommands')
             calendar = $Surface.Root.FindName('BtnCalendar')
+            coach = $Surface.Root.FindName('BtnCoach')
             knowledge = $Surface.Root.FindName('BtnKnowledge')
             productivity = $Surface.Root.FindName('BtnProductivity')
             tone = $Surface.Root.FindName('BtnEmotion')
+            settings = $Surface.Root.FindName('BtnSettings')
         }
         foreach ($key in $entries.Keys) {
             $button = $entries[$key]
@@ -52,7 +58,7 @@ function global:New-FfUnifiedEditorView {
             if ($null -eq $state.Editor) {
                 $state.Editor = New-FfEmbeddedCommandEditor -Root $Root -ConfigPath $ConfigPath -AskOnLeave $AskOnLeave -OwnerForm $OwnerForm -OnError $OnError -OnSaved $OnApply
             }
-            if ($state.IsKnowledge -or $state.IsTone -or $state.IsCalendar) { $page.Content = $null; $page.ClearValue([Windows.FrameworkElement]::MinHeightProperty); $state.IsKnowledge = $false; $state.IsTone = $false; $state.IsCalendar = $false }
+            if ($state.IsKnowledge -or $state.IsTone -or $state.IsCalendar -or $state.IsCoach -or $state.IsProductivity -or $state.IsSettings) { $page.Content = $null; $page.ClearValue([Windows.FrameworkElement]::MinHeightProperty); $state.IsKnowledge = $false; $state.IsTone = $false; $state.IsCalendar = $false; $state.IsCoach = $false; $state.IsProductivity = $false; $state.IsSettings = $false }
             $page.Content = $state.Editor.View
             $workspace.Visibility = [Windows.Visibility]::Collapsed
             $page.Visibility = [Windows.Visibility]::Visible
@@ -61,12 +67,12 @@ function global:New-FfUnifiedEditorView {
             return $true
         } catch {
             $page.Content = $null; $page.ClearValue([Windows.FrameworkElement]::MinHeightProperty); $page.Visibility = [Windows.Visibility]::Collapsed
-            $workspace.Visibility = [Windows.Visibility]::Visible; $state.IsOpen = $false; $state.IsKnowledge = $false; $state.IsTone = $false; $state.IsCalendar = $false
+            $workspace.Visibility = [Windows.Visibility]::Visible; $state.IsOpen = $false; $state.IsKnowledge = $false; $state.IsTone = $false; $state.IsCalendar = $false; $state.IsCoach = $false; $state.IsProductivity = $false; $state.IsSettings = $false
             if ($OnError) { & $OnError ([string]$_.Exception.Message) }; return $false
         }
     }.GetNewClosure()
     $leave = {
-        if ($state.IsKnowledge -or $state.IsTone -or $state.IsCalendar) {
+        if ($state.IsKnowledge -or $state.IsTone -or $state.IsCalendar -or $state.IsCoach -or $state.IsProductivity -or $state.IsSettings) {
             $page.Content = $null
             $page.ClearValue([Windows.FrameworkElement]::MinHeightProperty)
             $page.Visibility = [Windows.Visibility]::Collapsed
@@ -74,6 +80,9 @@ function global:New-FfUnifiedEditorView {
             $state.IsKnowledge = $false
             $state.IsTone = $false
             $state.IsCalendar = $false
+            $state.IsCoach = $false
+            $state.IsProductivity = $false
+            $state.IsSettings = $false
             & $markNavigation 'assistant'
             return $true
         }
@@ -156,7 +165,7 @@ function global:New-FfUnifiedEditorView {
             $page.Visibility = [Windows.Visibility]::Visible
             $state.IsCalendar = $true
             & $markNavigation 'calendar'
-            & $state.Calendar.Start
+            if ($state.Calendar.Navigate) { & $state.Calendar.Navigate 'calendar' } else { & $state.Calendar.Start }
             return $true
         } catch {
             $page.Content = $null; $page.ClearValue([Windows.FrameworkElement]::MinHeightProperty); $page.Visibility = [Windows.Visibility]::Collapsed
@@ -164,6 +173,139 @@ function global:New-FfUnifiedEditorView {
             if ($CalendarFallback) { & $CalendarFallback }
             elseif ($OnError) { & $OnError ([string]$_.Exception.Message) }; return $false
         }
+    }.GetNewClosure()
+    $showCoach = {
+        param([string]$HandoffB64 = '')
+        if (-not [string]::IsNullOrWhiteSpace($HandoffB64)) {
+            try {
+                $coachDir = Join-Path (Join-Path $env:LOCALAPPDATA 'FfAssistant-P0') 'Coach'
+                [void][IO.Directory]::CreateDirectory($coachDir)
+                $hJson = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($HandoffB64))
+                [IO.File]::WriteAllText((Join-Path $coachDir 'pending-handoff.json'), $hJson, [Text.UTF8Encoding]::new($false))
+            } catch {}
+        }
+        if ($state.IsCoach) {
+            if ($state.Calendar -and $state.Calendar.Navigate) { & $state.Calendar.Navigate 'coach' }
+            return $true
+        }
+        if (-not (& $leave)) { return $false }
+        try {
+            if (-not $CalendarFactory) { throw 'Coach factory unavailable.' }
+            if ($null -eq $state.Calendar) { $state.Calendar = & $CalendarFactory }
+            $page.Content = $state.Calendar.View
+            $page.MinHeight = 600
+            $workspace.Visibility = [Windows.Visibility]::Collapsed
+            $page.Visibility = [Windows.Visibility]::Visible
+            $state.IsCoach = $true
+            & $markNavigation 'coach'
+            if ($state.Calendar.Navigate) { & $state.Calendar.Navigate 'coach' } else { & $state.Calendar.Start }
+            return $true
+        } catch {
+            $page.Content = $null; $page.ClearValue([Windows.FrameworkElement]::MinHeightProperty); $page.Visibility = [Windows.Visibility]::Collapsed
+            $workspace.Visibility = [Windows.Visibility]::Visible; $state.IsCoach = $false
+            if ($CoachFallback) { & $CoachFallback $HandoffB64 }
+            elseif ($OnError) { & $OnError ([string]$_.Exception.Message) }; return $false
+        }
+    }.GetNewClosure()
+    $showProductivity = {
+        param($productivity)
+        if ($state.IsProductivity) { return $true }
+        if (-not (& $leave)) { return $false }
+        try {
+            if ($null -eq $state.ProductivityView) {
+                $view = $productivity.Window.Content
+                if ($null -eq $view) { throw 'Productivity content unavailable.' }
+                $productivity.Window.Content = $null
+                $view.Resources.MergedDictionaries.Add($productivity.Window.Resources)
+                $state.ProductivityView = $view
+            }
+            $page.Content = $state.ProductivityView
+            $page.MinHeight = 600
+            $workspace.Visibility = [Windows.Visibility]::Collapsed
+            $page.Visibility = [Windows.Visibility]::Visible
+            $state.IsProductivity = $true
+            & $markNavigation 'productivity'
+            return $true
+        } catch { if ($OnError) { & $OnError ([string]$_.Exception.Message) }; return $false }
+    }.GetNewClosure()
+    $showSettings = {
+        if ($state.IsSettings) { return $true }
+        if (-not (& $leave)) { return $false }
+        try {
+            if ($null -eq $state.SettingsView) {
+                $panel = New-Object Windows.Controls.StackPanel
+                $panel.Margin = [Windows.Thickness]::new(18, 14, 18, 22)
+                $heading = New-Object Windows.Controls.TextBlock
+                $heading.Text = 'Ustawienia i diagnostyka'
+                $heading.Foreground = New-FfWpfBrush '#14141C'
+                $heading.FontSize = 22
+                $heading.FontWeight = [Windows.FontWeights]::SemiBold
+                $heading.Margin = [Windows.Thickness]::new(0, 0, 0, 4)
+                $sub = New-Object Windows.Controls.TextBlock
+                $sub.Text = 'Sterowanie sesja, pamiec spotkania, klucze API i diagnostyka polaczen.'
+                $sub.Foreground = New-FfWpfBrush '#55556A'
+                $sub.FontSize = 12.5
+                $sub.Margin = [Windows.Thickness]::new(0, 0, 0, 12)
+                [void]$panel.Children.Add($heading)
+                [void]$panel.Children.Add($sub)
+
+                $keysBorder = New-Object Windows.Controls.Border
+                $cardStyle = $Surface.Root.TryFindResource('FfMainCard')
+                if ($cardStyle) { $keysBorder.Style = $cardStyle }
+                $keysBorder.Margin = [Windows.Thickness]::new(0, 0, 0, 12)
+                $keysStack = New-Object Windows.Controls.StackPanel
+                $keysTitle = New-Object Windows.Controls.TextBlock
+                $keysTitle.Text = 'Klucze API i budzet'
+                $keysTitle.Foreground = New-FfWpfBrush '#14141C'
+                $keysTitle.FontSize = 15
+                $keysTitle.FontWeight = [Windows.FontWeights]::SemiBold
+                $keysTitle.Margin = [Windows.Thickness]::new(0, 0, 0, 8)
+                $keysWrap = New-Object Windows.Controls.WrapPanel
+                $secBtnStyle = $Surface.Root.TryFindResource('FfSecondaryBtn')
+                $fnAi = $OnSettingsOpenAiKey
+                $fnFf = $OnSettingsFirefliesKey
+                $fnBd = $OnSettingsBudget
+                foreach ($kDef in @(
+                    @{ Label = 'Klucz API OpenAI...'; Fn = $fnAi },
+                    @{ Label = 'Klucz API Fireflies...'; Fn = $fnFf },
+                    @{ Label = 'Budzet i cennik...'; Fn = $fnBd }
+                )) {
+                    $kb = New-Object Windows.Controls.Button
+                    if ($secBtnStyle) { $kb.Style = $secBtnStyle }
+                    $kb.Content = $kDef.Label
+                    $kb.Margin = [Windows.Thickness]::new(0, 0, 8, 6)
+                    $cb = $kDef.Fn
+                    $kb.Add_Click({ if ($cb) { & $cb } }.GetNewClosure())
+                    [void]$keysWrap.Children.Add($kb)
+                }
+                [void]$keysStack.Children.Add($keysTitle)
+                [void]$keysStack.Children.Add($keysWrap)
+                $keysBorder.Child = $keysStack
+                [void]$panel.Children.Add($keysBorder)
+
+                $sessionRail = $Surface.Root.FindName('SessionRail')
+                $wsLayout = $Surface.Root.FindName('WorkspaceLayout')
+                if ($null -ne $sessionRail) {
+                    if ($null -ne $wsLayout -and $wsLayout.Children.Contains($sessionRail)) {
+                        $wsLayout.Children.Remove($sessionRail)
+                    }
+                    $sessionRail.ClearValue([Windows.Controls.Grid]::ColumnProperty)
+                    $sessionRail.ClearValue([Windows.Controls.Grid]::RowProperty)
+                    $sessionRail.ClearValue([Windows.Controls.Grid]::RowSpanProperty)
+                    $sessionRail.Visibility = [Windows.Visibility]::Visible
+                    $sessExp = $Surface.Root.FindName('SessionSettings')
+                    if ($null -ne $sessExp) { $sessExp.IsExpanded = $true }
+                    [void]$panel.Children.Add($sessionRail)
+                }
+                $state.SettingsView = $panel
+            }
+            $page.Content = $state.SettingsView
+            $workspace.Visibility = [Windows.Visibility]::Collapsed
+            $page.Visibility = [Windows.Visibility]::Visible
+            $state.IsSettings = $true
+            & $markNavigation 'settings'
+            return $true
+        } catch { if ($OnError) { & $OnError ([string]$_.Exception.Message) }; return $false }
     }.GetNewClosure()
     $dispose = { if ($state.Calendar) { & $state.Calendar.Dispose; $state.Calendar = $null } }.GetNewClosure()
     if ($navItems -and $navItems.Children.Count -gt 0) {
@@ -180,5 +322,5 @@ function global:New-FfUnifiedEditorView {
         }
     }
     & $markNavigation 'assistant'
-    return [pscustomobject]@{ Open = $open; Leave = $leave; ShowKnowledge = $showKnowledge; ShowTone = $showTone; ShowCalendar = $showCalendar; Dispose = $dispose; Page = $page; State = $state }
+    return [pscustomobject]@{ Open = $open; Leave = $leave; ShowKnowledge = $showKnowledge; ShowTone = $showTone; ShowCalendar = $showCalendar; ShowCoach = $showCoach; ShowProductivity = $showProductivity; ShowSettings = $showSettings; Dispose = $dispose; Page = $page; State = $state }
 }

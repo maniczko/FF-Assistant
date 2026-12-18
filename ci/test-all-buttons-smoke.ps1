@@ -222,12 +222,18 @@ try {
     Pump-Ui 60
     [void]$clickedReport.Add('Main.ToggleFast')
 
-    # 5. Coach & Calendar top-level buttons
+    # 5. Coach & Calendar top-level buttons (embedded inside FF Assistant WebView2, or fallback to Start-MeetingCalendar.ps1)
     $launchBeforeCoach = $script:launchedProcesses.Count
     Invoke-WpfClick $ctrl.BtnCoach 'Main.BtnCoach'
     [void]$clickedReport.Add('Main.BtnCoach')
-    if ($script:launchedProcesses.Count -le $launchBeforeCoach -or $script:launchedProcesses[$script:launchedProcesses.Count - 1].ArgumentList -notmatch 'Start-MeetingCalendar\.ps1.*-Coach') {
-        throw 'Main.BtnCoach did not invoke Start-MeetingCalendar.ps1 -Coach.'
+    Pump-Ui 120
+    $coachEmbeddedOk = ($sessState.UnifiedEditor -and $sessState.UnifiedEditor.State.IsCoach)
+    $coachFallbackOk = ($script:launchedProcesses.Count -gt $launchBeforeCoach -and $script:launchedProcesses[$script:launchedProcesses.Count - 1].ArgumentList -match 'Start-MeetingCalendar\.ps1.*-Coach')
+    if (-not $coachEmbeddedOk -and -not $coachFallbackOk) {
+        throw 'Main.BtnCoach did not open embedded Coach or fallback Start-MeetingCalendar.ps1 -Coach.'
+    }
+    if ($sessState.UnifiedEditor -and $sessState.UnifiedEditor.Leave) {
+        [void](& $sessState.UnifiedEditor.Leave)
     }
 
     Invoke-WpfClick $ctrl.BtnCalendar 'Main.BtnCalendar'
@@ -269,15 +275,27 @@ try {
         [void](& $sessState.UnifiedEditor.Leave)
     }
 
-    # 8. Modal dialogs: BtnAdHoc, BtnApiKey, BtnDiagOpenAi, BtnDiagBudgetNotion
+    # 8. Modal dialogs + Settings tab (Sterowanie sesja & Diagnostyka hidden on main Asystent until BtnSettings clicked!)
+    if ($ctrl.SessionRail.Visibility -ne 'Collapsed') {
+        throw 'SessionRail (Sterowanie sesja / Diagnostyka) must be collapsed on main Asystent view.'
+    }
     Invoke-WithModalCloser -StepName 'Main.BtnAdHoc' -Trigger { Invoke-WpfClick $ctrl.BtnAdHoc 'Main.BtnAdHoc' }
     [void]$clickedReport.Add('Main.BtnAdHoc')
+    Invoke-WpfClick $ctrl.BtnSettings 'Main.BtnSettings'
+    [void]$clickedReport.Add('Main.BtnSettings')
+    Pump-Ui 100
+    if (-not $sessState.UnifiedEditor.State.IsSettings -or $ctrl.SessionRail.Visibility -ne 'Visible') {
+        throw 'Main.BtnSettings did not show embedded Settings view with SessionRail.'
+    }
     Invoke-WithModalCloser -StepName 'Main.BtnApiKey' -Trigger { Invoke-WpfClick $ctrl.BtnApiKey 'Main.BtnApiKey' }
     [void]$clickedReport.Add('Main.BtnApiKey')
     Invoke-WithModalCloser -StepName 'Main.BtnDiagOpenAi' -Trigger { Invoke-WpfClick $ctrl.BtnDiagOpenAi 'Main.BtnDiagOpenAi' }
     [void]$clickedReport.Add('Main.BtnDiagOpenAi')
     Invoke-WithModalCloser -StepName 'Main.BtnDiagBudgetNotion' -PreClickButtonNames @('BdOpenDirBtn','BdPricingBtn') -Trigger { Invoke-WpfClick $ctrl.BtnDiagBudgetNotion 'Main.BtnDiagBudgetNotion' }
     [void]$clickedReport.Add('Main.BtnDiagBudgetNotion')
+    if ($sessState.UnifiedEditor -and $sessState.UnifiedEditor.Leave) {
+        [void](& $sessState.UnifiedEditor.Leave)
+    }
 
     # 9. BtnKnowledge + internal buttons (Sync, Config, Search, Reset/Notice buttons)
     Invoke-WpfClick $ctrl.BtnKnowledge 'Main.BtnKnowledge'
@@ -308,10 +326,13 @@ try {
     }
     Pump-Ui 100
 
-    # 10. BtnProductivity + all 5 tabs & actions (SaveNotionBtn -> modal cancel, CopyBtn, WeeklyBtn, AnalyzeBtn)
+    # 10. BtnProductivity (embedded in UnifiedEditor) + all 5 tabs & actions (SaveNotionBtn -> modal cancel, CopyBtn, WeeklyBtn, AnalyzeBtn)
     Invoke-WpfClick $ctrl.BtnProductivity 'Main.BtnProductivity'
     [void]$clickedReport.Add('Main.BtnProductivity')
     Wait-Until { $null -ne $sessState.ProductivityForm -and -not $sessState.ProductivityForm.IsDisposed } 'productivity-open'
+    if (-not $sessState.UnifiedEditor.State.IsProductivity) {
+        throw 'Main.BtnProductivity did not embed inside UnifiedEditor.'
+    }
     $prWin = $sessState.ProductivityForm.Window
     foreach ($prBtnName in @('PrTabClosingBtn','PrTabCommitBtn','PrTabRiskBtn','PrTabFollowBtn','PrTabCoachBtn','PrWeeklyBtn','PrAnalyzeBtn','PrCopyBtn')) {
         $pb = $prWin.FindName($prBtnName)
@@ -331,6 +352,9 @@ try {
     $prClose = $prWin.FindName('PrCloseBtn')
     Invoke-WpfClick $prClose 'Productivity.PrCloseBtn'
     [void]$clickedReport.Add('Productivity.PrCloseBtn')
+    if ($sessState.UnifiedEditor -and $sessState.UnifiedEditor.Leave) {
+        [void](& $sessState.UnifiedEditor.Leave)
+    }
 
     # 11. Memory Bar: ToggleAutoMemory, BtnViewMemory, BtnResetMemory, ToggleMemory
     if ($ctrl.ToggleAutoMemory) {
@@ -363,8 +387,13 @@ try {
             Invoke-WpfClick $wuCtrl[$wuBtn] ("WrapUp.$wuBtn")
             [void]$clickedReport.Add("WrapUp.$wuBtn")
             if ($wuBtn -eq 'CoachBtn') {
-                if ($script:launchedProcesses.Count -le $beforeCnt -or $script:launchedProcesses[$script:launchedProcesses.Count - 1].ArgumentList -notmatch 'Start-MeetingCalendar\.ps1.*-Coach') {
-                    throw 'WrapUp.CoachBtn did not launch Coach.'
+                Pump-Ui 80
+                $wuCoachOk = ($sessState.UnifiedEditor -and $sessState.UnifiedEditor.State.IsCoach) -or ($script:launchedProcesses.Count -gt $beforeCnt -and $script:launchedProcesses[$script:launchedProcesses.Count - 1].ArgumentList -match 'Start-MeetingCalendar\.ps1.*-Coach')
+                if (-not $wuCoachOk) {
+                    throw 'WrapUp.CoachBtn did not open Coach.'
+                }
+                if ($sessState.UnifiedEditor -and $sessState.UnifiedEditor.Leave) {
+                    [void](& $sessState.UnifiedEditor.Leave)
                 }
             }
         }
@@ -452,9 +481,13 @@ try {
         if ($null -eq $coachMi) { throw 'Missing Executive Coach item in TrayMenu.' }
         $beforeTrayCoach = $script:launchedProcesses.Count
         $coachMi.PerformClick()
-        Pump-Ui 80
+        Pump-Ui 120
         [void]$clickedReport.Add('TrayMenu.ExecutiveCoach')
-        if ($script:launchedProcesses.Count -le $beforeTrayCoach) { throw 'TrayMenu.ExecutiveCoach did not invoke Start-MeetingCalendar.ps1 -Coach.' }
+        $trayCoachOk = ($sessState.UnifiedEditor -and $sessState.UnifiedEditor.State.IsCoach) -or ($script:launchedProcesses.Count -gt $beforeTrayCoach)
+        if (-not $trayCoachOk) { throw 'TrayMenu.ExecutiveCoach did not open Coach.' }
+        if ($sessState.UnifiedEditor -and $sessState.UnifiedEditor.Leave) {
+            [void](& $sessState.UnifiedEditor.Leave)
+        }
 
         $calMi = @($sessState.TrayMenu.Items | Where-Object { [string]$_.Text -match 'Kalendarz' })[0]
         if ($null -ne $calMi) { $calMi.PerformClick(); Pump-Ui 80; [void]$clickedReport.Add('TrayMenu.Kalendarz') }

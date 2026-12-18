@@ -307,3 +307,19 @@ export async function resolveFreshDriveAccessToken({
     ? { token: manual, source: 'session_manual', expiresAtMs: null }
     : { token: '', source: 'none', expiresAtMs: null };
 }
+
+export function resolveDefaultDriveClientId({
+  customClientId = '',
+  settings = {},
+  vault = null,
+  env = process.env
+} = {}) {
+  const explicit = String(customClientId || '').trim();
+  if (explicit) return explicit;
+  const fromSettings = String(settings?.driveOauthClientId || '').trim();
+  if (fromSettings) return fromSettings;
+  const oauth = loadDriveOAuthFromVault(vault);
+  if (oauth?.clientId) return String(oauth.clientId).trim();
+  const fromEnv = String(env?.FF_GOOGLE_DRIVE_CLIENT_ID || '').trim();
+  return fromEnv;
+}

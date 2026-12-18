@@ -11,6 +11,14 @@ const OPENAI_FILES_URL = 'https://api.openai.com/v1/files';
 const OPENAI_RESPONSES_URL = 'https://api.openai.com/v1/responses';
 const OPENAI_BATCHES_URL = 'https://api.openai.com/v1/batches';
 
+export function buildOpenAiBatchJsonl({
+  customId = crypto.randomUUID(),
+  url = '/v1/responses',
+  body
+} = {}) {
+  return `${JSON.stringify({ custom_id: String(customId), method: 'POST', url, body })}\n`;
+}
+
 export function splitAudioIntoClips({
   durationMs,
   pauseRangesMs = [],
@@ -348,14 +356,13 @@ export class AstraAudioProvider {
     this.timeoutMs = timeoutMs;
   }
 
-  async _uploadFile(filePath) {
-    const bytes = fs.readFileSync(filePath);
+  async _uploadBuffer({ bytes, filename, purpose = 'user_data', contentType = 'application/octet-stream' }) {
     if (bytes.length > MAX_FILES_API_BYTES) {
       throw Error('audio_exceeds_100mb_limit');
     }
     const form = new FormData();
-    form.append('purpose', 'user_data');
-    form.append('file', new Blob([bytes]), path.basename(filePath));
+    form.append('purpose', purpose);
+    form.append('file', new Blob([bytes], { type: contentType }), filename);
 
     const res = await this.fetchImpl(OPENAI_FILES_URL, {
       method: 'POST',
@@ -370,6 +377,15 @@ export class AstraAudioProvider {
     const body = await res.json();
     if (!body?.id) throw Error('openai_file_upload_missing_id');
     return body.id;
+  }
+
+  async _uploadFile(filePath, { purpose = 'user_data' } = {}) {
+    const bytes = fs.readFileSync(filePath);
+    return this._uploadBuffer({
+      bytes,
+      filename: path.basename(filePath),
+      purpose
+    });
   }
 
   async _deleteFile(fileId) {
@@ -390,6 +406,65 @@ export class AstraAudioProvider {
     }
   }
 
+  async getBatchStatus(batchId) {
+    const res = await this.fetchImpl(`${OPENAI_BATCHES_URL}/${encodeURIComponent(batchId)}`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${this.apiKey}` }
+    });
+    if (!res.ok) {
+      const err = Error(`openai_batch_http_${res.status}`);
+      err.httpStatus = res.status;
+      throw err;
+    }
+    return res.json();
+  }
+
+  async fetchBatchResult({ batchId, inputFileId = null, uploadedFileId = null } = {}) {
+    const batchObj = await this.getBatchStatus(batchId);
+    const status = String(batchObj?.status || '');
+    if (['failed', 'expired', 'cancelled'].includes(status)) {
+      for (const fid of [inputFileId, uploadedFileId, batchObj?.error_file_id]) {
+        if (fid) await this._deleteFile(fid);
+      }
+      return { completed: false, terminal: true, status, batchId, errors: batchObj?.errors || null };
+    }
+    if (status !== 'completed' || !batchObj?.output_file_id) {
+      return { completed: false, terminal: false, status, batchId };
+    }
+
+    const contentRes = await this.fetchImpl(`${OPENAI_FILES_URL}/${encodeURIComponent(batchObj.output_file_id)}/content`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${this.apiKey}` }
+    });
+    if (!contentRes.ok) {
+      const err = Error(`openai_batch_output_http_${contentRes.status}`);
+      err.httpStatus = contentRes.status;
+      throw err;
+    }
+    const rawJsonl = await contentRes.text();
+    const firstLine = rawJsonl.split(/\r?\n/).map(l => l.trim()).find(Boolean);
+    if (!firstLine) throw Error('openai_batch_empty_output');
+    const parsedLine = JSON.parse(firstLine);
+    const resp = parsedLine?.response?.body || parsedLine?.response || parsedLine;
+    const textOut = resp?.output_text ||
+      resp?.output?.flatMap(o => o?.content || []).find(c => typeof c?.text === 'string')?.text ||
+      '{}';
+
+    for (const fid of [inputFileId, batchObj.output_file_id, batchObj.error_file_id, uploadedFileId]) {
+      if (fid) await this._deleteFile(fid);
+    }
+
+    return {
+      completed: true,
+      batchId,
+      provider: 'openai_astra_batch',
+      modelId: this.modelId,
+      mode: 'audio_plus_transcript',
+      usage: resp?.usage ?? null,
+      rawReport: JSON.parse(textOut)
+    };
+  }
+
   async analyzeAudioClip({
     filePath,
     transcriptText = '',
@@ -403,6 +478,8 @@ export class AstraAudioProvider {
     }
 
     let uploadedFileId = null;
+    let batchInputFileId = null;
+    let keepUploadedForAsyncBatch = false;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
 
@@ -426,7 +503,7 @@ export class AstraAudioProvider {
           audio_url: `data:${mime};base64,${b64}`
         };
       } else {
-        uploadedFileId = await this._uploadFile(filePath);
+        uploadedFileId = await this._uploadFile(filePath, { purpose: 'user_data' });
         audioPart = {
           type: 'input_file',
           file_id: uploadedFileId
@@ -460,6 +537,14 @@ export class AstraAudioProvider {
       }
 
       if (mode === 'batch') {
+        const customId = crypto.randomUUID();
+        const jsonl = buildOpenAiBatchJsonl({ customId, url: '/v1/responses', body: bodyPayload });
+        batchInputFileId = await this._uploadBuffer({
+          bytes: Buffer.from(jsonl, 'utf8'),
+          filename: `coach-batch-${customId}.jsonl`,
+          purpose: 'batch',
+          contentType: 'application/jsonl'
+        });
         const batchRes = await this.fetchImpl(OPENAI_BATCHES_URL, {
           method: 'POST',
           headers: {
@@ -467,9 +552,9 @@ export class AstraAudioProvider {
             Authorization: `Bearer ${this.apiKey}`
           },
           body: JSON.stringify({
+            input_file_id: batchInputFileId,
             endpoint: '/v1/responses',
-            completion_window: '24h',
-            requests: [{ custom_id: crypto.randomUUID(), body: bodyPayload }]
+            completion_window: '24h'
           }),
           signal: controller.signal
         });
@@ -479,12 +564,16 @@ export class AstraAudioProvider {
           throw err;
         }
         const batchObj = await batchRes.json();
+        keepUploadedForAsyncBatch = true;
         return {
           provider: 'openai_astra_batch',
           modelId: this.modelId,
           mode: 'audio_plus_transcript',
           queued: true,
+          customId,
           batchId: batchObj.id,
+          batchStatus: batchObj.status || 'validating',
+          inputFileId: batchInputFileId,
           uploadedFileId
         };
       }
@@ -534,8 +623,13 @@ export class AstraAudioProvider {
       throw err;
     } finally {
       clearTimeout(timer);
-      if (uploadedFileId) {
-        await this._deleteFile(uploadedFileId);
+      if (!keepUploadedForAsyncBatch) {
+        if (uploadedFileId) {
+          await this._deleteFile(uploadedFileId);
+        }
+        if (batchInputFileId) {
+          await this._deleteFile(batchInputFileId);
+        }
       }
     }
   }
