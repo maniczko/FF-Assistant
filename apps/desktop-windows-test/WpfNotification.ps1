@@ -98,6 +98,7 @@ function global:Get-FfWpfIconSpec {
         'stop'     { return @{ data = 'M3.5 3.5H11.5V11.5H3.5Z'; fill = $true } }
         'calendar' { return @{ data = 'M2.5 4.5H12.5V13H2.5Z M2.5 7H12.5 M5 2.5V5.5 M10 2.5V5.5'; fill = $false } }
         'sliders'  { return @{ data = 'M2 4H6 M9 4H13 M7.5 2.5V5.5 M2 8H8 M11 8H13 M9.5 6.5V9.5 M2 12H4 M7 12H13 M5.5 10.5V13.5'; fill = $false } }
+        'gear'     { return @{ data = 'M7.5 5.6A1.9 1.9 0 1 1 7.5 9.4A1.9 1.9 0 1 1 7.5 5.6Z M7.5 3.4A4.1 4.1 0 1 1 7.5 11.6A4.1 4.1 0 1 1 7.5 3.4Z M7.5 1.4V3.4 M7.5 11.6V13.6 M1.4 7.5H3.4 M11.6 7.5H13.6 M3.2 3.2L4.6 4.6 M10.4 10.4L11.8 11.8 M3.2 11.8L4.6 10.4 M10.4 4.6L11.8 3.2'; fill = $false } }
         'key'      { return @{ data = 'M5 10.5A3 3 0 1 1 5 4.5A3 3 0 0 1 7.8 6.5H13.5V9H11.5V7.5H9.5V9H7.8A3 3 0 0 1 5 10.5Z'; fill = $false } }
         'wave'     { return @{ data = 'M2 8V6 M5 11.5V2.5 M8 9.5V4.5 M11 12.5V1.5 M13.5 8.5V5.5'; fill = $false } }
         'book'     { return @{ data = 'M7.5 4.2C6.1 3.2 4.1 2.8 2 3.2V12C4.1 11.6 6.1 12 7.5 13C8.9 12 10.9 11.6 13 12V3.2C10.9 2.8 8.9 3.2 7.5 4.2Z M7.5 4.2V13'; fill = $false } }
@@ -1376,7 +1377,7 @@ function global:New-FfWpfNotification {
             <ColumnDefinition Width="Auto"/>
           </Grid.ColumnDefinitions>
           <Grid Grid.Column="0" VerticalAlignment="Center">
-            <TextBlock x:Name="AdHocPlaceholder" Text="Wlasne pytanie..." Foreground="#7D769D" FontSize="11.5" Margin="4,0,4,0" VerticalAlignment="Center" IsHitTestVisible="False" TextTrimming="CharacterEllipsis"/>
+            <TextBlock x:Name="AdHocPlaceholder" Text="Zapytaj..." Foreground="#7D769D" FontSize="11.5" Margin="4,0,4,0" VerticalAlignment="Center" IsHitTestVisible="False" TextTrimming="CharacterEllipsis"/>
             <TextBox x:Name="AdHocInputBox"
                      Focusable="False"
                      IsTabStop="False"
@@ -1394,7 +1395,7 @@ function global:New-FfWpfNotification {
                      VerticalScrollBarVisibility="Auto"
                      MaxLength="2000"/>
           </Grid>
-          <Button Grid.Column="1" x:Name="AdHocFollowUpToggle" Style="{StaticResource FfPillBtn}" Content="Do odp." Padding="8,3.5" Margin="6,0,0,0" VerticalAlignment="Center" Focusable="False" IsTabStop="False" Visibility="Collapsed"/>
+          <Button Grid.Column="1" x:Name="AdHocFollowUpToggle" Style="{StaticResource FfPillBtn}" Content="Dopytaj" ToolTip="Kolejne pytanie dotyczy poprzedniej odpowiedzi" Padding="8,3.5" Margin="6,0,0,0" VerticalAlignment="Center" Focusable="False" IsTabStop="False" Visibility="Collapsed"/>
           <Button Grid.Column="2" x:Name="AdHocNotionToggle" Style="{StaticResource FfPillBtn}" Content="+ Notion" Padding="8,3.5" Margin="6,0,0,0" VerticalAlignment="Center" Focusable="False" IsTabStop="False"/>
           <Button Grid.Column="3" x:Name="AdHocSendBtn" Style="{StaticResource FfActionBtn}" Background="#5B3DB8" BorderBrush="#8B6EFF" Padding="10,4" Margin="6,0,0,0" Content="Zapytaj" VerticalAlignment="Center"/>
         </Grid>
@@ -1613,9 +1614,9 @@ function global:New-FfWpfNotification {
         $adHocPlaceholder.Text = if ($ctx.FollowUpForAdHoc) {
             'Dopytaj o bie' + [char]0x017C + [char]0x0105 + 'c' + [char]0x0105 + ' odpowied' + [char]0x017A + ' ' + [char]0x2014 + ' Enter wysy' + [char]0x0142 + 'a' + [char]0x2026
         } elseif ($scAdHoc) {
-            'W' + [char]0x0142 + 'asne pytanie (' + $scAdHoc + ') ' + [char]0x2014 + ' Enter wysy' + [char]0x0142 + 'a' + [char]0x2026
+            'Zapytaj' + [char]0x2026 + ' (' + $scAdHoc + ')'
         } else {
-            'W' + [char]0x0142 + 'asne pytanie ' + [char]0x2014 + ' Enter wysy' + [char]0x0142 + 'a' + [char]0x2026
+            'Zapytaj' + [char]0x2026
         }
         Set-FfWpfBtnIconText -Button $copyBtn -IconName 'copy' -Text 'Kopiuj' -IconHex '#FFFFFF' -IconSize 12 -ShortcutTag $scCopy -ShortcutBg '#3E2578' -ShortcutFg '#F5F3FF'
         $copyBtn.ToolTip = 'Kopiuj odpowied' + [char]0x017A + ' do schowka' + $(if ($scCopy) { ' (' + $scCopy + ')' } else { '' })
@@ -1808,9 +1809,9 @@ function global:New-FfWpfNotification {
         $adHocPlaceholder.Text = if ($ctx.FollowUpForAdHoc) {
             'Dopytaj o bie' + [char]0x017C + [char]0x0105 + 'c' + [char]0x0105 + ' odpowied' + [char]0x017A + ' ' + [char]0x2014 + ' Enter wysy' + [char]0x0142 + 'a' + [char]0x2026
         } elseif ($scA) {
-            'W' + [char]0x0142 + 'asne pytanie (' + $scA + ') ' + [char]0x2014 + ' Enter wysy' + [char]0x0142 + 'a' + [char]0x2026
+            'Zapytaj' + [char]0x2026 + ' (' + $scA + ')'
         } else {
-            'W' + [char]0x0142 + 'asne pytanie ' + [char]0x2014 + ' Enter wysy' + [char]0x0142 + 'a' + [char]0x2026
+            'Zapytaj' + [char]0x2026
         }
     }.GetNewClosure()
 
@@ -3119,6 +3120,18 @@ function global:New-FfWpfMainSurface {
     $workspace = $root.FindName('MainWorkspace')
     $workspaceLayout = $root.FindName('WorkspaceLayout')
     $sessionRail = $root.FindName('SessionRail')
+    $mainScrollView = $root.FindName('MainScroll')
+    # Side navigation stays in view and fills the window height: it lives inside MainScroll, so it is
+    # shifted by the scroll offset (render transform, no layout pass) and stretched to the viewport.
+    $navShift = New-Object Windows.Media.TranslateTransform
+    $navigation.RenderTransform = $navShift
+    [Windows.Controls.Panel]::SetZIndex($navigation, 1)
+    $pinNavigation = {
+        $sidebar = [Windows.Controls.Grid]::GetColumn($navigation) -eq 0
+        $navShift.Y = if ($sidebar) { $mainScrollView.VerticalOffset } else { 0 }
+        $navigation.MinHeight = if ($sidebar) { [Math]::Max(0, $mainScrollView.ViewportHeight) } else { 0 }
+    }.GetNewClosure()
+    if ($null -ne $mainScrollView) { $mainScrollView.Add_ScrollChanged({ & $pinNavigation }.GetNewClosure()) }
     # Move the existing controls in DIP-based breakpoints without reparenting or resetting focus.
     $root.Add_SizeChanged({
         param($sender, $eventArgs)
@@ -3132,6 +3145,7 @@ function global:New-FfWpfMainSurface {
         $navigation.BorderThickness = if ($hasSidebar) { [Windows.Thickness]::new(0,0,1,0) } else { [Windows.Thickness]::new(0,0,0,1) }
         [Windows.Controls.Grid]::SetColumn($navigation, $(if ($hasSidebar) { 0 } else { 1 }))
         [Windows.Controls.Grid]::SetRow($workspace, $(if ($hasSidebar) { 0 } else { 1 }))
+        if ($null -ne $mainScrollView) { & $pinNavigation }
         $railWidth = 0
         $railGap = 0
         $workspaceLayout.ColumnDefinitions[1].Width = [Windows.GridLength]::new(0)
@@ -3199,7 +3213,7 @@ function global:New-FfWpfMainSurface {
     Set-FfWpfBtnIconText -Button $btnEmotion -IconName 'wave' -Text 'Ton' -UseButtonForeground -IconSize 11
     Set-FfWpfBtnIconText -Button $btnKnowledge -IconName 'book' -Text 'Wiedza' -UseButtonForeground -IconSize 11
     if ($null -ne $btnSettings) {
-        Set-FfWpfBtnIconText -Button $btnSettings -IconName 'sliders' -Text 'Ustawienia' -UseButtonForeground -IconSize 11
+        Set-FfWpfBtnIconText -Button $btnSettings -IconName 'gear' -Text 'Ustawienia' -UseButtonForeground -IconSize 11
         [Windows.Automation.AutomationProperties]::SetName($btnSettings, 'Ustawienia')
         $btnSettings.ToolTip = 'Sterowanie sesja, klucze API i diagnostyka polaczen'
     }
@@ -3290,6 +3304,8 @@ function global:New-FfWpfMainSurface {
         LastBusy = $null
         LivePaused = $false
         AudioMuted = $false
+        AwaitingApproval = $false
+        StatusErr = $false
         LastHasApiKey = $null
         LastReadyKey = ''
         LastStatusKind = ''
@@ -3467,6 +3483,12 @@ function global:New-FfWpfMainSurface {
             $connDot.Fill = New-FfWpfBrush '#B45309'
             $connText.Text = 'Wstrzymano'
             $connText.Foreground = New-FfWpfBrush '#8A4A06'
+        } elseif ($ctx.AwaitingApproval) {
+            $connBadge.Background = New-FfWpfBrush '#F4F1FF'
+            $connBadge.BorderBrush = New-FfWpfBrush '#B9A1FF'
+            $connDot.Fill = New-FfWpfBrush '#6A3DE8'
+            $connText.Text = 'Czeka na zatwierdzenie'
+            $connText.Foreground = New-FfWpfBrush '#5830C7'
         } elseif ($ctx.Busy) {
             $connBadge.Background = New-FfWpfBrush '#F4F1FF'
             $connBadge.BorderBrush = New-FfWpfBrush '#B9A1FF'
@@ -3486,11 +3508,27 @@ function global:New-FfWpfMainSurface {
         [Windows.Automation.AutomationProperties]::SetName($connBadge, $connText.Text)
     }.GetNewClosure()
 
+    # Footer dot follows the same states as the pill: error, paused (warn), working, ok, idle.
+    $paintFooterDot = {
+        $statusKind = if ($ctx.StatusErr) { 'err' } elseif ($ctx.Connected -and $ctx.LivePaused) { 'warn' } elseif ($ctx.Busy -or $ctx.AwaitingApproval) { 'busy' } elseif ($ctx.Connected) { 'ok' } else { 'idle' }
+        if ($ctx.LastStatusKind -cne $statusKind) {
+            $footerDot.Fill = switch ($statusKind) {
+                'err' { New-FfWpfBrush '#B4232A' }
+                'warn' { New-FfWpfBrush '#B45309' }
+                'busy' { New-FfWpfBrush '#6A3DE8' }
+                'ok' { New-FfWpfBrush '#0F7A3E' }
+                default { New-FfWpfBrush '#8A8AA0' }
+            }
+            $ctx.LastStatusKind = $statusKind
+        }
+    }.GetNewClosure()
+
     $setLiveFlags = {
         param([bool]$Paused, [bool]$Muted)
         $ctx.LivePaused = $Paused
         $ctx.AudioMuted = $Muted
         & $paintConnBadge
+        & $paintFooterDot
     }.GetNewClosure()
 
     $syncState = {
@@ -3513,7 +3551,9 @@ function global:New-FfWpfMainSurface {
             [string]$FooterActionLabel = ''
         )
         $ctx.Connected = $Connected
-        $ctx.Busy = $CancelEnabled
+        # A preview waiting for the user also enables Cancel; that is not work in progress.
+        $ctx.AwaitingApproval = $Connected -and $ApproveEnabled
+        $ctx.Busy = $CancelEnabled -and -not $ApproveEnabled
         $ctx.FastMode = $FastChecked
 
         $connChanged = ($ctx.LastConnected -ne $Connected)
@@ -3632,24 +3672,8 @@ function global:New-FfWpfMainSurface {
                 $ctx.LastDiagKey = $diagKey
             }
         }
-        $statusKind = if ($StatusText -match 'b' + [char]0x0142 + [char]0x0105 + 'd|Brak|odrzuc|Nie uda|niepoprawn') {
-            'err'
-        } elseif ($CancelEnabled) {
-            'busy'
-        } elseif ($Connected) {
-            'ok'
-        } else {
-            'idle'
-        }
-        if ($ctx.LastStatusKind -cne $statusKind) {
-            $footerDot.Fill = switch ($statusKind) {
-                'err' { New-FfWpfBrush '#B4232A' }
-                'busy' { New-FfWpfBrush '#6A3DE8' }
-                'ok' { New-FfWpfBrush '#0F7A3E' }
-                default { New-FfWpfBrush '#6A3DE8' }
-            }
-            $ctx.LastStatusKind = $statusKind
-        }
+        $ctx.StatusErr = [bool]($StatusText -match 'b' + [char]0x0142 + [char]0x0105 + 'd|Brak|odrzuc|Nie uda|niepoprawn')
+        & $paintFooterDot
         $readyKey = "$Connected|$FastChecked"
         if ($ctx.LastReadyKey -cne $readyKey) {
             & $refreshReadyCopy
