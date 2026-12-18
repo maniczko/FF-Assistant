@@ -444,7 +444,8 @@ export function buildLocalCoachDraft({
     : null;
 
   const aiPolish = rawAiReport?.polishCoach || null;
-  const polishStatus = aiPolish?.status || (/\b(?:oraz|jest|nie|prosze|proszę|wdrozenie|wdrożenie|termin)\b/i.test(transcriptText) ? 'evaluated' : 'not_applicable');
+  // FF-254: Polish without the old keywords but with orthophony findings is evaluated too.
+  const polishStatus = aiPolish?.status || (polishDetected || /\b(?:proszę|wdrożenie)\b/i.test(transcriptText) ? 'evaluated' : 'not_applicable');
   const rawPolishRewrites = Array.isArray(aiPolish?.rewrites) ? aiPolish.rewrites : [];
   const verifiedPolishRewrites = [];
   for (const rw of rawPolishRewrites) {

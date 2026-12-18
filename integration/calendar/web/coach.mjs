@@ -257,6 +257,29 @@ function parseTimestampSecFromText(text) {
   return Number(m[1]) * 60 + Number(m[2]);
 }
 
+// Compact player for short drill / reading takes, styled like the main player (no native grey <audio controls>).
+function takePlayer(src, label) {
+  const audio = document.createElement('audio');
+  audio.preload = 'none';
+  audio.src = src;
+  const wrap = el('span', '', 'ff-player-controls');
+  const btn = el('button', `▶ ${label}`, 'ff-player-play');
+  const time = el('span', '0:00', 'ff-player-time');
+  btn.onclick = () => {
+    if (audio.paused) void audio.play().catch(() => showToast('Nie można odtworzyć nagrania.'));
+    else audio.pause();
+  };
+  audio.onplay = () => { btn.textContent = `❚❚ ${label}`; };
+  audio.onpause = () => { btn.textContent = `▶ ${label}`; };
+  audio.onended = audio.onpause;
+  audio.ontimeupdate = () => {
+    const s = Math.floor(audio.currentTime || 0);
+    time.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  };
+  wrap.append(btn, time, audio);
+  return wrap;
+}
+
 function buildAudioPlayerBar(data, body) {
   activeAudioEl = null;
   if (!data.localAudioAvailable || !data.latestReport) return;
@@ -1967,11 +1990,7 @@ function renderArticulationDrills(data, body) {
         const player = el('div', '', 'btn-row');
         for (const take of ['A', 'B']) {
           if (!t[`has${take}`]) continue;
-          const audio = document.createElement('audio');
-          audio.controls = true;
-          audio.preload = 'none';
-          audio.src = `/coach-audio?${new URLSearchParams({ t: token, drillTake: take, profileId }).toString()}`;
-          player.append(el('span', `Odsłuch ${take}:`, 'muted-text'), audio);
+          player.append(takePlayer(`/coach-audio?${new URLSearchParams({ t: token, drillTake: take, profileId }).toString()}`, `Odsłuch ${take}`));
         }
         card.append(player);
         if (t.hasA && t.hasB) {
@@ -3199,10 +3218,7 @@ function renderScoreEditor(data, body) {
       };
       row.append(keep);
       if (takes[take]) {
-        const audio = document.createElement('audio');
-        audio.controls = true;
-        audio.preload = 'none';
-        audio.src = `/coach-score-audio?${new URLSearchParams({ t: token, take, profileId, v: String(Date.now()) }).toString()}`;
+        const audio = takePlayer(`/coach-score-audio?${new URLSearchParams({ t: token, take, profileId, v: String(Date.now()) }).toString()}`, `Odsłuch ${label}`);
         const evalBtn = el('button', `Oceń „${label}” ($0.00)`, 'btn-accent');
         evalBtn.onclick = async () => {
           const res = await coachApi({ action: 'evaluate_score_reading', profileId, take, markup: input.value, recordId: scoreState.recordId || undefined });
@@ -3219,7 +3235,7 @@ function renderScoreEditor(data, body) {
             readingOut.append(box);
           }
         };
-        row.append(el('span', `Odsłuch ${label}:`, 'muted-text'), audio, evalBtn);
+        row.append(audio, evalBtn);
       }
       players.append(row);
     }
