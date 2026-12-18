@@ -1,4 +1,30 @@
+import { icon, setIconLabel } from './icons.mjs';
+
 const $ = id => document.getElementById(id);
+
+// Production readiness R2-2: buttons and labels show the app's SVG icons instead of emoji and
+// Unicode glyphs. A label written with a leading glyph ("▶ Odtwarzaj") or a trailing check
+// ("Krok ✓") is drawn with the matching icon; any other text stays as it is.
+const GLYPH_ICONS = { '▶': 'play', '❚❚': 'pause', '⏸': 'pause', '■': 'stop', '●': 'record', '✕': 'close', '✓': 'check', '⚠': 'warning' };
+function setLabel(node, text) {
+  const value = String(text);
+  const lead = /^(❚❚|[▶⏸■●✕✓⚠])\s+([\s\S]*)$/u.exec(value);
+  if (lead) return setIconLabel(node, GLYPH_ICONS[lead[1]], lead[2]);
+  const trail = /^([\s\S]*\S)\s+✓$/u.exec(value);
+  if (trail) {
+    node.replaceChildren(document.createTextNode(trail[1] + ' '), icon('check'));
+    node.classList.add('has-icon');
+    return node;
+  }
+  node.textContent = value;
+  return node;
+}
+function hydrateIcons(root = document) {
+  for (const node of root.querySelectorAll('[data-icon]')) {
+    if (!node.querySelector('svg')) node.prepend(icon(node.dataset.icon));
+  }
+}
+hydrateIcons();
 const token = location.hash.slice(1) || sessionStorage.getItem('ff-session') || '';
 if (token) sessionStorage.setItem('ff-session', token);
 const isEmbedded = location.search.includes('embedded=1') || sessionStorage.getItem('ff-embedded') === '1';
@@ -39,7 +65,7 @@ function applyTheme(theme) {
   document.documentElement.setAttribute('data-theme', next);
   try { localStorage.setItem('ff-coach-theme', next); } catch {}
   const btn = $('themeToggle');
-  if (btn) btn.textContent = next === 'light' ? '🌙 Ciemny' : '☀ Jasny';
+  if (btn) setIconLabel(btn, next === 'light' ? 'moon' : 'sun', next === 'light' ? 'Ciemny' : 'Jasny');
   return next;
 }
 
@@ -269,8 +295,8 @@ function takePlayer(src, label) {
     if (audio.paused) void audio.play().catch(() => showToast('Nie można odtworzyć nagrania.'));
     else audio.pause();
   };
-  audio.onplay = () => { btn.textContent = `❚❚ ${label}`; };
-  audio.onpause = () => { btn.textContent = `▶ ${label}`; };
+  audio.onplay = () => { setLabel(btn, `❚❚ ${label}`); };
+  audio.onpause = () => { setLabel(btn, `▶ ${label}`); };
   audio.onended = audio.onpause;
   audio.ontimeupdate = () => {
     const s = Math.floor(audio.currentTime || 0);
@@ -366,7 +392,7 @@ function buildAudioPlayerBar(data, body) {
       range.max = String(dur);
       range.value = String(cur);
     }
-    playBtn.textContent = audio.paused ? '▶ Odtwarzaj' : '⏸ Pauza';
+    setLabel(playBtn, audio.paused ? '▶ Odtwarzaj' : '⏸ Pauza');
   };
   playBtn.onclick = () => {
     if (audio.paused) void audio.play().catch(() => {});
@@ -479,7 +505,7 @@ function el(tag, text = '', cls = '') {
   if (text instanceof Node) {
     node.append(text);
   } else if (text !== '' && text !== null && text !== undefined) {
-    node.textContent = text;
+    setLabel(node, text);
   }
   if (cls) node.className = cls;
   return node;
@@ -1642,14 +1668,14 @@ function renderWarmupStepBody(step, vw, rec, wrap) {
     toggle.onclick = async () => {
       if (!sssStartedAt) {
         sssStartedAt = performance.now();
-        toggle.textContent = '■ Koniec wydechu';
+        setLabel(toggle, '■ Koniec wydechu');
         timer = setInterval(() => { clock.textContent = `${((performance.now() - sssStartedAt) / 1000).toFixed(1).replace('.', ',')} s`; }, 100);
         return;
       }
       clearInterval(timer);
       const seconds = (performance.now() - sssStartedAt) / 1000;
       sssStartedAt = null;
-      toggle.textContent = '▶ Wydech „sss”';
+      setLabel(toggle, '▶ Wydech „sss”');
       const res = await coachApi({ action: 'save_sss_record', profileId, seconds });
       if (!res.ok) { showToast(res.reason === 'invalid_sss_seconds' ? 'Wydech poza zakresem 1–120 s — spróbuj ponownie.' : `Nie zapisano: ${res.reason}`); return; }
       showToast(res.isRecord ? `Nowy rekord wydechu: ${res.sssBestSec} s` : `Zapisano ${seconds.toFixed(1)} s (rekord ${res.sssBestSec} s)`);
@@ -2242,7 +2268,7 @@ function renderAudioLibrary(data, body) {
         tr.classList.add('row-selected');
         pickBtn.classList.remove('btn-accent');
         pickBtn.classList.add('btn-picked');
-        pickBtn.textContent = '✓ Wybrano';
+        setLabel(pickBtn, '✓ Wybrano');
 
         ffSelectedBox.hidden = false;
         const srcTag = s.driveMp3 ? ` · MP3 z Drive (${s.driveMp3.sizeMiB} MB)` : ' · Tylko tekst (Fireflies)';
@@ -3329,6 +3355,9 @@ const REPORT_PICKER_VIEWS = new Set([
   'training_center'
 ]);
 
+// R2-1: a newly opened view fades in (200 ms); refreshing the same view does not.
+let lastShownView = '';
+
 async function loadView(view) {
   currentView = view;
   $('viewTitle').textContent = VIEW_LABELS[view] || view;
@@ -3365,6 +3394,12 @@ async function loadView(view) {
     }
     const renderer = RENDERERS[view] || renderDashboard;
     renderer(data, body);
+    if (view !== lastShownView) {
+      lastShownView = view;
+      body.classList.remove('view-appear');
+      void body.offsetWidth;
+      body.classList.add('view-appear');
+    }
   } catch (err) {
     body.textContent = `Nie udało się załadować widoku (${err.message}).`;
   }

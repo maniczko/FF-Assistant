@@ -47,7 +47,6 @@ function global:New-FfWpfFullResultWindow {
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="bd" Property="Background" Value="#D2D2DD"/>
                 <Setter TargetName="bd" Property="BorderBrush" Value="#5830C7"/>
               </Trigger>
             </ControlTemplate.Triggers>
@@ -115,7 +114,7 @@ function global:New-FfWpfFullResultWindow {
 </Window>
 '@
     $xaml = $xaml.Replace('__FF_FULL_STYLES__', (Get-FfWpfLightControlStylesXaml))
-    $reader = New-Object System.Xml.XmlNodeReader ([xml]$xaml)
+    $reader = New-Object System.Xml.XmlNodeReader (ConvertTo-FfWpfMotionXml $xaml)
     $win = [Windows.Markup.XamlReader]::Load($reader)
     try { [System.Windows.Forms.Integration.ElementHost]::EnableModelessKeyboardInterop($win) } catch {}
     Set-FfWpfWindowDarkChrome -Window $win -Light
@@ -361,7 +360,6 @@ function global:New-FfWpfEmotionWindow {
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="bd" Property="Background" Value="#D2D2DD"/>
                 <Setter TargetName="bd" Property="BorderBrush" Value="#5830C7"/>
               </Trigger>
             </ControlTemplate.Triggers>
@@ -448,7 +446,7 @@ function global:New-FfWpfEmotionWindow {
 </Window>
 '@
     $xaml = $xaml.Replace('__FF_FULL_STYLES__', (Get-FfWpfLightControlStylesXaml))
-    $reader = New-Object System.Xml.XmlNodeReader ([xml]$xaml)
+    $reader = New-Object System.Xml.XmlNodeReader (ConvertTo-FfWpfMotionXml $xaml)
     $win = [Windows.Markup.XamlReader]::Load($reader)
     try { [System.Windows.Forms.Integration.ElementHost]::EnableModelessKeyboardInterop($win) } catch {}
     Set-FfWpfWindowDarkChrome -Window $win -Light
@@ -762,7 +760,7 @@ function global:Show-FfWpfAdHocDialog {
 </Window>
 '@
     $xaml = $xaml.Replace('__FF_DLG_STYLES__', (Get-FfWpfLightControlStylesXaml))
-    $reader = New-Object System.Xml.XmlNodeReader ([xml]$xaml)
+    $reader = New-Object System.Xml.XmlNodeReader (ConvertTo-FfWpfMotionXml $xaml)
     $win = [Windows.Markup.XamlReader]::Load($reader)
     try { [System.Windows.Forms.Integration.ElementHost]::EnableModelessKeyboardInterop($win) } catch {}
     Set-FfWpfWindowDarkChrome -Window $win -Light
@@ -942,7 +940,7 @@ function global:Show-FfWpfApiKeyDialog {
 </Window>
 '@
     $xaml = $xaml.Replace('__FF_KEY_STYLES__', (Get-FfWpfLightControlStylesXaml))
-    $reader = New-Object System.Xml.XmlNodeReader ([xml]$xaml)
+    $reader = New-Object System.Xml.XmlNodeReader (ConvertTo-FfWpfMotionXml $xaml)
     $win = [Windows.Markup.XamlReader]::Load($reader)
     try { [System.Windows.Forms.Integration.ElementHost]::EnableModelessKeyboardInterop($win) } catch {}
     Set-FfWpfWindowDarkChrome -Window $win -Light
@@ -1089,7 +1087,7 @@ function global:Show-FfWpfBudgetDialog {
   </Grid>
 </Window>
 '@
-    $reader = New-Object System.Xml.XmlNodeReader ([xml]$xaml)
+    $reader = New-Object System.Xml.XmlNodeReader (ConvertTo-FfWpfMotionXml $xaml)
     $win = [Windows.Markup.XamlReader]::Load($reader)
     try { [System.Windows.Forms.Integration.ElementHost]::EnableModelessKeyboardInterop($win) } catch {}
     Set-FfWpfWindowDarkChrome -Window $win -Light
@@ -1293,7 +1291,7 @@ function global:Show-FfWpfConfirmDialog {
   </Grid>
 </Window>
 '@
-    $reader = New-Object System.Xml.XmlNodeReader ([xml]$xaml)
+    $reader = New-Object System.Xml.XmlNodeReader (ConvertTo-FfWpfMotionXml $xaml)
     $win = [Windows.Markup.XamlReader]::Load($reader)
     try { [System.Windows.Forms.Integration.ElementHost]::EnableModelessKeyboardInterop($win) } catch {}
     Set-FfWpfWindowDarkChrome -Window $win -Light
@@ -1403,7 +1401,6 @@ function global:New-FfWpfWrapUpWindow {
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="bd" Property="Background" Value="#D2D2DD"/>
                 <Setter TargetName="bd" Property="BorderBrush" Value="#5830C7"/>
               </Trigger>
               <Trigger Property="IsEnabled" Value="False">
@@ -1510,7 +1507,7 @@ function global:New-FfWpfWrapUpWindow {
 </Window>
 '@
     $xaml = $xaml.Replace('__FF_WU_STYLES__', (Get-FfWpfLightControlStylesXaml))
-    $reader = New-Object System.Xml.XmlNodeReader ([xml]$xaml)
+    $reader = New-Object System.Xml.XmlNodeReader (ConvertTo-FfWpfMotionXml $xaml)
     $win = [Windows.Markup.XamlReader]::Load($reader)
     try { [System.Windows.Forms.Integration.ElementHost]::EnableModelessKeyboardInterop($win) } catch {}
     Set-FfWpfWindowDarkChrome -Window $win -Light
@@ -1885,7 +1882,6 @@ function global:Show-FfWpfNotionWritePreviewDialog {
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="bd" Property="Background" Value="#D2D2DD"/>
                 <Setter TargetName="bd" Property="BorderBrush" Value="#5830C7"/>
               </Trigger>
               <Trigger Property="IsEnabled" Value="False">
@@ -1986,7 +1982,7 @@ function global:Show-FfWpfNotionWritePreviewDialog {
 </Window>
 '@
     $xaml = $xaml.Replace('__FF_NW_STYLES__', (Get-FfWpfLightControlStylesXaml))
-    $reader = New-Object System.Xml.XmlNodeReader ([xml]$xaml)
+    $reader = New-Object System.Xml.XmlNodeReader (ConvertTo-FfWpfMotionXml $xaml)
     $win = [Windows.Markup.XamlReader]::Load($reader)
     try { [System.Windows.Forms.Integration.ElementHost]::EnableModelessKeyboardInterop($win) } catch {}
     Set-FfWpfWindowDarkChrome -Window $win -Light
@@ -2257,7 +2253,6 @@ function global:New-FfWpfMemoryTimelineWindow {
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="bd" Property="Background" Value="#D2D2DD"/>
                 <Setter TargetName="bd" Property="BorderBrush" Value="#5830C7"/>
               </Trigger>
               <Trigger Property="IsEnabled" Value="False">
@@ -2304,7 +2299,7 @@ function global:New-FfWpfMemoryTimelineWindow {
 </Window>
 '@
     $xaml = $xaml.Replace('__FF_MEM_STYLES__', (Get-FfWpfLightControlStylesXaml))
-    $reader = New-Object System.Xml.XmlNodeReader ([xml]$xaml)
+    $reader = New-Object System.Xml.XmlNodeReader (ConvertTo-FfWpfMotionXml $xaml)
     $win = [Windows.Markup.XamlReader]::Load($reader)
     try { [System.Windows.Forms.Integration.ElementHost]::EnableModelessKeyboardInterop($win) } catch {}
     Set-FfWpfWindowDarkChrome -Window $win -Light
@@ -2451,7 +2446,6 @@ function global:Show-FfWpfClipboardActionDialog {
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="bd" Property="Background" Value="#D2D2DD"/>
                 <Setter TargetName="bd" Property="BorderBrush" Value="#5830C7"/>
               </Trigger>
               <Trigger Property="IsEnabled" Value="False">
@@ -2500,7 +2494,7 @@ function global:Show-FfWpfClipboardActionDialog {
 </Window>
 '@
     $xaml = $xaml.Replace('__FF_CB_STYLES__', (Get-FfWpfLightControlStylesXaml))
-    $reader = New-Object System.Xml.XmlNodeReader ([xml]$xaml)
+    $reader = New-Object System.Xml.XmlNodeReader (ConvertTo-FfWpfMotionXml $xaml)
     $win = [Windows.Markup.XamlReader]::Load($reader)
     try { [System.Windows.Forms.Integration.ElementHost]::EnableModelessKeyboardInterop($win) } catch {}
     Set-FfWpfWindowDarkChrome -Window $win -Light
@@ -2627,7 +2621,6 @@ function global:New-FfWpfProductivityWindow {
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="bd" Property="Background" Value="#D2D2DD"/>
                 <Setter TargetName="bd" Property="BorderBrush" Value="#5830C7"/>
               </Trigger>
             </ControlTemplate.Triggers>
@@ -2695,7 +2688,7 @@ function global:New-FfWpfProductivityWindow {
 </Window>
 '@
     $xaml = $xaml.Replace('__FF_PR_STYLES__', (Get-FfWpfLightControlStylesXaml))
-    $reader = New-Object System.Xml.XmlNodeReader ([xml]$xaml)
+    $reader = New-Object System.Xml.XmlNodeReader (ConvertTo-FfWpfMotionXml $xaml)
     $win = [Windows.Markup.XamlReader]::Load($reader)
     try { [System.Windows.Forms.Integration.ElementHost]::EnableModelessKeyboardInterop($win) } catch {}
     Set-FfWpfWindowDarkChrome -Window $win -Light

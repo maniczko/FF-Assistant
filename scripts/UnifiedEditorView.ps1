@@ -27,6 +27,12 @@ function global:New-FfUnifiedEditorView {
     [Windows.Controls.Grid]::SetColumn($page, 1)
     [Windows.Controls.Grid]::SetRow($page, [Windows.Controls.Grid]::GetRow($workspace))
     [void]$shell.Children.Add($page)
+    # Production readiness R2-1: a page, or the assistant workspace on return, fades in (200 ms).
+    if (Get-Command Invoke-FfWpfAppear -CommandType Function -ErrorAction SilentlyContinue) {
+        $pageContent = [ComponentModel.DependencyPropertyDescriptor]::FromProperty([Windows.Controls.ContentControl]::ContentProperty, [Windows.Controls.ContentControl])
+        $pageContent.AddValueChanged($page, { if ($null -ne $page.Content) { Invoke-FfWpfAppear -Element $page -Ms 200 -Offset 0 } }.GetNewClosure())
+        $workspace.Add_IsVisibleChanged({ param($sender, $e) if ([bool]$e.NewValue) { Invoke-FfWpfAppear -Element $sender -Ms 200 -Offset 0 } })
+    }
     $state = [pscustomobject]@{ Editor = $null; IsOpen = $false; IsKnowledge = $false; IsTone = $false; IsCalendar = $false; IsCoach = $false; IsProductivity = $false; IsSettings = $false; KnowledgeView = $null; ProductivityView = $null; SettingsView = $null; ToneView = $null; Calendar = $null }
     $navItems = $Surface.Root.FindName('MainNavItems')
     $markNavigation = {

@@ -621,7 +621,7 @@ $xaml = @'
 '@
 
 $xaml = $xaml.Replace('__FF_ED_DARK_STYLES__', (Get-FfWpfLightControlStylesXaml))
-$reader = New-Object System.Xml.XmlNodeReader ([xml]$xaml)
+$reader = New-Object System.Xml.XmlNodeReader (ConvertTo-FfWpfMotionXml $xaml)
 $win = [Windows.Markup.XamlReader]::Load($reader)
 $brandWindowIcon = Get-FfBrandWpfImage -Size 32
 if ($brandWindowIcon) { $win.Icon = $brandWindowIcon }

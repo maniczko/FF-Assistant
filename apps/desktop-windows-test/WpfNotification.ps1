@@ -121,6 +121,18 @@ function global:Get-FfWpfIconSpec {
         'external' { return @{ data = 'M8.5 2.5H12.5V6.5 M12.5 2.5L6.5 8.5 M10.5 8.8V11.5C10.5 12.1 10.1 12.5 9.5 12.5H3.5C2.9 12.5 2.5 12.1 2.5 11.5V5.5C2.5 4.9 2.9 4.5 3.5 4.5H6.2'; fill = $false } }
         'prev'     { return @{ data = 'M9.5 3L4.5 7.5L9.5 12'; fill = $false } }
         'next'     { return @{ data = 'M5.5 3L10.5 7.5L5.5 12'; fill = $false } }
+        'grid'     { return @{ data = 'M2.5 2.5H6.5V6.5H2.5Z M8.5 2.5H12.5V6.5H8.5Z M2.5 8.5H6.5V12.5H2.5Z M8.5 8.5H12.5V12.5H8.5Z'; fill = $false } }
+        'target'   { return @{ data = 'M7.5 2A5.5 5.5 0 1 1 7.5 13A5.5 5.5 0 1 1 7.5 2Z M7.5 5.3A2.2 2.2 0 1 1 7.5 9.7A2.2 2.2 0 1 1 7.5 5.3Z'; fill = $false } }
+        'mic'      { return @{ data = 'M7.5 1.8C8.6 1.8 9.3 2.6 9.3 3.6V7.4C9.3 8.4 8.6 9.2 7.5 9.2C6.4 9.2 5.7 8.4 5.7 7.4V3.6C5.7 2.6 6.4 1.8 7.5 1.8Z M3.5 7A4 4 0 0 0 11.5 7 M7.5 11V13.3'; fill = $false } }
+        'bolt'     { return @{ data = 'M8.5 1.5L3.5 8.5H7.5L6.5 13.5L11.5 6.5H7.5Z'; fill = $false } }
+        'trend'    { return @{ data = 'M2 11L6 7L8.5 9.5L13 5 M9.8 5H13V8.2'; fill = $false } }
+        'headphones' { return @{ data = 'M2.5 10V8A5 5 0 0 1 12.5 8V10 M2.5 10H4.5V13H3.5C2.9 13 2.5 12.6 2.5 12Z M12.5 10H10.5V13H11.5C12.1 13 12.5 12.6 12.5 12Z'; fill = $false } }
+        'clock'    { return @{ data = 'M7.5 2A5.5 5.5 0 1 1 7.5 13A5.5 5.5 0 1 1 7.5 2Z M7.5 4.5V7.5L9.5 9'; fill = $false } }
+        'sun'      { return @{ data = 'M7.5 5.2A2.3 2.3 0 1 1 7.5 9.8A2.3 2.3 0 1 1 7.5 5.2Z M7.5 1.5V3 M7.5 12V13.5 M1.5 7.5H3 M12 7.5H13.5 M3.3 3.3L4.3 4.3 M10.7 10.7L11.7 11.7 M3.3 11.7L4.3 10.7 M10.7 4.3L11.7 3.3'; fill = $false } }
+        'moon'     { return @{ data = 'M12.5 9.2A5.3 5.3 0 1 1 5.8 2.5A4.2 4.2 0 0 0 12.5 9.2Z'; fill = $false } }
+        'pause'    { return @{ data = 'M4 3H6.5V12H4Z M8.5 3H11V12H8.5Z'; fill = $true } }
+        'record'   { return @{ data = 'M7.5 3.5A4 4 0 1 1 7.5 11.5A4 4 0 1 1 7.5 3.5Z'; fill = $true } }
+        'warning'  { return @{ data = 'M7.5 2L13.5 12.5H1.5Z M7.5 6V9 M7.5 10.8V11'; fill = $false } }
         default    { return $null }
     }
 }
@@ -494,6 +506,152 @@ function global:Get-FfWpfDarkControlStylesXaml {
       </Setter>
     </Style>
 '@
+}
+
+# Production readiness R2-1: motion. 120 ms for hover, 200 ms for a card, view or window that
+# appears, ease-out. Off when Windows has "Animation effects" turned off (ClientAreaAnimation)
+# or FF_REDUCED_MOTION=1.
+function global:Test-FfWpfMotionEnabled {
+    if ([string]$env:FF_REDUCED_MOTION -eq '1') { return $false }
+    try { return [bool][System.Windows.SystemParameters]::ClientAreaAnimation } catch { return $true }
+}
+
+# Parses window XAML for XamlReader.Load. Template triggers that recolour a named Border on
+# IsMouseOver (Background / BorderBrush) get a hover layer in the hover colours that fades in
+# and out in $HoverMs instead of switching at once. The Border's name moves to a Grid that holds
+# the original Border (renamed <name>__bg), the hover layer (<name>__hv) and the content
+# (<name>__ct), and every other trigger is pointed at the part it changes. With motion off, or
+# if anything is not as expected, the XAML is returned unchanged.
+function global:ConvertTo-FfWpfMotionXml {
+    param([Parameter(Mandatory = $true)][string]$Xaml, [int]$HoverMs = 120)
+    if (-not (Test-FfWpfMotionEnabled)) { return [xml]$Xaml }
+    try {
+        $doc = [xml]$Xaml
+        $wpf = 'http://schemas.microsoft.com/winfx/2006/xaml/presentation'
+        $xns = 'http://schemas.microsoft.com/winfx/2006/xaml'
+        $duration = '0:0:{0:0.000}' -f ($HoverMs / 1000.0)
+        $duration = $duration.Replace(',', '.')
+        $layout = @('Margin', 'Width', 'Height', 'MinWidth', 'MinHeight', 'MaxWidth', 'MaxHeight', 'HorizontalAlignment', 'VerticalAlignment',
+            'Grid.Row', 'Grid.Column', 'Grid.RowSpan', 'Grid.ColumnSpan', 'DockPanel.Dock', 'Cursor', 'ToolTip', 'Visibility', 'Opacity')
+        $bgProps = @('Background', 'BorderBrush', 'BorderThickness', 'CornerRadius', 'Effect')
+        $templates = @($doc.GetElementsByTagName('ControlTemplate', $wpf))
+        foreach ($tpl in $templates) {
+            $triggerBlock = @($tpl.ChildNodes | Where-Object { $_.LocalName -eq 'ControlTemplate.Triggers' }) | Select-Object -First 1
+            if ($null -eq $triggerBlock) { continue }
+            $hoverTriggers = @($triggerBlock.ChildNodes | Where-Object { $_.LocalName -eq 'Trigger' -and $_.GetAttribute('Property') -eq 'IsMouseOver' -and $_.GetAttribute('Value') -eq 'True' })
+            if ($hoverTriggers.Count -ne 1) { continue }
+            $hover = $hoverTriggers[0]
+            $setters = @($hover.ChildNodes | Where-Object { $_.LocalName -eq 'Setter' -and $_.GetAttribute('TargetName') -and $_.GetAttribute('Property') -in @('Background', 'BorderBrush') -and $_.HasAttribute('Value') })
+            if ($setters.Count -eq 0) { continue }
+            $animations = New-Object System.Collections.Generic.List[string]
+            foreach ($name in @($setters | ForEach-Object { $_.GetAttribute('TargetName') } | Select-Object -Unique)) {
+                if ($Xaml.Contains('ElementName=' + $name)) { continue }
+                $border = @($tpl.SelectNodes('.//*') | Where-Object { $_.LocalName -eq 'Border' -and $_.GetAttribute('Name', $xns) -eq $name }) | Select-Object -First 1
+                if ($null -eq $border -or $null -eq $border.ParentNode -or $border.ParentNode.NodeType -ne [System.Xml.XmlNodeType]::Element) { continue }
+                if ($border.ParentNode.LocalName -like '*.Triggers') { continue }
+                $grid = $doc.CreateElement('Grid', $wpf)
+                $grid.SetAttribute('Name', $xns, $name) | Out-Null
+                foreach ($attr in $layout) { if ($border.HasAttribute($attr)) { $grid.SetAttribute($attr, $border.GetAttribute($attr)); $border.RemoveAttribute($attr) } }
+                # Inherited text settings must stay above the content, which leaves the Border.
+                foreach ($attr in @($border.Attributes | Where-Object { $_.Name -like 'TextElement.*' -or $_.Name -like 'TextBlock.*' } | ForEach-Object { $_.Name })) {
+                    $grid.SetAttribute($attr, $border.GetAttribute($attr)); $border.RemoveAttribute($attr)
+                }
+                if ($border.HasAttribute('SnapsToDevicePixels')) { $grid.SetAttribute('SnapsToDevicePixels', $border.GetAttribute('SnapsToDevicePixels')) }
+                $border.ParentNode.ReplaceChild($grid, $border) | Out-Null
+                $border.SetAttribute('Name', $xns, $name + '__bg') | Out-Null
+                $hoverLayer = $doc.CreateElement('Border', $wpf)
+                $hoverLayer.SetAttribute('Name', $xns, $name + '__hv') | Out-Null
+                foreach ($attr in @('CornerRadius', 'BorderThickness', 'SnapsToDevicePixels')) { if ($border.HasAttribute($attr)) { $hoverLayer.SetAttribute($attr, $border.GetAttribute($attr)) } }
+                $hoverBg = @($setters | Where-Object { $_.GetAttribute('TargetName') -eq $name -and $_.GetAttribute('Property') -eq 'Background' }) | Select-Object -First 1
+                $hoverBd = @($setters | Where-Object { $_.GetAttribute('TargetName') -eq $name -and $_.GetAttribute('Property') -eq 'BorderBrush' }) | Select-Object -First 1
+                $hoverLayer.SetAttribute('Background', $(if ($hoverBg) { $hoverBg.GetAttribute('Value') } else { '{x:Null}' }))
+                $hoverLayer.SetAttribute('BorderBrush', $(if ($hoverBd) { $hoverBd.GetAttribute('Value') } else { 'Transparent' }))
+                $hoverLayer.SetAttribute('Opacity', '0')
+                $hoverLayer.SetAttribute('IsHitTestVisible', 'False')
+                $children = @($border.ChildNodes | Where-Object { $_.NodeType -eq [System.Xml.XmlNodeType]::Element -and $_.LocalName -notlike 'Border.*' })
+                $content = $null
+                if ($children.Count -gt 0 -or $border.HasAttribute('Padding')) {
+                    $content = $doc.CreateElement('Border', $wpf)
+                    $content.SetAttribute('Name', $xns, $name + '__ct') | Out-Null
+                    if ($border.HasAttribute('Padding')) { $content.SetAttribute('Padding', $border.GetAttribute('Padding')); $border.RemoveAttribute('Padding') }
+                    if ($border.HasAttribute('BorderThickness')) { $content.SetAttribute('BorderThickness', $border.GetAttribute('BorderThickness')); $content.SetAttribute('BorderBrush', 'Transparent') }
+                    foreach ($child in $children) { $border.RemoveChild($child) | Out-Null; $content.AppendChild($child) | Out-Null }
+                }
+                $grid.AppendChild($border) | Out-Null
+                $grid.AppendChild($hoverLayer) | Out-Null
+                if ($null -ne $content) { $grid.AppendChild($content) | Out-Null }
+                foreach ($s in @($setters | Where-Object { $_.GetAttribute('TargetName') -eq $name })) { $hover.RemoveChild($s) | Out-Null }
+                foreach ($s in @($triggerBlock.SelectNodes('.//*') | Where-Object { $_.LocalName -eq 'Setter' -and $_.GetAttribute('TargetName') -eq $name })) {
+                    $prop = $s.GetAttribute('Property')
+                    if ($prop -in $bgProps) { $s.SetAttribute('TargetName', $name + '__bg') }
+                    elseif ($prop -eq 'Padding' -and $null -ne $content) { $s.SetAttribute('TargetName', $name + '__ct') }
+                }
+                $animations.Add($name + '__hv')
+            }
+            if ($animations.Count -eq 0) { continue }
+            foreach ($phase in @(@('Trigger.EnterActions', '1'), @('Trigger.ExitActions', '0'))) {
+                $actions = $doc.CreateElement($phase[0], $wpf)
+                $begin = $doc.CreateElement('BeginStoryboard', $wpf)
+                $board = $doc.CreateElement('Storyboard', $wpf)
+                foreach ($target in $animations) {
+                    $anim = $doc.CreateElement('DoubleAnimation', $wpf)
+                    $anim.SetAttribute('Storyboard.TargetName', $target)
+                    $anim.SetAttribute('Storyboard.TargetProperty', 'Opacity')
+                    $anim.SetAttribute('To', $phase[1])
+                    $anim.SetAttribute('Duration', $duration)
+                    $board.AppendChild($anim) | Out-Null
+                }
+                $begin.AppendChild($board) | Out-Null
+                $actions.AppendChild($begin) | Out-Null
+                $hover.AppendChild($actions) | Out-Null
+            }
+        }
+        return $doc
+    } catch {
+        return [xml]$Xaml
+    }
+}
+
+# Fades an element in (and lifts it by $Offset DIP) over $Ms with ease-out. The element ends at
+# its own opacity and position; nothing happens with motion off.
+function global:Invoke-FfWpfAppear {
+    param([System.Windows.UIElement]$Element, [int]$Ms = 200, [double]$Offset = 6)
+    if ($null -eq $Element -or -not (Test-FfWpfMotionEnabled)) { return }
+    $duration = New-Object System.Windows.Duration ([TimeSpan]::FromMilliseconds($Ms))
+    $ease = New-Object System.Windows.Media.Animation.CubicEase
+    $ease.EasingMode = [System.Windows.Media.Animation.EasingMode]::EaseOut
+    $fade = New-Object System.Windows.Media.Animation.DoubleAnimation(0.0, 1.0, $duration)
+    $fade.EasingFunction = $ease
+    $fade.FillBehavior = [System.Windows.Media.Animation.FillBehavior]::Stop
+    $shift = $null
+    $lift = $null
+    if ($Offset -ne 0) {
+        $shift = $Element.RenderTransform -as [System.Windows.Media.TranslateTransform]
+        if ($null -eq $shift -or $shift.IsFrozen) {
+            if ($null -eq $Element.RenderTransform -or $Element.RenderTransform.Value.IsIdentity) {
+                $shift = New-Object System.Windows.Media.TranslateTransform
+                $Element.RenderTransform = $shift
+            } else { $shift = $null }
+        }
+        if ($null -ne $shift) {
+            $lift = New-Object System.Windows.Media.Animation.DoubleAnimation($Offset, 0.0, $duration)
+            $lift.EasingFunction = $ease
+            $lift.FillBehavior = [System.Windows.Media.Animation.FillBehavior]::Stop
+        }
+    }
+    # Hidden at once; the fade starts after the new content has been laid out, so a slow first
+    # layout does not eat the animation.
+    $hold = New-Object System.Windows.Media.Animation.DoubleAnimation(0.0, 0.0, (New-Object System.Windows.Duration ([TimeSpan]::Zero)))
+    $Element.BeginAnimation([System.Windows.UIElement]::OpacityProperty, $hold)
+    if ($null -ne $shift) {
+        $holdLift = New-Object System.Windows.Media.Animation.DoubleAnimation($Offset, $Offset, (New-Object System.Windows.Duration ([TimeSpan]::Zero)))
+        $shift.BeginAnimation([System.Windows.Media.TranslateTransform]::YProperty, $holdLift)
+    }
+    $start = {
+        $Element.BeginAnimation([System.Windows.UIElement]::OpacityProperty, $fade)
+        if ($null -ne $shift -and $null -ne $lift) { $shift.BeginAnimation([System.Windows.Media.TranslateTransform]::YProperty, $lift) }
+    }.GetNewClosure()
+    [void]$Element.Dispatcher.BeginInvoke([System.Windows.Threading.DispatcherPriority]::Loaded, [Action]$start)
 }
 
 # Same controls in the shell palette: embedded modules and dialogs follow the light main window;
@@ -1565,7 +1723,7 @@ function global:New-FfWpfNotification {
     $darkStylesXml = Get-FfWpfDarkControlStylesXaml
     $xaml = $xaml.Replace('__FF_CARD_SCROLLBAR__', $darkStylesXml)
     $xaml = $xaml.Replace('__FF_FULL_STYLES__', $darkStylesXml)
-    $reader = New-Object System.Xml.XmlNodeReader ([xml]$xaml)
+    $reader = New-Object System.Xml.XmlNodeReader (ConvertTo-FfWpfMotionXml $xaml)
     $win = [Windows.Markup.XamlReader]::Load($reader)
     try { [System.Windows.Forms.Integration.ElementHost]::EnableModelessKeyboardInterop($win) } catch {}
     Set-FfWpfWindowDarkChrome -Window $win
@@ -2238,10 +2396,12 @@ function global:New-FfWpfNotification {
             }
         }.GetNewClosure()
         Present = {
+            $wasShown = $ctx.Initialized -and $ctx.Handle -ne [IntPtr]::Zero -and [FfWpfPopupWin32]::IsWindowVisible($ctx.Handle)
             if (-not $ctx.Initialized) {
                 $win.Show()
                 $ctx.Initialized = $true
             }
+            if (-not $wasShown) { Invoke-FfWpfAppear -Element $cardRoot -Ms 200 -Offset 8 }
             if ($ctx.Handle -ne [IntPtr]::Zero) {
                 [void][FfWpfPopupWin32]::ShowWindow($ctx.Handle, [FfWpfPopupWin32]::SW_SHOWNA)
             } else {
@@ -3057,7 +3217,7 @@ function global:New-FfWpfMainSurface {
 </Grid>
 '@
 
-    $reader = New-Object System.Xml.XmlNodeReader ([xml]$xaml)
+    $reader = New-Object System.Xml.XmlNodeReader (ConvertTo-FfWpfMotionXml $xaml)
     $root = [Windows.Markup.XamlReader]::Load($reader)
 
     $mainBrandBadge = $root.FindName('MainBrandBadge')
@@ -4207,7 +4367,7 @@ function global:New-FfWpfOfferPill {
   </Border>
 </Window>
 "@
-    $reader = New-Object System.Xml.XmlNodeReader ([xml]$xaml)
+    $reader = New-Object System.Xml.XmlNodeReader (ConvertTo-FfWpfMotionXml $xaml)
     $win = [Windows.Markup.XamlReader]::Load($reader)
     $pillText = $win.FindName('PillText')
     $acceptBtn = $win.FindName('AcceptBtn')
