@@ -113,6 +113,8 @@ try {
 
   await cdp('Runtime.enable');
   await cdp('Page.enable');
+  // CI runners often have Windows animations off, which Edge reports as prefers-reduced-motion.
+  await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
 
   const evalJs = async (expression) => {
     const res = await cdp('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
@@ -134,6 +136,8 @@ try {
     const clicked = [];
     const domViolations = [];
     const reportBarWrongViews = [];
+    const glyphLabels = [];
+    const viewsWithoutFade = [];
     const navBtns = Array.from(document.querySelectorAll('#coachNav [data-view]'));
     for (const btn of navBtns) {
       const viewName = btn.getAttribute('data-view');
@@ -147,6 +151,15 @@ try {
       if (['audio_library', 'settings', 'api_usage', 'progress'].includes(viewName) && document.querySelector('.report-bar')) {
         reportBarWrongViews.push(viewName);
       }
+      // R2-2: no button or label starts with an emoji or Unicode glyph icon.
+      for (const node of document.querySelectorAll('#viewBody button, #viewBody .wallet-title, #viewBody .quote-box')) {
+        const txt = (node.textContent || '').trim();
+        if (/^(❚❚|[▶⏸■●✕✓⚠☀\u{1F319}])/u.test(txt)) glyphLabels.push(viewName + ':' + txt.slice(0, 30));
+      }
+      // R2-1: a newly opened view fades in over 200 ms.
+      const vb = document.getElementById('viewBody');
+      for (let w = 0; w < 20 && !vb.classList.contains('view-appear'); w++) await new Promise((r) => setTimeout(r, 50));
+      if (!vb.classList.contains('view-appear') || getComputedStyle(vb).animationDuration !== '0.2s') viewsWithoutFade.push(viewName);
       // Click safe non-external buttons inside the rendered view (avoid OAuth loopback / destructive delete / recording mic)
       const viewButtons = Array.from(document.querySelectorAll('#viewBody button')).filter((b) => {
         if (b.disabled) return false;
@@ -190,6 +203,7 @@ try {
       await new Promise((r) => setTimeout(r, 40));
       themeRestored = document.documentElement.getAttribute('data-theme');
     }
+    const navIcons = Array.from(document.querySelectorAll('#coachNav .nav-ico'));
     const nativeAudioControlsCount = document.querySelectorAll('audio[controls]').length;
     const sidebar = document.getElementById('coachSidebar') || document.querySelector('.coach-sidebar');
     const sidebarRect = sidebar ? sidebar.getBoundingClientRect() : null;
@@ -203,6 +217,12 @@ try {
       reportBarWrongViews,
       themeAfterToggle,
       themeRestored,
+      glyphLabels,
+      viewsWithoutFade,
+      navSvgIcons: navIcons.filter((s) => s.querySelector('svg.ff-icon')).length,
+      navTextIcons: navIcons.filter((s) => !s.querySelector('svg')).map((s) => s.textContent.trim()),
+      themeToggleIcon: themeBtn ? (themeBtn.querySelector('svg.ff-icon')?.dataset.icon || '') + '|' + themeBtn.textContent.trim() : '',
+      backLinkIcon: document.querySelector('header a.nav-link svg.ff-icon')?.dataset.icon || '',
       nativeAudioControlsCount,
       sidebarScrollHeight: sidebar ? sidebar.scrollHeight : 0,
       sidebarBottom: sidebarRect ? Math.round(sidebarRect.bottom) : 0,
@@ -222,6 +242,22 @@ try {
   assert.equal(report.themeAfterToggle, 'light', 'Expected themeToggle to switch to light');
   assert.equal(report.themeRestored, 'dark', 'Expected second themeToggle click to restore dark');
   assert.equal(report.nativeAudioControlsCount, 0, 'Native <audio controls> element must not be visible');
+  // R2-1 / R2-2: the app's SVG icons instead of emoji and glyphs; views fade in.
+  assert.equal(report.navSvgIcons, 9, `Expected 9 SVG navigation icons, got ${report.navSvgIcons}`);
+  assert.deepEqual(report.navTextIcons, ['EN', 'PL'], 'Only the language codes stay text');
+  assert.equal(report.themeToggleIcon, 'sun|Jasny', 'Theme toggle shows the sun icon, not an emoji');
+  assert.equal(report.backLinkIcon, 'prev', 'Back link shows the arrow icon');
+  assert.deepEqual(report.glyphLabels, [], `Labels still start with a glyph: ${report.glyphLabels.join('; ')}`);
+  assert.deepEqual(report.viewsWithoutFade, [], `Views without the 200 ms fade-in: ${report.viewsWithoutFade.join(', ')}`);
+  // With reduced motion (as on a machine with Windows animations off) views and buttons do not move.
+  await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  const stillMotion = await evalJs(`(() => {
+    const vb = document.getElementById('viewBody');
+    const b = document.querySelector('.coach-nav button');
+    return getComputedStyle(vb).animationName + '|' + getComputedStyle(b).transitionDuration;
+  })()`);
+  await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+  assert.match(stillMotion, /^none\|0s(, 0s)*$/, `Reduced motion still animates: ${stillMotion}`);
 
   // Verify embedded desktop WebView2 mode defaults to light theme & hides duplicate brand header
   const embeddedUrl = coachUrl.replace('/coach-ui#', '/coach-ui?embedded=1#');

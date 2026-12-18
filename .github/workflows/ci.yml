@@ -110,6 +110,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           powershell.exe -NoProfile -NonInteractive -STA -File .\ci\test-unified-editor-surface.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell.exe -NoProfile -NonInteractive -STA -File .\ci\test-ui-motion.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           powershell.exe -NoProfile -NonInteractive -STA -File .\ci\test-unified-editor-live-host.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Fireflies FF-011 1-click launcher & active-meeting guard

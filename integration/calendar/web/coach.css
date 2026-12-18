@@ -270,7 +270,7 @@ header {
   font-size: 12.5px;
   line-height: 1.25;
   color: var(--ink);
-  transition: background 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
+  transition: background 0.12s ease-out, border-color 0.12s ease-out, color 0.12s ease-out;
 }
 
 .coach-nav button:hover {
@@ -984,4 +984,48 @@ button.btn-picked {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+/* Production readiness R2-2: the app's SVG icons (icons.mjs) instead of emoji and glyphs. */
+.ff-icon {
+  display: inline-block;
+  flex: 0 0 auto;
+  vertical-align: -0.15em;
+}
+
+.has-icon > .ff-icon:first-child,
+.nav-link > [data-icon] > .ff-icon {
+  margin-right: 0.45em;
+}
+
+.has-icon > .ff-icon:last-child:not(:first-child) {
+  margin-left: 0.1em;
+}
+
+.nav-ico .ff-icon {
+  width: 13px;
+  height: 13px;
+  vertical-align: middle;
+}
+
+/* Production readiness R2-1: 120 ms hover, 200 ms for a view that appears; none with reduced motion. */
+button,
+.nav-link {
+  transition: background-color 0.12s ease-out, border-color 0.12s ease-out, color 0.12s ease-out, box-shadow 0.12s ease-out;
+}
+
+@keyframes ff-appear {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+
+.view-body.view-appear {
+  animation: ff-appear 0.2s ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
 }

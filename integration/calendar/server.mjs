@@ -50,7 +50,7 @@ function combineMeetingTranscript(detail) {
   ].filter(Boolean).join('\n\n');
 }
 
-const assets = new Map([['/',['index.html','text/html']],['/calendar.css',['calendar.css','text/css']],['/ui.mjs',['ui.mjs','text/javascript']],['/dates.mjs',['dates.mjs','text/javascript']],['/coach-ui',['coach.html','text/html']],['/coach.css',['coach.css','text/css']],['/coach.mjs',['coach.mjs','text/javascript']]]);
+const assets = new Map([['/',['index.html','text/html']],['/calendar.css',['calendar.css','text/css']],['/ui.mjs',['ui.mjs','text/javascript']],['/dates.mjs',['dates.mjs','text/javascript']],['/coach-ui',['coach.html','text/html']],['/coach.css',['coach.css','text/css']],['/coach.mjs',['coach.mjs','text/javascript']],['/icons.mjs',['icons.mjs','text/javascript']]]);
 async function readFavicon() {
   try {
     const text=(await readFile(new URL('./web/favicon.ico.b64',import.meta.url),'ascii')).replace(/\s/g,'');

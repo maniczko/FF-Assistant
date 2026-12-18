@@ -215,7 +215,6 @@ function global:New-FfWpfKnowledgeWindow {
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="bd" Property="Background" Value="#D2D2DD"/>
                 <Setter TargetName="bd" Property="BorderBrush" Value="#5830C7"/>
               </Trigger>
               <Trigger Property="IsEnabled" Value="False">
@@ -459,7 +458,7 @@ function global:New-FfWpfKnowledgeWindow {
 
     $knStyles = if (Get-Command Get-FfWpfLightControlStylesXaml -CommandType Function -ErrorAction SilentlyContinue) { Get-FfWpfLightControlStylesXaml } else { '' }
     $xaml = $xaml.Replace('__FF_KN_STYLES__', $knStyles)
-    $reader = New-Object System.Xml.XmlNodeReader ([xml]$xaml)
+    $reader = New-Object System.Xml.XmlNodeReader $(if (Get-Command ConvertTo-FfWpfMotionXml -CommandType Function -ErrorAction SilentlyContinue) { ConvertTo-FfWpfMotionXml $xaml } else { [xml]$xaml })
     $win = [Windows.Markup.XamlReader]::Load($reader)
     try { [System.Windows.Forms.Integration.ElementHost]::EnableModelessKeyboardInterop($win) } catch {}
     if (Get-Command Set-FfWpfWindowDarkChrome -CommandType Function -ErrorAction SilentlyContinue) { Set-FfWpfWindowDarkChrome -Window $win -Light }

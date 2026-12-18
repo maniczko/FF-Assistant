@@ -88,8 +88,8 @@ Porównanie z Fireflies opiera się na publicznie znanym wyglądzie i zachowaniu
 
 | # | Problem | Dowód | Poprawka |
 |---|---|---|---|
-| R2-1 | Brak animacji przejść | `Duration` = 0 w WPF | 120 ms hover i 200 ms pojawienie karty i widoku. |
-| R2-2 | Emoji ☀/🌙 i glify Unicode w Coach | `16`, `16-dark` | Te same ikony SVG co w WPF. |
+| R2-1 | Brak animacji przejść | `Duration` = 0 w WPF | 120 ms hover i 200 ms pojawienie karty i widoku. **Zrobione w kroku 7.** Hover w WPF przechodzi płynnie w 120 ms: wspólna funkcja przy ładowaniu XAML dodaje warstwę hover, która się wyłania, zamiast natychmiastowej zmiany koloru. Strona, powrót do Asystenta i karta pojawiają się w 200 ms (karta także unosi się o 8 DIP). Widoki Coach wchodzą w 200 ms, hover na stronach trwa 120 ms. Przy wyłączonych animacjach w Windows (albo FF_REDUCED_MOTION=1) nic się nie rusza. Przy okazji przyciski w kolorze akcentu w dialogach, Wiedzy i Produktywności miały po kroku 6 szary hover z białym tekstem (1,5:1); teraz hover zmienia tylko obramowanie, jak w głównym oknie. Testy: `test-ui-motion.ps1`, `test-coach-web-buttons.mjs`. |
+| R2-2 | Emoji ☀/🌙 i glify Unicode w Coach | `16`, `16-dark` | Te same ikony SVG co w WPF. **Zrobione w kroku 7.** Coach rysuje ikony z `icons.mjs`, generowanego z tabeli ikon WPF (12 nowych ikon dodanych do obu: m.in. słońce, księżyc, mikrofon, zegar, pauza, nagrywanie). Nawigacja, przełącznik motywu, link powrotu i przyciski odtwarzania/nagrywania nie mają już emoji ani glifów. Zgodność obu zestawów pilnuje `ui-icons.test.mjs`. Zrzuty: `after-step-7/`. |
 | R2-3 | „Do odp.”, ucięty placeholder w karcie | `07` | „Dopytaj”, placeholder „Zapytaj… (Ctrl+Alt+Q)”. |
 | R2-4 | Stopka mówi „kliknij Wyślij”, przycisk to „Zatwierdź test” | `05` | Ta sama nazwa akcji w obu miejscach. |
 | R2-5 | „Allowlista” | `11-780` | „Wybrane źródła”. |
