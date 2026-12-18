@@ -96,7 +96,11 @@ function global:Register-FfLiveManualUi {
         AutoToken = ''
         AutoPaused = $false
         OnAutoControl = $null
+    LivePaused = $false
+    AudioMuted = $false
+    OnLiveControlsMessage = $null
         ClearAutoResult = $null
+        OfferPill = $null
         LayoutApplied = $false
         LastAskUtc = [DateTime]::MinValue
         DebounceMs = 350
@@ -982,7 +986,9 @@ public static class FfStdoutWakeup {
         ai_unauthorized = 'OpenAI odrzuciło dostęp. Sprawdź klucz i uprawnienia projektu.'
         ai_rate_limited = 'Przekroczono limit zapytań OpenAI (429). Odczekaj chwilę i spróbuj ponownie.'
         ai_timeout = 'OpenAI nie odpowiedziało w limicie czasu. Spróbuj ponownie.'
+        ai_quota_exhausted = 'Na koncie OpenAI skończyły się środki. Uzupełnij płatności w OpenAI albo korzystaj z sugestii lokalnych (bez AI).'
         ai_disabled = 'Analiza AI jest wyłączona w tej sesji.'
+        live_paused = 'Live jest wstrzymany: nic nie zostało wysłane. Wznów Live, aby poprosić o podpowiedź.'
         openai_key_required = 'Brak klucza API OpenAI. Dodaj klucz w ustawieniach FF Assistant.'
         budget_unavailable = 'Lokalny licznik kosztów jest niedostępny. Żądanie wstrzymane.'
         budget_rate_limit = 'Osiągnięto limit zapytań. Spróbuj później.'
@@ -1348,6 +1354,8 @@ public static class FfStdoutWakeup {
             500
         } elseif ($command.StartsWith('hint ', [StringComparison]::Ordinal)) {
             500
+        } elseif ($command.StartsWith('auto-start ', [StringComparison]::Ordinal)) {
+            4300  # FF-119: carries the per-category profile (base64 JSON, at most 4096 chars)
         } else {
             140
         }
@@ -1360,8 +1368,19 @@ public static class FfStdoutWakeup {
         } catch { return $false }
     }.GetNewClosure()
 
+    # FF-116: discreet offer. Nothing is sent to OpenAI until the user clicks "Przygotuj".
+    $state.OfferPill = New-FfWpfOfferPill -OnAccept ({
+        param([string]$offerId)
+        if (-not $state.AutoToken -or $state.AutoPaused) { return }
+        if (& $sendCommand ('auto-accept ' + $offerId)) { $Status.Text = 'Sugestie: przygotowuję podpowiedź…' }
+    }.GetNewClosure()) -OnDismiss ({
+        param([string]$offerId)
+        [void](& $sendCommand ('auto-dismiss ' + $offerId))
+    }.GetNewClosure())
+
     $state.ClearAutoResult = {
         param([bool]$ShowPaused)
+        if ($state.OfferPill) { & $state.OfferPill.Hide }
         if ($state.LastSourceLabel -ceq 'Automatyczna sugestia') {
             $state.LastAnswer = ''; $state.LastMarkdown = ''; $state.LastSourceLabel = ''; $state.LastCommandTitle = ''
             $state.NotionSources = @(); $state.NotionConflicts = @()
@@ -1716,7 +1735,7 @@ public static class FfStdoutWakeup {
     }.GetNewClosure()
     $state.AutoScheduleUpdate = $updateAutoSchedule
     $autoQuestionsTick = {
-        if (-not $state.AutoQuestionsEnabled -or -not $state.Connected) { & $updateAutoSchedule; return }
+        if (-not $state.AutoQuestionsEnabled -or -not $state.Connected -or $state.LivePaused) { & $updateAutoSchedule; return }
         if ([DateTime]::UtcNow -ge $state.AutoQuestionsDueUtc -and -not $state.DesktopRequest -and -not $state.ActiveHint -and
             ([DateTime]::UtcNow - $state.LastAskUtc).TotalMilliseconds -ge $state.DebounceMs) {
             $state.AutoQuestionsDueUtc = [DateTime]::UtcNow.AddMinutes($state.AutoQuestionsMinutes)
@@ -1997,6 +2016,9 @@ public static class FfStdoutWakeup {
             @{ id = '__ff_action:toggle_pin';       prop = 'togglePin' }
             @{ id = '__ff_action:open_full';        prop = 'openFull' }
             @{ id = '__ff_action:clipboard_assist'; prop = 'clipboardAssist' }
+            @{ id = '__ff_action:stop_audio';       prop = 'stopAudio' }
+            @{ id = '__ff_action:pause_live';       prop = 'pauseLive' }
+            @{ id = '__ff_action:mute_audio';       prop = 'muteAudio' }
         )) {
             $rawSc = [string]$actCfg.($actItem.prop)
             if ([string]::IsNullOrWhiteSpace($rawSc)) { continue }
@@ -2912,6 +2934,36 @@ public static class FfStdoutWakeup {
         & $openFullView
     }.GetNewClosure()
 
+    # FF-125: three separate controls. Each sends one worker command; the worker answers with live.controls.
+    $liveControl = {
+        param([string]$Which)
+        if (-not $state.Connected -or $state.Stopping) { return $false }
+        $cmd = switch ($Which) {
+            'stop'  { 'audio-stop' }
+            'pause' { if ($state.LivePaused) { 'live-resume' } else { 'live-pause' } }
+            'mute'  { if ($state.AudioMuted) { 'audio-unmute' } else { 'audio-mute' } }
+            default { '' }
+        }
+        if (-not $cmd) { return $false }
+        return [bool](& $sendCommand $cmd)
+    }.GetNewClosure()
+    $state.OnLiveControlsMessage = {
+        param($msg)
+        if ($msg.type -eq 'live.audio') {
+            $Status.Text = if ($msg.stopped -eq $true) { 'Zatrzymano odczyt.' } else { 'Nic nie jest teraz odczytywane.' }
+            return
+        }
+        if ($msg.action -eq 'blocked') { $Status.Text = $errorMessages['live_paused']; return }
+        $state.LivePaused = [bool]$msg.paused
+        $state.AudioMuted = [bool]$msg.muted
+        $Status.Text = switch ([string]$msg.action) {
+            'pause'  { 'Live wstrzymany: nowe żądania nie są wysyłane. Wznów tym samym skrótem.' }
+            'resume' { 'Live wznowiony.' }
+            'mute'   { 'Dźwięk wyciszony. Odpowiedzi tekstowe działają dalej.' }
+            'unmute' { 'Dźwięk włączony.' }
+            default  { $Status.Text }
+        }
+    }.GetNewClosure()
     $dispatchCardAction = {
         param([string]$ActionId)
         $cleanId = ([string]$ActionId).Trim()
@@ -2927,6 +2979,9 @@ public static class FfStdoutWakeup {
             'toggle_pin'       { & $triggerPinShortcut; return $true }
             'open_full'        { & $triggerFullShortcut; return $true }
             'clipboard_assist' { & $askClipboardAssist -FromHotkey; return $true }
+            'stop_audio'       { return (& $liveControl 'stop') }
+            'pause_live'       { return (& $liveControl 'pause') }
+            'mute_audio'       { return (& $liveControl 'mute') }
             default            { return $false }
         }
     }.GetNewClosure()
@@ -3319,7 +3374,45 @@ public static class FfStdoutWakeup {
                         if ($msg.reason -eq 'resumed' -and $null -ne $srcElS -and $srcElS.Text -ceq 'Automatyczna sugestia') {
                             & $wpfNotice.SetState 'Sugestie' 'Obserwacja wznowiona.' 'Automatyczna sugestia'
                         }
-                        $Status.Text = 'Sugestie: ' + $msg.state + ' (' + $msg.reason + ')'
+                        # FF-134: plain-language reasons; a key or account that cannot work offers the local mode.
+                        $reason = [string]$msg.reason
+                        $aiDown = $msg.state -eq 'off' -and [string]$msg.fallback -ceq 'local'
+                        if ($aiDown) {
+                            $why = if ($errorMessages.ContainsKey($reason)) { $errorMessages[$reason] } else { $errorMessages['ai_unavailable'] }
+                            $Status.Text = 'Sugestie z AI wyłączone, nic więcej nie jest wysyłane. ' + $why + ' Możesz uruchomić sugestie lokalne (bez AI) z menu Sugestie.'
+                            & $wpfNotice.SetState 'Sugestie z AI wyłączone' ($why + "`nMożesz uruchomić sugestie lokalne (bez AI) z menu Sugestie albo poprosić o podpowiedź ręcznie po naprawie.") 'Automatyczna sugestia'
+                        } elseif ($msg.state -eq 'paused' -and $reason -in @('ai_rate_limited','ai_timeout','ai_unavailable','budget_rate_limit','budget_cost_limit','budget_unavailable','pricing_unavailable')) {
+                            $Status.Text = 'Sugestie wstrzymane: ' + $errorMessages[$reason] + ' Wznów je, gdy usługa wróci.'
+                        } else {
+                            $Status.Text = 'Sugestie: ' + $msg.state + ' (' + $reason + ')'
+                        }
+                    }
+                } elseif ($msg.type -eq 'live.controls' -or $msg.type -eq 'live.audio') {
+                    & $state.OnLiveControlsMessage $msg
+                } elseif ($msg.type -eq 'auto.offer') {
+                    # FF-116: only ids and a category arrive; the utterance stays in the worker.
+                    if ($state.Connected -and -not $state.Stopping -and -not $state.AutoPaused -and $state.AutoToken -and $msg.token -ceq $state.AutoToken -and $state.OfferPill -and [string]$msg.offerId -match '^o\d{1,6}$') {
+                        $ttl = 30
+                        if ($null -ne $msg.expiresAtMs) {
+                            $left = ([double]$msg.expiresAtMs - [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) / 1000
+                            if ($left -ge 1 -and $left -le 120) { $ttl = [int][Math]::Floor($left) }
+                        }
+                        & $state.OfferPill.Show ([string]$msg.offerId) ([string]$msg.category) $ttl
+                    }
+                } elseif ($msg.type -eq 'auto.offer.withdraw') {
+                    if ($state.OfferPill -and $state.AutoToken -and $msg.token -ceq $state.AutoToken) { & $state.OfferPill.Withdraw ([string]$msg.offerId) }
+                } elseif ($msg.type -eq 'auto.offer.rejected') {
+                    if ($state.OfferPill) { & $state.OfferPill.Withdraw ([string]$msg.offerId) }
+                    if ($state.AutoToken -and $msg.token -ceq $state.AutoToken) {
+                        $why = switch ([string]$msg.reason) {
+                            'expired' { 'propozycja wygasła' }
+                            'withdrawn' { 'propozycja nieaktualna' }
+                            'paused' { 'sugestie wstrzymane' }
+                            'nothing_to_suggest' { 'brak przydatnej podpowiedzi' }
+                            default { 'nie udało się przygotować podpowiedzi' }
+                        }
+                        $nothingSent = [string]$msg.reason -in @('expired','withdrawn','paused','stopped')
+                        $Status.Text = 'Sugestie: ' + $why + $(if ($nothingSent) { ' — nic nie wysłano.' } else { '.' })
                     }
                 } elseif ($msg.type -eq 'auto.usage') {
                     if ($state.AutoToken -and $msg.token -ceq $state.AutoToken -and -not $state.AutoPaused -and $null -ne $msg.estimate) {
@@ -3849,7 +3942,7 @@ public static class FfStdoutWakeup {
                 } elseif ($msg.type -eq 'hint.error' -or $msg.type -eq 'command.error') {
                     # A second hotkey press can yield 'busy' while the first job is
                     # still running. Keep Cancel enabled for that original job.
-                    $allowed = @('ai_disabled','busy','cooldown','quota_exceeded','empty_context','not_ready','stale_context','cancelled','ai_unavailable','ai_unauthorized','ai_rate_limited','ai_timeout','openai_key_required','command_failed','unknown_command','invalid_command','oversized_command','budget_unavailable','budget_rate_limit','budget_cost_limit','budget_input_too_large','pricing_unavailable','emotion_opt_in_required','emotion_invalid_input','emotion_invalid_response','emotion_diagnostic_rejected','emotion_prompt_leak_rejected','emotion_action_rejected','notion_unauthorized','notion_unavailable','notion_token_required','notion_no_sources','notion_ambiguous_client','stale_notion_index','configuration_changed','notion_rate_limited','notion_timeout','notion_not_found','notion_sync_incomplete','notion_oversized_response','notion_request_failed','notion_invalid_pagination','notion_write_permission_denied','notion_target_not_found','notion_write_validation_error','notion_write_failed','notion_target_required','notion_empty_write_content')
+                    $allowed = @('live_paused','ai_disabled','busy','cooldown','quota_exceeded','empty_context','not_ready','stale_context','cancelled','ai_unavailable','ai_unauthorized','ai_quota_exhausted','ai_rate_limited','ai_timeout','openai_key_required','command_failed','unknown_command','invalid_command','oversized_command','budget_unavailable','budget_rate_limit','budget_cost_limit','budget_input_too_large','pricing_unavailable','emotion_opt_in_required','emotion_invalid_input','emotion_invalid_response','emotion_diagnostic_rejected','emotion_prompt_leak_rejected','emotion_action_rejected','notion_unauthorized','notion_unavailable','notion_token_required','notion_no_sources','notion_ambiguous_client','stale_notion_index','configuration_changed','notion_rate_limited','notion_timeout','notion_not_found','notion_sync_incomplete','notion_oversized_response','notion_request_failed','notion_invalid_pagination','notion_write_permission_denied','notion_target_not_found','notion_write_validation_error','notion_write_failed','notion_target_required','notion_empty_write_content')
                     $code = [string]$msg.code
                     if ($code -notin $allowed) { $code = 'unknown_error' }
                     $outcome = if ($code -eq 'cancelled') {'cancelled'} elseif ($code -eq 'ai_timeout') {'timeout'} else {'error'}
@@ -4356,6 +4449,7 @@ public static class FfStdoutWakeup {
         [void](& $dispatchCardAction $actionId)
     }.GetNewClosure()
     $Form.Tag.TriggerMouseAction = $dispatchMouseButton
+    $Form.Tag.TriggerLiveControl = { param([string]$which) & $liveControl $which }.GetNewClosure()
     $Form.Tag.ReloadActionShortcuts = {
         & $loadCommandDefs
         & $setCalendarShortcut
@@ -4457,6 +4551,9 @@ public static class FfStdoutWakeup {
         $miFull = New-Object Windows.Forms.ToolStripMenuItem 'Pełny wynik (Ctrl+Alt+F)'
         $miPin = New-Object Windows.Forms.ToolStripMenuItem 'Przypnij / odepnij kartę (Ctrl+Alt+P)'
         $miAuto = New-Object Windows.Forms.ToolStripMenuItem 'Auto pytania'
+        $miStopAudio = New-Object Windows.Forms.ToolStripMenuItem 'Zatrzymaj odczyt'
+        $miPauseLive = New-Object Windows.Forms.ToolStripMenuItem 'Pauza Live'
+        $miMuteAudio = New-Object Windows.Forms.ToolStripMenuItem 'Wycisz dźwięk'
         $miWrapUp = New-Object Windows.Forms.ToolStripMenuItem 'Podsumuj spotkanie (MoM + Mail)'
         $miCalendar = New-Object Windows.Forms.ToolStripMenuItem 'Kalendarz spotkań'
         $miCalendar.Add_Click({ & $openCalendar }.GetNewClosure())
@@ -4481,6 +4578,9 @@ public static class FfStdoutWakeup {
         $miCopy.Add_Click({ & $triggerCopyShortcut }.GetNewClosure())
         $miFull.Add_Click({ & $triggerFullShortcut }.GetNewClosure())
         $miPin.Add_Click({ & $triggerPinShortcut }.GetNewClosure())
+        $miStopAudio.Add_Click({ [void](& $liveControl 'stop') }.GetNewClosure())
+        $miPauseLive.Add_Click({ [void](& $liveControl 'pause') }.GetNewClosure())
+        $miMuteAudio.Add_Click({ [void](& $liveControl 'mute') }.GetNewClosure())
         $miAuto.Add_Click({
             if ($isDesktop -and $state.Connected -and $null -ne $state.WpfMainSurface) {
                 if (-not $state.AutoQuestionsEnabled -and (-not $Form.Visible -or $state.MinimizedToTray)) { & $restoreFromTray }
@@ -4489,7 +4589,7 @@ public static class FfStdoutWakeup {
         }.GetNewClosure())
         $miWrapUp.Add_Click({ & $requestWrapUp }.GetNewClosure())
         $miExit.Add_Click({ if (-not $Form.IsDisposed) { $Form.Close() } }.GetNewClosure())
-        [void]$trayMenu.Items.AddRange(@($miToggle, $miHint, $miAdHoc, $miClipboard, $miRefresh, $miCopy, $miFull, $miPin, $miAuto, $miWrapUp, $miCalendar, $miCoach, $miFirefliesKey, $miSep, $miExit))
+        [void]$trayMenu.Items.AddRange(@($miToggle, $miHint, $miAdHoc, $miClipboard, $miRefresh, $miCopy, $miFull, $miPin, $miStopAudio, $miPauseLive, $miMuteAudio, $miAuto, $miWrapUp, $miCalendar, $miCoach, $miFirefliesKey, $miSep, $miExit))
 
         $trayMenu.Add_Opening({
             $isHiddenOrMin = (-not $Form.Visible) -or $state.MinimizedToTray -or ($Form.WindowState -eq [Windows.Forms.FormWindowState]::Minimized)
@@ -4511,6 +4611,10 @@ public static class FfStdoutWakeup {
             $miPin.Enabled = $canCmd
             $pinBase = if ($wpfNotice.Context.Pinned) { 'Odepnij kartę' } else { 'Przypnij kartę' }
             $miPin.Text = & $fmtSc $pinBase ([string]$sc.togglePin)
+            $miStopAudio.Text = & $fmtSc 'Zatrzymaj odczyt' ([string]$sc.stopAudio)
+            $miPauseLive.Text = & $fmtSc ($(if ($state.LivePaused) { 'Wznów Live' } else { 'Pauza Live' })) ([string]$sc.pauseLive)
+            $miMuteAudio.Text = & $fmtSc ($(if ($state.AudioMuted) { 'Włącz dźwięk' } else { 'Wycisz dźwięk' })) ([string]$sc.muteAudio)
+            foreach ($liveMi in @($miStopAudio, $miPauseLive, $miMuteAudio)) { $liveMi.Enabled = $canCmd }
             $miAuto.Enabled = $isDesktop -and $canCmd -and ($null -ne $state.WpfMainSurface)
             $miAuto.Text = if ($state.AutoQuestionsEnabled) { 'Wyłącz auto pytania' } else { 'Włącz auto pytania…' }
             $miWrapUp.Enabled = $isDesktop -and $canCmd -and (-not $state.ActiveHint) -and (-not $state.DesktopRequest)
@@ -5262,7 +5366,7 @@ public static class FfStdoutWakeup {
                 if ($fState.UnifiedEditor -and -not (& $fState.UnifiedEditor.Leave)) { return }
                 $fKnowledge.PerformClick()
             }.GetNewClosure()) -OnSuggestions ({
-                param($action, $seconds, $enabled)
+                param($action, $seconds, $enabled, $profileArg, $autoCount)
                 if ($fTechnical) { $fStatus.Text = 'Sugestie są wyłączone w profilu odbioru P0.'; return }
                 if ($action -eq 'closing_30') {
                     if (-not $fState.Connected -or $fState.Stopping) { $fStatus.Text = 'Uruchom sesję Desktop, aby ustawić alarm domykania.'; return }
@@ -5291,11 +5395,19 @@ public static class FfStdoutWakeup {
                     if (-not $enabled) { $fStatus.Text = 'Wybierz przynajmniej jedną kategorię.'; return }
                     if ($action -ne 'local') {
                         $info = if ($action -eq 'notion') { ' i fragmenty notatek przypiętego klienta z indeksu Notion' } else { '' }
-                        $choice = [System.Windows.MessageBox]::Show("Wysyłać nowe fragmenty transkrypcji$info do OpenAI automatycznie podczas tego spotkania? Analiza może zużywać budżet API.", 'Automatyczna wysyłka', 'YesNo', 'Question', 'No')
+                        # FF-119: categories set to 'Automatycznie' send without a click; the dialog says so.
+                        $consentText = if ([int]$autoCount -gt 0) {
+                            "Włączyć sugestie z AI? Kategorie ustawione na 'Automatycznie' ($([int]$autoCount)) wyślą fragment transkrypcji$info do OpenAI od razu, bez kliknięcia, i zużyją budżet API - ale tylko gdy znana osoba wyraźnie zwraca się do Ciebie, nie częściej niż co 90 s i najwyżej 20 razy w sesji; w innych przypadkach pokażą propozycję. Pauza Live (Ctrl+Alt+Shift+P) zatrzymuje wszystko od razu. Pozostałe pokażą małą propozycję 'Przygotować podpowiedź?' i wyślą fragment dopiero po jej kliknięciu."
+                        } else {
+                            "Włączyć sugestie z AI? Gdy padnie pytanie, w rogu ekranu pojawi się mała propozycja 'Przygotować podpowiedź?'. Dopiero jej kliknięcie wyśle ten fragment transkrypcji$info do OpenAI i zużyje budżet API. Bez kliknięcia nic nie jest wysyłane."
+                        }
+                        $choice = [System.Windows.MessageBox]::Show($consentText, 'Sugestie z AI', 'YesNo', 'Question', 'No')
                         if ($choice -ne 'Yes') { return }
                     }
                     $token = [guid]::NewGuid().ToString('N')
-                    if (& $fSendCommand "auto-start $token $seconds $action $enabled") {
+                    $startLine = "auto-start $token $seconds $action $enabled"
+                    if ($profileArg -match '^[A-Za-z0-9+/]{4,4094}={0,2}$') { $startLine += ' ' + $profileArg }
+                    if (& $fSendCommand $startLine) {
                         $fState.AutoToken = $token
                         $fState.AutoPaused = $false
                     }
@@ -5569,6 +5681,7 @@ public static class FfStdoutWakeup {
         if ($state.WpfElementHost -and -not $state.WpfElementHost.IsDisposed) { try { $state.WpfElementHost.Dispose() } catch {}; $state.WpfElementHost = $null }
         $poll.Dispose()
         & $wpfNotice.Close
+        if ($state.OfferPill) { & $state.OfferPill.Close; $state.OfferPill = $null }
         $popup.Close()
         $popup.Dispose()
         if ($state.TrayIcon) {

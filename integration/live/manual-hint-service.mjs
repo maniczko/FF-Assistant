@@ -5,12 +5,13 @@
  */
 import { getCommand } from './commands.mjs';
 import { boundLiveContext } from './bounded-live-context.mjs';
+import { toAiErrorCode } from './api-availability.mjs';
 import { extractSpeakersFromText, mergeSpeakerLists } from './meeting-memory.mjs';
 import {createHash,randomUUID} from 'node:crypto';
 
 const ERROR_CODES = new Set([
   'ai_disabled', 'not_ready', 'busy', 'cooldown', 'quota_exceeded',
-  'empty_context', 'stale_context', 'cancelled', 'ai_unavailable', 'ai_unauthorized', 'ai_rate_limited', 'ai_timeout',
+  'empty_context', 'stale_context', 'cancelled', 'ai_unavailable', 'ai_unauthorized', 'ai_quota_exhausted', 'ai_rate_limited', 'ai_timeout',
   'budget_unavailable','budget_rate_limit','budget_cost_limit','budget_input_too_large','pricing_unavailable',
   'notion_unauthorized','notion_unavailable','notion_token_required','notion_no_sources','notion_ambiguous_client',
   'stale_notion_index','configuration_changed','notion_rate_limited','notion_timeout','notion_not_found',
@@ -376,9 +377,7 @@ export class ManualHintService {
     } catch (cause) {
       const code = job.cancelled || this.#closed ? 'cancelled'
         : job.stale ? 'stale_context'
-        : cause?.message === 'openai_unauthorized' ? 'ai_unauthorized'
-        : cause?.message === 'openai_rate_limited' ? 'ai_rate_limited'
-        : cause?.message === 'openai_timeout' ? 'ai_timeout' : 'ai_unavailable';
+        : toAiErrorCode(cause?.message);
       if (code === 'ai_unavailable' && latency) {
         const detail = AI_DIAGNOSTICS.has(cause?.message) ? cause.message : cause?.code;
         latency.ai_diag = AI_DIAGNOSTICS.has(detail) ? detail : 'other_error';

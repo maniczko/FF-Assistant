@@ -2,6 +2,9 @@ import {createHash} from 'node:crypto';
 import {createMeetingIdentityResolver,extractExternalMeetingId} from '../capture/meeting-identity.mjs';
 import {evaluateNegotiationUtterance} from '../productivity/negotiation-assistant.mjs';
 import {suggestLiveEnglishPhrasing} from '../productivity/english-coach.mjs';
+import {classifyTurn} from './intent-classifier.mjs';
+import {normalizeSuggestionProfile,enabledCategories} from './suggestion-profile.mjs';
+import {isPermanentAiFailure} from './api-availability.mjs';
 
 const rules = [
   ['conflict', /sprzeczn|poprzedni termin|wcze[sś]niej ustal|previously agreed|contradict|contrairement|accord pr[ée]c[ée]dent/iu, 'Sprawdź datę i źródło poprzedniego ustalenia przed potwierdzeniem zmiany.'],
@@ -29,6 +32,52 @@ export function classify(line, enabled) {
   return null;
 }
 export const categories=rules.map(rule=>rule[0]);
+
+// FF-113/114 in the app's suggestion mode. The plain rules above treat any '?' as a question; the
+// intent classifier knows rhetorical, self-answered and small-talk questions, requests without a
+// question mark, the addressee and own speech. The speaker label from the screen is only a hint.
+const QUESTION_LIKE=new Set(['question','reply']);
+const NOT_A_REAL_QUESTION=new Set(['rhetorical_phrase','tag_question','self_answered','smalltalk_or_logistics','backchannel']);
+const questionRule=rules.find(rule=>rule[0]==='question');
+const foldName=s=>String(s||'').normalize('NFD').replace(/\p{M}/gu,'').replace(/\u0142/g,'l').replace(/\u0141/g,'L').toLowerCase().trim();
+const firstNameOf=label=>foldName(label).replace(/[^\p{L}\s-]/gu,' ').trim().split(/\s+/)[0]||'';
+export function isOwnLabel(label,{selfNames=[],selfLabels=[]}={}){
+  if(!label)return false;
+  if(selfLabels.some(x=>x===label))return true;
+  const first=firstNameOf(label);
+  // 'Iwo Kowalski' is the user; 'Iwo (telefon)' is left to FF-114 as a label that only resembles the user.
+  return Boolean(first)&&selfNames.some(n=>foldName(n)===first)&&!/[()]/.test(label);
+}
+// FF-119 threshold per category: 'sensitive' keeps the plain rules, 'balanced' is the classifier gate
+// below, 'strict' also needs the line to ask something (a question or a request the classifier accepts).
+export function classifyWithSpeaker(line,enabled,{speaker=null,selfNames=[],selfLabels=[],participants=[],previousSpeakerIsSelf=false,thresholdOf=()=>'balanced'}={}){
+  const isSelf=isOwnLabel(speaker,{selfNames,selfLabels});
+  if(isSelf)return null;                       // own speech never triggers (FF-115), whatever the threshold
+  const raw=classify(line,enabled);
+  if(raw&&thresholdOf(raw[0])==='sensitive')return raw;
+  const cls=classifyTurn({text:line,speakerLabel:speaker,speakerKnown:Boolean(speaker),isSelf:false,endsAs:'complete',closedBy:'silence'},
+    {selfNames,participants,previousSpeakerIsSelf,rosterDeclared:false});
+  // A question the classifier recognised as rhetorical, self-answered or small talk is no topic event either
+  // ('Who doesn't love a good deadline?' must not fire the deadline rule).
+  if(cls.trigger==='none'&&/\?/.test(line)&&cls.reasons.some(x=>NOT_A_REAL_QUESTION.has(x)))return null;
+  let rule=raw;
+  if(rule&&QUESTION_LIKE.has(rule[0]))rule=cls.trigger==='none'?null:rule;
+  else if(!rule&&enabled.includes('question')&&cls.trigger!=='none')rule=questionRule;   // e.g. a request without '?'
+  if(rule&&thresholdOf(rule[0])==='strict'&&(cls.trigger==='none'||!['user','group'].includes(cls.addressee)))return null;
+  return rule;
+}
+/**
+ * FF-117: may a suggestion be generated without a click? Only when the turn classifier is sure: a complete
+ * question or request from a known other speaker, addressed to the user (classifyTurn 'auto'). Unknown
+ * speaker, overlap, an unfinished turn, a question to someone else or a long monologue give 'offer'.
+ */
+// Turn order is not used: in classifyTurn it only infers the addressee with 'turn_order_only' uncertainty, which is never 'auto'.
+export function autoConfident(line,{speaker=null,selfNames=[],selfLabels=[],participants=[]}={}){
+  if(!speaker||isOwnLabel(speaker,{selfNames,selfLabels}))return false;
+  const cls=classifyTurn({text:line,speakerLabel:speaker,speakerKnown:true,isSelf:false,endsAs:'complete',closedBy:'silence'},
+    {selfNames,participants,rosterDeclared:false});
+  return cls.trigger==='auto';
+}
 export const optInCategories = Object.freeze(['negotiation', 'english']);
 export const allCategories = Object.freeze([...categories, ...optInCategories]);
 const hash=line=>createHash('sha256').update(line.trim().toLowerCase()).digest('hex');
@@ -89,10 +138,18 @@ export function createManualPriority({yieldAutomatic,emit,isEnded}) {
 export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdentity,now=Date.now,setTimer=setTimeout,clearTimer=clearTimeout}) {
   const identity=meetingIdentity ?? createMeetingIdentityResolver();
   let run, timer, pending;
-  const status=(r,state,reason)=>emit({type:'auto.status',token:r.token,state,reason});
-  function stop(reason='stopped') {
+  const status=(r,state,reason,extra={})=>emit({type:'auto.status',token:r.token,state,reason,...extra});
+  // FF-116 (confirm mode): a paid suggestion is first only a discreet offer. The utterance stays in
+  // memory, nothing leaves the computer until the user accepts. At most one offer is open at a time.
+  function withdrawOffer(r,reason){
+    if(!r?.offer)return;
+    emit({type:'auto.offer.withdraw',token:r.token,offerId:r.offer.offerId,reason});
+    r.offer=null;
+  }
+  function stop(reason='stopped',extra) {
     clearTimer(timer);
-    if(run){run.controller.abort();status(run,'off',reason);}
+    withdrawOffer(run,reason);
+    if(run){run.controller.abort();status(run,'off',reason,extra);}
     run=null;
     if(!meetingIdentity)identity.reset();
   }
@@ -100,13 +157,16 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
     if(!run)return;
     run.resumeRequested=false;
     if(run.paused)return;
+    withdrawOffer(run,'paused');
     run.paused=true;clearTimer(timer);run.controller.abort();status(run,'paused',reason);
   }
   function schedule(r,delay){
     if(run===r&&!r.paused)timer=setTimer(()=>tick(r),delay);
   }
   function tick(r){
-    if(run!==r||r.paused||pending)return;
+    if(run!==r||r.paused)return;
+    // An accepted offer is being generated: pick the tick up again when it is done.
+    if(pending){if(r.accepting)r.skippedTick=true;return;}
     if(!canRead()){schedule(r,r.interval);return;}
     pending=cycle(r,r.controller.signal).catch(()=>{if(run===r)pause('read_error');})
       .finally(()=>{
@@ -151,33 +211,64 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
     if(!overlap){stop('continuity_lost');return;}
     const fresh=current.slice(overlap);
     const at=now();
+    if(r.offer&&at>=r.offer.expiresAt)withdrawOffer(r,'expired');
     r.recent=r.recent.filter(x=>at-x.at<600000);
     r.seen=r.seen.filter(x=>at-x.at<600000);
+    r.offered=r.offered.filter(x=>at-x<600000);
     if(r.recent.length>=3)return;
+    // Who said each line, from the speaker labels on screen (memory only).
+    const speakerOf=new Map();
+    for(const pair of Array.isArray(frame.speakers)?frame.speakers:[]){
+      if(Array.isArray(pair)&&typeof pair[0]==='string'&&typeof pair[1]==='string')speakerOf.set(pair[1].trim(),pair[0]);
+    }
+    const participants=[...new Set(speakerOf.values())];
+    const self={selfNames:r.selfNames,selfLabels:r.selfLabels};
     let selected;
-    for(const line of fresh.slice().reverse()){
-      const rule=classify(line,r.enabled);
+    for(let i=fresh.length-1;i>=0;i--){
+      const line=fresh[i];
+      const rule=classifyWithSpeaker(line,r.enabled,{speaker:speakerOf.get(line)??null,...self,participants,thresholdOf:r.thresholdOf});
       if(!rule || r.muted.has(rule[0]))continue;
       const topic=describeTopic(line,rule[0]);
       const duplicate=r.seen.find(item=>sameTopic(item.topic,topic));
       if(duplicate){duplicate.at=at;continue;}
-      selected={line,rule,topic};
+      selected={line,rule,topic,speaker:speakerOf.get(line)??null};
       break;
     }
     if(!selected)return;
     const {line,rule:[category,,localText],topic}=selected;
+    // FF-117: a category set to 'auto' generates without a click only with every safeguard met; otherwise it is an offer.
+    let automaticNow=r.paid&&!r.confirmOf(category), downgrade=null;
+    // The profile's 'Automatycznie' level is the only full-auto path the app offers; the old '-now' start flag is not.
+    if(automaticNow&&r.profile){
+      if(!autoConfident(line,{speaker:selected.speaker,...self,participants}))downgrade='low_confidence';
+      else if(r.lastAutoAt!=null&&at-r.lastAutoAt<r.autoCooldownMs)downgrade='cooldown';
+      else if(r.autoCount>=r.maxAuto)downgrade='auto_limit';
+      if(downgrade)automaticNow=false;
+    }
     const valid=()=>!signal.aborted&&run===r&&now()-frame.capturedAt<=120000;
     if(!valid())return;
     let result={text:localText,sources:[]};
+    if(r.paid&&!automaticNow){
+      if(r.offered.length>=r.maxOffers)return;
+      // A newer question replaces the open offer.
+      withdrawOffer(r,'superseded');
+      const offerId='o'+(++r.offerSeq);
+      r.offer={offerId,line,category,topic,epoch:meta.epoch,capturedAt:frame.capturedAt,expiresAt:at+r.offerTtlMs};
+      r.seen.push({topic,at});r.offered.push(at);
+      emit({type:'auto.offer',token:r.token,offerId,category,expiresAtMs:r.offer.expiresAt,...(downgrade?{reason:downgrade}:{})});
+      return;
+    }
     if(r.paid){
       const checked=await reader.verify({signal,sourceId:r.source});
       if(!valid())return;
       if(!checked.ok){stop('source_changed');return;}
-      result=await generate({context:line.slice(-3000),meetingId:r.meeting,epoch:meta.epoch,category,notion:r.notion,signal});
+      r.lastAutoAt=at;r.autoCount++;   // counted before the request: the limit bounds cost even when it fails
+      result=await generate({context:line.slice(-3000),meetingId:r.meeting,epoch:meta.epoch,category,notion:r.notion,signal,...r.styleOf(category)});
       if(!valid())return;
       if(result.attempted)r.requests++;
       if(result.estimate)emit({type:'auto.usage',token:r.token,requests:r.requests,estimate:result.estimate});
-      if(!result.ok){pause(result.code);return;}
+      // FF-134: a key or account that cannot work stops AI suggestions (no background retries) and offers the local mode.
+      if(!result.ok){if(isPermanentAiFailure(result.code))stop(result.code,{fallback:'local'});else pause(result.code);return;}
       if(!result.text||result.text.trim()==='SKIP')return;
       const final=await reader.verify({signal,sourceId:r.source});
       if(!valid())return;
@@ -187,19 +278,75 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
     r.recent.push({topic,at});r.seen.push({topic,at});r.lastCategory=category;
     emit({type:'auto.suggestion',token:r.token,category,text:result.text,sources:result.sources||[]});
   }
+  // The user clicked the offer: only now is the utterance sent for a paid suggestion.
+  async function acceptOffer(r,offer,signal){
+    const valid=()=>!signal.aborted&&run===r&&!r.paused;
+    const checked=await reader.verify({signal,sourceId:r.source});
+    if(!valid())return;
+    if(!checked.ok){stop('source_changed');return;}
+    const result=await generate({context:offer.line.slice(-3000),meetingId:r.meeting,epoch:offer.epoch,category:offer.category,notion:r.notion,signal,...r.styleOf(offer.category)});
+    if(!valid())return;
+    if(result.attempted)r.requests++;
+    if(result.estimate)emit({type:'auto.usage',token:r.token,requests:r.requests,estimate:result.estimate});
+    if(!result.ok){
+      emit({type:'auto.offer.rejected',token:r.token,offerId:offer.offerId,reason:result.code||'failed'});
+      if(isPermanentAiFailure(result.code))stop(result.code,{fallback:'local'});
+      return;
+    }
+    if(!result.text||result.text.trim()==='SKIP'){emit({type:'auto.offer.rejected',token:r.token,offerId:offer.offerId,reason:'nothing_to_suggest'});return;}
+    if(result.isCurrent&&!result.isCurrent()){pause('stale_notion_index');return;}
+    r.recent.push({topic:offer.topic,at:now()});r.lastCategory=offer.category;
+    emit({type:'auto.suggestion',token:r.token,category:offer.category,text:result.text,sources:result.sources||[],offerId:offer.offerId});
+  }
   return {
-    start({token,seconds,paid=false,notion=false,enabled=categories}){
+    // FF-119: with a profile each category has its own level, threshold, detail and language; without one the
+    // old global switches apply (enabled list, confirm for all, balanced threshold, the command's own style).
+    start({token,seconds,paid=false,notion=false,enabled=categories,confirm=false,offerTtlMs=30000,maxOffers=10,selfNames=[],selfLabels=[],profile=null,autoCooldownMs=90000,maxAuto=20}){
+      const prof=profile?normalizeSuggestionProfile(profile):null;
+      if(prof)enabled=enabledCategories(prof);
       if(run||pending||!/^[a-f0-9]{32}$/.test(token)||![30,60,180].includes(seconds)||!enabled.length||enabled.some(x=>!allCategories.includes(x)))return false;
-      run={token,interval:seconds*1000,paid,notion:paid&&notion,enabled,controller:new AbortController(),paused:false,recent:[],seen:[],muted:new Set(),requests:0};
+      run={token,interval:seconds*1000,paid,notion:paid&&notion,enabled,confirm:paid&&confirm,profile:prof,
+        thresholdOf:c=>prof?.categories[c]?.threshold??'balanced',
+        confirmOf:c=>paid&&(prof?prof.categories[c]?.level!=='auto':confirm),
+        styleOf:c=>prof?{detail:prof.categories[c].detail,language:prof.categories[c].language}:{},
+        offerTtlMs,maxOffers,selfNames,selfLabels,autoCooldownMs,maxAuto,autoCount:0,lastAutoAt:null,offer:null,offerSeq:0,offered:[],controller:new AbortController(),paused:false,recent:[],seen:[],muted:new Set(),requests:0};
       status(run,'active','starting');schedule(run,0);return true;
     },
     pause,stop,
+    /** FF-125: running and not paused (by the user, a failure or Pause Live). */
+    isActive:()=>Boolean(run&&!run.paused),
     resume(){
       if(!run?.paused)return false;
       if(pending){run.resumeRequested=true;return true;}
       run.controller=new AbortController();run.paused=false;run.needsBaseline=true;status(run,'active','resumed');schedule(run,0);return true;
     },
     mute(){if(run?.lastCategory)run.muted.add(run.lastCategory);},
+    /** FF-116: the user accepted offer offerId. Late, withdrawn or paused offers send nothing. */
+    async accept(offerId){
+      const r=run;
+      const reject=reason=>{emit({type:'auto.offer.rejected',token:r?.token??null,offerId,reason});return false;};
+      if(!r)return reject('stopped');
+      if(r.paused)return reject('paused');
+      const offer=r.offer;
+      if(!offer||offer.offerId!==offerId)return reject('withdrawn');
+      if(now()>=offer.expiresAt){withdrawOffer(r,'expired');return reject('expired');}
+      r.offer=null;
+      while(pending)await pending;                 // never two reads or requests at once
+      if(run!==r||r.paused)return reject(run!==r?'stopped':'paused');
+      const signal=r.controller.signal;
+      r.accepting=true;
+      pending=acceptOffer(r,offer,signal).catch(()=>{if(run===r)emit({type:'auto.offer.rejected',token:r.token,offerId,reason:'failed'});})
+        .finally(()=>{
+          pending=null;r.accepting=false;
+          if(run===r&&!r.paused&&r.skippedTick){r.skippedTick=false;schedule(r,0);}
+        });
+      await pending;
+      return true;
+    },
+    dismiss(offerId){
+      if(!run?.offer||run.offer.offerId!==offerId)return false;
+      withdrawOffer(run,'dismissed');return true;
+    },
     async yieldToManual(){if(pending){pause('manual_priority');await pending;}}
   };
 }

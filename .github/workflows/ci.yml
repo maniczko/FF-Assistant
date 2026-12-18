@@ -63,6 +63,21 @@ jobs:
       - name: FF-178 desktop suggestion menu and synthetic capture
         shell: powershell
         run: .\ci\test-auto-suggestions.ps1
+      - name: FF-116 discreet offer pill
+        shell: powershell
+        run: |
+          powershell.exe -NoProfile -NonInteractive -STA -File .\ci\test-offer-pill.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: FF-119 per-category suggestion profile
+        shell: powershell
+        run: |
+          powershell.exe -NoProfile -NonInteractive -STA -File .\ci\test-suggestion-profile.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: FF-125 Stop audio, Pause Live and Mute controls
+        shell: powershell
+        run: |
+          powershell.exe -NoProfile -NonInteractive -STA -File .\ci\test-live-controls.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Question controls, automatic question scheduling and retained answers
         shell: powershell
         run: |

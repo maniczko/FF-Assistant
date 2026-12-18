@@ -376,13 +376,17 @@ function global:Get-DefaultFirefliesActionShortcuts {
         togglePin = 'Ctrl+Alt+P'
         openFull = 'Ctrl+Alt+F'
         clipboardAssist = 'Ctrl+Alt+V'
+        # FF-125: three separate controls, global so they work in any card or text mode.
+        stopAudio = 'Ctrl+Alt+Shift+S'
+        pauseLive = 'Ctrl+Alt+Shift+P'
+        muteAudio = 'Ctrl+Alt+Shift+M'
         mouseHookEnabled = $false
         mouseXButton1 = 'none'
         mouseXButton2 = 'none'
     }
 }
 function global:Get-FirefliesAllowedMouseActions {
-    @('none', 'default_hint', 'adhoc_focus', 'refresh_capture', 'copy_answer', 'toggle_pin', 'open_full', 'clipboard_assist')
+    @('none', 'default_hint', 'adhoc_focus', 'refresh_capture', 'copy_answer', 'toggle_pin', 'open_full', 'clipboard_assist', 'stop_audio', 'pause_live', 'mute_audio')
 }
 function global:Get-FirefliesActionShortcutsPath {
     param([string]$CommandsPath = '')
@@ -430,6 +434,9 @@ function global:ConvertTo-NormalizedFirefliesActionShortcuts {
         togglePin = (& $readKeyField 'togglePin' $defaults.togglePin)
         openFull = (& $readKeyField 'openFull' $defaults.openFull)
         clipboardAssist = (& $readKeyField 'clipboardAssist' $defaults.clipboardAssist)
+        stopAudio = (& $readKeyField 'stopAudio' $defaults.stopAudio)
+        pauseLive = (& $readKeyField 'pauseLive' $defaults.pauseLive)
+        muteAudio = (& $readKeyField 'muteAudio' $defaults.muteAudio)
         mouseHookEnabled = $hookEnabled
         mouseXButton1 = (& $readMouseField 'mouseXButton1')
         mouseXButton2 = (& $readMouseField 'mouseXButton2')
@@ -457,6 +464,9 @@ function global:Assert-FirefliesActionShortcuts {
         togglePin = 'Przypnij / odepnij kart' + [char]0x0119
         openFull = 'Pe' + [char]0x0142 + 'ny wynik'
         clipboardAssist = 'Zaznaczony tekst / schowek'
+        stopAudio = 'Zatrzymaj odczyt (audio)'
+        pauseLive = 'Pauza / wzn' + [char]0x00F3 + 'w Live'
+        muteAudio = 'Wycisz / w' + [char]0x0142 + [char]0x0105 + 'cz d' + [char]0x017A + 'wi' + [char]0x0119 + 'k'
     }
     foreach ($k in $labels.Keys) {
         $sc = [string]$norm.$k

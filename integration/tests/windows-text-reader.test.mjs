@@ -10,7 +10,9 @@ const response={ok:true,sourceId:'5.123.19',rows:[
 
 test('read only utterances from ordered rows, including an older row', () => {
   assert.deepEqual(validateDesktopCapture(response),{
-    ok:true,sourceId:'5.123.19',text:'Testujemy nową funkcję.\nJaki jest termin?',utteranceCount:2,lastSeconds:10
+    ok:true,sourceId:'5.123.19',text:'Testujemy nową funkcję.\nJaki jest termin?',utteranceCount:2,lastSeconds:10,
+    // FF-114: who said what, for automatic suggestions (memory only).
+    speakers:[['Speaker 1','Testujemy nową funkcję.'],['Speaker 2','Jaki jest termin?']]
   });
   for (const rows of [
     [['Speaker 1','00:08','Pierwsza wypowiedź'],['Speaker 2','00:04','Niepoprawna kolejność']],

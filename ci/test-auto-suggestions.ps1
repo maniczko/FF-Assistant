@@ -3,6 +3,8 @@
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
 $root = Split-Path -Parent $PSScriptRoot
+# FF-119: an isolated (missing) profile file gives the defaults and never touches the user's settings.
+$env:FF_SUGGESTION_PROFILE_FILE = Join-Path ([IO.Path]::GetTempPath()) ('ff-suggestion-profile-' + [guid]::NewGuid().ToString('N') + '.json')
 . (Join-Path $root 'apps/desktop-windows-test/LiveManualUi.ps1')
 $form = New-Object Windows.Forms.Form
 $form.ClientSize = New-Object Drawing.Size(900,640)
@@ -37,7 +39,7 @@ try {
     $hint=$form.Controls.Find('FfLiveHintButton',$true)[0]
     $start.PerformClick()
     Wait-State {$hint.Enabled} 'desktop start'
-    $interval=@($menu.Items | Where-Object {$_.HasItems})[0]
+    $interval=@($menu.Items | Where-Object {[string]$_.Header -like 'Odst*'})[0]
     Invoke-MenuItem $interval.Items[0]
     $local=@($menu.Items | Where-Object {$_.Header -like '*lokalnie'})[0]
     Invoke-MenuItem $local

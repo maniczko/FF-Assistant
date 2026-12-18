@@ -1,5 +1,6 @@
 /** FF-107: explicitly invoked Responses API call, no tools and no persistent response storage. */
 import https from 'node:https';
+import { rateLimitErrorCode, isQuotaErrorCode } from './api-availability.mjs';
 import { getCommand, normalizeCommandRole } from './commands.mjs';
 import { isolateUntrustedBlock } from '../notion/notion-privacy.mjs';
 const ENDPOINT = 'https://api.openai.com/v1/responses';
@@ -483,6 +484,7 @@ async function* iterateBodyChunks(body, signal) {
 function mapSseFailureCode(evt) {
   const errObj = evt?.response?.error ?? evt?.error ?? evt;
   const code = String(errObj?.code || errObj?.type || '').toLowerCase();
+  if (isQuotaErrorCode(code)) return 'openai_quota_exhausted';
   if (code.includes('rate_limit') || code.includes('429')) return 'openai_rate_limited';
   if (code.includes('auth') || code.includes('invalid_api_key') || code.includes('permission')) return 'openai_unauthorized';
   return 'openai_request_failed';
@@ -790,7 +792,7 @@ export function createOpenAIHintGenerator({apiKey, model='gpt-5.4-mini', fetchIm
     }
     if (!response?.ok) {
       if (response?.status === 401 || response?.status === 403) throw Error('openai_unauthorized');
-      if (response?.status === 429) throw Error('openai_rate_limited');
+      if (response?.status === 429) throw Error(await rateLimitErrorCode(response));
       throw Error('openai_request_failed');
     }
     const contentType = String(response.headers?.get?.('content-type') || '');
@@ -877,7 +879,7 @@ export function createOpenAIHintGenerator({apiKey, model='gpt-5.4-mini', fetchIm
     }
     if (!res?.ok) {
       if (res?.status === 401 || res?.status === 403) throw Error('openai_unauthorized');
-      if (res?.status === 429) throw Error('openai_rate_limited');
+      if (res?.status === 429) throw Error(await rateLimitErrorCode(res));
       throw Error('openai_request_failed');
     }
     let payload;

@@ -6,6 +6,8 @@
  */
 import { createInterface } from 'node:readline';
 import { createAutoSuggestions, createManualPriority } from './live/auto-suggestions.mjs';
+import { parseProfileArg } from './live/suggestion-profile.mjs';
+import { rateLimitErrorCode } from './live/api-availability.mjs';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -29,6 +31,7 @@ import {acceptsTechnicalCommand} from './live/technical-profile.mjs';
 import {createMeetingMemory} from './live/meeting-memory.mjs';
 import {commitNotionWrite, inspectNotionWriteTarget} from './notion/notion-writer.mjs';
 import {createProductivitySuite} from './productivity/suite.mjs';
+import {createLiveControls, LIVE_CONTROL_ACTIONS} from './live/live-controls.mjs';
 
 const argv = new Set(process.argv.slice(2));
 const valid = new Set(['--demo', '--demo-openai', '--live', '--desktop', '--desktop-demo', '--consent', '--send-to-openai']);
@@ -300,8 +303,12 @@ const autoService = modeDesktop ? new ManualHintService({
   commandRegistry: autoCommands,
   origin: modeDesktopDemo ? 'synthetic-fixture-only' : 'openai-manual'
 }) : null;
-async function generateSuggestion({ context, meetingId, epoch, notion, signal }) {
+async function generateSuggestion({ context, meetingId, epoch, notion, signal, detail, language }) {
   const commandId = notion ? 'auto-notion' : 'auto-text';
+  // FF-119: the category's own detail and language apply to this request only; the shared command is unchanged.
+  const commandOverride = detail || language
+    ? { ...autoCommands[commandId], ...(detail ? { length: detail } : {}), ...(language ? { language } : {}) }
+    : null;
   let ctx = null;
   if (notion) {
     const pin = notionService.status().pinnedClient;
@@ -315,7 +322,7 @@ async function generateSuggestion({ context, meetingId, epoch, notion, signal })
   autoSession.update(context, { meetingId, epoch });
   try {
     let attempted = false;
-    const res = await autoService.request({ commandId, signal, precomputedNotionContext: ctx, onAccepted: () => { attempted = true; } });
+    const res = await autoService.request({ commandId, commandOverride, signal, precomputedNotionContext: ctx, onAccepted: () => { attempted = true; } });
     const estimate = budgetGuard?.monthlyEstimate?.();
     if (!res.ok) return { ...res, attempted, estimate };
     return {
@@ -339,6 +346,8 @@ automatic = !technical && modeDesktop && (modeDesktopDemo || (process.env.FF_CAP
       canRead: manualPriority.canRead
     })
   : null;
+// FF-125: Stop audio / Pause Live / Mute. No text-to-speech player is wired in yet (FF-128), so audio is reported as 'none'.
+const liveControls = createLiveControls({ emit, auto: automatic });
 const getProductivityTranscript = () => {
   const fb = desktop?.getEmotionFallbackContext?.({ maxChars: 14000 })?.text || '';
   if (fb.trim()) return fb;
@@ -454,7 +463,7 @@ async function runEmotionAnalysis({ optIn = false, operationId = null, mode = 'a
         genTimings.headers_ms = performance.now() - reqStarted;
         if (!response.ok) {
           if (response.status === 401 || response.status === 403) throw Error('openai_unauthorized');
-          if (response.status === 429) throw Error('openai_rate_limited');
+          if (response.status === 429) throw Error(await rateLimitErrorCode(response));
           throw Error('openai_request_failed');
         }
         const rawPayload = await response.text();
@@ -481,6 +490,7 @@ async function runEmotionAnalysis({ optIn = false, operationId = null, mode = 'a
       if (allowance && !settled) budgetGuard.settle({ reservationId: allowance.reservationId });
       const code = cause?.message === 'openai_unauthorized' ? 'ai_unauthorized'
         : cause?.message === 'openai_rate_limited' ? 'ai_rate_limited'
+        : cause?.message === 'openai_quota_exhausted' ? 'ai_quota_exhausted'
         : cause?.message === 'emotion_action_rejected' ? 'emotion_action_rejected'
         : cause?.message === 'emotion_invalid_response' ? 'emotion_invalid_response'
         : (cause?.message === 'openai_timeout' || cause?.name === 'TimeoutError') ? 'ai_timeout' : 'ai_unavailable';
@@ -566,6 +576,23 @@ rl.on('line',async line=>{
     }
     const trimmed = line.trim();
     if (!trimmed) return;
+    if (LIVE_CONTROL_ACTIONS.includes(trimmed)) {
+      if (trimmed === 'live-pause') liveControls.pause();
+      else if (trimmed === 'live-resume') liveControls.resume();
+      else if (trimmed === 'audio-stop') liveControls.stopAudio();
+      else if (trimmed === 'audio-mute') liveControls.mute();
+      else if (trimmed === 'audio-unmute') liveControls.unmute();
+      else liveControls.report('status');
+      return;
+    }
+    // FF-125: while Live is paused no command may start a new request.
+    const verb = trimmed.split(/\s+/, 1)[0];
+    if (!liveControls.admits(verb)) {
+      const operationId = trimmed.split(/\s+/).find(p => /^[a-f0-9]{32}$/.test(p));
+      if (operationId) emit({ type: 'desktop.error', operationId, code: 'live_paused' });
+      else liveControls.report('blocked');
+      return;
+    }
     if (trimmed.length <= 520) {
       const [action, first, second, third, fourth, ...rest] = trimmed.split(/\s+/);
       if (!rest.length) {
@@ -575,6 +602,9 @@ rl.on('line',async line=>{
         if (action === 'auto-pause' && !first) { automatic?.pause(); return; }
         if (action === 'auto-resume' && !first) { automatic?.resume(); return; }
         if (action === 'auto-mute' && !first) { automatic?.mute(); return; }
+        // FF-116: the user clicked (or closed) the discreet offer. Only an offer id is accepted.
+        if (action === 'auto-accept' && /^o\d{1,6}$/.test(first || '') && !second) { void automatic?.accept(first); return; }
+        if (action === 'auto-dismiss' && /^o\d{1,6}$/.test(first || '') && !second) { automatic?.dismiss(first); return; }
         if (action === 'prewarm' && !first) { generate?.prewarm?.(); return; }
         if (action === 'notion-status' && !first && notionService) { emit({ type: 'notion.status', ...notionService.status() }); return; }
         if (action === 'memory-status' && !first && meetingMemory) { emit({ type: 'memory.status', ...meetingMemory.getStats() }); return; }
@@ -711,15 +741,26 @@ rl.on('line',async line=>{
     await enqueueDesktopWork(async () => {
       if (ended) return;
     if (trimmed.startsWith('auto-start ')) {
-      const startMatch = /^auto-start ([a-f0-9]{32}) (30|60|180) (local|paid|notion) ([a-z,]{1,80})$/.exec(trimmed);
+      // paid/notion: FF-116 asks first (a discreet offer, nothing sent before a click); paid-now/notion-now: send at once.
+      // FF-119: an optional 6th field is the per-category profile (base64 JSON); an invalid one refuses the start.
+      const startMatch = /^auto-start ([a-f0-9]{32}) (30|60|180) (local|paid|notion|paid-now|notion-now) ([a-z,]{1,80})(?: ([A-Za-z0-9+/=]{4,4096}))?$/.exec(trimmed);
+      const profile = startMatch?.[5] ? parseProfileArg(startMatch[5]) : null;
+      if (startMatch && startMatch[5] && !profile) {
+        emit({ type: 'auto.status', token: startMatch[1], state: 'off', reason: 'invalid_profile' });
+        return;
+      }
       if (startMatch) {
         if (modeDesktopDemo) demoTick = 0;
         const ok = automatic?.start({
           token: startMatch[1],
           seconds: Number(startMatch[2]),
           paid: startMatch[3] !== 'local',
-          notion: startMatch[3] === 'notion',
-          enabled: startMatch[4].split(',')
+          notion: startMatch[3].startsWith('notion'),
+          confirm: !startMatch[3].endsWith('-now'),
+          // FF-114: whose speech is the user's own. Same default as the 'reply' rule; FF_SELF_NAMES overrides.
+          selfNames: String(process.env.FF_SELF_NAMES ?? 'Iwo').split(',').map(s => s.trim()).filter(s => /^[\p{L}][\p{L}' -]{0,39}$/u.test(s)).slice(0, 5),
+          enabled: startMatch[4].split(','),
+          profile
         });
         if (!ok) emit({ type: 'auto.status', token: startMatch[1], state: 'off', reason: 'unavailable' });
       }
@@ -966,6 +1007,13 @@ rl.on('line',async line=>{
   if(rest.length || (operationId && ((action!=='hint' && action!=='emotion') || !/^[a-f0-9]{32}$/.test(operationId)))){
     emit({type:'command.error',code:'invalid_command'});return;
   }
+  if(LIVE_CONTROL_ACTIONS.includes(action) && !argument){
+    if(action==='live-pause')liveControls.pause();else if(action==='live-resume')liveControls.resume();
+    else if(action==='audio-stop')liveControls.stopAudio();else if(action==='audio-mute')liveControls.mute();
+    else if(action==='audio-unmute')liveControls.unmute();else liveControls.report('status');
+    return;
+  }
+  if(!liveControls.admits(action)){emit({type:'hint.error',code:'live_paused',jobId:null});return;}
   const extendLatency = process.env.FF_LATENCY === '1';
   const latency = operationId ? {started:performance.now()} : undefined;
   function withLatency(message) {
