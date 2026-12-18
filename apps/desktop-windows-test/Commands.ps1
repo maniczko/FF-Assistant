@@ -135,6 +135,10 @@ function global:ConvertTo-NormalizedFirefliesCommand {
     if ($null -eq $effortProp) { $effortProp = $Command.PSObject.Properties['reasoningEffort'] }
     $reasoningEffort = ConvertTo-NormalizedFirefliesReasoningEffort ([string]$(if ($null -ne $effortProp) { $effortProp.Value } else { '' }))
     $normShortcut = ConvertTo-NormalizedFirefliesShortcut ([string]$Command.Shortcut)
+    $windowProp = $Command.PSObject.Properties['WindowSeconds']
+    $windowSeconds = if ($null -ne $windowProp -and $null -ne $windowProp.Value -and
+        ($windowProp.Value -is [int] -or $windowProp.Value -is [long]) -and
+        [int]$windowProp.Value -in @(30,60,120)) { [int]$windowProp.Value } else { $null }
     return [pscustomobject]@{
         Id = $id.Trim()
         Name = ([string]$Command.Name).Trim()
@@ -155,6 +159,7 @@ function global:ConvertTo-NormalizedFirefliesCommand {
         UseNotion = $useNotion
         NotionMode = $notionMode
         NotionLimit = $notionLimit
+        WindowSeconds = $windowSeconds
     }
 }
 function global:Get-FirefliesCommandTemplates {
@@ -228,6 +233,10 @@ function global:Assert-FirefliesCommands {
     if ($null -eq $Commands -or $Commands.Count -eq 0 -or $Commands.Count -gt 200) { throw 'Nieprawidłowa liczba poleceń (wymagane 1–200).' }
     $ids=@{}; $shortcuts=@{}
     foreach($c in $Commands) {
+        $windowProp = $c.PSObject.Properties['WindowSeconds']
+        if ($null -ne $windowProp -and $null -ne $windowProp.Value -and
+            (($windowProp.Value -isnot [int] -and $windowProp.Value -isnot [long]) -or
+             [int]$windowProp.Value -notin @(30,60,120))) { throw 'Invalid WindowSeconds (30, 60 or 120).' }
         if ([string]$c.Id -notmatch '^[a-zA-Z0-9_-]{1,40}$' -or $ids.ContainsKey(([string]$c.Id).ToLowerInvariant())) { throw 'Identyfikatory poleceń muszą być unikalne.' }
         $ids[([string]$c.Id).ToLowerInvariant()]=$true
         if ([string]::IsNullOrWhiteSpace([string]$c.Name) -or ([string]$c.Name).Length -gt 80) { throw 'Nazwa polecenia jest pusta lub zbyt długa (maks. 80 znaków).' }
@@ -484,7 +493,9 @@ function global:Save-FirefliesActionShortcuts {
 }
 function global:Read-FirefliesCommands {
     param([Parameter(Mandatory=$true)][string]$Path)
-    if (![IO.File]::Exists($Path)) { return @(Get-DefaultFirefliesCommands) }
+    if (![IO.File]::Exists($Path)) {
+        return @(Get-DefaultFirefliesCommands | ForEach-Object { ConvertTo-NormalizedFirefliesCommand $_ })
+    }
     $raw = [IO.File]::ReadAllText($Path,[Text.Encoding]::UTF8)
     $parsed=ConvertFrom-Json -InputObject $raw
     $listSource = if ($null -ne $parsed -and $null -ne $parsed.PSObject.Properties['commands']) { $parsed.commands } else { $parsed }

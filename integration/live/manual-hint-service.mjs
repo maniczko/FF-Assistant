@@ -4,6 +4,7 @@
  * Windows GUI and any local transcript storage.
  */
 import { getCommand } from './commands.mjs';
+import { boundLiveContext } from './bounded-live-context.mjs';
 import { extractSpeakersFromText, mergeSpeakerLists } from './meeting-memory.mjs';
 import {createHash,randomUUID} from 'node:crypto';
 
@@ -96,6 +97,7 @@ export class ManualHintService {
   }
   async request({ commandId = 'answer-short', commandOverride = null, onAccepted, onDelta, latency, signal, isRerun = false, precomputedNotionContext = null, allowEmptyTranscript = false, memoryContext = null, followUpContext = null, wrapUpMode = false, meetingTitle = '', attendees = null } = {}) {
     const command = commandOverride ?? getCommand(commandId, this.#commandRegistry);
+    const effectiveWindowSeconds = [30, 60, 120].includes(command.windowSeconds) ? command.windowSeconds : this.#windowSeconds;
     if (onAccepted !== undefined && typeof onAccepted !== 'function') throw TypeError('invalid_acceptance_callback');
     if (onDelta !== undefined && typeof onDelta !== 'function') throw TypeError('invalid_delta_callback');
     if (signal?.aborted) return error('cancelled');
@@ -108,7 +110,8 @@ export class ManualHintService {
     const effectiveMaxChars = Math.min(12000, Math.max(this.#maxChars, command.maxContextChars ?? this.#maxChars));
     const maxAnswerChars = command.maxAnswerChars ?? (command.profile === 'extended' ? 4000 : 500);
     const snapshotStarted = latency ? performance.now() : null;
-    const source = this.#session.safeSnapshot({ windowSeconds: this.#windowSeconds, maxChars: effectiveMaxChars });
+    const rawSource = this.#session.safeSnapshot({ windowSeconds: effectiveWindowSeconds, maxChars: effectiveMaxChars });
+    const source = rawSource.ok ? { ...rawSource, snapshot: boundLiveContext(rawSource.snapshot, effectiveWindowSeconds) } : rawSource;
     if (latency) {
       latency.worker_to_snapshot_ms = snapshotStarted - latency.started;
       latency.snapshot_ms = performance.now() - snapshotStarted;
@@ -138,6 +141,20 @@ export class ManualHintService {
             latestEndSeconds: 0,
             chunks: [{ chunkId: 'followup', revision: 0 }]
           });
+
+    // Preparation can be asynchronous. Recheck the source immediately before
+    // sending and while streaming, not just after the provider has completed.
+    const sourceStillCurrent = () => {
+      if (isNotionOnly || isFollowUpEmpty) return true;
+      try {
+        const current = this.#session.safeSnapshot({ windowSeconds: effectiveWindowSeconds, maxChars: effectiveMaxChars });
+        return Boolean(current.ok && current.snapshot?.chunks?.length &&
+          current.snapshot.meetingId === snapshot.meetingId && current.snapshot.epoch === snapshot.epoch &&
+          current.snapshot.changeSequence === snapshot.changeSequence);
+      } catch {
+        return false;
+      }
+    };
 
     let notionCtx = null;
     if (command.useNotion && this.#notionService) {
@@ -202,6 +219,8 @@ export class ManualHintService {
       }
     }
 
+    if (!sourceStillCurrent()) return error('stale_context');
+
     // Fail closed before the HTTP call; reserve accounting is persisted across restarts.
     const reserveStarted = latency ? performance.now() : null;
     const budgetParts = [
@@ -220,7 +239,7 @@ export class ManualHintService {
     if (latency && this.#budgetGuard) latency.budget_reserve_ms = performance.now() - reserveStarted;
     if (allowance && !allowance.ok) return error(allowance.code);
     const controller = new AbortController();
-    const job = { id: ++this.#serial, cancelled: false, controller };
+    const job = { id: ++this.#serial, cancelled: false, stale: false, controller };
     const onExternalAbort = () => { job.cancelled = true; controller.abort(); };
     signal?.addEventListener('abort', onExternalAbort, { once: true });
     const jobId = `manual-${job.id}`;
@@ -232,6 +251,7 @@ export class ManualHintService {
       if (signal?.aborted) { job.cancelled = true; return error('cancelled', jobId); }
       // Acknowledge only an accepted, chargeable request. No transcript is exposed.
       if (onAccepted) onAccepted(Object.freeze({commandId, requestNumber: this.#requests, jobId}));
+      if (!sourceStillCurrent()) return error('stale_context', jobId);
       const modelStarted = latency ? performance.now() : null;
       const genTimings = latency ? {} : null;
       const syncGenTimings = () => {
@@ -243,6 +263,11 @@ export class ManualHintService {
       const forwardDelta = typeof onDelta === 'function'
         ? ev => {
             if (job.cancelled || this.#closed || signal?.aborted) return;
+            if (job.stale || !sourceStillCurrent()) {
+              job.stale = true;
+              controller.abort();
+              return;
+            }
             if (!firstDeltaSeen) {
               firstDeltaSeen = true;
               if (latency) latency.ttft_ms = genTimings?.ttft_ms ?? (performance.now() - modelStarted);
@@ -291,12 +316,7 @@ export class ManualHintService {
       if (!settledOk) return error('budget_unavailable',jobId);
       settled = true;
       if (job.cancelled || this.#closed) return error('cancelled', jobId);
-      if (!isNotionOnly && !isFollowUpEmpty) {
-        const current = this.#session.safeSnapshot({ windowSeconds: this.#windowSeconds, maxChars: effectiveMaxChars });
-        if (!current.ok || !current.snapshot?.chunks?.length || current.snapshot.meetingId !== snapshot.meetingId ||
-            current.snapshot.epoch !== snapshot.epoch ||
-            current.snapshot.changeSequence !== snapshot.changeSequence) return error('stale_context', jobId);
-      }
+      if (job.stale || !sourceStillCurrent()) return error('stale_context', jobId);
       if (notionCtx && this.#notionService) {
         const curVersion = this.#notionService.getIndexVersion();
         if (curVersion !== notionCtx.indexVersion ||
@@ -355,6 +375,7 @@ export class ManualHintService {
       } : {}) });
     } catch (cause) {
       const code = job.cancelled || this.#closed ? 'cancelled'
+        : job.stale ? 'stale_context'
         : cause?.message === 'openai_unauthorized' ? 'ai_unauthorized'
         : cause?.message === 'openai_rate_limited' ? 'ai_rate_limited'
         : cause?.message === 'openai_timeout' ? 'ai_timeout' : 'ai_unavailable';
