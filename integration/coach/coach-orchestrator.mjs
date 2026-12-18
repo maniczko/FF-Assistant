@@ -48,12 +48,13 @@ Return STRICT JSON with keys:
 - polishCoach: { status: "evaluated", overallScore (1-5), dictionScore: null, clarityScore (1-5), corpSpeakCount, observations (array of rhetorical/stylistic/hedging findings in Polish — NEVER rate ASR transcription typos as diction errors!) }
 - meetingPerformanceCoach: { overallScore (1-5), goalAchieved (bool), ownersAssigned (bool), deadlinesSpecified (bool), openDecisions (array of 0-4 unclosed decisions in Polish), estimatedWasteMinutes (number) }
 - postMeetingSummary: { topImprovements (array of 3 in Polish), topActions (array of 3 actionable steps in Polish), nextDayDrill (1 concrete 5-min exercise in Polish) }
+- prosody: { observations (array of 0-5 { kind: "logical_stress", quote (verbatim sentence from SOURCE_TEXT), sentenceIndex (1-based within the user's turns), stressedWord (word the speaker stressed, present in quote), expectedWord (word carrying new information, present in quote) }) } — only when audio is available; leave empty otherwise
 Rules: NEVER invent quotes not present verbatim in SOURCE_TEXT; preserve all numbers/dates; NEVER output medical diagnoses; do not expose personal or client names.`;
 }
 
 export function buildHybridAstraInstruction({ userSpeaker = 'Speaker 1', vadMetrics = null } = {}) {
   const dspHint = vadMetrics
-    ? `\nObjective DSP telemetry for this clip (use only as factual grounding, zero medical diagnoses): avgPause=${vadMetrics.avgPauseMs}ms, shortHesitations=${vadMetrics.hesitationCount ?? 0}, rhetoricalPauses=${vadMetrics.rhetoricalCount ?? 0}, longestBreathRun=${((vadMetrics.maxBreathRunMs || 0) / 1000).toFixed(1)}s, sentenceEndVolumeDrops=${vadMetrics.endingFadeCount ?? 0}, terminalUptalk=${vadMetrics.endingUptalkCount ?? 0}, pitchStdDev=${vadMetrics.pitchStdDevHz ?? 'n/a'}Hz, paceSpreadPct=${vadMetrics.paceVariabilityPct ?? 'n/a'}%.`
+    ? `\nObjective DSP telemetry for this clip (use only as factual grounding, zero medical diagnoses): avgPause=${vadMetrics.avgPauseMs}ms, shortHesitations=${vadMetrics.hesitationCount ?? 0}, rhetoricalPauses=${vadMetrics.rhetoricalCount ?? 0}, longestBreathRun=${((vadMetrics.maxBreathRunMs || 0) / 1000).toFixed(1)}s, sentenceEndVolumeDrops=${vadMetrics.endingFadeCount ?? 0}, terminalUptalk=${vadMetrics.endingUptalkCount ?? 0}, pitchStdDev=${vadMetrics.pitchStdDevHz ?? 'n/a'}Hz, paceSpreadPct=${vadMetrics.paceVariabilityPct ?? 'n/a'}%.${vadMetrics.phonation ? ` Phonation estimate: dominantOnset=${vadMetrics.phonation.dominantOnset ?? 'n/a'} (soft=${vadMetrics.phonation.counts.soft}, hard=${vadMetrics.phonation.counts.hard}, breathy=${vadMetrics.phonation.counts.breathy}), hnrDb=${vadMetrics.phonation.hnrDbMedian ?? 'n/a'}.` : ''}`
     : '';
   return `Act as an experienced 1-on-1 Voice & Executive Presence Coach listening carefully to "${userSpeaker}". Focus ONLY on vocal delivery, breathing support, articulation, pace, pauses, intonation, monotony vs modulation, audible filler words ("yyy", "eee", "no", word repeats), and energy at sentence endings.${dspHint}
 Return STRICT JSON with key:
@@ -70,10 +71,12 @@ Return STRICT JSON with key:
         rootCause (physical/breathing/tempo cause, zero medical diagnosis),
         drill (concrete 1-minute vocal/breathing exercise),
         targetCue (short verbal anchor before speaking)
-      }] (at most 2 top fixes),
+      }] (at most 2 top fixes; for a hard or breathy attack or jaw/larynx tension prefer jaw and larynx release drills),
+      phonationOnset: { dominant ("soft" | "hard" | "breathy"), examples: [{ time ("MM:SS"), type ("soft" | "hard" | "breathy") }] (0-5 phrase starts) },
       notes (array of 3-5 concrete Polish observations formatted strictly as "MM:SS–MM:SS – observation" relative to this clip)
     }
-  }`;
+  }
+Rules: NEVER recommend speaking lower, lowering the pitch or register, a "deeper" voice to sound more serious or authoritative, or pressing/forcing the larynx; work within the speaker's natural range. Zero medical diagnoses.`;
 }
 
 export function inferProfileFromMetadata({

@@ -7,6 +7,11 @@ import { analyzeEnglishCommunication } from '../productivity/english-coach.mjs';
 import { analyzeMeetingPerformance } from '../productivity/performance-coach.mjs';
 import { parseTranscriptTurns, sanitizePlain, stableFingerprint } from '../productivity/common.mjs';
 import { analyzeEnglishPronunciationLocal } from './pronunciation-engine.mjs';
+// Circular with polish-orthophony.mjs (it reuses extractSpeakerTurnSpans); safe because neither module
+// calls the other's functions while it is being evaluated.
+import { analyzePolishOrthophony, NO_ACOUSTIC_DATA_LABEL } from './polish-orthophony.mjs';
+import { analyzeJournalistProsody } from './prosody-score.mjs';
+import { containsForcedRegisterAdvice, phonationMotorFixes } from './phonation-onset.mjs';
 
 export const COACH_SCHEMA_VERSION = '1.0';
 export const HOURLY_RATE_PLN = 140;
@@ -195,6 +200,17 @@ export function buildLocalCoachDraft({
   const englishItems = (englishLegacy?.issues || englishLegacy?.findings || [])
     .map(it => enrichEnglishItemTo8Fields(it, turns));
 
+  const effectiveAudioModeForPolish = hasAudio && mode !== 'text_only' && mode !== 'pdf_only';
+  const orthophony = analyzePolishOrthophony({
+    transcriptText,
+    userSpeaker,
+    hasAudio: effectiveAudioModeForPolish,
+    aiAudioObservations: rawAiReport?.polishCoach?.audioObservations || []
+  });
+  const polishDetected = /\b(?:oraz|jest|nie|prosze|wdrozenie|termin)\b/i.test(transcriptText)
+    || orthophony.findings.length > 0
+    || orthophony.buzzwords.length > 0;
+
   const aiVoice = rawAiReport?.voiceCoach;
   const effectiveAudioMode = hasAudio && mode !== 'text_only' && mode !== 'pdf_only';
 
@@ -259,6 +275,7 @@ export function buildLocalCoachDraft({
             qualityGrade: acousticMetrics?.qualityGrade ?? null,
             qualityWarnings: Array.isArray(acousticMetrics?.qualityWarnings) ? acousticMetrics.qualityWarnings : [],
             contour: acousticMetrics?.contour || null,
+            phonation: acousticMetrics?.phonation || null,
             fillerWordCount: acousticMetrics?.fillerWordCount ?? aiVoice?.objectiveMeasurements?.fillerWordCount ?? aiVoice?.fillerWordCount ?? null
           },
           subjectiveObservations: {
@@ -268,13 +285,22 @@ export function buildLocalCoachDraft({
             strengthToKeep: aiVoice?.subjectiveObservations?.strengthToKeep
               ? assertCleanText(aiVoice.subjectiveObservations.strengthToKeep, 'voice_strength')
               : null,
-            motorFixes: Array.isArray(aiVoice?.subjectiveObservations?.motorFixes)
-              ? aiVoice.subjectiveObservations.motorFixes.slice(0, 2).map(fx => ({
-                  title: assertCleanText(fx?.title || '', 'motor_title'),
-                  rootCause: assertCleanText(fx?.rootCause || '', 'motor_cause'),
-                  drill: assertCleanText(fx?.drill || '', 'motor_drill'),
-                  targetCue: assertCleanText(fx?.targetCue || '', 'motor_cue')
-                }))
+            motorFixes: [
+              ...(Array.isArray(aiVoice?.subjectiveObservations?.motorFixes)
+                ? aiVoice.subjectiveObservations.motorFixes.slice(0, 2).map(fx => ({
+                    title: assertCleanText(fx?.title || '', 'motor_title'),
+                    rootCause: assertCleanText(fx?.rootCause || '', 'motor_cause'),
+                    drill: assertCleanText(fx?.drill || '', 'motor_drill'),
+                    targetCue: assertCleanText(fx?.targetCue || '', 'motor_cue')
+                  }))
+                : []),
+              // FF-253: jaw/larynx release drills assigned from the measured onset pattern.
+              ...phonationMotorFixes(acousticMetrics?.phonation || null)
+            ].slice(0, 3),
+            phonationOnsetAi: Array.isArray(aiVoice?.subjectiveObservations?.phonationOnset?.examples)
+              ? aiVoice.subjectiveObservations.phonationOnset.examples.slice(0, 5)
+                  .filter(x => ['soft', 'hard', 'breathy'].includes(x?.type) && /^\d{1,2}:\d{2}$/.test(String(x?.time || '')))
+                  .map(x => ({ time: String(x.time), type: x.type, confidence: 'ai_observation' }))
               : [],
             notes: (aiVoice?.subjectiveObservations?.notes || []).map(n => assertCleanText(n, 'voice_note'))
           }
@@ -296,9 +322,13 @@ export function buildLocalCoachDraft({
       }),
       legacySummary: englishLegacy?.summary || null
     },
-    polishCoach: rawAiReport?.polishCoach || {
-      status: /\b(?:oraz|jest|nie|prosze|wdrozenie|termin)\b/i.test(transcriptText) ? 'evaluated' : 'not_applicable',
-      overallScore: 3.9
+    polishCoach: {
+      ...(rawAiReport?.polishCoach || {
+        status: polishDetected ? 'evaluated' : 'not_applicable',
+        overallScore: 3.9
+      }),
+      // FF-254: local, transcript-confirmable orthophony/inflection checks + audio-only gating.
+      orthophony
     },
     meetingPerformanceCoach: {
       overallScore: clampRubricScore(rawAiReport?.meetingPerformanceCoach?.overallScore ?? perfLegacy?.overallScore ?? 3.8),
@@ -312,6 +342,14 @@ export function buildLocalCoachDraft({
       estimatedWasteCostPln: Number((((rawAiReport?.meetingPerformanceCoach?.estimatedWasteMinutes ?? 0) / 60) * HOURLY_RATE_PLN).toFixed(2)),
       legacyEvaluation: perfLegacy
     },
+    // FF-255 / REQ-VC29: journalist prosody (measured vs AI observation, never invented without audio).
+    prosody: analyzeJournalistProsody({
+      mode,
+      hasAudio: effectiveAudioMode,
+      acousticMetrics,
+      transcriptText,
+      aiProsody: rawAiReport?.prosody || null
+    }),
     postMeetingSummary: rawAiReport?.postMeetingSummary || {
       topImprovements: [],
       topActions: [],
@@ -348,6 +386,47 @@ export function validateAndNormalizeCoachReport(report, {
       objectiveMeasurements: null,
       subjectiveObservations: null
     };
+    // FF-254 / REQ-VC19: endings, nasal vowels and s/sz/ś merging are never reported without audio.
+    if (normalized.polishCoach && typeof normalized.polishCoach === 'object') {
+      delete normalized.polishCoach.audioObservations;
+      if (normalized.polishCoach.orthophony) {
+        normalized.polishCoach.orthophony.acoustic = {
+          status: 'no_acoustic_data',
+          label: NO_ACOUSTIC_DATA_LABEL,
+          note: 'Połykanie końcówek, wymowa nosówek i zlewanie szeregów s/sz/ś wymagają nagrania audio — nie oceniamy ich z samej transkrypcji.',
+          items: []
+        };
+      }
+    }
+  }
+
+  // FF-253 / REQ-VC27: never recommend artificially lowering pitch or forcing the larynx
+  // ("mów niżej, żeby brzmieć poważniej"). Offending advice is removed, not rewritten.
+  const vcObs = normalized.voiceCoach?.subjectiveObservations;
+  if (vcObs) {
+    let blocked = 0;
+    const offends = (fx) => [fx?.title, fx?.rootCause, fx?.drill, fx?.targetCue].some(containsForcedRegisterAdvice);
+    if (Array.isArray(vcObs.motorFixes)) {
+      const kept = vcObs.motorFixes.filter(fx => !offends(fx));
+      blocked += vcObs.motorFixes.length - kept.length;
+      vcObs.motorFixes = kept;
+    }
+    if (Array.isArray(vcObs.notes)) {
+      const kept = vcObs.notes.filter(n => !containsForcedRegisterAdvice(n));
+      blocked += vcObs.notes.length - kept.length;
+      vcObs.notes = kept;
+    }
+    if (vcObs.strengthToKeep && containsForcedRegisterAdvice(vcObs.strengthToKeep)) {
+      vcObs.strengthToKeep = null;
+      blocked += 1;
+    }
+    vcObs.blockedRegisterAdviceCount = blocked;
+  }
+  if (Array.isArray(normalized.postMeetingSummary?.topImprovements)) {
+    normalized.postMeetingSummary.topImprovements = normalized.postMeetingSummary.topImprovements.filter(t => !containsForcedRegisterAdvice(t));
+  }
+  if (normalized.postMeetingSummary?.nextDayDrill && containsForcedRegisterAdvice(normalized.postMeetingSummary.nextDayDrill)) {
+    normalized.postMeetingSummary.nextDayDrill = 'Mruczanka 2 min w naturalnym tonie, potem 3 zdania z miękkim startem — bez obniżania głosu.';
   }
 
   // Enforce 1-5 rubric unless benchmark proves 0-100 repeatability
@@ -355,6 +434,11 @@ export function validateAndNormalizeCoachReport(report, {
     normalized.calibratedZeroToHundredReady = false;
     normalized.rubricScale = '1-5_anchored';
     delete normalized.score0to100;
+  }
+
+  // FF-255: in text/PDF-only mode intonation, pauses, tempo and ending loudness are "brak pomiaru".
+  if (isTextOrPdfOnly && normalized.prosody) {
+    normalized.prosody = analyzeJournalistProsody({ mode, hasAudio: false, transcriptText });
   }
 
   // Verify rewrites preserve critical numbers and cite actual transcript lines when transcript exists

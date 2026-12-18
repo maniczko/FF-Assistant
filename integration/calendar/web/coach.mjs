@@ -1119,6 +1119,8 @@ function renderPolishCoach(data, body) {
   const pl = data.latestReport?.polishCoach;
   if (!pl || pl.status === 'not_applicable') {
     body.append(cardSection('Polish Coach', el('p', 'Brak oceny polszczyzny dla tego nagrania.', 'muted-text')));
+    renderOrthophony(pl, body);
+    renderArticulationDrills(data, body);
     return;
   }
   const kpis = el('div', '', 'kpi-grid');
@@ -1139,9 +1141,293 @@ function renderPolishCoach(data, body) {
     obsBox.append(card);
   }
   body.append(cardSection('Polish Coach — retoryka i precyzja języka', kpis, obsBox));
+  renderOrthophony(pl, body);
+  renderArticulationDrills(data, body);
+}
+
+// FF-251: "Mapa głosu" — start-up voice diagnosis from 3 takes, recalibrated every 4 weeks.
+let voiceWizardOpen = false;
+const pressureQuestionByProfile = new Map();
+
+function fmtHz(v) {
+  return v === null || v === undefined ? 'n/a' : `${Math.round(Number(v))} Hz`;
+}
+
+function voiceMapSummary(baseline) {
+  const m = baseline.map || {};
+  const kpis = el('div', '', 'kpi-grid');
+  for (const [lbl, val] of [
+    ['Swobodna skala F0', `${fmtHz(m.pitchMinHz)} – ${fmtHz(m.pitchMaxHz)}`],
+    ['Zakres', m.pitchRangeSemitones === null || m.pitchRangeSemitones === undefined ? 'n/a' : `${m.pitchRangeSemitones} półtonu`],
+    ['Średnia / komfort', `${fmtHz(m.pitchMeanHz)} · ${fmtHz(m.pitchComfortLowHz)}–${fmtHz(m.pitchComfortHighHz)}`],
+    ['Tempo', m.wpm === null || m.wpm === undefined ? 'n/a' : `${m.wpm} słów/min${m.pressureWpmShiftPct !== null && m.pressureWpmShiftPct !== undefined ? ` (presja ${m.pressureWpmShiftPct > 0 ? '+' : ''}${m.pressureWpmShiftPct}%)` : ''}`]
+  ]) {
+    const c = el('div', '', 'kpi-card');
+    c.append(el('div', lbl, 'wallet-title'), el('div', String(val), 'kpi-value'));
+    kpis.append(c);
+  }
+  const wrap = el('div', '', 'form-stack');
+  wrap.append(kpis, el('div', 'Priorytety pracy', 'wallet-title'), bulletList((baseline.priorities || []).map(p => p.text), 'Brak priorytetów.'));
+  return wrap;
+}
+
+function renderVoiceDiagnosis(data, body) {
+  const vb = data.voiceBaseline;
+  if (!vb) return;
+  const profileId = $('profileSelect').value;
+  const wrap = el('div', '', 'form-stack');
+  if (vb.latest && !voiceWizardOpen) {
+    const due = vb.recalibrationDue;
+    wrap.append(
+      el('p', `Mapa z ${String(vb.latest.createdAtUtc).slice(0, 10)} · rekalibracja ${due ? 'zalecana teraz' : `od ${String(vb.latest.recalibrateAfterUtc).slice(0, 10)}`}.`, due ? '' : 'muted-text'),
+      voiceMapSummary(vb.latest)
+    );
+    const again = el('button', due ? 'Rekalibruj Mapę głosu (3 próby)' : 'Powtórz diagnozę', due ? 'btn-accent' : '');
+    again.onclick = () => { voiceWizardOpen = true; void loadView(currentView); };
+    wrap.append(again);
+    body.append(cardSection('Mapa głosu (diagnoza startowa)', wrap));
+    return;
+  }
+
+  wrap.append(el('p', 'Nagraj 3 krótkie próby. Wynik to Mapa głosu: Twoja swobodna skala F0, tempo i 3–5 priorytetów pracy. Bez zgody nic nie jest zapisywane.', 'muted-text'));
+  const consentChk = el('input');
+  consentChk.type = 'checkbox';
+  consentChk.checked = sdSessionConsent;
+  consentChk.onchange = () => { sdSessionConsent = consentChk.checked; };
+  const consentLbl = el('label', '', 'form-inline');
+  consentLbl.append(consentChk, el('span', 'Zgoda na lokalne nagrania mikrofonem do diagnozy (wynik zapisany zaszyfrowany w tym profilu)'));
+  wrap.append(consentLbl);
+
+  const rec = data.recordingStatus || {};
+  const pending = new Set(vb.pendingTrialIds || []);
+  for (const t of vb.trials || []) {
+    const card = el('div', '', 'rewrite-card');
+    card.append(el('div', `${t.title}${pending.has(t.id) ? ' ✓' : ''}`, 'wallet-title'), el('p', t.instructions, 'muted-text'));
+    if (t.text) card.append(el('div', t.text, 'quote-box'));
+    if (t.questions) {
+      const q = el('div', pressureQuestionByProfile.get(profileId) || 'Kliknij „Losuj pytanie” tuż przed nagraniem.', 'quote-box');
+      const draw = el('button', 'Losuj pytanie');
+      draw.onclick = () => {
+        const pick = t.questions[Math.floor(Math.random() * t.questions.length)];
+        pressureQuestionByProfile.set(profileId, pick);
+        q.textContent = pick;
+      };
+      card.append(q, draw);
+    }
+    const row = el('div', '', 'btn-row');
+    const start = el('button', rec.recording ? 'Nagrywanie…' : '● Nagraj', 'btn-accent');
+    start.disabled = Boolean(rec.recording);
+    start.onclick = async () => {
+      if (!consentChk.checked) { showToast('Zaznacz zgodę na nagranie.'); return; }
+      const res = await coachApi({ action: 'stream_deck', streamDeckAction: 'start_training', profileId, recordingConsent: true, maxSeconds: Number(t.targetSeconds || 60) + 30 });
+      if (!res.ok) showToast(`Nie rozpoczęto nagrania: ${res.reason}`);
+      void loadView(currentView);
+    };
+    const stop = el('button', '■ Stop');
+    stop.disabled = !rec.recording;
+    stop.onclick = async () => {
+      await coachApi({ action: 'stream_deck', streamDeckAction: 'stop_recording', profileId });
+      void loadView(currentView);
+    };
+    const analyze = el('button', 'Analizuj próbę');
+    analyze.disabled = Boolean(rec.recording) || !rec.lastTrainingWavPath;
+    analyze.onclick = async () => {
+      const res = await coachApi({ action: 'analyze_voice_trial', profileId, trialId: t.id, recordingConsent: consentChk.checked });
+      if (!res.ok) {
+        showToast(res.reason === 'recording_consent_required' ? 'Brak zgody — diagnoza przerwana, nic nie zapisano.' : `Nie przeanalizowano: ${res.reason}`);
+      } else {
+        showToast(`${t.title}: ${fmtHz(res.trial.pitchMinHz)}–${fmtHz(res.trial.pitchMaxHz)}, ${res.trial.wpm ?? 'n/a'} słów/min`);
+      }
+      void loadView(currentView);
+    };
+    row.append(start, stop, analyze);
+    card.append(row);
+    wrap.append(card);
+  }
+  const save = el('button', 'Zapisz Mapę głosu', 'btn-accent');
+  save.disabled = (vb.trials || []).some(t => !pending.has(t.id));
+  save.onclick = async () => {
+    const res = await coachApi({ action: 'save_voice_baseline', profileId, recordingConsent: consentChk.checked });
+    if (!res.ok) { showToast(`Nie zapisano: ${res.reason}`); return; }
+    voiceWizardOpen = false;
+    showToast('Zapisano Mapę głosu (zaszyfrowaną w profilu).');
+    void loadView(currentView);
+  };
+  const cancel = el('button', 'Anuluj diagnozę');
+  cancel.onclick = async () => {
+    await coachApi({ action: 'reset_voice_diagnosis', profileId });
+    voiceWizardOpen = false;
+    void loadView(currentView);
+  };
+  const row = el('div', '', 'btn-row');
+  row.append(save, ...(vb.latest ? [cancel] : []));
+  wrap.append(row);
+  body.append(cardSection('Mapa głosu — diagnoza startowa (3 próby)', wrap));
+}
+
+// FF-252: guided voice warm-up (full 5-10 min / quick 3 min) + daily voice hygiene. Local only, $0.00.
+let warmupMode = 'full';
+let warmupStepIdx = 0;
+const warmupDone = new Set();
+let sssStartedAt = null;
+
+function fmtMinutes(m) {
+  const sec = Math.round(Number(m) * 60);
+  return sec >= 60 ? `${Math.floor(sec / 60)} min${sec % 60 ? ` ${sec % 60} s` : ''}` : `${sec} s`;
+}
+
+function renderWarmupStepBody(step, vw, rec, wrap) {
+  const profileId = $('profileSelect').value;
+  const s = vw.summary || {};
+  if (step.id === 'sss') {
+    const clock = el('div', '0,0 s', 'kpi-value');
+    const best = el('p', `Rekord: ${s.sssBestSec ?? '—'} s · ostatnio: ${s.sssLastSec ?? '—'} s`, 'muted-text');
+    const toggle = el('button', '▶ Wydech „sss”', 'btn-accent');
+    let timer = null;
+    toggle.onclick = async () => {
+      if (!sssStartedAt) {
+        sssStartedAt = performance.now();
+        toggle.textContent = '■ Koniec wydechu';
+        timer = setInterval(() => { clock.textContent = `${((performance.now() - sssStartedAt) / 1000).toFixed(1).replace('.', ',')} s`; }, 100);
+        return;
+      }
+      clearInterval(timer);
+      const seconds = (performance.now() - sssStartedAt) / 1000;
+      sssStartedAt = null;
+      toggle.textContent = '▶ Wydech „sss”';
+      const res = await coachApi({ action: 'save_sss_record', profileId, seconds });
+      if (!res.ok) { showToast(res.reason === 'invalid_sss_seconds' ? 'Wydech poza zakresem 1–120 s — spróbuj ponownie.' : `Nie zapisano: ${res.reason}`); return; }
+      showToast(res.isRecord ? `Nowy rekord wydechu: ${res.sssBestSec} s` : `Zapisano ${seconds.toFixed(1)} s (rekord ${res.sssBestSec} s)`);
+      warmupDone.add('sss');
+      void loadView(currentView);
+    };
+    wrap.append(clock, toggle, best);
+    return;
+  }
+  if (step.id === 'hum') {
+    const consentChk = el('input');
+    consentChk.type = 'checkbox';
+    consentChk.checked = sdSessionConsent;
+    consentChk.onchange = () => { sdSessionConsent = consentChk.checked; };
+    const consentLbl = el('label', '', 'form-inline');
+    consentLbl.append(consentChk, el('span', 'Zgoda na lokalne nagranie mruczanki (pomiar lokalny, bez wysyłki, $0.00)'));
+    wrap.append(consentLbl);
+    for (const syl of vw.humSyllables || []) {
+      const last = s.latestHum?.[syl];
+      const row = el('div', '', 'btn-row');
+      const start = el('button', `● Nagraj „${syl}”`);
+      start.disabled = Boolean(rec.recording);
+      start.onclick = async () => {
+        if (!consentChk.checked) { showToast('Zaznacz zgodę na nagranie.'); return; }
+        const res = await coachApi({ action: 'stream_deck', streamDeckAction: 'start_training', profileId, recordingConsent: true, maxSeconds: 20 });
+        if (!res.ok) showToast(`Nie rozpoczęto nagrania: ${res.reason}`);
+        void loadView(currentView);
+      };
+      const stop = el('button', '■ Stop');
+      stop.disabled = !rec.recording;
+      stop.onclick = async () => {
+        await coachApi({ action: 'stream_deck', streamDeckAction: 'stop_recording', profileId });
+        void loadView(currentView);
+      };
+      const measure = el('button', `Zmierz rezonans „${syl}”`);
+      measure.disabled = Boolean(rec.recording) || !rec.lastTrainingWavPath;
+      measure.onclick = async () => {
+        const res = await coachApi({ action: 'analyze_hum', profileId, syllable: syl, recordingConsent: consentChk.checked });
+        if (!res.ok) {
+          showToast(res.reason === 'hum_too_quiet' ? 'Nagranie za ciche — mrucz bliżej mikrofonu.' : `Nie zmierzono: ${res.reason}`);
+          return;
+        }
+        const prev = res.previous?.warmthLowBandRatio;
+        const delta = prev !== undefined && prev !== null ? ` (poprzednio ${(prev * 100).toFixed(0)}%)` : '';
+        showToast(`„${syl}”: niskie pasmo ${(res.measurement.warmthLowBandRatio * 100).toFixed(0)}%${delta}`);
+        warmupDone.add('hum');
+        void loadView(currentView);
+      };
+      row.append(start, stop, measure);
+      wrap.append(row, el('p', last ? `Ostatni pomiar „${syl}”: ${(last.warmthLowBandRatio * 100).toFixed(0)}% energii w paśmie 70–600 Hz · ${last.voicedSec ?? '?'} s dźwięku` : `Brak pomiaru „${syl}”.`, 'muted-text'));
+    }
+    return;
+  }
+  if (step.tongueTwisters) {
+    for (const t of step.tongueTwisters) wrap.append(el('div', t, 'quote-box'));
+  }
+}
+
+function renderVoiceWarmup(data, body) {
+  const vw = data.voiceWarmup;
+  if (!vw) return;
+  const plan = warmupMode === 'quick' ? vw.quickPlan : vw.plan;
+  const steps = plan.steps;
+  warmupStepIdx = Math.min(Math.max(0, warmupStepIdx), steps.length - 1);
+  const step = steps[warmupStepIdx];
+  const rec = data.recordingStatus || {};
+  const wrap = el('div', '', 'form-stack');
+
+  const modes = el('div', '', 'btn-row');
+  for (const [id, label] of [['full', `Pełna (${fmtMinutes(vw.plan.totalMinutes)})`], ['quick', `Szybka przed spotkaniem (${fmtMinutes(vw.quickPlan.totalMinutes)})`]]) {
+    const b = el('button', label, warmupMode === id ? 'btn-accent' : '');
+    b.onclick = () => { warmupMode = id; warmupStepIdx = 0; warmupDone.clear(); void loadView(currentView); };
+    modes.append(b);
+  }
+  const bar = el('div', '', 'btn-row');
+  steps.forEach((s, i) => {
+    const b = el('button', `${s.step}. ${s.title}${warmupDone.has(s.id) ? ' ✓' : ''}`, i === warmupStepIdx ? 'btn-accent' : '');
+    b.onclick = () => { warmupStepIdx = i; void loadView(currentView); };
+    bar.append(b);
+  });
+  wrap.append(modes, bar, el('div', `Krok ${step.step}/${steps.length}: ${step.title} · ${fmtMinutes(step.minutes)}`, 'wallet-title'), bulletList(step.instructions, ''));
+  renderWarmupStepBody(step, vw, rec, wrap);
+
+  const nav = el('div', '', 'btn-row');
+  const prev = el('button', '← Wstecz');
+  prev.disabled = warmupStepIdx === 0;
+  prev.onclick = () => { warmupStepIdx -= 1; void loadView(currentView); };
+  nav.append(prev);
+  if (warmupStepIdx < steps.length - 1) {
+    const next = el('button', 'Dalej →');
+    next.onclick = () => { warmupDone.add(step.id); warmupStepIdx += 1; void loadView(currentView); };
+    nav.append(next);
+  } else {
+    const finish = el('button', 'Zakończ rozgrzewkę', 'btn-accent');
+    finish.onclick = async () => {
+      warmupDone.add(step.id);
+      const res = await coachApi({ action: 'complete_voice_warmup', profileId: $('profileSelect').value, warmupMode, completedSteps: [...warmupDone] });
+      showToast(res.ok ? `Rozgrzewka zapisana (${res.summary.sessionCount}. sesja).` : `Nie zapisano: ${res.reason}`);
+      warmupStepIdx = 0;
+      warmupDone.clear();
+      void loadView(currentView);
+    };
+    nav.append(finish);
+  }
+  wrap.append(nav, el('p', 'Działa lokalnie, bez AI — koszt $0.00.', 'muted-text'));
+  body.append(cardSection('Rozgrzewka głosu', wrap));
+
+  const hyg = el('div', '', 'form-stack');
+  hyg.append(el('div', `⚠ ${vw.phoniatricAlert}`, 'quote-box status-error'));
+  const today = vw.summary?.hygieneToday?.checks || {};
+  const boxes = {};
+  for (const item of vw.hygieneChecklist || []) {
+    const chk = el('input');
+    chk.type = 'checkbox';
+    chk.checked = Boolean(today[item.id]);
+    boxes[item.id] = chk;
+    const lbl = el('label', '', 'form-inline');
+    lbl.append(chk, el('span', item.label));
+    hyg.append(lbl);
+  }
+  const save = el('button', 'Zapisz dzisiejszą checklistę');
+  save.onclick = async () => {
+    const checks = Object.fromEntries(Object.entries(boxes).map(([k, c]) => [k, c.checked]));
+    const res = await coachApi({ action: 'save_voice_hygiene', profileId: $('profileSelect').value, checks });
+    showToast(res.ok ? `Zapisano. Seria dni (min. 3 nawyki): ${res.summary.hygieneStreakDays}` : `Nie zapisano: ${res.reason}`);
+  };
+  hyg.append(save, el('p', `Seria dni z higieną głosu: ${vw.summary?.hygieneStreakDays ?? 0}`, 'muted-text'));
+  body.append(cardSection('Higiena głosu', hyg));
 }
 
 function renderTrainingCenter(data, body) {
+  renderVoiceDiagnosis(data, body);
+  renderVoiceWarmup(data, body);
   const due = data.duePlan || { dueTotalCount: 0, selectedMinutes: 0, exercises: [] };
   const wrap = el('div');
   wrap.append(el('p', `Zaplanowane na dziś: ${due.exercises.length} z ${due.dueTotalCount} zaległych ćwiczeń (${due.selectedMinutes} min, SM-2).`, 'muted-text'));
@@ -1170,6 +1456,147 @@ function renderTrainingCenter(data, body) {
     wrap.append(card);
   }
   body.append(cardSection('Codzienny plan treningowy (5–15 min)', wrap));
+  renderArticulationDrills(data, body);
+}
+
+// FF-254: Polish orthophony findings + articulation drill base with A/B takes and local playback.
+let drillGroupFilter = 'recommended';
+const HABIT_LABELS = {
+  normative_forms: 'formy normatywne',
+  numerals: 'liczebniki',
+  buzzwords: 'słowa-wytrychy',
+  clusters: 'zbitki spółgłoskowe',
+  endings: 'końcówki i nosówki',
+  sibilant_series: 'szeregi s/sz/ś',
+  series_hissing: 'szereg s/z/c',
+  series_hushing: 'szereg sz/ż/cz',
+  series_soft: 'szereg ś/ź/ć'
+};
+
+function renderOrthophony(pl, body) {
+  const o = pl?.orthophony;
+  if (!o || o.status !== 'evaluated') return;
+  const box = el('div', '', 'form-stack');
+  box.append(el('p', `Zakres: ${o.scope === 'user_turns' ? 'Twoje wypowiedzi' : 'cała transkrypcja (nie rozpoznano mówcy)'} · reguły lokalne, $0.00.`, 'muted-text'));
+  if (!o.findings.length) box.append(el('p', 'Nie wykryto błędów ortofonicznych ani fleksyjnych potwierdzalnych w transkrypcji.', 'muted-text'));
+  for (const f of o.findings) {
+    const card = el('div', '', 'rewrite-card');
+    card.append(
+      el('div', `${f.label} · ${f.category}${f.timestampMs !== null && f.timestampMs !== undefined ? ` · ${fmtMs(f.timestampMs)}` : ''}`, 'wallet-title'),
+      el('div', f.originalUtterance, 'quote-box before'),
+      el('div', f.correctedUtterance, 'quote-box after'),
+      el('p', f.rule, 'muted-text')
+    );
+    box.append(card);
+  }
+  if (o.buzzwords.length) {
+    box.append(el('div', 'Słowa-wytrychy (nawyk ≥ 2 razy)', 'wallet-title'),
+      bulletList(o.buzzwords.map(b => `„${b.word}” × ${b.count} — np. ${b.originalUtterance}. ${b.suggestion}`), ''));
+  }
+  const ac = o.acoustic || {};
+  const acBox = el('div', '', 'rewrite-card');
+  acBox.append(el('div', 'Błędy słyszalne tylko w audio (końcówki, nosówki, szeregi s/sz/ś)', 'wallet-title'));
+  if (ac.status === 'no_acoustic_data') {
+    acBox.append(el('div', ac.label, 'quote-box status-error'), el('p', ac.note || '', 'muted-text'));
+  } else {
+    acBox.append(el('p', ac.label || '', 'muted-text'));
+    acBox.append(bulletList((ac.items || []).map(i => `${i.category}: „${i.word}”${i.note ? ` — ${i.note}` : ''} [${i.confidence === 'phonetic_comparison' ? 'porównanie fonetyczne' : 'obserwacja AI'}]`), 'Brak obserwacji audio.'));
+  }
+  box.append(acBox);
+  if (o.hotspots?.length) {
+    box.append(el('p', `Trudne słowa z Twojej wypowiedzi do ćwiczenia (wskazówka z tekstu, nie błąd): ${o.hotspots.map(h => h.word).join(', ')}`, 'muted-text'));
+  }
+  body.append(cardSection('Ortofonia i fleksja mówiona', box));
+}
+
+function renderArticulationDrills(data, body) {
+  const a = data.articulation;
+  if (!a) return;
+  const profileId = $('profileSelect').value;
+  const rec = data.recordingStatus || {};
+  const wrap = el('div', '', 'form-stack');
+  wrap.append(el('p', a.recommendedFromReport
+    ? `Dobrane do wykrytych nawyków: ${a.habits.map(h => HABIT_LABELS[h] || h).join(', ') || '—'}.`
+    : 'Brak raportu z nawykami — pokazujemy zestaw startowy (szeregi s/sz/ś, zbitki, liczby).', 'muted-text'));
+  const filters = el('div', '', 'btn-row');
+  for (const [id, label] of [['recommended', 'Polecane'], ['gymnastics', 'Gimnastyka aparatu mowy'], ['twister', 'Łamańce'], ['all', `Wszystkie (${a.exercises.length})`]]) {
+    const b = el('button', label, drillGroupFilter === id ? 'btn-accent' : '');
+    b.onclick = () => { drillGroupFilter = id; void loadView(currentView); };
+    filters.append(b);
+  }
+  wrap.append(filters);
+  const list = drillGroupFilter === 'recommended'
+    ? a.recommendedDrillIds.map(id => a.exercises.find(e => e.id === id)).filter(Boolean)
+    : a.exercises.filter(e => drillGroupFilter === 'all' || e.group === drillGroupFilter);
+
+  const consentChk = el('input');
+  consentChk.type = 'checkbox';
+  consentChk.checked = sdSessionConsent;
+  consentChk.onchange = () => { sdSessionConsent = consentChk.checked; };
+  const consentLbl = el('label', '', 'form-inline');
+  consentLbl.append(consentChk, el('span', 'Zgoda na lokalne nagrania prób A/B (bez wysyłki, $0.00)'));
+  wrap.append(consentLbl);
+
+  for (const ex of list) {
+    const card = el('div', '', 'rewrite-card');
+    card.append(el('div', `${ex.title} · ${ex.area} · ${ex.minutes} min`, 'wallet-title'), el('p', ex.instructions));
+    if (ex.text) card.append(el('div', ex.text, 'quote-box'));
+    if (ex.group === 'twister') {
+      const row = el('div', '', 'btn-row');
+      const recBtn = el('button', rec.recording ? 'Nagrywanie…' : '● Nagraj próbę');
+      recBtn.disabled = Boolean(rec.recording);
+      recBtn.onclick = async () => {
+        if (!consentChk.checked) { showToast('Zaznacz zgodę na nagranie.'); return; }
+        const res = await coachApi({ action: 'stream_deck', streamDeckAction: 'start_training', profileId, recordingConsent: true, maxSeconds: 60 });
+        if (!res.ok) showToast(`Nie rozpoczęto nagrania: ${res.reason}`);
+        void loadView(currentView);
+      };
+      const stopBtn = el('button', '■ Stop');
+      stopBtn.disabled = !rec.recording;
+      stopBtn.onclick = async () => {
+        await coachApi({ action: 'stream_deck', streamDeckAction: 'stop_recording', profileId });
+        void loadView(currentView);
+      };
+      row.append(recBtn, stopBtn);
+      for (const take of ['A', 'B']) {
+        const keep = el('button', `Zachowaj jako ${take}`);
+        keep.disabled = Boolean(rec.recording) || !rec.lastTrainingWavPath;
+        keep.onclick = async () => {
+          const res = await coachApi({ action: 'save_drill_take', profileId, drillId: ex.id, take });
+          showToast(res.ok ? `Zapisano próbę ${take}.` : `Nie zapisano: ${res.reason}`);
+          void loadView(currentView);
+        };
+        row.append(keep);
+      }
+      card.append(row);
+      const t = a.takes && a.takes.drillId === ex.id ? a.takes : null;
+      if (t) {
+        const player = el('div', '', 'btn-row');
+        for (const take of ['A', 'B']) {
+          if (!t[`has${take}`]) continue;
+          const audio = document.createElement('audio');
+          audio.controls = true;
+          audio.preload = 'none';
+          audio.src = `/coach-audio?${new URLSearchParams({ t: token, drillTake: take, profileId }).toString()}`;
+          player.append(el('span', `Odsłuch ${take}:`, 'muted-text'), audio);
+        }
+        card.append(player);
+        if (t.hasA && t.hasB) {
+          const cmp = el('button', 'Porównaj A/B ($0.00)', 'btn-accent');
+          const out = el('div', '', 'muted-text');
+          cmp.onclick = async () => {
+            const res = await coachApi({ action: 'compare_drill_takes', profileId });
+            if (!res.ok) { showToast(`Nie porównano: ${res.reason}`); return; }
+            const fmt = m => `tempo ${m.syllableRateHz ?? 'n/a'} syl/s · zawahania ${m.hesitationCount} · gasnące końcówki ${m.endingFadeCount} · jakość ${m.qualityGrade || 'n/a'}`;
+            out.textContent = `A: ${fmt(res.before)} | B: ${fmt(res.after)}`;
+          };
+          card.append(cmp, out);
+        }
+      }
+    }
+    wrap.append(card);
+  }
+  body.append(cardSection('Ćwiczenia dykcyjne i artykulacyjne', wrap));
 }
 
 function buildProgressTrendCanvas(series = []) {
@@ -1278,6 +1705,28 @@ function renderProgress(data, body) {
     kpis.append(c);
   }
   body.append(cardSection('Postępy w czasie (izolowane per profil)', kpis, buildProgressTrendCanvas(p.series || [])));
+
+  const vb = data.voiceBaseline;
+  if (vb?.latest) {
+    const box = el('div', '', 'form-stack');
+    const cmp = vb.comparison;
+    if (cmp) {
+      const sign = v => (v === null || v === undefined ? 'n/a' : `${v > 0 ? '+' : ''}${v}`);
+      box.append(
+        el('p', `Rekalibracja po ${cmp.daysBetween} dniach (${String(cmp.previousCreatedAtUtc).slice(0, 10)} → ${String(cmp.latestCreatedAtUtc).slice(0, 10)}).`, 'muted-text'),
+        bulletList([
+          `Zakres F0: ${sign(cmp.deltas.pitchRangeSemitones)} półtonu (min ${sign(cmp.deltas.pitchMinHz)} Hz, max ${sign(cmp.deltas.pitchMaxHz)} Hz)`,
+          `Modulacja (F0 stdDev): ${sign(cmp.deltas.pitchStdDevHz)} Hz`,
+          `Tempo: ${sign(cmp.deltas.wpm)} słów/min · zmiana pod presją: ${sign(cmp.deltas.pressureWpmShiftPct)} pp`,
+          `Zamknięte priorytety: ${cmp.resolvedPriorities.length ? cmp.resolvedPriorities.join(', ') : 'brak'}`
+        ], '')
+      );
+    } else {
+      box.append(el('p', 'Porównanie pojawi się po pierwszej rekalibracji (co 4 tygodnie).', 'muted-text'));
+    }
+    box.append(voiceMapSummary(vb.latest));
+    body.append(cardSection('Mapa głosu — porównanie rekalibracji', box));
+  }
 
   const bms = Array.isArray(data.benchmarks) ? [...data.benchmarks].reverse() : [];
   if (bms.length) {
@@ -1902,15 +2351,486 @@ function renderApiUsage(data, body) {
   body.append(cardSection('Kalibracja jakości i bramki Go/No-Go (FF-234 · 20 próbek PL/EN)', bWrap));
 }
 
+// FF-256 / REQ-VC31: 12-week voice programme, daily session, checkpoints and station checklist.
+function renderStationChecklist(data, body, { compact = false } = {}) {
+  const vp = data.voiceProgram;
+  if (!vp?.checklistItems) return;
+  const profileId = $('profileSelect').value;
+  const prev = new Set(vp.checklist?.checked || []);
+  const wrap = el('div', '', 'form-stack');
+  const boxes = [];
+  let group = null;
+  for (const item of vp.checklistItems) {
+    if (item.group !== group) { group = item.group; wrap.append(el('div', group, 'wallet-title')); }
+    const chk = el('input');
+    chk.type = 'checkbox';
+    chk.dataset.id = item.id;
+    chk.checked = prev.has(item.id);
+    boxes.push(chk);
+    const lbl = el('label', '', 'form-inline');
+    lbl.append(chk, el('span', item.text));
+    wrap.append(lbl);
+  }
+  const status = el('p', vp.checklist ? `Ostatnie sprawdzenie: ${String(vp.checklist.atUtc).slice(0, 16).replace('T', ' ')} · ${vp.checklist.checked.length}/${vp.checklistItems.length}` : 'Jeszcze nie sprawdzano stanowiska.', 'muted-text');
+  const save = el('button', 'Stanowisko gotowe — zapisz', 'btn-accent');
+  save.onclick = async () => {
+    const res = await coachApi({ action: 'save_station_checklist', profileId, checkedIds: boxes.filter(b => b.checked).map(b => b.dataset.id) });
+    if (!res.ok) { showToast(`Nie zapisano: ${res.reason}`); return; }
+    status.textContent = `Zapisano: ${res.checklist.checked.length}/${vp.checklistItems.length}${res.checklist.complete ? ' — wszystko gotowe.' : ` · do poprawy: ${res.checklist.missing.length}`}`;
+    showToast(res.checklist.complete ? 'Stanowisko gotowe.' : 'Zapisano checklistę — część punktów do poprawy.');
+  };
+  wrap.append(status, save);
+  if (compact) {
+    const det = document.createElement('details');
+    det.append(Object.assign(document.createElement('summary'), { textContent: 'Checklista stanowiska: mikrofon, kamera, postawa (przed nagraniem)' }), wrap);
+    body.append(cardSection('Przed nagraniem', det));
+  } else {
+    body.append(cardSection('Checklista stanowiska — mikrofon, kamera i ciało', wrap));
+  }
+}
+
+function renderVoiceProgram(data, body) {
+  const vp = data.voiceProgram;
+  if (!vp) return;
+  const profileId = $('profileSelect').value;
+  const wrap = el('div', '', 'form-stack');
+  const refresh = () => { void loadView(currentView); };
+  if (!vp.started) {
+    wrap.append(el('p', '12 tygodni, 5 etapów: Fundament → Brzmienie → Wyrazistość → Ekspresja → Poziom dziennikarski. Codziennie 10–15 min: priorytet z Mapy głosu + ćwiczenie + nagranie porównawcze. Testy kontrolne T4/T8/T12.', 'muted-text'));
+    if (!vp.hasVoiceMap) wrap.append(el('div', 'Najpierw zrób Mapę głosu (3 próby) — będzie punktem odniesienia „tydzień 0”.', 'quote-box status-error'));
+    const start = el('button', 'Rozpocznij program 12 tygodni', 'btn-accent');
+    start.onclick = async () => {
+      const res = await coachApi({ action: 'start_voice_program', profileId });
+      if (!res.ok) { showToast(`Nie rozpoczęto: ${res.reason}`); return; }
+      refresh();
+    };
+    wrap.append(start);
+    body.append(cardSection('Program emisji głosu — 12 tygodni', wrap));
+    return;
+  }
+  const pos = vp.position;
+  wrap.append(el('p', `Tydzień ${pos.week}/12 · Etap ${pos.stage}/5: ${pos.stageTitle}${pos.finished ? ' · program ukończony' : ''}`, 'wallet-title'));
+  const bar = el('div', '', 'btn-row');
+  for (const s of vp.stages) {
+    const chip = el('span', `${s.stage}. ${s.title} (tyg. ${s.weeks[0]}–${s.weeks[1]})`, s.stage === pos.stage ? 'quote-box after' : 'muted-text');
+    bar.append(chip);
+  }
+  wrap.append(bar, el('p', pos.stageFocus, 'muted-text'));
+
+  const cp = vp.checkpoints;
+  if (cp?.dueCheckpoint) {
+    const due = el('div', '', 'rewrite-card');
+    due.append(el('div', `Test kontrolny ${cp.dueCheckpoint.label} jest do zrobienia`, 'wallet-title'),
+      el('p', 'Powtórz te same 3 próby co w diagnozie startowej. Wynik zestawimy z tygodniem 0 w zakładce Progress.'));
+    const run = el('button', `Uruchom test ${cp.dueCheckpoint.label} (3 próby)`, 'btn-accent');
+    run.onclick = () => { voiceWizardOpen = true; void loadView('training_center'); };
+    due.append(run);
+    wrap.append(due);
+  }
+
+  const t = vp.today;
+  if (t) {
+    const card = el('div', '', 'rewrite-card');
+    card.append(el('div', `Dzisiejsza sesja · ok. ${t.totalMinutes} min · 3 elementy${t.personalised ? ' · dopasowana do Mapy głosu' : ''}`, 'wallet-title'));
+    t.elements.forEach((e, i) => {
+      card.append(el('p', `${i + 1}. ${e.title} (${e.minutes} min)${e.kind === 'drill' ? ` · poziom ${e.level}/${e.levelCount}` : ''}`), el('div', e.text, e.kind === 'drill' ? 'quote-box after' : 'muted-text'));
+    });
+    const done = el('button', 'Sesja zrobiona', 'btn-accent');
+    done.onclick = async () => {
+      const drill = t.elements.find(e => e.kind === 'drill');
+      const res = await coachApi({ action: 'complete_program_session', profileId, exerciseId: drill.exerciseId });
+      if (!res.ok) { showToast(`Nie zapisano: ${res.reason}`); return; }
+      showToast('Zapisano sesję. Następna dobierze kolejne ćwiczenie.');
+      refresh();
+    };
+    card.append(done);
+    wrap.append(card);
+  }
+
+  const ctl = el('div', '', 'btn-row');
+  const back = el('button', 'Powtórz poprzedni tydzień');
+  back.disabled = pos.week <= 1;
+  back.onclick = async () => { await coachApi({ action: 'adjust_voice_program', profileId, delta: -1 }); refresh(); };
+  const fwd = el('button', 'Przejdź do następnego tygodnia');
+  fwd.disabled = pos.week >= 12;
+  fwd.onclick = async () => { await coachApi({ action: 'adjust_voice_program', profileId, delta: 1 }); refresh(); };
+  const manual = el('button', 'Test porównawczy teraz');
+  manual.onclick = () => { voiceWizardOpen = true; void loadView('training_center'); };
+  ctl.append(back, fwd, manual);
+  wrap.append(el('p', `Sesji zrobionych: ${vp.sessionsDone}`, 'muted-text'), ctl);
+
+  const det = document.createElement('details');
+  det.append(Object.assign(document.createElement('summary'), { textContent: 'Wariant: 8-etapowa lekcja indywidualna (ok. 16 min)' }), bulletList(vp.lesson, ''));
+  wrap.append(det);
+  body.append(cardSection('Program emisji głosu — 12 tygodni', wrap));
+}
+
+function renderProgramTrend(data, body) {
+  const cp = data.voiceProgram?.checkpoints;
+  if (!data.voiceProgram?.started || !cp) return;
+  const box = el('div', '', 'form-stack');
+  if (!cp.hasWeek0) {
+    box.append(el('p', 'Brak Mapy głosu z tygodnia 0 — zrób diagnozę, aby mierzyć trend.', 'muted-text'));
+  } else {
+    box.append(el('p', `Tydzień 0: ${String(cp.week0CreatedAtUtc).slice(0, 10)} · program: tydzień ${data.voiceProgram.position.week}/12`, 'muted-text'));
+    const sign = v => (v === null || v === undefined ? 'n/a' : `${v > 0 ? '+' : ''}${v}`);
+    const tbl = el('table', '', 'data-table');
+    const hr = el('tr');
+    for (const h of ['Test', 'Status', 'Zakres F0 (półtony)', 'Modulacja (Hz)', 'Tempo (sł/min)', 'Tempo pod presją (pp)', 'Zamknięte priorytety']) hr.append(el('th', h));
+    tbl.append(hr);
+    for (const c of cp.checkpoints) {
+      const tr = el('tr');
+      const d = c.comparison?.deltas;
+      tr.append(
+        el('td', c.label),
+        el('td', c.done ? `zrobiony ${String(c.baselineCreatedAtUtc).slice(0, 10)}` : (c.due ? 'do zrobienia' : 'przed terminem')),
+        el('td', d ? sign(d.pitchRangeSemitones) : '—'),
+        el('td', d ? sign(d.pitchStdDevHz) : '—'),
+        el('td', d ? sign(d.wpm) : '—'),
+        el('td', d ? sign(d.pressureWpmShiftPct) : '—'),
+        el('td', c.comparison ? (c.comparison.resolvedPriorities.join(', ') || 'brak') : '—')
+      );
+      tbl.append(tr);
+    }
+    box.append(tbl);
+    if (cp.trendVsWeek0) {
+      const tr = cp.trendVsWeek0;
+      box.append(el('p', `Ostatni pomiar vs tydzień 0 (${tr.daysBetween} dni): zakres F0 ${sign(tr.deltas.pitchRangeSemitones)} półtonu, tempo ${sign(tr.deltas.wpm)} sł/min.`));
+    }
+  }
+  body.append(cardSection('Program 12 tygodni — trend Przed/Po względem tygodnia 0', box));
+}
+
+// FF-255 / REQ-VC29: journalist prosody card (measured vs AI observation vs "brak pomiaru akustycznego").
+function renderJournalistProsody(data, body) {
+  const pr = data.latestReport?.prosody;
+  if (!pr) return;
+  const box = el('div', '', 'form-stack');
+  const measured = pr.status === 'measured';
+  box.append(el('div', pr.label, measured ? 'quote-box status-ok' : 'quote-box status-error'));
+  const na = 'brak pomiaru akustycznego';
+  const kpis = el('div', '', 'kpi-grid');
+  const tempo = pr.tempo || {};
+  for (const [l, v] of [
+    ['Kadencja / antykadencja', pr.cadence?.status === 'measured' ? `↑ ${pr.cadence.anticadenceCount} z ${pr.cadence.phrases} fraz` : na],
+    ['Pauzy logiczne / wypełniane', pr.pauses?.status === 'measured' ? `${pr.pauses.logicalOrPsychological} / ${pr.pauses.filled} („yyy”)` : na],
+    ['Tempo', tempo.status === 'measured' ? `${tempo.wpm} słów/min (ref. ${tempo.reference.min}–${tempo.reference.max}, ${tempo.reference.label})` : na],
+    ['Gasnące końcówki', pr.endings?.status === 'measured' ? `${pr.endings.cadenceDropPct}% fraz` : na]
+  ]) {
+    const c = el('div', '', 'kpi-card');
+    c.append(el('div', l, 'wallet-title'), el('div', String(v), 'kpi-value'));
+    kpis.append(c);
+  }
+  box.append(kpis);
+  const ls = pr.logicalStress || {};
+  box.append(el('div', 'Akcent logiczny (zdaniowy)', 'wallet-title'));
+  if (ls.observations?.length) {
+    box.append(bulletList(ls.observations.map(o => `${o.text} — „${o.quote}” [obserwacja AI]`), ''));
+  } else {
+    box.append(el('p', measured ? ls.note : 'Brak nagrania — akcentu logicznego nie oceniamy z samej transkrypcji.', 'muted-text'));
+  }
+  if (pr.wordStress?.exceptions?.length) {
+    box.append(el('div', 'Akcent wyrazowy — wyjątki w Twoim tekście (wskazówka z tekstu)', 'wallet-title'),
+      bulletList(pr.wordStress.exceptions.map(e => `${e.display} — ${e.exception}`), ''));
+  }
+  box.append(el('div', 'Priorytety (maks. 3): przyczyna → ćwiczenie', 'wallet-title'));
+  if (!pr.priorities?.length) {
+    box.append(el('p', measured ? 'Brak istotnych problemów prozodii w pomiarze.' : 'Priorytety prozodii wymagają nagrania audio.', 'muted-text'));
+  }
+  for (const p of pr.priorities || []) {
+    const card = el('div', '', 'rewrite-card');
+    card.append(el('div', `${p.title} · ${p.source === 'measured' ? 'pomiar' : 'obserwacja AI'}`, 'wallet-title'));
+    if (p.quote) card.append(el('div', `„${p.quote}”`, 'quote-box before'));
+    card.append(el('p', p.evidence), el('p', `Przyczyna: ${p.cause}`, 'muted-text'), el('div', `Ćwiczenie: ${p.drill}`, 'quote-box after'));
+    box.append(card);
+  }
+  const open = el('button', 'Otwórz Edytor Partytury', 'btn-accent');
+  open.onclick = () => { void loadView('training_center'); };
+  box.append(open);
+  body.append(cardSection('Prozodia dziennikarska — kadencja, akcent, pauzy, tempo', box));
+}
+
+// FF-255 / REQ-VC30: interactive reading score editor ("Edytor Partytury").
+const scoreState = { markup: '', title: '', genre: 'news', recordId: null, readings: {} };
+
+function renderScorePrompter(parsed, target) {
+  target.replaceChildren();
+  for (const s of parsed.sentences) {
+    const line = el('p', '', 'score-line');
+    if (s.intent) line.append(el('span', `[${s.intent}] `, 'muted-text'));
+    for (const p of s.phrases) {
+      for (const w of p.words) {
+        const span = el('span', `${w.text} `);
+        if (w.stressed) { span.style.fontWeight = '700'; span.style.textDecoration = 'underline'; }
+        line.append(span);
+      }
+      if (p.contour) line.append(el('span', p.contour === 'rise' ? '↑ ' : '↓ ', 'score-mark'));
+      if (p.endPause) line.append(el('span', p.endPause === 'long' ? '‖ ' : '│ ', 'score-mark'));
+      if (p.breathAfter) line.append(el('span', '(oddech) ', 'muted-text'));
+    }
+    target.append(line);
+  }
+}
+
+function renderScoreReading(reading, target) {
+  target.replaceChildren();
+  const r = reading;
+  target.append(el('p', `Tempo całości: ${r.overallWpm ?? 'n/a'} słów/min · frazy z liczbami: ${r.numericWpm ?? 'n/a'} · pozostałe: ${r.otherWpm ?? 'n/a'} · zgodność ↑/↓: ${r.contourMatchPct ?? 'n/a'}% · pauzy // ≥ 0,5 s: ${r.longPauseOkPct ?? 'n/a'}% · dopasowanie: ${r.alignment}`));
+  if (r.note) target.append(el('div', r.note, 'quote-box status-error'));
+  if (r.units?.length) {
+    const tbl = el('table', '', 'data-table');
+    const head = el('tr');
+    for (const h of ['Fraza', 'Słowa/min', 'Zamiar', 'Wykonanie', 'Pauza po']) head.append(el('th', h));
+    tbl.append(head);
+    for (const u of r.units) {
+      const tr = el('tr');
+      tr.append(
+        el('td', u.text.slice(0, 80)),
+        el('td', `${u.wpm ?? 'n/a'}${u.hasNumber ? ' (liczby)' : ''}`),
+        el('td', u.intended === 'rise' ? '↑' : u.intended === 'fall' ? '↓' : '—'),
+        el('td', `${u.actualLabel}${u.contourMatch === false ? ' ✗' : u.contourMatch ? ' ✓' : ''}`),
+        el('td', u.pauseAfterMs === null ? '—' : `${u.pauseAfterMs} ms`)
+      );
+      tbl.append(tr);
+    }
+    target.append(tbl);
+  }
+}
+
+function renderScoreEditor(data, body) {
+  const profileId = $('profileSelect').value;
+  const rec = data.recordingStatus || {};
+  const wrap = el('div', '', 'form-stack');
+  wrap.append(el('p', 'Symbole: / pauza krótka · // pauza długa · ↑ antykadencja · ↓ kadencja · *słowo* akcent logiczny · ^ oddech · [intencja]. Propozycja powstaje z reguł lokalnych ($0.00) — popraw ją ręcznie.', 'muted-text'));
+
+  const genreSel = el('select');
+  const intentSel = el('select');
+  intentSel.append(Object.assign(document.createElement('option'), { value: '', textContent: 'intencja: automatycznie' }));
+  const loadGenre = el('button', 'Wczytaj tekst treningowy');
+  const top = el('div', '', 'btn-row');
+  top.append(genreSel, intentSel, loadGenre);
+
+  const input = el('textarea');
+  input.rows = 8;
+  input.style.width = '100%';
+  input.placeholder = 'Wklej własny tekst (brief, przemówienie) albo wczytaj tekst treningowy…';
+  input.value = scoreState.markup;
+  input.oninput = () => { scoreState.markup = input.value; };
+
+  const insert = (txt, wrapSel = false) => {
+    const s = input.selectionStart ?? input.value.length;
+    const e = input.selectionEnd ?? s;
+    const piece = wrapSel ? `*${input.value.slice(s, e) || 'słowo'}*` : ` ${txt} `;
+    input.setRangeText(piece, s, e, 'end');
+    scoreState.markup = input.value;
+    input.focus();
+  };
+  const tools = el('div', '', 'btn-row');
+  for (const [label, sym] of [['/ pauza', '/'], ['// długa pauza', '//'], ['↑ antykadencja', '↑'], ['↓ kadencja', '↓'], ['^ oddech', '^']]) {
+    const b = el('button', label);
+    b.onclick = () => insert(sym);
+    tools.append(b);
+  }
+  const stressBtn = el('button', '*Akcent logiczny*');
+  stressBtn.onclick = () => insert('', true);
+  const intentBtn = el('button', 'Wstaw intencję zdania');
+  intentBtn.onclick = () => insert(`[${intentSel.value || 'informujesz'}]`);
+  tools.append(stressBtn, intentBtn);
+
+  const prompter = el('div', '', 'rewrite-card');
+  const hints = el('div', '', 'muted-text');
+  const preview = async () => {
+    const res = await coachApi({ action: 'parse_score', profileId, markup: input.value });
+    if (!res.ok) return;
+    renderScorePrompter(res.parsed, prompter);
+    const st = res.parsed.stats;
+    hints.textContent = `Zdania: ${st.sentenceCount} · frazy: ${st.phraseCount} · słowa: ${st.wordCount} · akcenty: ${st.stressedWords} · oddechy: ${st.breaths}`
+      + (res.stressHints.length ? ` · akcent wyrazowy: ${res.stressHints.map(h => h.display).join(', ')}` : '');
+  };
+  const actions = el('div', '', 'btn-row');
+  const propose = el('button', 'Zaproponuj partyturę', 'btn-accent');
+  propose.onclick = async () => {
+    const plain = input.value.replace(/\[[^\]]*\]|\/\/|\/|[↑↓^*]/g, ' ').replace(/\s+/g, ' ').trim();
+    const res = await coachApi({ action: 'propose_score', profileId, text: plain, intent: intentSel.value || null });
+    if (!res.ok) { showToast(res.reason === 'score_text_required' ? 'Wpisz lub wczytaj tekst.' : `Błąd: ${res.reason}`); return; }
+    input.value = res.markup;
+    scoreState.markup = res.markup;
+    await preview();
+  };
+  const prev = el('button', 'Podgląd / prompter');
+  prev.onclick = () => { void preview(); };
+  const title = el('input');
+  title.placeholder = 'Tytuł partytury';
+  title.value = scoreState.title;
+  title.oninput = () => { scoreState.title = title.value; };
+  const save = el('button', 'Zapisz w historii');
+  actions.append(propose, prev, title, save);
+
+  const history = el('div', '', 'form-stack');
+  const renderHistory = (items) => {
+    history.replaceChildren(el('div', `Historia partytur (${items.length})`, 'wallet-title'));
+    for (const h of items.slice(0, 8)) {
+      const row = el('div', '', 'btn-row');
+      const lr = h.lastReading ? ` · ostatnie wykonanie: ${h.lastReading.overallWpm ?? 'n/a'} słów/min` : '';
+      row.append(el('span', `${h.title} · ${String(h.savedAtUtc).slice(0, 16).replace('T', ' ')} · ${h.stats?.wordCount ?? 0} słów${lr}`));
+      const load = el('button', 'Wczytaj');
+      load.onclick = async () => {
+        const res = await coachApi({ action: 'load_score', profileId, recordId: h.recordId });
+        if (!res.ok) return;
+        Object.assign(scoreState, { markup: res.markup, title: res.title, genre: res.genre, recordId: h.recordId });
+        input.value = res.markup;
+        title.value = res.title;
+        await preview();
+      };
+      row.append(load);
+      history.append(row);
+    }
+  };
+  save.onclick = async () => {
+    const res = await coachApi({ action: 'save_score', profileId, markup: input.value, title: title.value || 'Partytura', genre: genreSel.value, recordId: scoreState.recordId || undefined });
+    if (!res.ok) { showToast(res.reason === 'score_empty' ? 'Partytura jest pusta.' : `Nie zapisano: ${res.reason}`); return; }
+    scoreState.recordId = res.recordId;
+    showToast('Zapisano partyturę w historii treningowej.');
+    renderHistory(res.history);
+  };
+
+  // Rehearsal: record directly in the exercise view, keep as Before/After, listen and evaluate.
+  const consentChk = el('input');
+  consentChk.type = 'checkbox';
+  consentChk.checked = sdSessionConsent;
+  consentChk.onchange = () => { sdSessionConsent = consentChk.checked; };
+  const consentLbl = el('label', '', 'form-inline');
+  consentLbl.append(consentChk, el('span', 'Zgoda na lokalne nagranie wykonania (bez wysyłki, $0.00)'));
+  const recRow = el('div', '', 'btn-row');
+  const recBtn = el('button', rec.recording ? 'Nagrywanie…' : '● Nagraj wykonanie');
+  recBtn.disabled = Boolean(rec.recording);
+  recBtn.onclick = async () => {
+    if (!consentChk.checked) { showToast('Zaznacz zgodę na nagranie.'); return; }
+    const res = await coachApi({ action: 'stream_deck', streamDeckAction: 'start_training', profileId, recordingConsent: true, maxSeconds: 180 });
+    if (!res.ok) showToast(`Nie rozpoczęto nagrania: ${res.reason}`);
+    void loadView(currentView);
+  };
+  const stopBtn = el('button', '■ Stop');
+  stopBtn.disabled = !rec.recording;
+  stopBtn.onclick = async () => {
+    await coachApi({ action: 'stream_deck', streamDeckAction: 'stop_recording', profileId });
+    void loadView(currentView);
+  };
+  recRow.append(recBtn, stopBtn);
+  const readingOut = el('div', '', 'form-stack');
+  const players = el('div', '', 'form-stack');
+  const renderTakes = (takes) => {
+    players.replaceChildren();
+    for (const [take, label] of [['before', 'Przed'], ['after', 'Po']]) {
+      const row = el('div', '', 'btn-row');
+      const keep = el('button', `Zachowaj jako ${label}`);
+      keep.disabled = Boolean(rec.recording) || !rec.lastTrainingWavPath;
+      keep.onclick = async () => {
+        const res = await coachApi({ action: 'save_score_take', profileId, take });
+        showToast(res.ok ? `Zapisano wykonanie „${label}”.` : `Nie zapisano: ${res.reason}`);
+        if (res.ok) renderTakes({ before: res.before, after: res.after });
+      };
+      row.append(keep);
+      if (takes[take]) {
+        const audio = document.createElement('audio');
+        audio.controls = true;
+        audio.preload = 'none';
+        audio.src = `/coach-score-audio?${new URLSearchParams({ t: token, take, profileId, v: String(Date.now()) }).toString()}`;
+        const evalBtn = el('button', `Oceń „${label}” ($0.00)`, 'btn-accent');
+        evalBtn.onclick = async () => {
+          const res = await coachApi({ action: 'evaluate_score_reading', profileId, take, markup: input.value, recordId: scoreState.recordId || undefined });
+          if (!res.ok) { showToast(`Nie oceniono: ${res.reason}`); return; }
+          scoreState.readings[take] = res.reading;
+          readingOut.replaceChildren();
+          for (const [t, l] of [['before', 'Przed'], ['after', 'Po']]) {
+            if (!scoreState.readings[t]) continue;
+            const box = el('div', '', 'rewrite-card');
+            box.append(el('div', `Wykonanie „${l}”`, 'wallet-title'));
+            const inner = el('div');
+            renderScoreReading(scoreState.readings[t], inner);
+            box.append(inner);
+            readingOut.append(box);
+          }
+        };
+        row.append(el('span', `Odsłuch ${label}:`, 'muted-text'), audio, evalBtn);
+      }
+      players.append(row);
+    }
+  };
+
+  wrap.append(top, input, tools, actions, prompter, hints, consentLbl, recRow, players, readingOut, history);
+  body.append(cardSection('Edytor Partytury — czytaj do kogoś, nie z kartki', wrap));
+
+  void coachApi({ action: 'get_score_editor', profileId }).then((res) => {
+    if (!res?.ok) return;
+    for (const g of res.genres) genreSel.append(Object.assign(document.createElement('option'), { value: g.id, textContent: g.title }));
+    genreSel.append(Object.assign(document.createElement('option'), { value: 'custom', textContent: 'Własny tekst' }));
+    genreSel.value = scoreState.genre;
+    for (const i of res.intents) intentSel.append(Object.assign(document.createElement('option'), { value: i, textContent: i }));
+    genreSel.onchange = () => { scoreState.genre = genreSel.value; };
+    loadGenre.onclick = () => {
+      const g = res.genres.find(x => x.id === genreSel.value);
+      if (!g) return;
+      input.value = g.text;
+      scoreState.markup = g.text;
+      title.value = g.title;
+      scoreState.title = g.title;
+      scoreState.recordId = null;
+    };
+    renderHistory(res.history);
+    renderTakes(res.takes);
+    if (input.value.trim()) void preview();
+  }).catch(() => {});
+}
+
+// FF-253 / REQ-VC27: phonation onset card (local estimate; text-only mode shows no measurement).
+const ONSET_LABELS = { soft: 'miękki', hard: 'twardy', breathy: 'chuchający', mixed: 'mieszany', consonant: 'spółgłoska bezdźwięczna (pominięto)' };
+function renderPhonation(data, body) {
+  const vc = data.latestReport?.voiceCoach;
+  if (!vc) return;
+  const box = el('div', '', 'form-stack');
+  const ph = vc.objectiveMeasurements?.phonation || null;
+  if (vc.status !== 'evaluated' || !ph) {
+    box.append(el('div', 'Brak pomiaru akustycznego — atak głosowy ocenia się tylko z nagrania audio.', 'quote-box status-error'));
+    body.append(cardSection('Fonacja i atak głosowy', box));
+    return;
+  }
+  box.append(el('p', 'Szacunek lokalny ($0.00) na początkach fraz po pauzie. To wskazówka treningowa, nie diagnoza medyczna.', 'muted-text'));
+  const kpis = el('div', '', 'kpi-grid');
+  for (const [l, v] of [
+    ['Dominujący atak', ph.dominantOnset ? ONSET_LABELS[ph.dominantOnset] : 'za mało fraz (min. 3)'],
+    ['Miękki / twardy / chuchający', `${ph.counts.soft} / ${ph.counts.hard} / ${ph.counts.breathy}`],
+    ['Narastanie dźwięku (mediana)', ph.onsetRiseMsMedian === null ? 'n/a' : `${ph.onsetRiseMsMedian} ms`],
+    ['HNR (szacunek)', ph.hnrDbMedian === null ? 'n/a' : `${ph.hnrDbMedian} dB${ph.roughnessFlag ? ' · szorstko' : ''}`],
+    ['Niestabilność F0', ph.f0InstabilityPct === null ? 'n/a' : `${ph.f0InstabilityPct}%`]
+  ]) {
+    const c = el('div', '', 'kpi-card');
+    c.append(el('div', l, 'wallet-title'), el('div', String(v), 'kpi-value'));
+    kpis.append(c);
+  }
+  box.append(kpis);
+  const shown = (ph.onsets || []).slice(0, 8).map(o => `${fmtMs(o.tMs)} — ${ONSET_LABELS[o.type] || o.type} (narastanie ${o.riseMs} ms${o.voicingLeadMs >= 30 ? `, szum przed dźwięcznością ${o.voicingLeadMs} ms` : ''})`);
+  if (shown.length) box.append(el('div', 'Początki fraz', 'wallet-title'), bulletList(shown, ''));
+  const ai = vc.subjectiveObservations?.phonationOnsetAi || [];
+  if (ai.length) box.append(el('div', 'Obserwacje AI', 'wallet-title'), bulletList(ai.map(x => `${x.time} — ${ONSET_LABELS[x.type]} [obserwacja AI]`), ''));
+  const blocked = vc.subjectiveObservations?.blockedRegisterAdviceCount || 0;
+  if (blocked) box.append(el('p', `Odrzucono ${blocked} zaleceń obniżania głosu lub forsowania krtani — rozwijamy modulację w Twoim naturalnym zakresie.`, 'muted-text'));
+  body.append(cardSection('Fonacja i atak głosowy', box));
+}
+
 const RENDERERS = {
   dashboard: renderDashboard,
   meeting_review: renderMeetingReview,
-  voice_coach: renderVoiceCoach,
+  voice_coach: (data, body) => { renderVoiceCoach(data, body); renderJournalistProsody(data, body); renderPhonation(data, body); renderStationChecklist(data, body, { compact: true }); },
   executive_coach: renderExecutiveCoach,
   english_coach: renderEnglishCoach,
   polish_coach: renderPolishCoach,
-  training_center: renderTrainingCenter,
-  progress: renderProgress,
+  training_center: (data, body) => {
+    // An open diagnosis wizard (checkpoint test) goes first; otherwise the programme leads the view.
+    if (voiceWizardOpen) { renderTrainingCenter(data, body); renderVoiceProgram(data, body); renderStationChecklist(data, body); renderScoreEditor(data, body); return; }
+    renderVoiceProgram(data, body); renderStationChecklist(data, body); renderTrainingCenter(data, body); renderScoreEditor(data, body);
+  },
+  progress: (data, body) => { renderProgress(data, body); renderProgramTrend(data, body); },
   audio_library: renderAudioLibrary,
   settings: renderSettings,
   api_usage: renderApiUsage
@@ -1981,4 +2901,51 @@ $('profileSelect').addEventListener('change', () => {
   selectedRecordId = '';
   void loadView(currentView);
 });
+
+// FF-212: always-visible "Coach Recording" indicator with mute/silence and device-loss warnings.
+function describeRecordingIndicator(st, nowMs = Date.now()) {
+  if (!st?.recording) return null;
+  const started = Date.parse(st.startedAtUtc || '');
+  const secs = Number.isFinite(started) ? Math.max(0, Math.floor((nowMs - started) / 1000)) : 0;
+  const clock = `${String(Math.floor(secs / 60)).padStart(2, '0')}:${String(secs % 60).padStart(2, '0')}`;
+  const warnings = [];
+  if (st.spool?.deviceLost) warnings.push('brak mikrofonu — podłącz słuchawki/mikrofon, nagranie wznowi się samo');
+  else if (st.spool?.silent) warnings.push('cisza od dłuższego czasu — sprawdź wyciszenie w Teams lub mikrofonu');
+  return { text: `● Coach Recording ${clock}`, warning: warnings.join(' · '), level: warnings.length ? 'warn' : 'rec' };
+}
+
+const shownRecoveries = new Set();
+async function refreshRecordingIndicator() {
+  let badge = document.getElementById('coachRecIndicator');
+  if (!badge) {
+    badge = el('div', '', 'rec-indicator');
+    badge.id = 'coachRecIndicator';
+    badge.setAttribute('role', 'status');
+    badge.setAttribute('aria-live', 'polite');
+    badge.hidden = true;
+    document.body.append(badge);
+  }
+  try {
+    const st = await coachApi({ action: 'get_recording_status' });
+    for (const r of st.recoveredRecordings || []) {
+      if (r?.outputPath && !shownRecoveries.has(r.outputPath)) {
+        shownRecoveries.add(r.outputPath);
+        showToast('Odzyskano przerwane nagranie Coach (zapisane w bibliotece audio).');
+      }
+    }
+    const view = describeRecordingIndicator(st);
+    badge.hidden = !view;
+    if (view) {
+      badge.dataset.level = view.level;
+      badge.replaceChildren(el('strong', view.text), ...(view.warning ? [el('span', view.warning, 'rec-indicator-warn')] : []));
+    }
+  } catch {
+    // Indicator is best effort; the recording itself is controlled server-side.
+  }
+}
+if (typeof document !== 'undefined' && document.body) {
+  void refreshRecordingIndicator();
+  setInterval(() => { void refreshRecordingIndicator(); }, 2000);
+}
+
 void loadView('dashboard');

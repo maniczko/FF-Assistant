@@ -4,6 +4,7 @@
  */
 import crypto from 'node:crypto';
 import { HOURLY_RATE_PLN } from './coach-report-engine.mjs';
+import { buildArticulationCards } from './polish-orthophony.mjs';
 
 export const EXERCISE_CATEGORIES = Object.freeze([
   'diction',
@@ -203,6 +204,10 @@ export class TrainingPlanner {
         prompt: 'Speak a 30-second executive status update keeping pauses >= 350ms before numbers.',
         sourceReportId: report.reportId
       });
+    }
+    // FF-254: diction drills linked to the habits detected by the local Polish orthophony analysis.
+    for (const card of buildArticulationCards(report?.polishCoach?.orthophony)) {
+      candidateCards.push({ ...card, sourceReportId: report.reportId });
     }
     for (const rw of (report?.executiveCoach?.rewrites || []).slice(0, 2)) {
       candidateCards.push({
