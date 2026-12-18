@@ -983,6 +983,7 @@ public static class FfStdoutWakeup {
         ai_unauthorized = 'OpenAI odrzuciło dostęp. Sprawdź klucz i uprawnienia projektu.'
         ai_rate_limited = 'Przekroczono limit zapytań OpenAI (429). Odczekaj chwilę i spróbuj ponownie.'
         ai_timeout = 'OpenAI nie odpowiedziało w limicie czasu. Spróbuj ponownie.'
+        ai_quota_exhausted = 'Na koncie OpenAI skończyły się środki. Uzupełnij płatności w OpenAI albo korzystaj z sugestii lokalnych (bez AI).'
         ai_disabled = 'Analiza AI jest wyłączona w tej sesji.'
         openai_key_required = 'Brak klucza API OpenAI. Dodaj klucz w ustawieniach FF Assistant.'
         budget_unavailable = 'Lokalny licznik kosztów jest niedostępny. Żądanie wstrzymane.'
@@ -3332,7 +3333,18 @@ public static class FfStdoutWakeup {
                         if ($msg.reason -eq 'resumed' -and $null -ne $srcElS -and $srcElS.Text -ceq 'Automatyczna sugestia') {
                             & $wpfNotice.SetState 'Sugestie' 'Obserwacja wznowiona.' 'Automatyczna sugestia'
                         }
-                        $Status.Text = 'Sugestie: ' + $msg.state + ' (' + $msg.reason + ')'
+                        # FF-134: plain-language reasons; a key or account that cannot work offers the local mode.
+                        $reason = [string]$msg.reason
+                        $aiDown = $msg.state -eq 'off' -and [string]$msg.fallback -ceq 'local'
+                        if ($aiDown) {
+                            $why = if ($errorMessages.ContainsKey($reason)) { $errorMessages[$reason] } else { $errorMessages['ai_unavailable'] }
+                            $Status.Text = 'Sugestie z AI wyłączone, nic więcej nie jest wysyłane. ' + $why + ' Możesz uruchomić sugestie lokalne (bez AI) z menu Sugestie.'
+                            & $wpfNotice.SetState 'Sugestie z AI wyłączone' ($why + "`nMożesz uruchomić sugestie lokalne (bez AI) z menu Sugestie albo poprosić o podpowiedź ręcznie po naprawie.") 'Automatyczna sugestia'
+                        } elseif ($msg.state -eq 'paused' -and $reason -in @('ai_rate_limited','ai_timeout','ai_unavailable','budget_rate_limit','budget_cost_limit','budget_unavailable','pricing_unavailable')) {
+                            $Status.Text = 'Sugestie wstrzymane: ' + $errorMessages[$reason] + ' Wznów je, gdy usługa wróci.'
+                        } else {
+                            $Status.Text = 'Sugestie: ' + $msg.state + ' (' + $reason + ')'
+                        }
                     }
                 } elseif ($msg.type -eq 'auto.offer') {
                     # FF-116: only ids and a category arrive; the utterance stays in the worker.
@@ -3887,7 +3899,7 @@ public static class FfStdoutWakeup {
                 } elseif ($msg.type -eq 'hint.error' -or $msg.type -eq 'command.error') {
                     # A second hotkey press can yield 'busy' while the first job is
                     # still running. Keep Cancel enabled for that original job.
-                    $allowed = @('ai_disabled','busy','cooldown','quota_exceeded','empty_context','not_ready','stale_context','cancelled','ai_unavailable','ai_unauthorized','ai_rate_limited','ai_timeout','openai_key_required','command_failed','unknown_command','invalid_command','oversized_command','budget_unavailable','budget_rate_limit','budget_cost_limit','budget_input_too_large','pricing_unavailable','emotion_opt_in_required','emotion_invalid_input','emotion_invalid_response','emotion_diagnostic_rejected','emotion_prompt_leak_rejected','emotion_action_rejected','notion_unauthorized','notion_unavailable','notion_token_required','notion_no_sources','notion_ambiguous_client','stale_notion_index','configuration_changed','notion_rate_limited','notion_timeout','notion_not_found','notion_sync_incomplete','notion_oversized_response','notion_request_failed','notion_invalid_pagination','notion_write_permission_denied','notion_target_not_found','notion_write_validation_error','notion_write_failed','notion_target_required','notion_empty_write_content')
+                    $allowed = @('ai_disabled','busy','cooldown','quota_exceeded','empty_context','not_ready','stale_context','cancelled','ai_unavailable','ai_unauthorized','ai_quota_exhausted','ai_rate_limited','ai_timeout','openai_key_required','command_failed','unknown_command','invalid_command','oversized_command','budget_unavailable','budget_rate_limit','budget_cost_limit','budget_input_too_large','pricing_unavailable','emotion_opt_in_required','emotion_invalid_input','emotion_invalid_response','emotion_diagnostic_rejected','emotion_prompt_leak_rejected','emotion_action_rejected','notion_unauthorized','notion_unavailable','notion_token_required','notion_no_sources','notion_ambiguous_client','stale_notion_index','configuration_changed','notion_rate_limited','notion_timeout','notion_not_found','notion_sync_incomplete','notion_oversized_response','notion_request_failed','notion_invalid_pagination','notion_write_permission_denied','notion_target_not_found','notion_write_validation_error','notion_write_failed','notion_target_required','notion_empty_write_content')
                     $code = [string]$msg.code
                     if ($code -notin $allowed) { $code = 'unknown_error' }
                     $outcome = if ($code -eq 'cancelled') {'cancelled'} elseif ($code -eq 'ai_timeout') {'timeout'} else {'error'}

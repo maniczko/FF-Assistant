@@ -84,7 +84,7 @@ test('generator error is redacted and counted',async()=>{
  assert.deepEqual(await s.request(),{ok:false,code:'ai_unavailable',jobId:'manual-1'});assert.equal(s.stats.requests,1);
 });
 test('only known authorization and timeout failures become actionable codes',async()=>{
- for (const [message,expected] of [['openai_unauthorized','ai_unauthorized'],['openai_timeout','ai_timeout'],['PRIVATE SECRET API KEY','ai_unavailable']]) {
+ for (const [message,expected] of [['openai_unauthorized','ai_unauthorized'],['openai_timeout','ai_timeout'],['openai_quota_exhausted','ai_quota_exhausted'],['openai_rate_limited','ai_rate_limited'],['PRIVATE SECRET API KEY','ai_unavailable']]) {
   const s=new ManualHintService({session:makeSession(),enabled:true,generate:()=>{throw Error(message);}});
   assert.equal((await s.request()).code,expected);
  }

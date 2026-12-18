@@ -7,6 +7,7 @@
 import { createInterface } from 'node:readline';
 import { createAutoSuggestions, createManualPriority } from './live/auto-suggestions.mjs';
 import { parseProfileArg } from './live/suggestion-profile.mjs';
+import { rateLimitErrorCode } from './live/api-availability.mjs';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -459,7 +460,7 @@ async function runEmotionAnalysis({ optIn = false, operationId = null, mode = 'a
         genTimings.headers_ms = performance.now() - reqStarted;
         if (!response.ok) {
           if (response.status === 401 || response.status === 403) throw Error('openai_unauthorized');
-          if (response.status === 429) throw Error('openai_rate_limited');
+          if (response.status === 429) throw Error(await rateLimitErrorCode(response));
           throw Error('openai_request_failed');
         }
         const rawPayload = await response.text();
@@ -486,6 +487,7 @@ async function runEmotionAnalysis({ optIn = false, operationId = null, mode = 'a
       if (allowance && !settled) budgetGuard.settle({ reservationId: allowance.reservationId });
       const code = cause?.message === 'openai_unauthorized' ? 'ai_unauthorized'
         : cause?.message === 'openai_rate_limited' ? 'ai_rate_limited'
+        : cause?.message === 'openai_quota_exhausted' ? 'ai_quota_exhausted'
         : cause?.message === 'emotion_action_rejected' ? 'emotion_action_rejected'
         : cause?.message === 'emotion_invalid_response' ? 'emotion_invalid_response'
         : (cause?.message === 'openai_timeout' || cause?.name === 'TimeoutError') ? 'ai_timeout' : 'ai_unavailable';

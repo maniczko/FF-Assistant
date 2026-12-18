@@ -4,6 +4,7 @@ import {evaluateNegotiationUtterance} from '../productivity/negotiation-assistan
 import {suggestLiveEnglishPhrasing} from '../productivity/english-coach.mjs';
 import {classifyTurn} from './intent-classifier.mjs';
 import {normalizeSuggestionProfile,enabledCategories} from './suggestion-profile.mjs';
+import {isPermanentAiFailure} from './api-availability.mjs';
 
 const rules = [
   ['conflict', /sprzeczn|poprzedni termin|wcze[sś]niej ustal|previously agreed|contradict|contrairement|accord pr[ée]c[ée]dent/iu, 'Sprawdź datę i źródło poprzedniego ustalenia przed potwierdzeniem zmiany.'],
@@ -125,7 +126,7 @@ export function createManualPriority({yieldAutomatic,emit,isEnded}) {
 export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdentity,now=Date.now,setTimer=setTimeout,clearTimer=clearTimeout}) {
   const identity=meetingIdentity ?? createMeetingIdentityResolver();
   let run, timer, pending;
-  const status=(r,state,reason)=>emit({type:'auto.status',token:r.token,state,reason});
+  const status=(r,state,reason,extra={})=>emit({type:'auto.status',token:r.token,state,reason,...extra});
   // FF-116 (confirm mode): a paid suggestion is first only a discreet offer. The utterance stays in
   // memory, nothing leaves the computer until the user accepts. At most one offer is open at a time.
   function withdrawOffer(r,reason){
@@ -133,10 +134,10 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
     emit({type:'auto.offer.withdraw',token:r.token,offerId:r.offer.offerId,reason});
     r.offer=null;
   }
-  function stop(reason='stopped') {
+  function stop(reason='stopped',extra) {
     clearTimer(timer);
     withdrawOffer(run,reason);
-    if(run){run.controller.abort();status(run,'off',reason);}
+    if(run){run.controller.abort();status(run,'off',reason,extra);}
     run=null;
     if(!meetingIdentity)identity.reset();
   }
@@ -245,7 +246,8 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
       if(!valid())return;
       if(result.attempted)r.requests++;
       if(result.estimate)emit({type:'auto.usage',token:r.token,requests:r.requests,estimate:result.estimate});
-      if(!result.ok){pause(result.code);return;}
+      // FF-134: a key or account that cannot work stops AI suggestions (no background retries) and offers the local mode.
+      if(!result.ok){if(isPermanentAiFailure(result.code))stop(result.code,{fallback:'local'});else pause(result.code);return;}
       if(!result.text||result.text.trim()==='SKIP')return;
       const final=await reader.verify({signal,sourceId:r.source});
       if(!valid())return;
@@ -265,7 +267,11 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
     if(!valid())return;
     if(result.attempted)r.requests++;
     if(result.estimate)emit({type:'auto.usage',token:r.token,requests:r.requests,estimate:result.estimate});
-    if(!result.ok){emit({type:'auto.offer.rejected',token:r.token,offerId:offer.offerId,reason:result.code||'failed'});return;}
+    if(!result.ok){
+      emit({type:'auto.offer.rejected',token:r.token,offerId:offer.offerId,reason:result.code||'failed'});
+      if(isPermanentAiFailure(result.code))stop(result.code,{fallback:'local'});
+      return;
+    }
     if(!result.text||result.text.trim()==='SKIP'){emit({type:'auto.offer.rejected',token:r.token,offerId:offer.offerId,reason:'nothing_to_suggest'});return;}
     if(result.isCurrent&&!result.isCurrent()){pause('stale_notion_index');return;}
     r.recent.push({topic:offer.topic,at:now()});r.lastCategory=offer.category;
