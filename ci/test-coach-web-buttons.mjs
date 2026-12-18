@@ -225,18 +225,22 @@ try {
 
   // Verify embedded desktop WebView2 mode defaults to light theme & hides duplicate brand header
   const embeddedUrl = coachUrl.replace('/coach-ui#', '/coach-ui?embedded=1#');
+  // A dark theme remembered by an older build must not leak into the app's single light theme.
+  await evalJs("localStorage.setItem('ff-coach-embedded-theme', 'dark')");
   await cdp('Page.navigate', { url: embeddedUrl });
   await new Promise((r) => setTimeout(r, 900));
   const embReport = await evalJs(`(() => ({
     embeddedAttr: document.documentElement.getAttribute('data-embedded'),
     themeAttr: document.documentElement.getAttribute('data-theme'),
     brandVisible: !!document.querySelector('header .brand') && getComputedStyle(document.querySelector('header .brand')).display !== 'none',
-    backLinkVisible: !!document.querySelector('header a.nav-link') && getComputedStyle(document.querySelector('header a.nav-link')).display !== 'none'
+    backLinkVisible: !!document.querySelector('header a.nav-link') && getComputedStyle(document.querySelector('header a.nav-link')).display !== 'none',
+    themeToggleVisible: !!document.getElementById('themeToggle') && getComputedStyle(document.getElementById('themeToggle')).display !== 'none'
   }))()`);
   assert.equal(embReport.embeddedAttr, '1', 'Embedded mode must set data-embedded=1');
   assert.equal(embReport.themeAttr, 'light', 'Embedded mode must default to light theme matching FF Assistant WPF');
   assert.equal(embReport.brandVisible, false, 'Embedded mode must hide duplicate brand header');
   assert.equal(embReport.backLinkVisible, false, 'Embedded mode must hide duplicate back link');
+  assert.equal(embReport.themeToggleVisible, false, 'Embedded Coach follows the app theme: no own theme toggle');
 
   // FF Assistant at 150% scaling gives the embedded pages about 505-560 CSS px and, in a 780x680 px
   // window, 266 px of height (measured). The WebView is fitted to that visible area, so each page

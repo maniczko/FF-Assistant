@@ -25,14 +25,14 @@ function global:New-FfWpfFullResultWindow {
         MinWidth="520"
         MinHeight="380"
         WindowStartupLocation="CenterScreen"
-        Background="#111327"
-        Foreground="#F4F5FA"
+        Background="#F7F7FA"
+        Foreground="#14141C"
         FontFamily="Segoe UI">
   <Window.Resources>
     <Style x:Key="FfFullBtn" TargetType="Button">
-      <Setter Property="Foreground" Value="#F4F5FA"/>
-      <Setter Property="Background" Value="#252745"/>
-      <Setter Property="BorderBrush" Value="#464972"/>
+      <Setter Property="Foreground" Value="#14141C"/>
+      <Setter Property="Background" Value="#FFFFFF"/>
+      <Setter Property="BorderBrush" Value="#D2D2DD"/>
       <Setter Property="BorderThickness" Value="1"/>
       <Setter Property="Padding" Value="14,7"/>
       <Setter Property="Margin" Value="0,0,8,0"/>
@@ -47,8 +47,8 @@ function global:New-FfWpfFullResultWindow {
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="bd" Property="Background" Value="#363965"/>
-                <Setter TargetName="bd" Property="BorderBrush" Value="#8F6EFF"/>
+                <Setter TargetName="bd" Property="Background" Value="#D2D2DD"/>
+                <Setter TargetName="bd" Property="BorderBrush" Value="#5830C7"/>
               </Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
@@ -71,15 +71,15 @@ function global:New-FfWpfFullResultWindow {
         <ColumnDefinition Width="Auto"/>
       </Grid.ColumnDefinitions>
       <StackPanel Grid.Column="0">
-        <TextBlock x:Name="FullTitle" Text="FF Assistant" Foreground="#F4F5FA" FontSize="17" FontWeight="SemiBold" TextWrapping="Wrap"/>
-        <TextBlock x:Name="FullSource" Text="" Foreground="#B6B8CE" FontSize="12" Margin="0,3,0,0"/>
+        <TextBlock x:Name="FullTitle" Text="FF Assistant" Foreground="#14141C" FontSize="17" FontWeight="SemiBold" TextWrapping="Wrap"/>
+        <TextBlock x:Name="FullSource" Text="" Foreground="#55556A" FontSize="12" Margin="0,3,0,0"/>
       </StackPanel>
-      <Border x:Name="FullCopiedBadge" Grid.Column="1" VerticalAlignment="Top" Background="#1E3A2F" BorderBrush="#38A169" BorderThickness="1" CornerRadius="9" Padding="9,3" Visibility="Collapsed">
-        <TextBlock x:Name="FullCopiedText" Text="Skopiowano" Foreground="#81E6D9" FontSize="11.5" FontWeight="SemiBold"/>
+      <Border x:Name="FullCopiedBadge" Grid.Column="1" VerticalAlignment="Top" Background="#EEF8F1" BorderBrush="#B7E0C4" BorderThickness="1" CornerRadius="9" Padding="9,3" Visibility="Collapsed">
+        <TextBlock x:Name="FullCopiedText" Text="Skopiowano" Foreground="#0F766E" FontSize="11.5" FontWeight="SemiBold"/>
       </Border>
     </Grid>
     <Grid Grid.Row="1">
-      <Border x:Name="FullPreviewBorder" Background="#1C1D39" BorderBrush="#32345B" BorderThickness="1" CornerRadius="10" Padding="18,14,18,14" TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType">
+      <Border x:Name="FullPreviewBorder" Background="#FFFFFF" BorderBrush="#E4E4EC" BorderThickness="1" CornerRadius="10" Padding="18,14,18,14" TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType">
         <ScrollViewer x:Name="FullPreviewScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
           <StackPanel x:Name="FullBodyPanel" Margin="0,0,4,0"/>
         </ScrollViewer>
@@ -89,22 +89,22 @@ function global:New-FfWpfFullResultWindow {
                AcceptsReturn="True"
                TextWrapping="Wrap"
                VerticalScrollBarVisibility="Auto"
-               Background="#171832"
-               Foreground="#F4F5FA"
-               CaretBrush="#F4F5FA"
-               BorderBrush="#5F5696"
+               Background="#FFFFFF"
+               Foreground="#14141C"
+               CaretBrush="#14141C"
+               BorderBrush="#CFC3F7"
                BorderThickness="1"
                Padding="14"
                FontFamily="Consolas, Segoe UI"
                FontSize="13"/>
     </Grid>
-    <Border x:Name="FullNotionBox" Grid.Row="2" Visibility="Collapsed" Background="#16182F" BorderBrush="#393D6B" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,10,0,0">
+    <Border x:Name="FullNotionBox" Grid.Row="2" Visibility="Collapsed" Background="#FFFFFF" BorderBrush="#D2D2DD" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,10,0,0">
       <StackPanel x:Name="FullNotionStack"/>
     </Border>
-    <TextBlock x:Name="FullNote" Grid.Row="3" Text="" Foreground="#B6B8CE" FontSize="11.5" Margin="0,10,0,10" TextWrapping="Wrap"/>
+    <TextBlock x:Name="FullNote" Grid.Row="3" Text="" Foreground="#55556A" FontSize="11.5" Margin="0,10,0,10" TextWrapping="Wrap"/>
     <Grid Grid.Row="4">
       <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
-        <Button x:Name="CopyPlainBtn" Style="{StaticResource FfFullBtn}" Background="#7552E8" BorderBrush="#9B7BFF" Content="Kopiuj tekst"/>
+        <Button x:Name="CopyPlainBtn" Style="{StaticResource FfFullBtn}" Foreground="#FFFFFF" Background="#6A3DE8" BorderBrush="#5830C7" Content="Kopiuj tekst"/>
         <Button x:Name="CopyMdBtn" Style="{StaticResource FfFullBtn}" Content="Kopiuj Markdown"/>
         <Button x:Name="EditToggleBtn" Style="{StaticResource FfFullBtn}" Content="Edytuj"/>
         <Button x:Name="SaveNotionBtn" Style="{StaticResource FfFullBtn}" Content="Zapisz do Notion" Visibility="Collapsed"/>
@@ -114,11 +114,11 @@ function global:New-FfWpfFullResultWindow {
   </Grid>
 </Window>
 '@
-    $xaml = $xaml.Replace('__FF_FULL_STYLES__', (Get-FfWpfDarkControlStylesXaml))
+    $xaml = $xaml.Replace('__FF_FULL_STYLES__', (Get-FfWpfLightControlStylesXaml))
     $reader = New-Object System.Xml.XmlNodeReader ([xml]$xaml)
     $win = [Windows.Markup.XamlReader]::Load($reader)
     try { [System.Windows.Forms.Integration.ElementHost]::EnableModelessKeyboardInterop($win) } catch {}
-    Set-FfWpfWindowDarkChrome -Window $win
+    Set-FfWpfWindowDarkChrome -Window $win -Light
     if (Get-Command Set-FfWpfClampWindowToScreen -CommandType Function -ErrorAction SilentlyContinue) {
         Set-FfWpfClampWindowToScreen -Window $win -MinW 460 -MinH 340
     } else {
@@ -154,7 +154,7 @@ function global:New-FfWpfFullResultWindow {
         $hdrTxt = ([string][char]0x0179) + 'r' + [char]0x00F3 + 'd' + [char]0x0142 + 'a Notion'
         if ($NotionClient) { $hdrTxt += ' (' + $NotionClient + ')' }
         $hdr.Text = $hdrTxt
-        $hdr.Foreground = New-FfWpfBrush '#D4C4FF'
+        $hdr.Foreground = New-FfWpfBrush '#5830C7'
         $hdr.FontWeight = [System.Windows.FontWeights]::SemiBold
         $hdr.FontSize = 12.5
         $hdr.Margin = New-Object System.Windows.Thickness(0, 0, 0, 6)
@@ -164,7 +164,7 @@ function global:New-FfWpfFullResultWindow {
             $cfParts = @()
             foreach ($cf in $ncList) { $cfParts += ([string]$cf.newer.title + ' vs ' + [string]$cf.older.title + ' [' + [string]$cf.reason + ']') }
             $cfTb.Text = ('Uwaga ' + [char]0x2014 + ' sprzeczno' + [char]0x015B + 'ci: ' + ($cfParts -join '; '))
-            $cfTb.Foreground = New-FfWpfBrush '#FBD38D'
+            $cfTb.Foreground = New-FfWpfBrush '#8A5000'
             $cfTb.FontSize = 11.5
             $cfTb.TextWrapping = [System.Windows.TextWrapping]::Wrap
             $cfTb.Margin = New-Object System.Windows.Thickness(0, 0, 0, 6)
@@ -176,13 +176,13 @@ function global:New-FfWpfFullResultWindow {
             $rowWp = New-Object System.Windows.Controls.WrapPanel
             $rowWp.Margin = New-Object System.Windows.Thickness(0, 2, 0, 2)
             $sBtn = New-Object System.Windows.Controls.Button
-            Set-FfWpfNotionRefChipContent -Button $sBtn -TagText ('N' + $idxN) -TitleText ([string]$ns.title + ' (' + [string]$ns.meetingDate + ', ' + [string]$ns.evidenceKind + ')') -FontSize 11
+            Set-FfWpfNotionRefChipContent -Button $sBtn -TagText ('N' + $idxN) -TitleText ([string]$ns.title + ' (' + [string]$ns.meetingDate + ', ' + [string]$ns.evidenceKind + ')') -FontSize 11 -Light
             $sBtn.Tag = [string]$ns.url
             $sBtn.Padding = New-Object System.Windows.Thickness(6, 3, 7, 3)
             $sBtn.Margin = New-Object System.Windows.Thickness(0, 0, 8, 2)
-            $sBtn.Background = New-FfWpfBrush '#0C212A'
-            $sBtn.Foreground = New-FfWpfBrush '#CBEAE6'
-            $sBtn.BorderBrush = New-FfWpfBrush '#225568'
+            $sBtn.Background = New-FfWpfBrush '#ECF8F6'
+            $sBtn.Foreground = New-FfWpfBrush '#0F766E'
+            $sBtn.BorderBrush = New-FfWpfBrush '#A7DCD5'
             $sBtn.BorderThickness = New-Object System.Windows.Thickness(1)
             $sBtn.Cursor = [System.Windows.Input.Cursors]::Hand
             $sBtn.Add_Click({
@@ -201,16 +201,16 @@ function global:New-FfWpfFullResultWindow {
     $noteTb.Text = 'Dost' + [char]0x0119 + 'pny jest wy' + [char]0x0142 + [char]0x0105 + 'cznie wynik bie' + [char]0x017C + [char]0x0105 + 'cego przetwarzania (Ctrl+E: edycja lokalna bez zmian w Fireflies i bez API).'
     $copiedText.Text = 'Skopiowano ' + [char]0x2713
     Set-FfWpfBtnIconText -Button $copyPlainBtn -IconName 'copy' -Text 'Kopiuj tekst' -IconHex '#FFFFFF' -IconSize 12.5
-    Set-FfWpfBtnIconText -Button $copyMdBtn -IconName 'copy' -Text 'Kopiuj Markdown' -IconHex '#DFD6FF' -IconSize 12.5
-    Set-FfWpfBtnIconText -Button $editToggleBtn -IconName 'sliders' -Text 'Edytuj' -IconHex '#DFD6FF' -IconSize 12.5
+    Set-FfWpfBtnIconText -Button $copyMdBtn -IconName 'copy' -Text 'Kopiuj Markdown' -IconHex '#5830C7' -IconSize 12.5
+    Set-FfWpfBtnIconText -Button $editToggleBtn -IconName 'sliders' -Text 'Edytuj' -IconHex '#5830C7' -IconSize 12.5
     if ($null -ne $saveNotionBtn -and $null -ne $OnSaveNotion) {
         $saveNotionBtn.Visibility = [System.Windows.Visibility]::Visible
-        Set-FfWpfBtnIconText -Button $saveNotionBtn -IconName 'book' -Text 'Zapisz do Notion' -IconHex '#9EEAD9' -IconSize 12.5
+        Set-FfWpfBtnIconText -Button $saveNotionBtn -IconName 'book' -Text 'Zapisz do Notion' -IconHex '#0F766E' -IconSize 12.5
     }
-    Set-FfWpfBtnIconText -Button $closeBtn -IconName 'close' -Text 'Zamknij' -IconHex '#C8CCE6' -IconSize 11.5
+    Set-FfWpfBtnIconText -Button $closeBtn -IconName 'close' -Text 'Zamknij' -IconHex '#55556A' -IconSize 11.5
     $editBox.Text = $Markdown
     $plainText = ConvertTo-FfPlainText -Markdown $Markdown
-    Set-FfWpfFormattedBody -Panel $bodyPanel -Text $Markdown -FullDocument
+    Set-FfWpfFormattedBody -Panel $bodyPanel -Text $Markdown -FullDocument -Light
 
     $stateObj = [pscustomobject]@{
         Window = $win
@@ -250,7 +250,7 @@ function global:New-FfWpfFullResultWindow {
             $stateObj.Markdown = $latest
             $stateObj.CurrentText = $latest
             $stateObj.PlainText = ConvertTo-FfPlainText -Markdown $latest
-            Set-FfWpfFormattedBody -Panel $bodyPanel -Text $latest -FullDocument
+            Set-FfWpfFormattedBody -Panel $bodyPanel -Text $latest -FullDocument -Light
             if ($OnEdited) { & $OnEdited $latest }
         }
     }.GetNewClosure()
@@ -262,14 +262,14 @@ function global:New-FfWpfFullResultWindow {
             $editBox.Text = $stateObj.CurrentText
             $previewBorder.Visibility = [System.Windows.Visibility]::Collapsed
             $editBox.Visibility = [System.Windows.Visibility]::Visible
-            Set-FfWpfBtnIconText -Button $editToggleBtn -IconName 'book' -Text ('Podgl' + [char]0x0105 + 'd') -IconHex '#DFD6FF' -IconSize 12.5
+            Set-FfWpfBtnIconText -Button $editToggleBtn -IconName 'book' -Text ('Podgl' + [char]0x0105 + 'd') -IconHex '#5830C7' -IconSize 12.5
             [void]$editBox.Focus()
             $editBox.CaretIndex = $editBox.Text.Length
         } else {
             & $syncEdited
             $editBox.Visibility = [System.Windows.Visibility]::Collapsed
             $previewBorder.Visibility = [System.Windows.Visibility]::Visible
-            Set-FfWpfBtnIconText -Button $editToggleBtn -IconName 'sliders' -Text 'Edytuj' -IconHex '#DFD6FF' -IconSize 12.5
+            Set-FfWpfBtnIconText -Button $editToggleBtn -IconName 'sliders' -Text 'Edytuj' -IconHex '#5830C7' -IconSize 12.5
             [void]$copyPlainBtn.Focus()
         }
     }.GetNewClosure()
@@ -339,14 +339,14 @@ function global:New-FfWpfEmotionWindow {
         MinWidth="520"
         MinHeight="400"
         WindowStartupLocation="CenterScreen"
-        Background="#111327"
-        Foreground="#F4F5FA"
+        Background="#F7F7FA"
+        Foreground="#14141C"
         FontFamily="Segoe UI">
   <Window.Resources>
     <Style x:Key="FfEmoBtn" TargetType="Button">
-      <Setter Property="Foreground" Value="#F4F5FA"/>
-      <Setter Property="Background" Value="#252745"/>
-      <Setter Property="BorderBrush" Value="#464972"/>
+      <Setter Property="Foreground" Value="#14141C"/>
+      <Setter Property="Background" Value="#FFFFFF"/>
+      <Setter Property="BorderBrush" Value="#D2D2DD"/>
       <Setter Property="BorderThickness" Value="1"/>
       <Setter Property="Padding" Value="14,7"/>
       <Setter Property="Margin" Value="0,0,8,0"/>
@@ -361,8 +361,8 @@ function global:New-FfWpfEmotionWindow {
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="bd" Property="Background" Value="#363965"/>
-                <Setter TargetName="bd" Property="BorderBrush" Value="#8F6EFF"/>
+                <Setter TargetName="bd" Property="Background" Value="#D2D2DD"/>
+                <Setter TargetName="bd" Property="BorderBrush" Value="#5830C7"/>
               </Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
@@ -383,22 +383,22 @@ function global:New-FfWpfEmotionWindow {
         <ColumnDefinition Width="Auto"/>
       </Grid.ColumnDefinitions>
       <StackPanel Grid.Column="0">
-        <TextBlock x:Name="EmoTitle" Text="Analiza tonu (Emotion)" Foreground="#F4F5FA" FontSize="17" FontWeight="SemiBold" TextWrapping="Wrap"/>
-        <TextBlock x:Name="EmoSource" Text="" Foreground="#B6B8CE" FontSize="12" Margin="0,3,0,0"/>
+        <TextBlock x:Name="EmoTitle" Text="Analiza tonu (Emotion)" Foreground="#14141C" FontSize="17" FontWeight="SemiBold" TextWrapping="Wrap"/>
+        <TextBlock x:Name="EmoSource" Text="" Foreground="#55556A" FontSize="12" Margin="0,3,0,0"/>
       </StackPanel>
-      <Border x:Name="EmoCopiedBadge" Grid.Column="1" VerticalAlignment="Top" Background="#1E3A2F" BorderBrush="#38A169" BorderThickness="1" CornerRadius="9" Padding="9,3" Visibility="Collapsed">
-        <TextBlock x:Name="EmoCopiedText" Text="Skopiowano" Foreground="#81E6D9" FontSize="11.5" FontWeight="SemiBold"/>
+      <Border x:Name="EmoCopiedBadge" Grid.Column="1" VerticalAlignment="Top" Background="#EEF8F1" BorderBrush="#B7E0C4" BorderThickness="1" CornerRadius="9" Padding="9,3" Visibility="Collapsed">
+        <TextBlock x:Name="EmoCopiedText" Text="Skopiowano" Foreground="#0F766E" FontSize="11.5" FontWeight="SemiBold"/>
       </Border>
     </Grid>
     <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
       <StackPanel>
-        <Border Background="#1B1F3A" BorderBrush="#464972" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,0,0,10">
-          <TextBlock x:Name="EmoDisclaimer" Foreground="#C8CCE4" FontSize="12" TextWrapping="Wrap"/>
+        <Border Background="#FFFFFF" BorderBrush="#D2D2DD" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,0,0,10">
+          <TextBlock x:Name="EmoDisclaimer" Foreground="#55556A" FontSize="12" TextWrapping="Wrap"/>
         </Border>
-        <Border x:Name="EmoUncertaintyAlert" Background="#2E2216" BorderBrush="#D69E2E" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,0,0,10" Visibility="Collapsed">
-          <TextBlock x:Name="EmoUncertaintyAlertText" Foreground="#FBD38D" FontSize="12.5" FontWeight="SemiBold" TextWrapping="Wrap"/>
+        <Border x:Name="EmoUncertaintyAlert" Background="#FFF7E6" BorderBrush="#F2D19B" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,0,0,10" Visibility="Collapsed">
+          <TextBlock x:Name="EmoUncertaintyAlertText" Foreground="#8A5000" FontSize="12.5" FontWeight="SemiBold" TextWrapping="Wrap"/>
         </Border>
-        <Border Background="#1C1D39" BorderBrush="#32345B" BorderThickness="1" CornerRadius="10" Padding="14" Margin="0,0,0,10">
+        <Border Background="#FFFFFF" BorderBrush="#E4E4EC" BorderThickness="1" CornerRadius="10" Padding="14" Margin="0,0,0,10">
           <Grid>
             <Grid.ColumnDefinitions>
               <ColumnDefinition Width="*"/>
@@ -409,49 +409,49 @@ function global:New-FfWpfEmotionWindow {
               <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
             <StackPanel Grid.Row="0" Grid.Column="0" Margin="0,0,10,8">
-              <TextBlock Text="TON" Foreground="#9B9FBA" FontSize="11" FontWeight="SemiBold"/>
-              <TextBlock x:Name="EmoToneValue" Foreground="#F4F5FA" FontSize="13.5" FontWeight="SemiBold" TextWrapping="Wrap"/>
+              <TextBlock Text="TON" Foreground="#6B6B80" FontSize="11" FontWeight="SemiBold"/>
+              <TextBlock x:Name="EmoToneValue" Foreground="#14141C" FontSize="13.5" FontWeight="SemiBold" TextWrapping="Wrap"/>
             </StackPanel>
             <StackPanel Grid.Row="0" Grid.Column="1" Margin="0,0,0,8">
-              <TextBlock Text="WALENCJA" Foreground="#9B9FBA" FontSize="11" FontWeight="SemiBold"/>
-              <TextBlock x:Name="EmoValenceValue" Foreground="#F4F5FA" FontSize="13.5" FontWeight="SemiBold" TextWrapping="Wrap"/>
+              <TextBlock Text="WALENCJA" Foreground="#6B6B80" FontSize="11" FontWeight="SemiBold"/>
+              <TextBlock x:Name="EmoValenceValue" Foreground="#14141C" FontSize="13.5" FontWeight="SemiBold" TextWrapping="Wrap"/>
             </StackPanel>
             <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,10,0">
-              <TextBlock Text="INTENSYWNOSC" Foreground="#9B9FBA" FontSize="11" FontWeight="SemiBold"/>
-              <TextBlock x:Name="EmoIntensityValue" Foreground="#F4F5FA" FontSize="13.5" FontWeight="SemiBold" TextWrapping="Wrap"/>
+              <TextBlock Text="INTENSYWNOSC" Foreground="#6B6B80" FontSize="11" FontWeight="SemiBold"/>
+              <TextBlock x:Name="EmoIntensityValue" Foreground="#14141C" FontSize="13.5" FontWeight="SemiBold" TextWrapping="Wrap"/>
             </StackPanel>
             <StackPanel Grid.Row="1" Grid.Column="1">
-              <TextBlock Text="NIEPEWNOSC" Foreground="#9B9FBA" FontSize="11" FontWeight="SemiBold"/>
-              <TextBlock x:Name="EmoUncertaintyValue" Foreground="#F4F5FA" FontSize="13.5" FontWeight="SemiBold" TextWrapping="Wrap"/>
+              <TextBlock Text="NIEPEWNOSC" Foreground="#6B6B80" FontSize="11" FontWeight="SemiBold"/>
+              <TextBlock x:Name="EmoUncertaintyValue" Foreground="#14141C" FontSize="13.5" FontWeight="SemiBold" TextWrapping="Wrap"/>
             </StackPanel>
           </Grid>
         </Border>
-        <Border Background="#1C1D39" BorderBrush="#32345B" BorderThickness="1" CornerRadius="10" Padding="14" Margin="0,0,0,10">
+        <Border Background="#FFFFFF" BorderBrush="#E4E4EC" BorderThickness="1" CornerRadius="10" Padding="14" Margin="0,0,0,10">
           <StackPanel x:Name="EmoEvidencePanel"/>
         </Border>
-        <Border Background="#1C1D39" BorderBrush="#32345B" BorderThickness="1" CornerRadius="10" Padding="14" Margin="0,0,0,10">
+        <Border Background="#FFFFFF" BorderBrush="#E4E4EC" BorderThickness="1" CornerRadius="10" Padding="14" Margin="0,0,0,10">
           <StackPanel x:Name="EmoRisksPanel"/>
         </Border>
-        <Border Background="#1C1D39" BorderBrush="#32345B" BorderThickness="1" CornerRadius="10" Padding="14" Margin="0,0,0,4">
+        <Border Background="#FFFFFF" BorderBrush="#E4E4EC" BorderThickness="1" CornerRadius="10" Padding="14" Margin="0,0,0,4">
           <StackPanel>
-            <TextBlock x:Name="EmoRewriteHeader" Text="Neutralna / asertywna redakcja" Foreground="#F4F5FA" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,6"/>
-            <TextBox x:Name="EmoRewriteBox" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="64" Background="#151630" Foreground="#F4F5FA" CaretBrush="#F4F5FA" BorderBrush="#464972" BorderThickness="1" Padding="10" FontSize="13"/>
+            <TextBlock x:Name="EmoRewriteHeader" Text="Neutralna / asertywna redakcja" Foreground="#14141C" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,6"/>
+            <TextBox x:Name="EmoRewriteBox" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="64" Background="#FFFFFF" Foreground="#14141C" CaretBrush="#14141C" BorderBrush="#D2D2DD" BorderThickness="1" Padding="10" FontSize="13"/>
           </StackPanel>
         </Border>
       </StackPanel>
     </ScrollViewer>
     <Grid Grid.Row="2" Margin="0,12,0,0">
-      <Button x:Name="CopyRewriteBtn" Style="{StaticResource FfEmoBtn}" HorizontalAlignment="Left" Background="#7552E8" BorderBrush="#9B7BFF" Content="Kopiuj redakcje"/>
+      <Button x:Name="CopyRewriteBtn" Style="{StaticResource FfEmoBtn}" HorizontalAlignment="Left" Foreground="#FFFFFF" Background="#6A3DE8" BorderBrush="#5830C7" Content="Kopiuj redakcje"/>
       <Button x:Name="EmoCloseBtn" Style="{StaticResource FfEmoBtn}" HorizontalAlignment="Right" Margin="0" Content="Zamknij"/>
     </Grid>
   </Grid>
 </Window>
 '@
-    $xaml = $xaml.Replace('__FF_FULL_STYLES__', (Get-FfWpfDarkControlStylesXaml))
+    $xaml = $xaml.Replace('__FF_FULL_STYLES__', (Get-FfWpfLightControlStylesXaml))
     $reader = New-Object System.Xml.XmlNodeReader ([xml]$xaml)
     $win = [Windows.Markup.XamlReader]::Load($reader)
     try { [System.Windows.Forms.Integration.ElementHost]::EnableModelessKeyboardInterop($win) } catch {}
-    Set-FfWpfWindowDarkChrome -Window $win
+    Set-FfWpfWindowDarkChrome -Window $win -Light
     if (Get-Command Set-FfWpfClampWindowToScreen -CommandType Function -ErrorAction SilentlyContinue) {
         Set-FfWpfClampWindowToScreen -Window $win -MinW 460 -MinH 360
     } else {
@@ -484,7 +484,7 @@ function global:New-FfWpfEmotionWindow {
     $sourceTb.Text = $Source
     $copiedText.Text = 'Skopiowano ' + [char]0x2713
     Set-FfWpfBtnIconText -Button $copyRewriteBtn -IconName 'copy' -Text ('Kopiuj redakcj' + [char]0x0119) -IconHex '#FFFFFF' -IconSize 12.5
-    Set-FfWpfBtnIconText -Button $closeBtn -IconName 'close' -Text 'Zamknij' -IconHex '#C8CCE6' -IconSize 11.5
+    Set-FfWpfBtnIconText -Button $closeBtn -IconName 'close' -Text 'Zamknij' -IconHex '#55556A' -IconSize 11.5
     $disclaimerTb.Text = if ([string]::IsNullOrWhiteSpace($Disclaimer)) {
         'Ocena brzmienia tekstu wy' + [char]0x0142 + [char]0x0105 + 'cznie na podstawie s' + [char]0x0142 + [char]0x00F3 + 'w ' + [char]0x2014 + ' nie jest diagnoz' + [char]0x0105 + ' ani ocen' + [char]0x0105 + ' osoby (dane efemeryczne).'
     } else { $Disclaimer }
@@ -505,7 +505,7 @@ function global:New-FfWpfEmotionWindow {
         param($panel, [string]$label)
         $h = New-Object System.Windows.Controls.TextBlock
         $h.Text = $label
-        $h.Foreground = (New-FfWpfBrush '#F4F5FA')
+        $h.Foreground = (New-FfWpfBrush '#14141C')
         $h.FontSize = 13
         $h.FontWeight = [System.Windows.FontWeights]::SemiBold
         $h.Margin = [System.Windows.Thickness]::new(0, 0, 0, 6)
@@ -517,29 +517,29 @@ function global:New-FfWpfEmotionWindow {
     if ($evList.Count -eq 0) {
         $emptyEv = New-Object System.Windows.Controls.TextBlock
         $emptyEv.Text = 'Brak zweryfikowanych cytat' + [char]0x00F3 + 'w dowodowych w bie' + [char]0x017C + [char]0x0105 + 'cym fragmencie.'
-        $emptyEv.Foreground = (New-FfWpfBrush '#FBD38D')
+        $emptyEv.Foreground = (New-FfWpfBrush '#8A5000')
         $emptyEv.FontSize = 12.5
         $emptyEv.TextWrapping = [System.Windows.TextWrapping]::Wrap
         [void]$evidencePanel.Children.Add($emptyEv)
     } else {
         foreach ($ev in $evList) {
             $quoteBorder = New-Object System.Windows.Controls.Border
-            $quoteBorder.BorderBrush = (New-FfWpfBrush '#9373FF')
+            $quoteBorder.BorderBrush = (New-FfWpfBrush '#5830C7')
             $quoteBorder.BorderThickness = [System.Windows.Thickness]::new(3, 0, 0, 0)
-            $quoteBorder.Background = (New-FfWpfBrush '#161730')
+            $quoteBorder.Background = (New-FfWpfBrush '#FFFFFF')
             $quoteBorder.Padding = [System.Windows.Thickness]::new(10, 6, 8, 6)
             $quoteBorder.Margin = [System.Windows.Thickness]::new(0, 2, 0, 6)
             $sp = New-Object System.Windows.Controls.StackPanel
             $qt = New-Object System.Windows.Controls.TextBlock
             $qt.Text = '"' + [string]$ev.quote + '"'
-            $qt.Foreground = (New-FfWpfBrush '#E2E4F5')
+            $qt.Foreground = (New-FfWpfBrush '#14141C')
             $qt.FontStyle = [System.Windows.FontStyles]::Italic
             $qt.TextWrapping = [System.Windows.TextWrapping]::Wrap
             [void]$sp.Children.Add($qt)
             if ($ev.observation) {
                 $ob = New-Object System.Windows.Controls.TextBlock
                 $ob.Text = [string]$ev.observation
-                $ob.Foreground = (New-FfWpfBrush '#B6B8CE')
+                $ob.Foreground = (New-FfWpfBrush '#55556A')
                 $ob.FontSize = 12
                 $ob.Margin = [System.Windows.Thickness]::new(0, 3, 0, 0)
                 $ob.TextWrapping = [System.Windows.TextWrapping]::Wrap
@@ -556,14 +556,14 @@ function global:New-FfWpfEmotionWindow {
     if ($riskList.Count -eq 0 -and $coachList.Count -eq 0) {
         $noneTb = New-Object System.Windows.Controls.TextBlock
         $noneTb.Text = 'Brak istotnych ryzyk przy obecnym kontek' + [char]0x015B + 'cie.'
-        $noneTb.Foreground = (New-FfWpfBrush '#B6B8CE')
+        $noneTb.Foreground = (New-FfWpfBrush '#55556A')
         $noneTb.TextWrapping = [System.Windows.TextWrapping]::Wrap
         [void]$risksPanel.Children.Add($noneTb)
     } else {
         foreach ($r in $riskList) {
             $rt = New-Object System.Windows.Controls.TextBlock
             $rt.Text = ([string][char]0x2022) + ' Ryzyko: ' + [string]$r
-            $rt.Foreground = (New-FfWpfBrush '#F4F5FA')
+            $rt.Foreground = (New-FfWpfBrush '#14141C')
             $rt.TextWrapping = [System.Windows.TextWrapping]::Wrap
             $rt.Margin = [System.Windows.Thickness]::new(0, 0, 0, 3)
             [void]$risksPanel.Children.Add($rt)
@@ -571,7 +571,7 @@ function global:New-FfWpfEmotionWindow {
         foreach ($c in $coachList) {
             $ct = New-Object System.Windows.Controls.TextBlock
             $ct.Text = ([string][char]0x2022) + ' Wskaz' + [char]0x00F3 + 'wka: ' + [string]$c
-            $ct.Foreground = (New-FfWpfBrush '#C7BAFF')
+            $ct.Foreground = (New-FfWpfBrush '#5830C7')
             $ct.TextWrapping = [System.Windows.TextWrapping]::Wrap
             $ct.Margin = [System.Windows.Thickness]::new(0, 2, 0, 2)
             [void]$risksPanel.Children.Add($ct)
@@ -649,15 +649,15 @@ function global:Show-FfWpfAdHocDialog {
         WindowStartupLocation="CenterOwner"
         ResizeMode="NoResize"
         ShowInTaskbar="False"
-        Background="#111327"
-        Foreground="#F4F5FA"
+        Background="#F7F7FA"
+        Foreground="#14141C"
         FontFamily="Segoe UI"
         TextOptions.TextFormattingMode="Display">
   <Window.Resources>
     __FF_DLG_STYLES__
     <Style x:Key="FfDlgPrimaryBtn" TargetType="Button">
       <Setter Property="Foreground" Value="#FFFFFF"/>
-      <Setter Property="BorderBrush" Value="#A58BFF"/>
+      <Setter Property="BorderBrush" Value="#5830C7"/>
       <Setter Property="BorderThickness" Value="1"/>
       <Setter Property="Padding" Value="16,8"/>
       <Setter Property="FontSize" Value="12.5"/>
@@ -679,7 +679,7 @@ function global:Show-FfWpfAdHocDialog {
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="bd" Property="BorderBrush" Value="#C4B2FF"/>
+                <Setter TargetName="bd" Property="BorderBrush" Value="#5830C7"/>
                 <Setter TargetName="bd" Property="Opacity" Value="0.93"/>
               </Trigger>
             </ControlTemplate.Triggers>
@@ -688,9 +688,9 @@ function global:Show-FfWpfAdHocDialog {
       </Setter>
     </Style>
     <Style x:Key="FfDlgSecondaryBtn" TargetType="Button">
-      <Setter Property="Foreground" Value="#E6E8F7"/>
-      <Setter Property="Background" Value="#1E2038"/>
-      <Setter Property="BorderBrush" Value="#34375C"/>
+      <Setter Property="Foreground" Value="#3C3C4C"/>
+      <Setter Property="Background" Value="#FFFFFF"/>
+      <Setter Property="BorderBrush" Value="#D2D2DD"/>
       <Setter Property="BorderThickness" Value="1"/>
       <Setter Property="Padding" Value="14,7"/>
       <Setter Property="FontSize" Value="12.5"/>
@@ -704,8 +704,8 @@ function global:Show-FfWpfAdHocDialog {
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="bd" Property="Background" Value="#2A2D4F"/>
-                <Setter TargetName="bd" Property="BorderBrush" Value="#8E6BFF"/>
+                <Setter TargetName="bd" Property="Background" Value="#F4F1FF"/>
+                <Setter TargetName="bd" Property="BorderBrush" Value="#5830C7"/>
               </Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
@@ -724,20 +724,20 @@ function global:Show-FfWpfAdHocDialog {
       <Border x:Name="AdIconBadge" Width="28" Height="28" CornerRadius="8" Margin="0,0,10,0">
         <Border.Background>
           <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-            <GradientStop Color="#9B7BFF" Offset="0"/>
-            <GradientStop Color="#6843E6" Offset="1"/>
+            <GradientStop Color="#5830C7" Offset="0"/>
+            <GradientStop Color="#6A3DE8" Offset="1"/>
           </LinearGradientBrush>
         </Border.Background>
       </Border>
       <StackPanel VerticalAlignment="Center">
-        <TextBlock x:Name="AdHeaderTitle" Text="W&#x0142;asne polecenie" Foreground="#F4F5FA" FontSize="15" FontWeight="SemiBold"/>
-        <TextBlock x:Name="AdHeaderSub" Text="" Foreground="#9FA4C6" FontSize="11.5"/>
+        <TextBlock x:Name="AdHeaderTitle" Text="W&#x0142;asne polecenie" Foreground="#14141C" FontSize="15" FontWeight="SemiBold"/>
+        <TextBlock x:Name="AdHeaderSub" Text="" Foreground="#6B6B80" FontSize="11.5"/>
       </StackPanel>
     </StackPanel>
-    <Border Grid.Row="1" Background="#17192D" BorderBrush="#343760" BorderThickness="1" CornerRadius="10" Padding="6" Margin="0,0,0,12">
+    <Border Grid.Row="1" Background="#FFFFFF" BorderBrush="#E4E4EC" BorderThickness="1" CornerRadius="10" Padding="6" Margin="0,0,0,12">
       <Grid>
-        <TextBlock x:Name="AdPlaceholder" Text="" Foreground="#7D769D" FontSize="13" Margin="8,6,8,6" IsHitTestVisible="False" TextWrapping="Wrap"/>
-        <TextBox x:Name="AdPromptBox" MinHeight="74" MaxHeight="130" AcceptsReturn="False" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Background="Transparent" Foreground="#F4F5FA" CaretBrush="#A88BFF" SelectionBrush="#6D4AD8" BorderThickness="0" Padding="6,4" FontSize="13" MaxLength="2000"/>
+        <TextBlock x:Name="AdPlaceholder" Text="" Foreground="#6B6B80" FontSize="13" Margin="8,6,8,6" IsHitTestVisible="False" TextWrapping="Wrap"/>
+        <TextBox x:Name="AdPromptBox" MinHeight="74" MaxHeight="130" AcceptsReturn="False" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Background="Transparent" Foreground="#14141C" CaretBrush="#5830C7" SelectionBrush="#6A3DE8" BorderThickness="0" Padding="6,4" FontSize="13" MaxLength="2000"/>
       </Grid>
     </Border>
     <Grid Grid.Row="2" Margin="0,0,0,14">
@@ -745,7 +745,7 @@ function global:Show-FfWpfAdHocDialog {
         <ColumnDefinition Width="Auto"/>
         <ColumnDefinition Width="*"/>
       </Grid.ColumnDefinitions>
-      <TextBlock Grid.Column="0" Text="Rola / perspektywa:" Foreground="#C8CCE6" FontSize="12.5" VerticalAlignment="Center" Margin="0,0,10,0"/>
+      <TextBlock Grid.Column="0" Text="Rola / perspektywa:" Foreground="#55556A" FontSize="12.5" VerticalAlignment="Center" Margin="0,0,10,0"/>
       <ComboBox Grid.Column="1" x:Name="AdRoleCombo" IsEditable="True">
         <ComboBoxItem Content="Automatyczna (auto)"/>
         <ComboBoxItem Content="PM / Service Manager (pm-sm)"/>
@@ -761,11 +761,11 @@ function global:Show-FfWpfAdHocDialog {
   </Grid>
 </Window>
 '@
-    $xaml = $xaml.Replace('__FF_DLG_STYLES__', (Get-FfWpfDarkControlStylesXaml))
+    $xaml = $xaml.Replace('__FF_DLG_STYLES__', (Get-FfWpfLightControlStylesXaml))
     $reader = New-Object System.Xml.XmlNodeReader ([xml]$xaml)
     $win = [Windows.Markup.XamlReader]::Load($reader)
     try { [System.Windows.Forms.Integration.ElementHost]::EnableModelessKeyboardInterop($win) } catch {}
-    Set-FfWpfWindowDarkChrome -Window $win
+    Set-FfWpfWindowDarkChrome -Window $win -Light
     Set-FfWpfDialogOwner -Window $win -Owner $OwnerForm
 
     $badge = $win.FindName('AdIconBadge')
@@ -782,7 +782,7 @@ function global:Show-FfWpfAdHocDialog {
     $hdr.Text = 'W' + [char]0x0142 + 'asne polecenie'
     $sub.Text = 'Co zrobi' + [char]0x0107 + ' z aktualnym fragmentem rozmowy?'
     $ph.Text = 'Np. Rozwi' + [char]0x0105 + [char]0x017C + ' problem z terminem, oce' + [char]0x0144 + ' argumenty speakera 2, wylistuj ryzyka' + [char]0x2026
-    Set-FfWpfBtnIconText -Button $cancelBtn -IconName 'close' -Text 'Anuluj' -IconHex '#C8CCE6' -IconSize 11.5
+    Set-FfWpfBtnIconText -Button $cancelBtn -IconName 'close' -Text 'Anuluj' -IconHex '#55556A' -IconSize 11.5
     Set-FfWpfBtnIconText -Button $sendBtn -IconName 'send' -Text ('U' + [char]0x017C + 'yj polecenia') -IconHex '#FFFFFF' -IconSize 12.5
 
     if ($InitialInstruction) {
@@ -845,15 +845,15 @@ function global:Show-FfWpfApiKeyDialog {
         WindowStartupLocation="CenterOwner"
         ResizeMode="NoResize"
         ShowInTaskbar="False"
-        Background="#111327"
-        Foreground="#F4F5FA"
+        Background="#F7F7FA"
+        Foreground="#14141C"
         FontFamily="Segoe UI"
         TextOptions.TextFormattingMode="Display">
   <Window.Resources>
     __FF_KEY_STYLES__
     <Style x:Key="FfKeyPrimaryBtn" TargetType="Button">
       <Setter Property="Foreground" Value="#FFFFFF"/>
-      <Setter Property="BorderBrush" Value="#A58BFF"/>
+      <Setter Property="BorderBrush" Value="#5830C7"/>
       <Setter Property="BorderThickness" Value="1"/>
       <Setter Property="Padding" Value="15,8"/>
       <Setter Property="FontSize" Value="12.5"/>
@@ -881,9 +881,9 @@ function global:Show-FfWpfApiKeyDialog {
       </Setter>
     </Style>
     <Style x:Key="FfKeySecondaryBtn" TargetType="Button">
-      <Setter Property="Foreground" Value="#E6E8F7"/>
-      <Setter Property="Background" Value="#1E2038"/>
-      <Setter Property="BorderBrush" Value="#34375C"/>
+      <Setter Property="Foreground" Value="#3C3C4C"/>
+      <Setter Property="Background" Value="#FFFFFF"/>
+      <Setter Property="BorderBrush" Value="#D2D2DD"/>
       <Setter Property="BorderThickness" Value="1"/>
       <Setter Property="Padding" Value="13,7"/>
       <Setter Property="FontSize" Value="12.5"/>
@@ -897,8 +897,8 @@ function global:Show-FfWpfApiKeyDialog {
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="bd" Property="Background" Value="#2A2D4F"/>
-                <Setter TargetName="bd" Property="BorderBrush" Value="#8E6BFF"/>
+                <Setter TargetName="bd" Property="Background" Value="#F4F1FF"/>
+                <Setter TargetName="bd" Property="BorderBrush" Value="#5830C7"/>
               </Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
@@ -915,22 +915,22 @@ function global:Show-FfWpfApiKeyDialog {
       <RowDefinition Height="Auto"/>
     </Grid.RowDefinitions>
     <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,12">
-      <Border x:Name="KeyIconBadge" Width="28" Height="28" CornerRadius="8" Background="#251F46" BorderBrush="#4C3E8F" BorderThickness="1" Margin="0,0,10,0"/>
+      <Border x:Name="KeyIconBadge" Width="28" Height="28" CornerRadius="8" Background="#F4F1FF" BorderBrush="#CFC3F7" BorderThickness="1" Margin="0,0,10,0"/>
       <StackPanel VerticalAlignment="Center">
-        <TextBlock Text="Klucz API OpenAI" Foreground="#F4F5FA" FontSize="15" FontWeight="SemiBold"/>
-        <TextBlock x:Name="KeySubTitle" Text="Szyfrowany lokalny magazyn Windows CurrentUser" Foreground="#9FA4C6" FontSize="11.5"/>
+        <TextBlock Text="Klucz API OpenAI" Foreground="#14141C" FontSize="15" FontWeight="SemiBold"/>
+        <TextBlock x:Name="KeySubTitle" Text="Szyfrowany lokalny magazyn Windows CurrentUser" Foreground="#6B6B80" FontSize="11.5"/>
       </StackPanel>
     </StackPanel>
-    <Border Grid.Row="1" Background="#17192D" BorderBrush="#2D3158" BorderThickness="1" CornerRadius="9" Padding="11,8" Margin="0,0,0,12">
-      <TextBlock x:Name="KeyCurrentLbl" Text="" Foreground="#D4C4FF" FontSize="12.5" TextWrapping="Wrap"/>
+    <Border Grid.Row="1" Background="#FFFFFF" BorderBrush="#E4E4EC" BorderThickness="1" CornerRadius="9" Padding="11,8" Margin="0,0,0,12">
+      <TextBlock x:Name="KeyCurrentLbl" Text="" Foreground="#5830C7" FontSize="12.5" TextWrapping="Wrap"/>
     </Border>
     <StackPanel Grid.Row="2" Margin="0,0,0,10">
-      <TextBlock x:Name="KeyInputLbl" Text="Nowy klucz API:" Foreground="#B6B8CE" FontSize="12" Margin="0,0,0,6"/>
-      <Border Background="#17192D" BorderBrush="#393D6B" BorderThickness="1" CornerRadius="9" Padding="4">
-        <PasswordBox x:Name="KeyPwdBox" Background="Transparent" Foreground="#F4F5FA" CaretBrush="#A88BFF" BorderThickness="0" Padding="6,4" FontSize="13"/>
+      <TextBlock x:Name="KeyInputLbl" Text="Nowy klucz API:" Foreground="#55556A" FontSize="12" Margin="0,0,0,6"/>
+      <Border Background="#FFFFFF" BorderBrush="#D2D2DD" BorderThickness="1" CornerRadius="9" Padding="4">
+        <PasswordBox x:Name="KeyPwdBox" Background="Transparent" Foreground="#14141C" CaretBrush="#5830C7" BorderThickness="0" Padding="6,4" FontSize="13"/>
       </Border>
     </StackPanel>
-    <TextBlock x:Name="KeyMsgLbl" Grid.Row="3" Text="" Foreground="#A2A7C8" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,14"/>
+    <TextBlock x:Name="KeyMsgLbl" Grid.Row="3" Text="" Foreground="#6B6B80" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,14"/>
     <Grid Grid.Row="4">
       <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
         <Button x:Name="KeySaveBtn" Style="{StaticResource FfKeyPrimaryBtn}" Content="Zapisz bezpiecznie" Margin="0,0,8,0"/>
@@ -941,11 +941,11 @@ function global:Show-FfWpfApiKeyDialog {
   </Grid>
 </Window>
 '@
-    $xaml = $xaml.Replace('__FF_KEY_STYLES__', (Get-FfWpfDarkControlStylesXaml))
+    $xaml = $xaml.Replace('__FF_KEY_STYLES__', (Get-FfWpfLightControlStylesXaml))
     $reader = New-Object System.Xml.XmlNodeReader ([xml]$xaml)
     $win = [Windows.Markup.XamlReader]::Load($reader)
     try { [System.Windows.Forms.Integration.ElementHost]::EnableModelessKeyboardInterop($win) } catch {}
-    Set-FfWpfWindowDarkChrome -Window $win
+    Set-FfWpfWindowDarkChrome -Window $win -Light
     Set-FfWpfDialogOwner -Window $win -Owner $OwnerForm
 
     $badge = $win.FindName('KeyIconBadge')
@@ -957,19 +957,19 @@ function global:Show-FfWpfApiKeyDialog {
     $closeBtn = $win.FindName('KeyCloseBtn')
 
     $win.Title = 'FF Assistant ' + [char]0x2014 + ' Klucz API OpenAI'
-    if ($null -ne $badge) { $badge.Child = New-FfWpfIconPath -Name 'key' -Size 14 -BrushHex '#C4B5FD' }
+    if ($null -ne $badge) { $badge.Child = New-FfWpfIconPath -Name 'key' -Size 14 -BrushHex '#5830C7' }
     Set-FfWpfBtnIconText -Button $saveBtn -IconName 'check' -Text 'Zapisz bezpiecznie' -IconHex '#FFFFFF' -IconSize 12.5
-    Set-FfWpfBtnIconText -Button $clearBtn -IconName 'trash' -Text ('Usu' + [char]0x0144 + ' klucz') -IconHex '#FCA5A5' -IconSize 12
-    Set-FfWpfBtnIconText -Button $closeBtn -IconName 'close' -Text 'Zamknij' -IconHex '#C8CCE6' -IconSize 11.5
+    Set-FfWpfBtnIconText -Button $clearBtn -IconName 'trash' -Text ('Usu' + [char]0x0144 + ' klucz') -IconHex '#B4232A' -IconSize 12
+    Set-FfWpfBtnIconText -Button $closeBtn -IconName 'close' -Text 'Zamknij' -IconHex '#55556A' -IconSize 11.5
 
     $refreshStatus = {
         $cur = if ($OnGetStatus) { & $OnGetStatus } else { $null }
         if ($null -ne $cur -and $cur.HasKey) {
             $curLbl.Text = 'Aktywny klucz (' + [string]$cur.Source + '): ' + [string]$cur.Masked
-            $curLbl.Foreground = New-FfWpfBrush '#86EFAC'
+            $curLbl.Foreground = New-FfWpfBrush '#15803D'
         } else {
             $curLbl.Text = 'Brak skonfigurowanego klucza API OpenAI.'
-            $curLbl.Foreground = New-FfWpfBrush '#FDE68A'
+            $curLbl.Foreground = New-FfWpfBrush '#8A5000'
         }
     }.GetNewClosure()
     & $refreshStatus
@@ -980,11 +980,11 @@ function global:Show-FfWpfApiKeyDialog {
                 $saved = & $OnSaveKey ([string]$pwdBox.Password)
                 $pwdBox.Password = ''
                 & $refreshStatus
-                $msgLbl.Foreground = New-FfWpfBrush '#86EFAC'
+                $msgLbl.Foreground = New-FfWpfBrush '#15803D'
                 $msgLbl.Text = 'Zapisano klucz w bezpiecznym magazynie Windows.'
             }
         } catch {
-            $msgLbl.Foreground = New-FfWpfBrush '#FCA5A5'
+            $msgLbl.Foreground = New-FfWpfBrush '#B4232A'
             $msgLbl.Text = [string]$_.Exception.Message
         }
     }.GetNewClosure())
@@ -992,10 +992,10 @@ function global:Show-FfWpfApiKeyDialog {
         try {
             $removed = if ($OnClearKey) { & $OnClearKey } else { $false }
             & $refreshStatus
-            $msgLbl.Foreground = New-FfWpfBrush '#C8CCE6'
+            $msgLbl.Foreground = New-FfWpfBrush '#55556A'
             $msgLbl.Text = if ($removed) { 'Usuni' + [char]0x0119 + 'to zapisany klucz.' } else { 'Brak zapisanego pliku DPAPI do usuni' + [char]0x0119 + 'cia.' }
         } catch {
-            $msgLbl.Foreground = New-FfWpfBrush '#FCA5A5'
+            $msgLbl.Foreground = New-FfWpfBrush '#B4232A'
             $msgLbl.Text = [string]$_.Exception.Message
         }
     }.GetNewClosure())
@@ -1026,15 +1026,15 @@ function global:Show-FfWpfBudgetDialog {
         WindowStartupLocation="CenterOwner"
         ResizeMode="NoResize"
         ShowInTaskbar="False"
-        Background="#111327"
-        Foreground="#F4F5FA"
+        Background="#F7F7FA"
+        Foreground="#14141C"
         FontFamily="Segoe UI"
         TextOptions.TextFormattingMode="Display">
   <Window.Resources>
     <Style x:Key="FfBdSecondaryBtn" TargetType="Button">
-      <Setter Property="Foreground" Value="#E6E8F7"/>
-      <Setter Property="Background" Value="#1E2038"/>
-      <Setter Property="BorderBrush" Value="#34375C"/>
+      <Setter Property="Foreground" Value="#3C3C4C"/>
+      <Setter Property="Background" Value="#FFFFFF"/>
+      <Setter Property="BorderBrush" Value="#D2D2DD"/>
       <Setter Property="BorderThickness" Value="1"/>
       <Setter Property="Padding" Value="12,7"/>
       <Setter Property="FontSize" Value="12"/>
@@ -1048,8 +1048,8 @@ function global:Show-FfWpfBudgetDialog {
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="bd" Property="Background" Value="#2A2D4F"/>
-                <Setter TargetName="bd" Property="BorderBrush" Value="#8E6BFF"/>
+                <Setter TargetName="bd" Property="Background" Value="#F4F1FF"/>
+                <Setter TargetName="bd" Property="BorderBrush" Value="#5830C7"/>
               </Trigger>
               <Trigger Property="IsEnabled" Value="False">
                 <Setter TargetName="bd" Property="Opacity" Value="0.45"/>
@@ -1067,21 +1067,21 @@ function global:Show-FfWpfBudgetDialog {
       <RowDefinition Height="Auto"/>
     </Grid.RowDefinitions>
     <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,12">
-      <Border x:Name="BdIconBadge" Width="28" Height="28" CornerRadius="8" Background="#251F46" BorderBrush="#4C3E8F" BorderThickness="1" Margin="0,0,10,0"/>
+      <Border x:Name="BdIconBadge" Width="28" Height="28" CornerRadius="8" Background="#F4F1FF" BorderBrush="#CFC3F7" BorderThickness="1" Margin="0,0,10,0"/>
       <StackPanel VerticalAlignment="Center">
-        <TextBlock x:Name="BdTitle" Text="Bud&#x017C;et i cennik modelu" Foreground="#F4F5FA" FontSize="15" FontWeight="SemiBold"/>
-        <TextBlock x:Name="BdStatusSub" Text="" Foreground="#9FA4C6" FontSize="11.5" TextWrapping="Wrap"/>
+        <TextBlock x:Name="BdTitle" Text="Bud&#x017C;et i cennik modelu" Foreground="#14141C" FontSize="15" FontWeight="SemiBold"/>
+        <TextBlock x:Name="BdStatusSub" Text="" Foreground="#6B6B80" FontSize="11.5" TextWrapping="Wrap"/>
       </StackPanel>
     </StackPanel>
-    <Border Grid.Row="1" Background="#17192D" BorderBrush="#2D3158" BorderThickness="1" CornerRadius="10" Padding="14,12" Margin="0,0,0,14">
-      <TextBlock x:Name="BdDetails" Text="" Foreground="#E2E4F5" FontSize="12.5" LineHeight="20" TextWrapping="Wrap"/>
+    <Border Grid.Row="1" Background="#FFFFFF" BorderBrush="#E4E4EC" BorderThickness="1" CornerRadius="10" Padding="14,12" Margin="0,0,0,14">
+      <TextBlock x:Name="BdDetails" Text="" Foreground="#14141C" FontSize="12.5" LineHeight="20" TextWrapping="Wrap"/>
     </Border>
     <Grid Grid.Row="2">
       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
       <WrapPanel Grid.Column="0" Orientation="Horizontal" HorizontalAlignment="Left" Margin="0,0,8,0">
         <Button x:Name="BdOpenDirBtn" Style="{StaticResource FfBdSecondaryBtn}" Content="Folder config" Margin="0,0,6,0"/>
         <Button x:Name="BdPricingBtn" Style="{StaticResource FfBdSecondaryBtn}" Content="Cennik OpenAI" Margin="0,0,6,0"/>
-        <Button x:Name="BdRenewBtn" Style="{StaticResource FfBdSecondaryBtn}" Content="Przedluz o 30 dni" Background="#173835" BorderBrush="#2D7A72" Foreground="#CCFBF1" Margin="0,0,6,0" Visibility="Collapsed"/>
+        <Button x:Name="BdRenewBtn" Style="{StaticResource FfBdSecondaryBtn}" Content="Przedluz o 30 dni" Background="#ECF8F6" BorderBrush="#A7DCD5" Foreground="#0F766E" Margin="0,0,6,0" Visibility="Collapsed"/>
         <Button x:Name="BdNotionBtn" Style="{StaticResource FfBdSecondaryBtn}" Content="Wiedza (Notion)"/>
       </WrapPanel>
       <Button x:Name="BdCloseBtn" Grid.Column="1" Style="{StaticResource FfBdSecondaryBtn}" Content="Zamknij" HorizontalAlignment="Right" VerticalAlignment="Top"/>
@@ -1092,7 +1092,7 @@ function global:Show-FfWpfBudgetDialog {
     $reader = New-Object System.Xml.XmlNodeReader ([xml]$xaml)
     $win = [Windows.Markup.XamlReader]::Load($reader)
     try { [System.Windows.Forms.Integration.ElementHost]::EnableModelessKeyboardInterop($win) } catch {}
-    Set-FfWpfWindowDarkChrome -Window $win
+    Set-FfWpfWindowDarkChrome -Window $win -Light
     Set-FfWpfDialogOwner -Window $win -Owner $OwnerForm
 
     $badge = $win.FindName('BdIconBadge')
@@ -1106,7 +1106,7 @@ function global:Show-FfWpfBudgetDialog {
     $closeBtn = $win.FindName('BdCloseBtn')
 
     $win.Title = 'FF Assistant ' + [char]0x2014 + ' Bud' + [char]0x017C + 'et i cennik modelu'
-    if ($null -ne $badge) { $badge.Child = New-FfWpfIconPath -Name 'shield' -Size 14 -BrushHex '#C4B5FD' }
+    if ($null -ne $badge) { $badge.Child = New-FfWpfIconPath -Name 'shield' -Size 14 -BrushHex '#5830C7' }
     $titleTb.Text = 'Bud' + [char]0x017C + 'et i cennik modelu'
 
     $renderBudgetSummary = {
@@ -1124,11 +1124,11 @@ function global:Show-FfWpfBudgetDialog {
         }
         $subTb.Text = $statusStr
         $subTb.Foreground = if ($curSum.Expired -or -not $curSum.Exists -or -not $curSum.ValidJson) {
-            New-FfWpfBrush '#FCA5A5'
+            New-FfWpfBrush '#B4232A'
         } elseif ($curSum.DaysLeft -le 7) {
-            New-FfWpfBrush '#FCD34D'
+            New-FfWpfBrush '#8A5000'
         } else {
-            New-FfWpfBrush '#86EFAC'
+            New-FfWpfBrush '#15803D'
         }
         $detailsTb.Text = @(
             'Domy' + [char]0x015B + 'lny model: ' + $(if ($curSum.ModelId) { $curSum.ModelId } else { 'nieznany' })
@@ -1146,14 +1146,14 @@ function global:Show-FfWpfBudgetDialog {
 
     & $renderBudgetSummary $Summary
 
-    Set-FfWpfBtnIconText -Button $dirBtn -IconName 'folder' -Text 'Folder config' -IconHex '#C4B5FD' -IconSize 12
-    Set-FfWpfBtnIconText -Button $pricingBtn -IconName 'shield' -Text 'Cennik OpenAI' -IconHex '#C4B5FD' -IconSize 11.5
+    Set-FfWpfBtnIconText -Button $dirBtn -IconName 'folder' -Text 'Folder config' -IconHex '#5830C7' -IconSize 12
+    Set-FfWpfBtnIconText -Button $pricingBtn -IconName 'shield' -Text 'Cennik OpenAI' -IconHex '#5830C7' -IconSize 11.5
     if ($null -ne $renewBtn) {
-        Set-FfWpfBtnIconText -Button $renewBtn -IconName 'refresh' -Text ('Od' + [char]0x015B + 'wie' + [char]0x017C + ' (+30 dni)') -IconHex '#9EEAD9' -IconSize 11.5
+        Set-FfWpfBtnIconText -Button $renewBtn -IconName 'refresh' -Text ('Od' + [char]0x015B + 'wie' + [char]0x017C + ' (+30 dni)') -IconHex '#0F766E' -IconSize 11.5
         $renewBtn.ToolTip = ('Potwierdza sprawdzenie aktualnych stawek OpenAI i od' + [char]0x015B + 'wie' + [char]0x017C + 'a dat' + [char]0x0119 + ' wa' + [char]0x017C + 'no' + [char]0x015B + 'ci pliku bud' + [char]0x017C + 'etu o 29 dni.')
     }
-    Set-FfWpfBtnIconText -Button $notionBtn -IconName 'book' -Text 'Wiedza (Notion)' -IconHex '#C4B5FD' -IconSize 12
-    Set-FfWpfBtnIconText -Button $closeBtn -IconName 'close' -Text 'Zamknij' -IconHex '#C8CCE6' -IconSize 11.5
+    Set-FfWpfBtnIconText -Button $notionBtn -IconName 'book' -Text 'Wiedza (Notion)' -IconHex '#5830C7' -IconSize 12
+    Set-FfWpfBtnIconText -Button $closeBtn -IconName 'close' -Text 'Zamknij' -IconHex '#55556A' -IconSize 11.5
 
     if ($null -eq $OnOpenPricingUrl -and $null -ne $pricingBtn) { $pricingBtn.Visibility = [System.Windows.Visibility]::Collapsed }
     $dirBtn.Add_Click({ if ($OnOpenConfigDir) { & $OnOpenConfigDir } }.GetNewClosure())
@@ -1168,7 +1168,7 @@ function global:Show-FfWpfBudgetDialog {
                 if ($null -ne $updated) { & $renderBudgetSummary $updated }
             } catch {
                 $subTb.Text = [string]$_.Exception.Message
-                $subTb.Foreground = New-FfWpfBrush '#FCA5A5'
+                $subTb.Foreground = New-FfWpfBrush '#B4232A'
             }
         }.GetNewClosure())
     }
@@ -1202,15 +1202,15 @@ function global:Show-FfWpfConfirmDialog {
         ResizeMode="NoResize"
         ShowInTaskbar="False"
         WindowStartupLocation="CenterOwner"
-        Background="#111327"
-        Foreground="#F4F5FA"
+        Background="#F7F7FA"
+        Foreground="#14141C"
         FontFamily="Segoe UI"
         TextOptions.TextFormattingMode="Display">
   <Window.Resources>
     <Style x:Key="FfCfgSecondaryBtn" TargetType="Button">
-      <Setter Property="Foreground" Value="#E6E8F7"/>
-      <Setter Property="Background" Value="#1E2038"/>
-      <Setter Property="BorderBrush" Value="#34375C"/>
+      <Setter Property="Foreground" Value="#3C3C4C"/>
+      <Setter Property="Background" Value="#FFFFFF"/>
+      <Setter Property="BorderBrush" Value="#D2D2DD"/>
       <Setter Property="BorderThickness" Value="1"/>
       <Setter Property="Padding" Value="13,7"/>
       <Setter Property="FontSize" Value="12.5"/>
@@ -1224,8 +1224,8 @@ function global:Show-FfWpfConfirmDialog {
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="bd" Property="Background" Value="#2A2D4F"/>
-                <Setter TargetName="bd" Property="BorderBrush" Value="#8E6BFF"/>
+                <Setter TargetName="bd" Property="Background" Value="#F4F1FF"/>
+                <Setter TargetName="bd" Property="BorderBrush" Value="#5830C7"/>
               </Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
@@ -1234,8 +1234,8 @@ function global:Show-FfWpfConfirmDialog {
     </Style>
     <Style x:Key="FfCfgPrimaryBtn" TargetType="Button" BasedOn="{StaticResource FfCfgSecondaryBtn}">
       <Setter Property="Foreground" Value="#FFFFFF"/>
-      <Setter Property="Background" Value="#6D4AD8"/>
-      <Setter Property="BorderBrush" Value="#9B7BFF"/>
+      <Setter Property="Background" Value="#6A3DE8"/>
+      <Setter Property="BorderBrush" Value="#5830C7"/>
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="Button">
@@ -1244,8 +1244,8 @@ function global:Show-FfWpfConfirmDialog {
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="bd" Property="Background" Value="#7D5CE8"/>
-                <Setter TargetName="bd" Property="BorderBrush" Value="#B9A2FF"/>
+                <Setter TargetName="bd" Property="Background" Value="#6A3DE8"/>
+                <Setter TargetName="bd" Property="BorderBrush" Value="#5830C7"/>
               </Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
@@ -1253,9 +1253,9 @@ function global:Show-FfWpfConfirmDialog {
       </Setter>
     </Style>
     <Style x:Key="FfCfgDangerBtn" TargetType="Button" BasedOn="{StaticResource FfCfgSecondaryBtn}">
-      <Setter Property="Foreground" Value="#FFE4E6"/>
-      <Setter Property="Background" Value="#7F1D1D"/>
-      <Setter Property="BorderBrush" Value="#EF4444"/>
+      <Setter Property="Foreground" Value="#B4232A"/>
+      <Setter Property="Background" Value="#FDEEEE"/>
+      <Setter Property="BorderBrush" Value="#F4C4C4"/>
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="Button">
@@ -1264,8 +1264,7 @@ function global:Show-FfWpfConfirmDialog {
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="bd" Property="Background" Value="#991B1B"/>
-                <Setter TargetName="bd" Property="BorderBrush" Value="#FCA5A5"/>
+                <Setter TargetName="bd" Property="BorderBrush" Value="#B4232A"/>
               </Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
@@ -1280,11 +1279,11 @@ function global:Show-FfWpfConfirmDialog {
       <RowDefinition Height="Auto"/>
     </Grid.RowDefinitions>
     <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,12">
-      <Border x:Name="CfgIconBadge" Width="30" Height="30" CornerRadius="8" Background="#251F46" BorderBrush="#4C3E8F" BorderThickness="1" Margin="0,0,10,0"/>
-      <TextBlock x:Name="CfgTitle" Text="FF Assistant" Foreground="#F4F5FA" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap"/>
+      <Border x:Name="CfgIconBadge" Width="30" Height="30" CornerRadius="8" Background="#F4F1FF" BorderBrush="#CFC3F7" BorderThickness="1" Margin="0,0,10,0"/>
+      <TextBlock x:Name="CfgTitle" Text="FF Assistant" Foreground="#14141C" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap"/>
     </StackPanel>
-    <Border Grid.Row="1" Background="#17192D" BorderBrush="#2D3158" BorderThickness="1" CornerRadius="10" Padding="14,12" Margin="0,0,0,16">
-      <TextBlock x:Name="CfgMessage" Text="" Foreground="#E2E4F5" FontSize="12.5" LineHeight="19" TextWrapping="Wrap"/>
+    <Border Grid.Row="1" Background="#FFFFFF" BorderBrush="#E4E4EC" BorderThickness="1" CornerRadius="10" Padding="14,12" Margin="0,0,0,16">
+      <TextBlock x:Name="CfgMessage" Text="" Foreground="#14141C" FontSize="12.5" LineHeight="19" TextWrapping="Wrap"/>
     </Border>
     <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right">
       <Button x:Name="CfgCancelBtn" Style="{StaticResource FfCfgSecondaryBtn}" Content="Anuluj" Margin="0,0,8,0" Visibility="Collapsed"/>
@@ -1297,7 +1296,7 @@ function global:Show-FfWpfConfirmDialog {
     $reader = New-Object System.Xml.XmlNodeReader ([xml]$xaml)
     $win = [Windows.Markup.XamlReader]::Load($reader)
     try { [System.Windows.Forms.Integration.ElementHost]::EnableModelessKeyboardInterop($win) } catch {}
-    Set-FfWpfWindowDarkChrome -Window $win
+    Set-FfWpfWindowDarkChrome -Window $win -Light
     Set-FfWpfDialogOwner -Window $win -Owner $OwnerForm
 
     $badge = $win.FindName('CfgIconBadge')
@@ -1312,10 +1311,10 @@ function global:Show-FfWpfConfirmDialog {
     $msgTb.Text = $Message
 
     $iconSpec = switch ($Tone) {
-        'Warning'  { @{ name = 'shield';   bg = '#2E2318'; bd = '#6D4B28'; fg = '#FBBF24' } }
-        'Danger'   { @{ name = 'trash';    bg = '#331A24'; bd = '#7F1D1D'; fg = '#FCA5A5' } }
-        'Question' { @{ name = 'sparkles'; bg = '#251F46'; bd = '#4C3E8F'; fg = '#C4B5FD' } }
-        default    { @{ name = 'shield';   bg = '#251F46'; bd = '#4C3E8F'; fg = '#C4B5FD' } }
+        'Warning'  { @{ name = 'shield';   bg = '#FFF7E6'; bd = '#F2D19B'; fg = '#8A5000' } }
+        'Danger'   { @{ name = 'trash';    bg = '#FDEEEE'; bd = '#F4C4C4'; fg = '#B4232A' } }
+        'Question' { @{ name = 'sparkles'; bg = '#F4F1FF'; bd = '#CFC3F7'; fg = '#5830C7' } }
+        default    { @{ name = 'shield';   bg = '#F4F1FF'; bd = '#CFC3F7'; fg = '#5830C7' } }
     }
     $badge.Background = New-FfWpfBrush $iconSpec.bg
     $badge.BorderBrush = New-FfWpfBrush $iconSpec.bd
@@ -1330,7 +1329,7 @@ function global:Show-FfWpfConfirmDialog {
             $dangerStyle = $win.TryFindResource('FfCfgDangerBtn')
             if ($null -ne $dangerStyle) { $yesBtn.Style = $dangerStyle }
         }
-        Set-FfWpfBtnIconText -Button $yesBtn -IconName $(if ($Tone -eq 'Danger') { 'trash' } else { 'check' }) -Text $YesLabel -IconHex $(if ($Tone -eq 'Danger') { '#FFE4E6' } else { '#FFFFFF' }) -IconSize 12
+        Set-FfWpfBtnIconText -Button $yesBtn -IconName $(if ($Tone -eq 'Danger') { 'trash' } else { 'check' }) -Text $YesLabel -IconHex $(if ($Tone -eq 'Danger') { '#B4232A' } else { '#FFFFFF' }) -IconSize 12
         $noBtn.Visibility = [System.Windows.Visibility]::Visible
         $noBtn.Content = $NoLabel
         $yesBtn.Add_Click({ $dlgState.Result = 'Yes'; $win.Close() }.GetNewClosure())
@@ -1382,14 +1381,14 @@ function global:New-FfWpfWrapUpWindow {
         MinWidth="600"
         MinHeight="480"
         WindowStartupLocation="CenterScreen"
-        Background="#111327"
-        Foreground="#F4F5FA"
+        Background="#F7F7FA"
+        Foreground="#14141C"
         FontFamily="Segoe UI">
   <Window.Resources>
     <Style x:Key="FfWuBtn" TargetType="Button">
-      <Setter Property="Foreground" Value="#F4F5FA"/>
-      <Setter Property="Background" Value="#252745"/>
-      <Setter Property="BorderBrush" Value="#464972"/>
+      <Setter Property="Foreground" Value="#14141C"/>
+      <Setter Property="Background" Value="#FFFFFF"/>
+      <Setter Property="BorderBrush" Value="#D2D2DD"/>
       <Setter Property="BorderThickness" Value="1"/>
       <Setter Property="Padding" Value="12,7"/>
       <Setter Property="Margin" Value="0,0,8,0"/>
@@ -1404,8 +1403,8 @@ function global:New-FfWpfWrapUpWindow {
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="bd" Property="Background" Value="#363965"/>
-                <Setter TargetName="bd" Property="BorderBrush" Value="#8F6EFF"/>
+                <Setter TargetName="bd" Property="Background" Value="#D2D2DD"/>
+                <Setter TargetName="bd" Property="BorderBrush" Value="#5830C7"/>
               </Trigger>
               <Trigger Property="IsEnabled" Value="False">
                 <Setter TargetName="bd" Property="Opacity" Value="0.45"/>
@@ -1416,8 +1415,8 @@ function global:New-FfWpfWrapUpWindow {
       </Setter>
     </Style>
     <Style x:Key="FfWuPrimaryBtn" BasedOn="{StaticResource FfWuBtn}" TargetType="Button">
-      <Setter Property="Background" Value="#6D4AD8"/>
-      <Setter Property="BorderBrush" Value="#9B7BFF"/>
+      <Setter Property="Background" Value="#6A3DE8"/>
+      <Setter Property="BorderBrush" Value="#5830C7"/>
       <Setter Property="Foreground" Value="#FFFFFF"/>
     </Style>
     __FF_WU_STYLES__
@@ -1436,11 +1435,11 @@ function global:New-FfWpfWrapUpWindow {
         <ColumnDefinition Width="Auto"/>
       </Grid.ColumnDefinitions>
       <StackPanel Grid.Column="0">
-        <TextBlock x:Name="WuTitleText" Text="Podsumowanie spotkania" Foreground="#F4F5FA" FontSize="17" FontWeight="SemiBold" TextWrapping="Wrap"/>
-        <TextBlock x:Name="WuMetaText" Text="" Foreground="#B6B8CE" FontSize="12" Margin="0,3,0,0" TextWrapping="Wrap"/>
+        <TextBlock x:Name="WuTitleText" Text="Podsumowanie spotkania" Foreground="#14141C" FontSize="17" FontWeight="SemiBold" TextWrapping="Wrap"/>
+        <TextBlock x:Name="WuMetaText" Text="" Foreground="#55556A" FontSize="12" Margin="0,3,0,0" TextWrapping="Wrap"/>
       </StackPanel>
-      <Border x:Name="WuCopiedBadge" Grid.Column="1" VerticalAlignment="Top" Background="#1E3A2F" BorderBrush="#38A169" BorderThickness="1" CornerRadius="9" Padding="9,3" Visibility="Collapsed">
-        <TextBlock x:Name="WuCopiedText" Text="Skopiowano" Foreground="#81E6D9" FontSize="11.5" FontWeight="SemiBold"/>
+      <Border x:Name="WuCopiedBadge" Grid.Column="1" VerticalAlignment="Top" Background="#EEF8F1" BorderBrush="#B7E0C4" BorderThickness="1" CornerRadius="9" Padding="9,3" Visibility="Collapsed">
+        <TextBlock x:Name="WuCopiedText" Text="Skopiowano" Foreground="#0F766E" FontSize="11.5" FontWeight="SemiBold"/>
       </Border>
     </Grid>
     <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,8">
@@ -1448,7 +1447,7 @@ function global:New-FfWpfWrapUpWindow {
       <Button x:Name="WuTabActionsBtn" Style="{StaticResource FfWuBtn}" Content="Action Items"/>
       <Button x:Name="WuTabEmailBtn" Style="{StaticResource FfWuBtn}" Content="Szkic maila" Margin="0"/>
     </StackPanel>
-    <Border x:Name="WuRefineBar" Grid.Row="2" Background="#16182E" BorderBrush="#2D3158" BorderThickness="1" CornerRadius="9" Padding="9,7" Margin="0,0,0,10">
+    <Border x:Name="WuRefineBar" Grid.Row="2" Background="#FFFFFF" BorderBrush="#E4E4EC" BorderThickness="1" CornerRadius="9" Padding="9,7" Margin="0,0,0,10">
       <Grid>
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="*"/>
@@ -1459,8 +1458,8 @@ function global:New-FfWpfWrapUpWindow {
           <ColumnDefinition Width="Auto"/>
         </Grid.ColumnDefinitions>
         <Grid Grid.Column="0" Margin="0,0,8,0">
-          <TextBox x:Name="WuRefineBox" Background="#101222" Foreground="#F4F5FA" CaretBrush="#A88BFF" BorderBrush="#464972" BorderThickness="1" Padding="8,5" FontSize="12" VerticalContentAlignment="Center"/>
-          <TextBlock x:Name="WuRefinePh" Text="Korekta / np. przetlumacz na EN, skroc maila..." Foreground="#7D82A8" FontSize="11.5" Margin="10,0,8,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+          <TextBox x:Name="WuRefineBox" Background="#F7F7FA" Foreground="#14141C" CaretBrush="#5830C7" BorderBrush="#D2D2DD" BorderThickness="1" Padding="8,5" FontSize="12" VerticalContentAlignment="Center"/>
+          <TextBlock x:Name="WuRefinePh" Text="Korekta / np. przetlumacz na EN, skroc maila..." Foreground="#6B6B80" FontSize="11.5" Margin="10,0,8,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
         </Grid>
         <ComboBox x:Name="WuModelCombo" Grid.Column="1" Width="138" Margin="0,0,8,0" VerticalAlignment="Center" ToolTip="Model do przeliczenia">
           <ComboBoxItem Content="Domyslny" Tag=""/>
@@ -1469,14 +1468,14 @@ function global:New-FfWpfWrapUpWindow {
           <ComboBoxItem Content="gpt-5.4-nano" Tag="gpt-5.4-nano"/>
           <ComboBoxItem Content="gpt-4.1" Tag="gpt-4.1"/>
         </ComboBox>
-        <CheckBox x:Name="WuNotionChk" Grid.Column="2" Content="+ Notion" Foreground="#DFD6FF" VerticalAlignment="Center" Margin="0,0,8,0"/>
+        <CheckBox x:Name="WuNotionChk" Grid.Column="2" Content="+ Notion" Foreground="#5830C7" VerticalAlignment="Center" Margin="0,0,8,0"/>
         <Button x:Name="WuRefineBtn" Grid.Column="3" Style="{StaticResource FfWuPrimaryBtn}" Content="Przelicz" Padding="11,5" FontSize="12" Margin="0,0,6,0"/>
         <Button x:Name="WuQuickEnBtn" Grid.Column="4" Style="{StaticResource FfWuBtn}" Content="EN" Padding="9,5" FontSize="11.5" Margin="0,0,6,0"/>
         <Button x:Name="WuQuickShortBtn" Grid.Column="5" Style="{StaticResource FfWuBtn}" Content="Krocej" Padding="9,5" FontSize="11.5" Margin="0"/>
       </Grid>
     </Border>
     <Grid Grid.Row="3">
-      <Border x:Name="WuPreviewBorder" Background="#1C1D39" BorderBrush="#32345B" BorderThickness="1" CornerRadius="10" Padding="18,14">
+      <Border x:Name="WuPreviewBorder" Background="#FFFFFF" BorderBrush="#E4E4EC" BorderThickness="1" CornerRadius="10" Padding="18,14">
         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
           <StackPanel x:Name="WuBodyPanel" Margin="0,0,4,0"/>
         </ScrollViewer>
@@ -1486,10 +1485,10 @@ function global:New-FfWpfWrapUpWindow {
                AcceptsReturn="True"
                TextWrapping="Wrap"
                VerticalScrollBarVisibility="Auto"
-               Background="#171832"
-               Foreground="#F4F5FA"
-               CaretBrush="#F4F5FA"
-               BorderBrush="#5F5696"
+               Background="#FFFFFF"
+               Foreground="#14141C"
+               CaretBrush="#14141C"
+               BorderBrush="#CFC3F7"
                BorderThickness="1"
                Padding="14"
                FontFamily="Consolas, Segoe UI"
@@ -1500,21 +1499,21 @@ function global:New-FfWpfWrapUpWindow {
         <Button x:Name="WuCopyTabBtn" Style="{StaticResource FfWuPrimaryBtn}" Content="Kopiuj zakladke" Margin="0,0,8,4"/>
         <Button x:Name="WuCopyAllBtn" Style="{StaticResource FfWuBtn}" Content="Kopiuj raport MD" Margin="0,0,8,4"/>
         <Button x:Name="WuEditToggleBtn" Style="{StaticResource FfWuBtn}" Content="Edytuj" Margin="0,0,8,4"/>
-        <Button x:Name="WuSaveNotionBtn" Style="{StaticResource FfWuBtn}" Background="#173835" BorderBrush="#2D7A72" Foreground="#CCFBF1" Content="Zapisz do Notion" Margin="0,0,8,4"/>
-        <Button x:Name="WuOpenNotionBtn" Style="{StaticResource FfWuBtn}" Background="#1E3A5F" BorderBrush="#3B82F6" Foreground="#DBEAFE" Content="Otworz w Notion" Margin="0,0,8,4" Visibility="Collapsed"/>
-        <Button x:Name="WuProductivityBtn" Style="{StaticResource FfWuBtn}" Background="#251F47" BorderBrush="#6D4AD8" Foreground="#EDE9FE" Content="Produktywno&#x015B;&#x0107;" Margin="0,0,8,4"/>
-        <Button x:Name="WuCoachBtn" Style="{StaticResource FfWuBtn}" Background="#2B1F52" BorderBrush="#9B7BFF" Foreground="#F3E8FF" Content="Ocen w Coachu" Margin="0,0,8,4"/>
+        <Button x:Name="WuSaveNotionBtn" Style="{StaticResource FfWuBtn}" Background="#ECF8F6" BorderBrush="#A7DCD5" Foreground="#0F766E" Content="Zapisz do Notion" Margin="0,0,8,4"/>
+        <Button x:Name="WuOpenNotionBtn" Style="{StaticResource FfWuBtn}" Background="#EFF5FF" BorderBrush="#BFD3F7" Foreground="#1D4ED8" Content="Otworz w Notion" Margin="0,0,8,4" Visibility="Collapsed"/>
+        <Button x:Name="WuProductivityBtn" Style="{StaticResource FfWuBtn}" Background="#F4F1FF" BorderBrush="#6A3DE8" Foreground="#14141C" Content="Produktywno&#x015B;&#x0107;" Margin="0,0,8,4"/>
+        <Button x:Name="WuCoachBtn" Style="{StaticResource FfWuBtn}" Background="#F4F1FF" BorderBrush="#5830C7" Foreground="#5830C7" Content="Ocen w Coachu" Margin="0,0,8,4"/>
       </WrapPanel>
       <Button x:Name="WuCloseBtn" Style="{StaticResource FfWuBtn}" HorizontalAlignment="Right" Margin="0,0,0,4" Content="Zamknij"/>
     </Grid>
   </Grid>
 </Window>
 '@
-    $xaml = $xaml.Replace('__FF_WU_STYLES__', (Get-FfWpfDarkControlStylesXaml))
+    $xaml = $xaml.Replace('__FF_WU_STYLES__', (Get-FfWpfLightControlStylesXaml))
     $reader = New-Object System.Xml.XmlNodeReader ([xml]$xaml)
     $win = [Windows.Markup.XamlReader]::Load($reader)
     try { [System.Windows.Forms.Integration.ElementHost]::EnableModelessKeyboardInterop($win) } catch {}
-    Set-FfWpfWindowDarkChrome -Window $win
+    Set-FfWpfWindowDarkChrome -Window $win -Light
     if (Get-Command Set-FfWpfClampWindowToScreen -CommandType Function -ErrorAction SilentlyContinue) {
         Set-FfWpfClampWindowToScreen -Window $win -MinW 540 -MinH 420
     }
@@ -1561,15 +1560,15 @@ function global:New-FfWpfWrapUpWindow {
     if ($null -eq $OnRegenerate -and $null -ne $refineBar) { $refineBar.Visibility = [System.Windows.Visibility]::Collapsed }
     if ($null -ne $quickShortBtn) { $quickShortBtn.Content = 'Kr' + [char]0x00F3 + 'cej' }
     if ($null -ne $openNotionBtn) {
-        Set-FfWpfBtnIconText -Button $openNotionBtn -IconName 'book' -Text ('Otw' + [char]0x00F3 + 'rz w Notion') -IconHex '#93C5FD' -IconSize 12
+        Set-FfWpfBtnIconText -Button $openNotionBtn -IconName 'book' -Text ('Otw' + [char]0x00F3 + 'rz w Notion') -IconHex '#1D4ED8' -IconSize 12
     }
 
     $copiedText.Text = 'Skopiowano ' + [char]0x2713
     Set-FfWpfBtnIconText -Button $copyTabBtn -IconName 'copy' -Text ('Kopiuj zak' + [char]0x0142 + 'adk' + [char]0x0119) -IconHex '#FFFFFF' -IconSize 12
-    Set-FfWpfBtnIconText -Button $copyAllBtn -IconName 'copy' -Text 'Kopiuj raport MD' -IconHex '#DFD6FF' -IconSize 12
-    Set-FfWpfBtnIconText -Button $editBtn -IconName 'sliders' -Text 'Edytuj' -IconHex '#DFD6FF' -IconSize 12
-    Set-FfWpfBtnIconText -Button $saveNotionBtn -IconName 'book' -Text 'Zapisz do Notion' -IconHex '#9EEAD9' -IconSize 12
-    Set-FfWpfBtnIconText -Button $closeBtn -IconName 'close' -Text 'Zamknij' -IconHex '#C8CCE6' -IconSize 11.5
+    Set-FfWpfBtnIconText -Button $copyAllBtn -IconName 'copy' -Text 'Kopiuj raport MD' -IconHex '#5830C7' -IconSize 12
+    Set-FfWpfBtnIconText -Button $editBtn -IconName 'sliders' -Text 'Edytuj' -IconHex '#5830C7' -IconSize 12
+    Set-FfWpfBtnIconText -Button $saveNotionBtn -IconName 'book' -Text 'Zapisz do Notion' -IconHex '#0F766E' -IconSize 12
+    Set-FfWpfBtnIconText -Button $closeBtn -IconName 'close' -Text 'Zamknij' -IconHex '#55556A' -IconSize 11.5
     if ($null -eq $OnSaveToNotion) { $saveNotionBtn.Visibility = [System.Windows.Visibility]::Collapsed }
 
     $wuState = [pscustomobject]@{
@@ -1641,12 +1640,12 @@ function global:New-FfWpfWrapUpWindow {
             $editBox.Text = $curText
             $previewBorder.Visibility = [System.Windows.Visibility]::Collapsed
             $editBox.Visibility = [System.Windows.Visibility]::Visible
-            Set-FfWpfBtnIconText -Button $editBtn -IconName 'book' -Text ('Podgl' + [char]0x0105 + 'd') -IconHex '#DFD6FF' -IconSize 12
+            Set-FfWpfBtnIconText -Button $editBtn -IconName 'book' -Text ('Podgl' + [char]0x0105 + 'd') -IconHex '#5830C7' -IconSize 12
         } else {
             $editBox.Visibility = [System.Windows.Visibility]::Collapsed
             $previewBorder.Visibility = [System.Windows.Visibility]::Visible
-            Set-FfWpfBtnIconText -Button $editBtn -IconName 'sliders' -Text 'Edytuj' -IconHex '#DFD6FF' -IconSize 12
-            Set-FfWpfFormattedBody -Panel $bodyPanel -Text $curText -FullDocument
+            Set-FfWpfBtnIconText -Button $editBtn -IconName 'sliders' -Text 'Edytuj' -IconHex '#5830C7' -IconSize 12
+            Set-FfWpfFormattedBody -Panel $bodyPanel -Text $curText -FullDocument -Light
         }
     }.GetNewClosure()
 
@@ -1821,7 +1820,7 @@ function global:New-FfWpfWrapUpWindow {
         if ($null -eq $OnOpenProductivity) {
             $prodBtn.Visibility = [System.Windows.Visibility]::Collapsed
         } else {
-            Set-FfWpfBtnIconText -Button $prodBtn -IconName 'sliders' -Text ('Produktywno' + [char]0x015B + [char]0x0107) -IconHex '#DFD6FF' -IconSize 12
+            Set-FfWpfBtnIconText -Button $prodBtn -IconName 'sliders' -Text ('Produktywno' + [char]0x015B + [char]0x0107) -IconHex '#5830C7' -IconSize 12
             $prodBtn.Add_Click({ & $OnOpenProductivity }.GetNewClosure())
         }
     }
@@ -1829,7 +1828,7 @@ function global:New-FfWpfWrapUpWindow {
         if ($null -eq $OnSendToCoach) {
             $wuCoachBtn.Visibility = [System.Windows.Visibility]::Collapsed
         } else {
-            Set-FfWpfBtnIconText -Button $wuCoachBtn -IconName 'sparkles' -Text ('Oce' + [char]0x0144 + ' w Coachu') -IconHex '#E9D5FF' -IconSize 12
+            Set-FfWpfBtnIconText -Button $wuCoachBtn -IconName 'sparkles' -Text ('Oce' + [char]0x0144 + ' w Coachu') -IconHex '#5830C7' -IconSize 12
             $wuCoachBtn.Add_Click({ & $OnSendToCoach $wuState.Title $wuState.NotionClient }.GetNewClosure())
         }
     }
@@ -1865,14 +1864,14 @@ function global:Show-FfWpfNotionWritePreviewDialog {
         MinHeight="500"
         WindowStartupLocation="CenterOwner"
         ShowInTaskbar="False"
-        Background="#111327"
-        Foreground="#F4F5FA"
+        Background="#F7F7FA"
+        Foreground="#14141C"
         FontFamily="Segoe UI">
   <Window.Resources>
     <Style x:Key="FfNwBtn" TargetType="Button">
-      <Setter Property="Foreground" Value="#F4F5FA"/>
-      <Setter Property="Background" Value="#252745"/>
-      <Setter Property="BorderBrush" Value="#464972"/>
+      <Setter Property="Foreground" Value="#14141C"/>
+      <Setter Property="Background" Value="#FFFFFF"/>
+      <Setter Property="BorderBrush" Value="#D2D2DD"/>
       <Setter Property="BorderThickness" Value="1"/>
       <Setter Property="Padding" Value="13,7"/>
       <Setter Property="FontSize" Value="12.5"/>
@@ -1886,8 +1885,8 @@ function global:Show-FfWpfNotionWritePreviewDialog {
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="bd" Property="Background" Value="#363965"/>
-                <Setter TargetName="bd" Property="BorderBrush" Value="#8F6EFF"/>
+                <Setter TargetName="bd" Property="Background" Value="#D2D2DD"/>
+                <Setter TargetName="bd" Property="BorderBrush" Value="#5830C7"/>
               </Trigger>
               <Trigger Property="IsEnabled" Value="False">
                 <Setter TargetName="bd" Property="Opacity" Value="0.45"/>
@@ -1898,8 +1897,8 @@ function global:Show-FfWpfNotionWritePreviewDialog {
       </Setter>
     </Style>
     <Style x:Key="FfNwPrimaryBtn" BasedOn="{StaticResource FfNwBtn}" TargetType="Button">
-      <Setter Property="Background" Value="#1E6B61"/>
-      <Setter Property="BorderBrush" Value="#38B2A3"/>
+      <Setter Property="Background" Value="#A7DCD5"/>
+      <Setter Property="BorderBrush" Value="#0F766E"/>
       <Setter Property="Foreground" Value="#FFFFFF"/>
     </Style>
     __FF_NW_STYLES__
@@ -1914,12 +1913,12 @@ function global:Show-FfWpfNotionWritePreviewDialog {
       <RowDefinition Height="Auto"/>
     </Grid.RowDefinitions>
     <StackPanel Grid.Row="0" Margin="0,0,0,12">
-      <TextBlock x:Name="NwHeaderTitle" Text="Podglad zapisu do Notion" Foreground="#F4F5FA" FontSize="16" FontWeight="SemiBold"/>
-      <TextBlock x:Name="NwHeaderSub" Text="Zapis nastapi dopiero po kliknieciu Zatwierdz i zapisz." Foreground="#9FA4C6" FontSize="12" Margin="0,2,0,0" TextWrapping="Wrap"/>
+      <TextBlock x:Name="NwHeaderTitle" Text="Podglad zapisu do Notion" Foreground="#14141C" FontSize="16" FontWeight="SemiBold"/>
+      <TextBlock x:Name="NwHeaderSub" Text="Zapis nastapi dopiero po kliknieciu Zatwierdz i zapisz." Foreground="#6B6B80" FontSize="12" Margin="0,2,0,0" TextWrapping="Wrap"/>
     </StackPanel>
-    <Border Grid.Row="1" Background="#17192D" BorderBrush="#2D3158" BorderThickness="1" CornerRadius="10" Padding="12" Margin="0,0,0,10">
+    <Border Grid.Row="1" Background="#FFFFFF" BorderBrush="#E4E4EC" BorderThickness="1" CornerRadius="10" Padding="12" Margin="0,0,0,10">
       <StackPanel>
-        <TextBlock Text="Miejsce docelowe w Notion:" Foreground="#C4B5FD" FontSize="11.5" FontWeight="SemiBold" Margin="0,0,0,5"/>
+        <TextBlock Text="Miejsce docelowe w Notion:" Foreground="#5830C7" FontSize="11.5" FontWeight="SemiBold" Margin="0,0,0,5"/>
         <ComboBox x:Name="NwTargetCombo" Margin="0,0,0,8"/>
         <Grid Margin="0,0,0,6">
           <Grid.ColumnDefinitions>
@@ -1927,7 +1926,7 @@ function global:Show-FfWpfNotionWritePreviewDialog {
             <ColumnDefinition Width="120"/>
             <ColumnDefinition Width="Auto"/>
           </Grid.ColumnDefinitions>
-          <TextBox x:Name="NwTargetIdBox" Grid.Column="0" Background="#101222" Foreground="#F4F5FA" CaretBrush="#A88BFF" BorderBrush="#464972" BorderThickness="1" Padding="7,5" Margin="0,0,8,0" ToolTip="URL lub ID bazy/strony Notion"/>
+          <TextBox x:Name="NwTargetIdBox" Grid.Column="0" Background="#F7F7FA" Foreground="#14141C" CaretBrush="#5830C7" BorderBrush="#D2D2DD" BorderThickness="1" Padding="7,5" Margin="0,0,8,0" ToolTip="URL lub ID bazy/strony Notion"/>
           <ComboBox x:Name="NwKindCombo" Grid.Column="1" Margin="0,0,8,0">
             <ComboBoxItem Content="database"/>
             <ComboBoxItem Content="page"/>
@@ -1940,11 +1939,11 @@ function global:Show-FfWpfNotionWritePreviewDialog {
             <ColumnDefinition Width="*"/>
             <ColumnDefinition Width="Auto"/>
           </Grid.ColumnDefinitions>
-          <TextBlock x:Name="NwModeHint" Grid.Column="0" Text="" Foreground="#9FA4C6" FontSize="11.5" VerticalAlignment="Center" TextWrapping="Wrap"/>
-          <CheckBox x:Name="NwRememberChk" Grid.Column="1" Content="Zapamietaj jako domyslny cel" Foreground="#D6D9EE" FontSize="11.5" VerticalAlignment="Center"/>
+          <TextBlock x:Name="NwModeHint" Grid.Column="0" Text="" Foreground="#6B6B80" FontSize="11.5" VerticalAlignment="Center" TextWrapping="Wrap"/>
+          <CheckBox x:Name="NwRememberChk" Grid.Column="1" Content="Zapamietaj jako domyslny cel" Foreground="#3C3C4C" FontSize="11.5" VerticalAlignment="Center"/>
         </Grid>
-        <Border x:Name="NwSchemaBorder" Background="#121428" BorderBrush="#2A2E52" BorderThickness="1" CornerRadius="7" Padding="8,6" Margin="0,8,0,0" Visibility="Collapsed">
-          <TextBlock x:Name="NwSchemaText" Text="" Foreground="#A5F3FC" FontSize="11.5" TextWrapping="Wrap"/>
+        <Border x:Name="NwSchemaBorder" Background="#F7F7FA" BorderBrush="#E4E4EC" BorderThickness="1" CornerRadius="7" Padding="8,6" Margin="0,8,0,0" Visibility="Collapsed">
+          <TextBlock x:Name="NwSchemaText" Text="" Foreground="#0F766E" FontSize="11.5" TextWrapping="Wrap"/>
         </Border>
       </StackPanel>
     </Border>
@@ -1954,9 +1953,9 @@ function global:Show-FfWpfNotionWritePreviewDialog {
         <ColumnDefinition Width="*"/>
         <ColumnDefinition Width="110"/>
       </Grid.ColumnDefinitions>
-      <TextBox x:Name="NwTitleBox" Grid.Column="0" Background="#17192D" Foreground="#F4F5FA" CaretBrush="#A88BFF" BorderBrush="#464972" BorderThickness="1" Padding="8,6" Margin="0,0,8,0" ToolTip="Tytul wpisu / naglowka"/>
-      <TextBox x:Name="NwClientBox" Grid.Column="1" Background="#17192D" Foreground="#F4F5FA" CaretBrush="#A88BFF" BorderBrush="#464972" BorderThickness="1" Padding="8,6" Margin="0,0,8,0" ToolTip="Klient (opcjonalnie)"/>
-      <TextBox x:Name="NwDateBox" Grid.Column="2" Background="#17192D" Foreground="#F4F5FA" CaretBrush="#A88BFF" BorderBrush="#464972" BorderThickness="1" Padding="8,6" ToolTip="Data (RRRR-MM-DD)"/>
+      <TextBox x:Name="NwTitleBox" Grid.Column="0" Background="#FFFFFF" Foreground="#14141C" CaretBrush="#5830C7" BorderBrush="#D2D2DD" BorderThickness="1" Padding="8,6" Margin="0,0,8,0" ToolTip="Tytul wpisu / naglowka"/>
+      <TextBox x:Name="NwClientBox" Grid.Column="1" Background="#FFFFFF" Foreground="#14141C" CaretBrush="#5830C7" BorderBrush="#D2D2DD" BorderThickness="1" Padding="8,6" Margin="0,0,8,0" ToolTip="Klient (opcjonalnie)"/>
+      <TextBox x:Name="NwDateBox" Grid.Column="2" Background="#FFFFFF" Foreground="#14141C" CaretBrush="#5830C7" BorderBrush="#D2D2DD" BorderThickness="1" Padding="8,6" ToolTip="Data (RRRR-MM-DD)"/>
     </Grid>
     <Grid x:Name="NwExtraGrid" Grid.Row="3" Margin="0,0,0,10">
       <Grid.ColumnDefinitions>
@@ -1964,20 +1963,20 @@ function global:Show-FfWpfNotionWritePreviewDialog {
         <ColumnDefinition Width="150"/>
         <ColumnDefinition Width="*"/>
       </Grid.ColumnDefinitions>
-      <TextBox x:Name="NwProjectBox" Grid.Column="0" Background="#17192D" Foreground="#F4F5FA" CaretBrush="#A88BFF" BorderBrush="#464972" BorderThickness="1" Padding="8,6" Margin="0,0,8,0" ToolTip="Projekt / Obszar (opcjonalnie)"/>
+      <TextBox x:Name="NwProjectBox" Grid.Column="0" Background="#FFFFFF" Foreground="#14141C" CaretBrush="#5830C7" BorderBrush="#D2D2DD" BorderThickness="1" Padding="8,6" Margin="0,0,8,0" ToolTip="Projekt / Obszar (opcjonalnie)"/>
       <ComboBox x:Name="NwStatusCombo" Grid.Column="1" IsEditable="True" Margin="0,0,8,0" ToolTip="Status wpisu w bazie Notion (opcjonalnie)"/>
-      <TextBox x:Name="NwTagsBox" Grid.Column="2" Background="#17192D" Foreground="#F4F5FA" CaretBrush="#A88BFF" BorderBrush="#464972" BorderThickness="1" Padding="8,6" ToolTip="Tagi oddzielone przecinkiem (opcjonalnie)"/>
+      <TextBox x:Name="NwTagsBox" Grid.Column="2" Background="#FFFFFF" Foreground="#14141C" CaretBrush="#5830C7" BorderBrush="#D2D2DD" BorderThickness="1" Padding="8,6" ToolTip="Tagi oddzielone przecinkiem (opcjonalnie)"/>
     </Grid>
     <Grid Grid.Row="4" Margin="0,0,0,12">
       <Grid.RowDefinitions>
         <RowDefinition Height="Auto"/>
         <RowDefinition Height="*"/>
       </Grid.RowDefinitions>
-      <TextBlock x:Name="NwBodyHdr" Grid.Row="0" Text="Dok&#x0142;adna tre&#x015B;&#x0107; do wys&#x0142;ania (mo&#x017C;esz jeszcze poprawi&#x0107;):" Foreground="#B6B8CE" FontSize="11.5" Margin="0,0,0,5"/>
-      <TextBox x:Name="NwBodyBox" Grid.Row="1" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Background="#101222" Foreground="#F4F5FA" CaretBrush="#A88BFF" BorderBrush="#393D6B" BorderThickness="1" Padding="10,8" FontFamily="Consolas, Segoe UI" FontSize="12.5"/>
+      <TextBlock x:Name="NwBodyHdr" Grid.Row="0" Text="Dok&#x0142;adna tre&#x015B;&#x0107; do wys&#x0142;ania (mo&#x017C;esz jeszcze poprawi&#x0107;):" Foreground="#55556A" FontSize="11.5" Margin="0,0,0,5"/>
+      <TextBox x:Name="NwBodyBox" Grid.Row="1" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Background="#F7F7FA" Foreground="#14141C" CaretBrush="#5830C7" BorderBrush="#D2D2DD" BorderThickness="1" Padding="10,8" FontFamily="Consolas, Segoe UI" FontSize="12.5"/>
     </Grid>
     <Grid Grid.Row="5">
-      <TextBlock x:Name="NwErrText" Text="" Foreground="#FCA5A5" FontSize="11.5" VerticalAlignment="Center" HorizontalAlignment="Left" TextWrapping="Wrap" MaxWidth="340"/>
+      <TextBlock x:Name="NwErrText" Text="" Foreground="#B4232A" FontSize="11.5" VerticalAlignment="Center" HorizontalAlignment="Left" TextWrapping="Wrap" MaxWidth="340"/>
       <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
         <Button x:Name="NwCancelBtn" Style="{StaticResource FfNwBtn}" Content="Anuluj" Margin="0,0,8,0"/>
         <Button x:Name="NwConfirmBtn" Style="{StaticResource FfNwPrimaryBtn}" Content="Zatwierdz i zapisz w Notion"/>
@@ -1986,11 +1985,11 @@ function global:Show-FfWpfNotionWritePreviewDialog {
   </Grid>
 </Window>
 '@
-    $xaml = $xaml.Replace('__FF_NW_STYLES__', (Get-FfWpfDarkControlStylesXaml))
+    $xaml = $xaml.Replace('__FF_NW_STYLES__', (Get-FfWpfLightControlStylesXaml))
     $reader = New-Object System.Xml.XmlNodeReader ([xml]$xaml)
     $win = [Windows.Markup.XamlReader]::Load($reader)
     try { [System.Windows.Forms.Integration.ElementHost]::EnableModelessKeyboardInterop($win) } catch {}
-    Set-FfWpfWindowDarkChrome -Window $win
+    Set-FfWpfWindowDarkChrome -Window $win -Light
     Set-FfWpfDialogOwner -Window $win -Owner $OwnerForm
     if (Get-Command Set-FfWpfClampWindowToScreen -CommandType Function -ErrorAction SilentlyContinue) {
         Set-FfWpfClampWindowToScreen -Window $win -MinW 480 -MinH 420 -OwnerWindow $OwnerForm
@@ -2025,10 +2024,10 @@ function global:Show-FfWpfNotionWritePreviewDialog {
     $rememberChk.Content = 'Zapami' + [char]0x0119 + 'taj jako domy' + [char]0x015B + 'lny cel zapisu'
     $bodyHdr.Text = 'Dok' + [char]0x0142 + 'adna tre' + [char]0x015B + [char]0x0107 + ' do wys' + [char]0x0142 + 'ania (mo' + [char]0x017C + 'esz j' + [char]0x0105 + ' poprawi' + [char]0x0107 + '):'
     if ($null -ne $inspectBtn) {
-        Set-FfWpfBtnIconText -Button $inspectBtn -IconName 'refresh' -Text ('Sprawd' + [char]0x017A + ' kolumny') -IconHex '#C4B5FD' -IconSize 11.5
+        Set-FfWpfBtnIconText -Button $inspectBtn -IconName 'refresh' -Text ('Sprawd' + [char]0x017A + ' kolumny') -IconHex '#5830C7' -IconSize 11.5
         if ($null -eq $OnInspectTarget) { $inspectBtn.Visibility = [System.Windows.Visibility]::Collapsed }
     }
-    Set-FfWpfBtnIconText -Button $cancelBtn -IconName 'close' -Text 'Anuluj' -IconHex '#C8CCE6' -IconSize 11.5
+    Set-FfWpfBtnIconText -Button $cancelBtn -IconName 'close' -Text 'Anuluj' -IconHex '#55556A' -IconSize 11.5
     Set-FfWpfBtnIconText -Button $confirmBtn -IconName 'check' -Text ('Zatwierd' + [char]0x017A + ' i zapisz w Notion') -IconHex '#FFFFFF' -IconSize 12
 
     $titleBox.Text = if ($InitialTitle) { $InitialTitle } else { 'Podsumowanie spotkania' }
@@ -2106,7 +2105,7 @@ function global:Show-FfWpfNotionWritePreviewDialog {
         $kStr = if ($kindCombo.SelectedIndex -ge 0) { [string]$kindCombo.SelectedItem.Content } else { 'database' }
         if ($null -ne $schemaBorder -and $null -ne $schemaText) {
             $schemaText.Text = 'Sprawdzam schemat celu Notion...'
-            $schemaText.Foreground = New-FfWpfBrush '#C4B5FD'
+            $schemaText.Foreground = New-FfWpfBrush '#5830C7'
             $schemaBorder.Visibility = [System.Windows.Visibility]::Visible
         }
         try {
@@ -2115,14 +2114,14 @@ function global:Show-FfWpfNotionWritePreviewDialog {
                 $failCode = if ($null -ne $insRes -and $insRes.PSObject.Properties['code']) { [string]$insRes.code } else { 'inspection_unavailable' }
                 if ($null -ne $schemaText) {
                     $schemaText.Text = 'Nie uda' + [char]0x0142 + 'o si' + [char]0x0119 + ' pobra' + [char]0x0107 + ' kolumn (' + $failCode + ').'
-                    $schemaText.Foreground = New-FfWpfBrush '#FCD34D'
+                    $schemaText.Foreground = New-FfWpfBrush '#8A5000'
                 }
                 return
             }
             if ($insRes.PSObject.Properties['appendMode'] -and $insRes.appendMode -eq $true) {
                 if ($null -ne $schemaText) {
                     $schemaText.Text = 'Strona docelowa: ' + [string]$insRes.title + ' (dopisanie blok' + [char]0x00F3 + 'w na ko' + [char]0x0144 + 'cu strony).'
-                    $schemaText.Foreground = New-FfWpfBrush '#86EFAC'
+                    $schemaText.Foreground = New-FfWpfBrush '#15803D'
                 }
                 return
             }
@@ -2144,12 +2143,12 @@ function global:Show-FfWpfNotionWritePreviewDialog {
                 } else {
                     'Baza: ' + [string]$insRes.title + ' (brak dodatkowych kolumn).'
                 }
-                $schemaText.Foreground = New-FfWpfBrush '#A5F3FC'
+                $schemaText.Foreground = New-FfWpfBrush '#0F766E'
             }
         } catch {
             if ($null -ne $schemaText) {
                 $schemaText.Text = 'B' + [char]0x0142 + [char]0x0105 + 'd odczytu kolumn: ' + [string]$_.Exception.Message
-                $schemaText.Foreground = New-FfWpfBrush '#FCA5A5'
+                $schemaText.Foreground = New-FfWpfBrush '#B4232A'
             }
         }
     }.GetNewClosure()
@@ -2236,14 +2235,14 @@ function global:New-FfWpfMemoryTimelineWindow {
         MinWidth="560"
         MinHeight="420"
         WindowStartupLocation="CenterScreen"
-        Background="#111327"
-        Foreground="#F4F5FA"
+        Background="#F7F7FA"
+        Foreground="#14141C"
         FontFamily="Segoe UI">
   <Window.Resources>
     <Style x:Key="FfMemBtn" TargetType="Button">
-      <Setter Property="Foreground" Value="#F4F5FA"/>
-      <Setter Property="Background" Value="#252745"/>
-      <Setter Property="BorderBrush" Value="#464972"/>
+      <Setter Property="Foreground" Value="#14141C"/>
+      <Setter Property="Background" Value="#FFFFFF"/>
+      <Setter Property="BorderBrush" Value="#D2D2DD"/>
       <Setter Property="BorderThickness" Value="1"/>
       <Setter Property="Padding" Value="11,6"/>
       <Setter Property="Margin" Value="0,0,8,0"/>
@@ -2258,8 +2257,8 @@ function global:New-FfWpfMemoryTimelineWindow {
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="bd" Property="Background" Value="#363965"/>
-                <Setter TargetName="bd" Property="BorderBrush" Value="#8F6EFF"/>
+                <Setter TargetName="bd" Property="Background" Value="#D2D2DD"/>
+                <Setter TargetName="bd" Property="BorderBrush" Value="#5830C7"/>
               </Trigger>
               <Trigger Property="IsEnabled" Value="False">
                 <Setter TargetName="bd" Property="Opacity" Value="0.45"/>
@@ -2270,8 +2269,8 @@ function global:New-FfWpfMemoryTimelineWindow {
       </Setter>
     </Style>
     <Style x:Key="FfMemPrimaryBtn" BasedOn="{StaticResource FfMemBtn}" TargetType="Button">
-      <Setter Property="Background" Value="#6D4AD8"/>
-      <Setter Property="BorderBrush" Value="#9B7BFF"/>
+      <Setter Property="Background" Value="#6A3DE8"/>
+      <Setter Property="BorderBrush" Value="#5830C7"/>
       <Setter Property="Foreground" Value="#FFFFFF"/>
     </Style>
     __FF_MEM_STYLES__
@@ -2284,14 +2283,14 @@ function global:New-FfWpfMemoryTimelineWindow {
       <RowDefinition Height="Auto"/>
     </Grid.RowDefinitions>
     <StackPanel Grid.Row="0" Margin="0,0,0,10">
-      <TextBlock x:Name="MemTitle" Text="O&#x015B; czasu bie&#x017C;&#x0105;cego spotkania (tylko w pami&#x0119;ci)" Foreground="#F4F5FA" FontSize="16" FontWeight="SemiBold"/>
-      <TextBlock x:Name="MemStatsText" Text="" Foreground="#A2A7C8" FontSize="12" Margin="0,3,0,0" TextWrapping="Wrap"/>
+      <TextBlock x:Name="MemTitle" Text="O&#x015B; czasu bie&#x017C;&#x0105;cego spotkania (tylko w pami&#x0119;ci)" Foreground="#14141C" FontSize="16" FontWeight="SemiBold"/>
+      <TextBlock x:Name="MemStatsText" Text="" Foreground="#6B6B80" FontSize="12" Margin="0,3,0,0" TextWrapping="Wrap"/>
     </StackPanel>
     <Grid Grid.Row="1" Margin="0,0,0,10">
-      <TextBox x:Name="MemSearchBox" Background="#17192D" Foreground="#F4F5FA" CaretBrush="#A88BFF" BorderBrush="#464972" BorderThickness="1" Padding="9,6" FontSize="12.5"/>
-      <TextBlock x:Name="MemSearchPh" Text="Filtruj wypowiedzi po frazie lub osobie..." Foreground="#7D82A8" FontSize="12" Margin="11,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+      <TextBox x:Name="MemSearchBox" Background="#FFFFFF" Foreground="#14141C" CaretBrush="#5830C7" BorderBrush="#D2D2DD" BorderThickness="1" Padding="9,6" FontSize="12.5"/>
+      <TextBlock x:Name="MemSearchPh" Text="Filtruj wypowiedzi po frazie lub osobie..." Foreground="#6B6B80" FontSize="12" Margin="11,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
     </Grid>
-    <ListBox x:Name="MemListBox" Grid.Row="2" Background="#14162B" Foreground="#ECEDFA" BorderBrush="#2E3258" BorderThickness="1" Padding="6" FontSize="12.5" ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
+    <ListBox x:Name="MemListBox" Grid.Row="2" Background="#F7F7FA" Foreground="#14141C" BorderBrush="#E4E4EC" BorderThickness="1" Padding="6" FontSize="12.5" ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
     <Grid Grid.Row="3" Margin="0,12,0,0">
       <WrapPanel Orientation="Horizontal" HorizontalAlignment="Left">
         <Button x:Name="MemRefreshBtn" Style="{StaticResource FfMemBtn}" Content="Od&#x015B;wie&#x017C; teraz"/>
@@ -2304,11 +2303,11 @@ function global:New-FfWpfMemoryTimelineWindow {
   </Grid>
 </Window>
 '@
-    $xaml = $xaml.Replace('__FF_MEM_STYLES__', (Get-FfWpfDarkControlStylesXaml))
+    $xaml = $xaml.Replace('__FF_MEM_STYLES__', (Get-FfWpfLightControlStylesXaml))
     $reader = New-Object System.Xml.XmlNodeReader ([xml]$xaml)
     $win = [Windows.Markup.XamlReader]::Load($reader)
     try { [System.Windows.Forms.Integration.ElementHost]::EnableModelessKeyboardInterop($win) } catch {}
-    Set-FfWpfWindowDarkChrome -Window $win
+    Set-FfWpfWindowDarkChrome -Window $win -Light
     if (Get-Command Set-FfWpfClampWindowToScreen -CommandType Function -ErrorAction SilentlyContinue) {
         Set-FfWpfClampWindowToScreen -Window $win -MinW 500 -MinH 360
     }
@@ -2326,11 +2325,11 @@ function global:New-FfWpfMemoryTimelineWindow {
 
     $win.Title = 'FF Assistant ' + [char]0x2014 + ' Pami' + [char]0x0119 + [char]0x0107 + ' spotkania (RAM)'
     $titleTb.Text = 'O' + [char]0x015B + ' czasu bie' + [char]0x017C + [char]0x0105 + 'cego spotkania (wy' + [char]0x0142 + [char]0x0105 + 'cznie w RAM)'
-    Set-FfWpfBtnIconText -Button $refreshBtn -IconName 'refresh' -Text ('Od' + [char]0x015B + 'wie' + [char]0x017C + ' teraz (0 API)') -IconHex '#C4B5FD' -IconSize 11.5
-    Set-FfWpfBtnIconText -Button $deleteBtn -IconName 'close' -Text ('Usu' + [char]0x0144 + ' zaznaczon' + [char]0x0105) -IconHex '#FCA5A5' -IconSize 11
-    Set-FfWpfBtnIconText -Button $resetBtn -IconName 'undo' -Text 'Resetuj RAM' -IconHex '#C4B5FD' -IconSize 11
+    Set-FfWpfBtnIconText -Button $refreshBtn -IconName 'refresh' -Text ('Od' + [char]0x015B + 'wie' + [char]0x017C + ' teraz (0 API)') -IconHex '#5830C7' -IconSize 11.5
+    Set-FfWpfBtnIconText -Button $deleteBtn -IconName 'close' -Text ('Usu' + [char]0x0144 + ' zaznaczon' + [char]0x0105) -IconHex '#B4232A' -IconSize 11
+    Set-FfWpfBtnIconText -Button $resetBtn -IconName 'undo' -Text 'Resetuj RAM' -IconHex '#5830C7' -IconSize 11
     Set-FfWpfBtnIconText -Button $wrapBtn -IconName 'book' -Text 'Podsumuj spotkanie' -IconHex '#FFFFFF' -IconSize 11.5
-    Set-FfWpfBtnIconText -Button $closeBtn -IconName 'close' -Text 'Zamknij' -IconHex '#C8CCE6' -IconSize 11
+    Set-FfWpfBtnIconText -Button $closeBtn -IconName 'close' -Text 'Zamknij' -IconHex '#55556A' -IconSize 11
 
     if ($null -eq $OnRefreshNow) { $refreshBtn.Visibility = [System.Windows.Visibility]::Collapsed }
     if ($null -eq $OnRunWrapUp) { $wrapBtn.Visibility = [System.Windows.Visibility]::Collapsed }
@@ -2430,14 +2429,14 @@ function global:Show-FfWpfClipboardActionDialog {
         MinHeight="400"
         WindowStartupLocation="CenterOwner"
         ShowInTaskbar="False"
-        Background="#111327"
-        Foreground="#F4F5FA"
+        Background="#F7F7FA"
+        Foreground="#14141C"
         FontFamily="Segoe UI">
   <Window.Resources>
     <Style x:Key="FfCbBtn" TargetType="Button">
-      <Setter Property="Foreground" Value="#F4F5FA"/>
-      <Setter Property="Background" Value="#252745"/>
-      <Setter Property="BorderBrush" Value="#464972"/>
+      <Setter Property="Foreground" Value="#14141C"/>
+      <Setter Property="Background" Value="#FFFFFF"/>
+      <Setter Property="BorderBrush" Value="#D2D2DD"/>
       <Setter Property="BorderThickness" Value="1"/>
       <Setter Property="Padding" Value="12,6"/>
       <Setter Property="Margin" Value="0,0,8,6"/>
@@ -2452,8 +2451,8 @@ function global:Show-FfWpfClipboardActionDialog {
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="bd" Property="Background" Value="#363965"/>
-                <Setter TargetName="bd" Property="BorderBrush" Value="#8F6EFF"/>
+                <Setter TargetName="bd" Property="Background" Value="#D2D2DD"/>
+                <Setter TargetName="bd" Property="BorderBrush" Value="#5830C7"/>
               </Trigger>
               <Trigger Property="IsEnabled" Value="False">
                 <Setter TargetName="bd" Property="Opacity" Value="0.45"/>
@@ -2464,8 +2463,8 @@ function global:Show-FfWpfClipboardActionDialog {
       </Setter>
     </Style>
     <Style x:Key="FfCbPrimaryBtn" BasedOn="{StaticResource FfCbBtn}" TargetType="Button">
-      <Setter Property="Background" Value="#6D4AD8"/>
-      <Setter Property="BorderBrush" Value="#9B7BFF"/>
+      <Setter Property="Background" Value="#6A3DE8"/>
+      <Setter Property="BorderBrush" Value="#5830C7"/>
       <Setter Property="Foreground" Value="#FFFFFF"/>
     </Style>
     __FF_CB_STYLES__
@@ -2478,12 +2477,12 @@ function global:Show-FfWpfClipboardActionDialog {
       <RowDefinition Height="Auto"/>
     </Grid.RowDefinitions>
     <StackPanel Grid.Row="0" Margin="0,0,0,10">
-      <TextBlock x:Name="CbHeader" Text="Przetworz tekst poza spotkaniem" Foreground="#F4F5FA" FontSize="15.5" FontWeight="SemiBold"/>
-      <TextBlock x:Name="CbSourceInfo" Text="" Foreground="#A2A7C8" FontSize="12" Margin="0,3,0,0" TextWrapping="Wrap"/>
+      <TextBlock x:Name="CbHeader" Text="Przetworz tekst poza spotkaniem" Foreground="#14141C" FontSize="15.5" FontWeight="SemiBold"/>
+      <TextBlock x:Name="CbSourceInfo" Text="" Foreground="#6B6B80" FontSize="12" Margin="0,3,0,0" TextWrapping="Wrap"/>
     </StackPanel>
-    <TextBox x:Name="CbTextBox" Grid.Row="1" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Background="#14162B" Foreground="#F4F5FA" CaretBrush="#A88BFF" BorderBrush="#393D6B" BorderThickness="1" Padding="10,8" FontSize="12.5" Margin="0,0,0,12"/>
+    <TextBox x:Name="CbTextBox" Grid.Row="1" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Background="#F7F7FA" Foreground="#14141C" CaretBrush="#5830C7" BorderBrush="#D2D2DD" BorderThickness="1" Padding="10,8" FontSize="12.5" Margin="0,0,0,12"/>
     <StackPanel Grid.Row="2" Margin="0,0,0,10">
-      <TextBlock x:Name="CbCmdHdr" Text="Wybierz akcje 1 kliknieciem:" Foreground="#C4B5FD" FontSize="11.5" FontWeight="SemiBold" Margin="0,0,0,6"/>
+      <TextBlock x:Name="CbCmdHdr" Text="Wybierz akcje 1 kliknieciem:" Foreground="#5830C7" FontSize="11.5" FontWeight="SemiBold" Margin="0,0,0,6"/>
       <WrapPanel x:Name="CbCommandButtons" Orientation="Horizontal"/>
       <Grid Margin="0,4,0,0">
         <Grid.ColumnDefinitions>
@@ -2491,8 +2490,8 @@ function global:Show-FfWpfClipboardActionDialog {
           <ColumnDefinition Width="Auto"/>
           <ColumnDefinition Width="Auto"/>
         </Grid.ColumnDefinitions>
-        <TextBox x:Name="CbAdHocBox" Grid.Column="0" Background="#17192D" Foreground="#F4F5FA" CaretBrush="#A88BFF" BorderBrush="#464972" BorderThickness="1" Padding="8,6" Margin="0,0,8,0"/>
-        <CheckBox x:Name="CbNotionChk" Grid.Column="1" Content="+ Notion" Foreground="#DFD6FF" VerticalAlignment="Center" Margin="0,0,8,0"/>
+        <TextBox x:Name="CbAdHocBox" Grid.Column="0" Background="#FFFFFF" Foreground="#14141C" CaretBrush="#5830C7" BorderBrush="#D2D2DD" BorderThickness="1" Padding="8,6" Margin="0,0,8,0"/>
+        <CheckBox x:Name="CbNotionChk" Grid.Column="1" Content="+ Notion" Foreground="#5830C7" VerticalAlignment="Center" Margin="0,0,8,0"/>
         <Button x:Name="CbSendAdHocBtn" Grid.Column="2" Style="{StaticResource FfCbPrimaryBtn}" Content="Wy&#x015B;lij w&#x0142;asne" Margin="0"/>
       </Grid>
     </StackPanel>
@@ -2500,11 +2499,11 @@ function global:Show-FfWpfClipboardActionDialog {
   </Grid>
 </Window>
 '@
-    $xaml = $xaml.Replace('__FF_CB_STYLES__', (Get-FfWpfDarkControlStylesXaml))
+    $xaml = $xaml.Replace('__FF_CB_STYLES__', (Get-FfWpfLightControlStylesXaml))
     $reader = New-Object System.Xml.XmlNodeReader ([xml]$xaml)
     $win = [Windows.Markup.XamlReader]::Load($reader)
     try { [System.Windows.Forms.Integration.ElementHost]::EnableModelessKeyboardInterop($win) } catch {}
-    Set-FfWpfWindowDarkChrome -Window $win
+    Set-FfWpfWindowDarkChrome -Window $win -Light
     Set-FfWpfDialogOwner -Window $win -Owner $OwnerForm
     if (Get-Command Set-FfWpfClampWindowToScreen -CommandType Function -ErrorAction SilentlyContinue) {
         Set-FfWpfClampWindowToScreen -Window $win -MinW 460 -MinH 360 -OwnerWindow $OwnerForm
@@ -2527,7 +2526,7 @@ function global:Show-FfWpfClipboardActionDialog {
     $cmdHdr.Text = 'Wybierz polecenie 1 klikni' + [char]0x0119 + 'ciem lub wpisz w' + [char]0x0142 + 'asne pytanie:'
     $textBox.Text = $InitialText
     Set-FfWpfBtnIconText -Button $sendBtn -IconName 'send' -Text ('Wy' + [char]0x015B + 'lij w' + [char]0x0142 + 'asne') -IconHex '#FFFFFF' -IconSize 11.5
-    Set-FfWpfBtnIconText -Button $cancelBtn -IconName 'close' -Text 'Anuluj' -IconHex '#C8CCE6' -IconSize 11
+    Set-FfWpfBtnIconText -Button $cancelBtn -IconName 'close' -Text 'Anuluj' -IconHex '#55556A' -IconSize 11
 
     $cbRes = [pscustomobject]@{ Result = [pscustomobject]@{ Accepted = $false } }
     $cmdStyle = $win.TryFindResource('FfCbBtn')
@@ -2606,14 +2605,14 @@ function global:New-FfWpfProductivityWindow {
         MinWidth="660"
         MinHeight="500"
         WindowStartupLocation="CenterScreen"
-        Background="#111327"
-        Foreground="#F4F5FA"
+        Background="#F7F7FA"
+        Foreground="#14141C"
         FontFamily="Segoe UI">
   <Window.Resources>
     <Style x:Key="FfPrBtn" TargetType="Button">
-      <Setter Property="Foreground" Value="#F4F5FA"/>
-      <Setter Property="Background" Value="#252745"/>
-      <Setter Property="BorderBrush" Value="#464972"/>
+      <Setter Property="Foreground" Value="#14141C"/>
+      <Setter Property="Background" Value="#FFFFFF"/>
+      <Setter Property="BorderBrush" Value="#D2D2DD"/>
       <Setter Property="BorderThickness" Value="1"/>
       <Setter Property="Padding" Value="11,6"/>
       <Setter Property="Margin" Value="0,0,8,0"/>
@@ -2628,8 +2627,8 @@ function global:New-FfWpfProductivityWindow {
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="bd" Property="Background" Value="#363965"/>
-                <Setter TargetName="bd" Property="BorderBrush" Value="#8F6EFF"/>
+                <Setter TargetName="bd" Property="Background" Value="#D2D2DD"/>
+                <Setter TargetName="bd" Property="BorderBrush" Value="#5830C7"/>
               </Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
@@ -2637,8 +2636,8 @@ function global:New-FfWpfProductivityWindow {
       </Setter>
     </Style>
     <Style x:Key="FfPrPrimaryBtn" BasedOn="{StaticResource FfPrBtn}" TargetType="Button">
-      <Setter Property="Background" Value="#6D4AD8"/>
-      <Setter Property="BorderBrush" Value="#9B7BFF"/>
+      <Setter Property="Background" Value="#6A3DE8"/>
+      <Setter Property="BorderBrush" Value="#5830C7"/>
       <Setter Property="Foreground" Value="#FFFFFF"/>
     </Style>
     __FF_PR_STYLES__
@@ -2660,11 +2659,11 @@ function global:New-FfWpfProductivityWindow {
         <RowDefinition Height="Auto"/>
       </Grid.RowDefinitions>
       <StackPanel Grid.Row="0" Grid.ColumnSpan="2">
-        <TextBlock x:Name="PrTitle" Text="Produktywno&#x015B;&#x0107; spotkania" Foreground="#F4F5FA" FontSize="16" FontWeight="SemiBold"/>
-        <TextBlock x:Name="PrMeta" Text="Tryb offline po spotkaniu (bez automatycznego zapisu i wysylki)" Foreground="#B6B8CE" FontSize="11.5" Margin="0,2,0,0"/>
+        <TextBlock x:Name="PrTitle" Text="Produktywno&#x015B;&#x0107; spotkania" Foreground="#14141C" FontSize="16" FontWeight="SemiBold"/>
+        <TextBlock x:Name="PrMeta" Text="Tryb offline po spotkaniu (bez automatycznego zapisu i wysylki)" Foreground="#55556A" FontSize="11.5" Margin="0,2,0,0"/>
       </StackPanel>
       <StackPanel Grid.Row="1" Grid.ColumnSpan="2" Orientation="Horizontal" HorizontalAlignment="Left" Margin="0,10,0,0">
-        <TextBox x:Name="PrSpeakerBox" Width="130" Background="#1C1E38" Foreground="#F4F5FA" BorderBrush="#464972" BorderThickness="1" Padding="6,5" Margin="0,0,6,0" ToolTip="Twoj podpis w transkrypcji (EN Coach i Moje zobowiazania)"/>
+        <TextBox x:Name="PrSpeakerBox" Width="130" Background="#FFFFFF" Foreground="#14141C" BorderBrush="#D2D2DD" BorderThickness="1" Padding="6,5" Margin="0,0,6,0" ToolTip="Twoj podpis w transkrypcji (EN Coach i Moje zobowiazania)"/>
         <ComboBox x:Name="PrLangCombo" Width="90" Margin="0,0,6,0">
           <ComboBoxItem Content="PL" Tag="pl" IsSelected="True"/>
           <ComboBoxItem Content="EN" Tag="en"/>
@@ -2679,7 +2678,7 @@ function global:New-FfWpfProductivityWindow {
       <Button x:Name="PrTabCoachBtn" Style="{StaticResource FfPrBtn}" Content="Angielski i ocena"/>
       <Button x:Name="PrTabClosingBtn" Style="{StaticResource FfPrBtn}" Content="Domykanie" Margin="0"/>
     </WrapPanel>
-    <Border Grid.Row="2" Background="#17192D" BorderBrush="#2E3259" BorderThickness="1" CornerRadius="10" Padding="14">
+    <Border Grid.Row="2" Background="#FFFFFF" BorderBrush="#E4E4EC" BorderThickness="1" CornerRadius="10" Padding="14">
       <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
         <StackPanel x:Name="PrContentPanel"/>
       </ScrollViewer>
@@ -2687,7 +2686,7 @@ function global:New-FfWpfProductivityWindow {
     <Grid Grid.Row="3" Margin="0,12,0,0">
       <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
         <Button x:Name="PrWeeklyBtn" Style="{StaticResource FfPrBtn}" Content="Raport tygodniowy"/>
-        <Button x:Name="PrSaveNotionBtn" Style="{StaticResource FfPrBtn}" Background="#173835" BorderBrush="#2D7A72" Foreground="#CCFBF1" Content="Podglad zapisu Notion"/>
+        <Button x:Name="PrSaveNotionBtn" Style="{StaticResource FfPrBtn}" Background="#ECF8F6" BorderBrush="#A7DCD5" Foreground="#0F766E" Content="Podglad zapisu Notion"/>
         <Button x:Name="PrCopyBtn" Style="{StaticResource FfPrBtn}" Content="Kopiuj widok"/>
       </StackPanel>
       <Button x:Name="PrCloseBtn" Style="{StaticResource FfPrBtn}" HorizontalAlignment="Right" Margin="0" Content="Zamknij"/>
@@ -2695,11 +2694,11 @@ function global:New-FfWpfProductivityWindow {
   </Grid>
 </Window>
 '@
-    $xaml = $xaml.Replace('__FF_PR_STYLES__', (Get-FfWpfDarkControlStylesXaml))
+    $xaml = $xaml.Replace('__FF_PR_STYLES__', (Get-FfWpfLightControlStylesXaml))
     $reader = New-Object System.Xml.XmlNodeReader ([xml]$xaml)
     $win = [Windows.Markup.XamlReader]::Load($reader)
     try { [System.Windows.Forms.Integration.ElementHost]::EnableModelessKeyboardInterop($win) } catch {}
-    Set-FfWpfWindowDarkChrome -Window $win
+    Set-FfWpfWindowDarkChrome -Window $win -Light
     if (Get-Command Set-FfWpfClampWindowToScreen -CommandType Function -ErrorAction SilentlyContinue) {
         Set-FfWpfClampWindowToScreen -Window $win -MinW 600 -MinH 420
     }
@@ -2737,7 +2736,7 @@ function global:New-FfWpfProductivityWindow {
     $metaTb.Text = ('Analiza offline (brak auto-wysy' + [char]0x0142 + 'ki i brak auto-zapisu Notion)' + $(if ($Client) { ' | Klient: ' + $Client } else { '' }))
 
     $addText = {
-        param([string]$Txt, [double]$Size = 12.5, [string]$Hex = '#E2E4F5', [bool]$Bold = $false)
+        param([string]$Txt, [double]$Size = 12.5, [string]$Hex = '#14141C', [bool]$Bold = $false)
         $tb = New-Object System.Windows.Controls.TextBlock
         $tb.Text = $Txt
         $tb.FontSize = $Size
@@ -2761,21 +2760,21 @@ function global:New-FfWpfProductivityWindow {
         }
         $d = $prState.Data
         if ($null -eq $d) {
-            & $addText ('Kliknij "Analizuj offline" powy' + [char]0x017C + 'ej, aby odczyta' + [char]0x0107 + ' bie' + [char]0x017C + [char]0x0105 + 'ce zobowi' + [char]0x0105 + 'zania, ryzyka, follow-up i ocen' + [char]0x0119 + '.') 13 '#B6B8CE' $false
+            & $addText ('Kliknij "Analizuj offline" powy' + [char]0x017C + 'ej, aby odczyta' + [char]0x0107 + ' bie' + [char]0x017C + [char]0x0105 + 'ce zobowi' + [char]0x0105 + 'zania, ryzyka, follow-up i ocen' + [char]0x0119 + '.') 13 '#55556A' $false
             return
         }
         $linesOut = New-Object Collections.Generic.List[string]
         if ($prState.ActiveTab -ceq 'commitments') {
             $items = if ($null -ne $d.commitmentsView -and $null -ne $d.commitmentsView.items) { @($d.commitmentsView.items) } else { @() }
-            & $addText ('Zobowi' + [char]0x0105 + 'zania (' + $items.Count + ')') 14 '#EDE9FE' $true
-            if ($items.Count -eq 0) { & $addText ('Brak wykrytych zobowi' + [char]0x0105 + 'za' + [char]0x0144 + '.') 12.5 '#9BA0C4' $false }
+            & $addText ('Zobowi' + [char]0x0105 + 'zania (' + $items.Count + ')') 14 '#14141C' $true
+            if ($items.Count -eq 0) { & $addText ('Brak wykrytych zobowi' + [char]0x0105 + 'za' + [char]0x0144 + '.') 12.5 '#6B6B80' $false }
             foreach ($it in $items) {
                 $dirLbl = switch ([string]$it.direction) { 'mine' { 'Moje' } 'others' { 'Oczekuj' + [char]0x0119 } default { 'Nieprzypisane' } }
                 $ownLbl = if ($it.owner) { [string]$it.owner } else { 'do potwierdzenia' }
                 $dlLbl = if ($it.deadline) { [string]$it.deadline } else { 'do potwierdzenia' }
                 $line = ('[' + $dirLbl + '] ' + [string]$it.task + ' | w' + [char]0x0142 + 'a' + [char]0x015B + 'ciciel: ' + $ownLbl + ' | termin: ' + $dlLbl + ' | status: ' + [string]$it.status)
                 [void]$linesOut.Add($line)
-                & $addText $line 12.5 '#E2E4F5' $false
+                & $addText $line 12.5 '#14141C' $false
             }
             $pendingDl = if ($null -ne $d.commitmentsView -and $null -ne $d.commitmentsView.pendingDeadlineChanges) { @($d.commitmentsView.pendingDeadlineChanges) } else { @() }
             foreach ($pd in $pendingDl) {
@@ -2784,7 +2783,7 @@ function global:New-FfWpfProductivityWindow {
                 $row.Margin = [System.Windows.Thickness]::new(0, 4, 0, 6)
                 $lbl = New-Object System.Windows.Controls.TextBlock
                 $lbl.Text = ('Zmiana terminu (' + [string]$pd.previousDeadline + ' -> ' + [string]$pd.proposedDeadline + '): ' + [string]$pd.task)
-                $lbl.Foreground = New-FfWpfBrush '#FBD38D'
+                $lbl.Foreground = New-FfWpfBrush '#8A5000'
                 $lbl.VerticalAlignment = 'Center'
                 $lbl.Margin = [System.Windows.Thickness]::new(0, 0, 8, 0)
                 [void]$row.Children.Add($lbl)
@@ -2797,24 +2796,24 @@ function global:New-FfWpfProductivityWindow {
             }
         } elseif ($prState.ActiveTab -ceq 'risks') {
             $rItems = if ($null -ne $d.risks -and $null -ne $d.risks.items) { @($d.risks.items) } else { @() }
-            & $addText ('Risk Radar (' + $rItems.Count + ')') 14 '#EDE9FE' $true
-            if ($rItems.Count -eq 0) { & $addText 'Brak wykrytych ryzyk i blokerow.' 12.5 '#9BA0C4' $false }
+            & $addText ('Risk Radar (' + $rItems.Count + ')') 14 '#14141C' $true
+            if ($rItems.Count -eq 0) { & $addText 'Brak wykrytych ryzyk i blokerow.' 12.5 '#6B6B80' $false }
             foreach ($rx in $rItems) {
                 $crTag = if ($rx.crCandidate -eq $true) { ' [CR]' } else { '' }
                 $ln = ('[' + [string]$rx.category + '/' + [string]$rx.kind + $crTag + '] ' + [string]$rx.evidence + ' -> Pytanie: ' + [string]$rx.question)
                 [void]$linesOut.Add($ln)
-                & $addText $ln 12.5 '#FBD38D' $false
+                & $addText $ln 12.5 '#8A5000' $false
             }
         } elseif ($prState.ActiveTab -ceq 'followup') {
             $fu = $d.followUp
-            & $addText 'Szkic maila follow-up (edycja lokalna)' 14 '#EDE9FE' $true
+            & $addText 'Szkic maila follow-up (edycja lokalna)' 14 '#14141C' $true
             $mailBox = New-Object System.Windows.Controls.TextBox
             $mailBox.AcceptsReturn = $true
             $mailBox.TextWrapping = 'Wrap'
             $mailBox.MinHeight = 150
-            $mailBox.Background = New-FfWpfBrush '#13152A'
-            $mailBox.Foreground = New-FfWpfBrush '#F4F5FA'
-            $mailBox.BorderBrush = New-FfWpfBrush '#464972'
+            $mailBox.Background = New-FfWpfBrush '#F7F7FA'
+            $mailBox.Foreground = New-FfWpfBrush '#14141C'
+            $mailBox.BorderBrush = New-FfWpfBrush '#D2D2DD'
             $mailBox.Padding = [System.Windows.Thickness]::new(8)
             $mailBox.Margin = [System.Windows.Thickness]::new(0, 0, 0, 10)
             $mailText = if ($prState.EmailDraftText) { $prState.EmailDraftText } elseif ($null -ne $fu.emailDraft) { [string]$fu.emailDraft.body } else { '' }
@@ -2824,62 +2823,62 @@ function global:New-FfWpfProductivityWindow {
             [void]$contentPanel.Children.Add($mailBox)
             [void]$linesOut.Add($mailText)
 
-            & $addText 'Proponowane zmiany do Notion (zaznacz sekcje do podgladu zapisu):' 13 '#EDE9FE' $true
+            & $addText 'Proponowane zmiany do Notion (zaznacz sekcje do podgladu zapisu):' 13 '#14141C' $true
             $upds = if ($null -ne $fu -and $null -ne $fu.notionUpdates) { @($fu.notionUpdates) } else { @() }
             foreach ($u in $upds) {
                 $cb = New-Object System.Windows.Controls.CheckBox
                 $cb.Content = [string]$u.section
-                $cb.Foreground = New-FfWpfBrush '#E2E4F5'
+                $cb.Foreground = New-FfWpfBrush '#14141C'
                 $cb.IsChecked = $prState.ApprovedUpdates.ContainsKey([string]$u.id)
                 $cb.Margin = [System.Windows.Thickness]::new(0, 4, 0, 2)
                 $cb.Tag = @{ state = $prState; id = [string]$u.id; after = [string]$u.after }
                 $cb.Add_Checked({ param($s,$e); $null = $e; if ($null -ne $s.Tag.state) { $s.Tag.state.ApprovedUpdates[$s.Tag.id] = $s.Tag.after } }.GetNewClosure())
                 $cb.Add_Unchecked({ param($s,$e); $null = $e; if ($null -ne $s.Tag.state) { $s.Tag.state.ApprovedUpdates.Remove($s.Tag.id) } }.GetNewClosure())
                 [void]$contentPanel.Children.Add($cb)
-                & $addText ([string]$u.diffMarkdown) 11.5 '#B6B8CE' $false
+                & $addText ([string]$u.diffMarkdown) 11.5 '#55556A' $false
             }
         } elseif ($prState.ActiveTab -ceq 'coach') {
             $eng = $d.english
             if ($null -ne $eng) {
-                & $addText ('Angielski: ' + [string]$eng.summaryPl) 13.5 '#EDE9FE' $true
+                & $addText ('Angielski: ' + [string]$eng.summaryPl) 13.5 '#14141C' $true
                 foreach ($f in @($eng.findings)) {
                     $fn = ('[' + [string]$f.category + '] "' + [string]$f.original + '" -> "' + [string]$f.improved + '" | ' + [string]$f.explanationPl)
                     [void]$linesOut.Add($fn)
-                    & $addText $fn 12 '#C4F1F9' $false
+                    & $addText $fn 12 '#0F766E' $false
                 }
                 foreach ($ag in @($eng.asrGlitches)) {
-                    & $addText ('[ASR glitch] "' + [string]$ag.fragment + '" - ' + [string]$ag.explanationPl) 11.5 '#9BA0C4' $false
+                    & $addText ('[ASR glitch] "' + [string]$ag.fragment + '" - ' + [string]$ag.explanationPl) 11.5 '#6B6B80' $false
                 }
             }
             $perf = $d.performance
             if ($null -ne $perf) {
                 $avgTxt = if ($null -ne $perf.averageScore) { [string]$perf.averageScore + '/5' } else { 'brak danych' }
-                & $addText ('Ocena spotkania | ' + [char]0x015B + 'rednia: ' + $avgTxt) 13.5 '#EDE9FE' $true
+                & $addText ('Ocena spotkania | ' + [char]0x015B + 'rednia: ' + $avgTxt) 13.5 '#14141C' $true
                 foreach ($prop in $perf.rubric.PSObject.Properties) {
                     $rv = $prop.Value
                     $sc = if ($null -ne $rv.score) { [string]$rv.score + '/5' } else { 'n/d' }
                     $rl = ($prop.Name + ': ' + $sc + ' - ' + [string]$rv.note)
                     [void]$linesOut.Add($rl)
-                    & $addText $rl 12 '#E2E4F5' $false
+                    & $addText $rl 12 '#14141C' $false
                 }
             }
             if ($null -ne $prState.Weekly) {
-                & $addText ('Raport tygodniowy (' + [string]$prState.Weekly.performanceWeekly.meetingsAnalyzed + ' spotkan):') 13.5 '#C4B5FD' $true
+                & $addText ('Raport tygodniowy (' + [string]$prState.Weekly.performanceWeekly.meetingsAnalyzed + ' spotkan):') 13.5 '#5830C7' $true
                 foreach ($wa in @($prState.Weekly.performanceWeekly.weeklyActions)) {
-                    & $addText ('- ' + [string]$wa.action) 12 '#E2E4F5' $false
+                    & $addText ('- ' + [string]$wa.action) 12 '#14141C' $false
                 }
             }
         } elseif ($prState.ActiveTab -ceq 'closing') {
             $cl = $d.closing
-            & $addText 'Domykanie spotkania' 14 '#EDE9FE' $true
+            & $addText 'Domykanie spotkania' 14 '#14141C' $true
             $timerRow = New-Object System.Windows.Controls.StackPanel
             $timerRow.Orientation = 'Horizontal'
             $timerRow.Margin = [System.Windows.Thickness]::new(0, 4, 0, 10)
             $minBox = New-Object System.Windows.Controls.TextBox
             $minBox.Width = 54
             $minBox.Text = '30'
-            $minBox.Background = New-FfWpfBrush '#13152A'
-            $minBox.Foreground = New-FfWpfBrush '#F4F5FA'
+            $minBox.Background = New-FfWpfBrush '#F7F7FA'
+            $minBox.Foreground = New-FfWpfBrush '#14141C'
             $minBox.Margin = [System.Windows.Thickness]::new(0, 0, 8, 0)
             $setTimerBtn = New-Object System.Windows.Controls.Button
             $setTimerBtn.Content = 'Ustaw alarm T-5/2 min'
@@ -2898,7 +2897,7 @@ function global:New-FfWpfProductivityWindow {
             [void]$timerRow.Children.Add($minBox); [void]$timerRow.Children.Add($setTimerBtn); [void]$timerRow.Children.Add($chkNowBtn)
             [void]$contentPanel.Children.Add($timerRow)
             if ($null -ne $cl) {
-                & $addText ([string]$cl.markdown) 12.5 '#E2E4F5' $false
+                & $addText ([string]$cl.markdown) 12.5 '#14141C' $false
                 [void]$linesOut.Add([string]$cl.markdown)
             }
         }

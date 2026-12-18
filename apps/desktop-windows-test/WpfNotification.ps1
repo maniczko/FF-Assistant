@@ -337,15 +337,16 @@ function global:Set-FfWpfNotionRefChipContent {
         [Parameter(Mandatory=$true)][System.Windows.Controls.Button]$Button,
         [Parameter(Mandatory=$true)][string]$TagText,
         [Parameter(Mandatory=$true)][string]$TitleText,
-        [double]$FontSize = 10.5
+        [double]$FontSize = 10.5,
+        [switch]$Light
     )
     $sp = New-Object System.Windows.Controls.StackPanel
     $sp.Orientation = [System.Windows.Controls.Orientation]::Horizontal
     $sp.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
 
     $tagBd = New-Object System.Windows.Controls.Border
-    $tagBd.Background = New-FfWpfBrush '#143B47'
-    $tagBd.BorderBrush = New-FfWpfBrush '#2B7A8E'
+    $tagBd.Background = New-FfWpfBrush $(if ($Light) { '#ECF8F6' } else { '#143B47' })
+    $tagBd.BorderBrush = New-FfWpfBrush $(if ($Light) { '#A7DCD5' } else { '#2B7A8E' })
     $tagBd.BorderThickness = New-Object System.Windows.Thickness(1)
     $tagBd.CornerRadius = New-Object System.Windows.CornerRadius(3)
     $tagBd.Padding = New-Object System.Windows.Thickness(4, 0.5, 4, 0.5)
@@ -354,7 +355,7 @@ function global:Set-FfWpfNotionRefChipContent {
 
     $tagTb = New-Object System.Windows.Controls.TextBlock
     $tagTb.Text = $TagText
-    $tagTb.Foreground = New-FfWpfBrush '#5EEAD4'
+    $tagTb.Foreground = New-FfWpfBrush $(if ($Light) { '#0F766E' } else { '#5EEAD4' })
     $tagTb.FontFamily = Get-FfWpfConsolasFont
     $tagTb.FontSize = [Math]::Max(9.0, $FontSize - 1.0)
     $tagTb.FontWeight = [System.Windows.FontWeights]::SemiBold
@@ -364,12 +365,12 @@ function global:Set-FfWpfNotionRefChipContent {
 
     $titleTb = New-Object System.Windows.Controls.TextBlock
     $titleTb.Text = $TitleText
-    $titleTb.Foreground = New-FfWpfBrush '#CBEAE6'
+    $titleTb.Foreground = New-FfWpfBrush $(if ($Light) { '#3C3C4C' } else { '#CBEAE6' })
     $titleTb.FontSize = $FontSize
     $titleTb.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
     [void]$sp.Children.Add($titleTb)
 
-    $extIcon = New-FfWpfIconPath -Name 'external' -Size ([Math]::Max(8.5, $FontSize - 1.5)) -BrushHex '#5EEAD4' -StrokeThickness 1.65
+    $extIcon = New-FfWpfIconPath -Name 'external' -Size ([Math]::Max(8.5, $FontSize - 1.5)) -BrushHex $(if ($Light) { '#0F766E' } else { '#5EEAD4' }) -StrokeThickness 1.65
     if ($null -ne $extIcon) {
         $extIcon.Margin = New-Object System.Windows.Thickness(5, 0, 1, 0)
         $extIcon.Opacity = 0.82
@@ -495,13 +496,135 @@ function global:Get-FfWpfDarkControlStylesXaml {
 '@
 }
 
+# Same controls in the shell palette: embedded modules and dialogs follow the light main window;
+# only the hint card stays a dark overlay (it keeps Get-FfWpfDarkControlStylesXaml).
+function global:Get-FfWpfLightControlStylesXaml {
+    return @'
+    <Style TargetType="ScrollBar">
+      <Setter Property="Width" Value="8"/>
+      <Setter Property="MinWidth" Value="8"/>
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ScrollBar">
+            <Grid Background="Transparent" Margin="2,4,2,4">
+              <Track x:Name="PART_Track" IsDirectionReversed="True">
+                <Track.Thumb>
+                  <Thumb>
+                    <Thumb.Template>
+                      <ControlTemplate TargetType="Thumb">
+                        <Border x:Name="thumbBd" Background="#B4B1CA" CornerRadius="4"/>
+                        <ControlTemplate.Triggers>
+                          <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="thumbBd" Property="Background" Value="#6A3DE8"/>
+                          </Trigger>
+                        </ControlTemplate.Triggers>
+                      </ControlTemplate>
+                    </Thumb.Template>
+                  </Thumb>
+                </Track.Thumb>
+              </Track>
+            </Grid>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style TargetType="ComboBoxItem">
+      <Setter Property="Foreground" Value="#3C3C4C"/>
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Padding" Value="9,6"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ComboBoxItem">
+            <Border x:Name="itemBd" Background="{TemplateBinding Background}" CornerRadius="6" Padding="{TemplateBinding Padding}" Margin="1">
+              <ContentPresenter VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsHighlighted" Value="True">
+                <Setter TargetName="itemBd" Property="Background" Value="#F4F1FF"/>
+                <Setter Property="Foreground" Value="#14141C"/>
+              </Trigger>
+              <Trigger Property="IsSelected" Value="True">
+                <Setter TargetName="itemBd" Property="Background" Value="#EFE9FF"/>
+                <Setter Property="Foreground" Value="#14141C"/>
+                <Setter Property="FontWeight" Value="SemiBold"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style TargetType="ComboBox">
+      <Setter Property="Foreground" Value="#14141C"/>
+      <Setter Property="Background" Value="#FFFFFF"/>
+      <Setter Property="BorderBrush" Value="#D2D2DD"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="Padding" Value="10,5"/>
+      <Setter Property="MinHeight" Value="30"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="SnapsToDevicePixels" Value="True"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ComboBox">
+            <Grid>
+              <Border x:Name="comboBd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8"/>
+              <ContentPresenter x:Name="ContentSite" IsHitTestVisible="False" Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}" Margin="10,0,28,0" VerticalAlignment="Center" HorizontalAlignment="Left"/>
+              <TextBox x:Name="PART_EditableTextBox" Visibility="Hidden" Background="Transparent" Foreground="#14141C" CaretBrush="#5830C7" SelectionBrush="#6A3DE8" BorderThickness="0" Padding="6,2,0,2" Margin="4,0,28,0" VerticalAlignment="Center" Focusable="True" IsReadOnly="{TemplateBinding IsReadOnly}"/>
+              <ToggleButton x:Name="ToggleBtn" Focusable="False" ClickMode="Press" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
+                <ToggleButton.Template>
+                  <ControlTemplate TargetType="ToggleButton">
+                    <Grid Background="Transparent">
+                      <Path Data="M 0 0 L 4.5 4.5 L 9 0" Stroke="#5830C7" StrokeThickness="1.65" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,11,0"/>
+                    </Grid>
+                  </ControlTemplate>
+                </ToggleButton.Template>
+              </ToggleButton>
+              <Popup x:Name="Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}" AllowsTransparency="True" Focusable="False" PopupAnimation="Slide">
+                <Border x:Name="DropDownBorder" MinWidth="{TemplateBinding ActualWidth}" MaxHeight="{TemplateBinding MaxDropDownHeight}" Background="#FFFFFF" BorderBrush="#D2D2DD" BorderThickness="1" CornerRadius="10" Margin="0,4,0,0" Padding="4">
+                  <ScrollViewer SnapsToDevicePixels="True" VerticalScrollBarVisibility="Auto">
+                    <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Contained"/>
+                  </ScrollViewer>
+                </Border>
+              </Popup>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsEditable" Value="True">
+                <Setter TargetName="PART_EditableTextBox" Property="Visibility" Value="Visible"/>
+                <Setter TargetName="ContentSite" Property="Visibility" Value="Hidden"/>
+                <Setter TargetName="ToggleBtn" Property="Width" Value="28"/>
+                <Setter TargetName="ToggleBtn" Property="HorizontalAlignment" Value="Right"/>
+              </Trigger>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="comboBd" Property="Background" Value="#FFFFFF"/>
+                <Setter TargetName="comboBd" Property="BorderBrush" Value="#5830C7"/>
+              </Trigger>
+              <Trigger Property="IsDropDownOpen" Value="True">
+                <Setter TargetName="comboBd" Property="BorderBrush" Value="#5830C7"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter TargetName="comboBd" Property="Opacity" Value="0.55"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+'@
+}
+
 function global:Set-FfWpfWindowDarkChrome {
     param(
         [Parameter(Mandatory=$true)][System.Windows.Window]$Window,
         [int]$CaptionColorRef = 0x001E100F,
         [int]$TextColorRef = 0x00FAF5F4,
-        [int]$BorderColorRef = 0x00522D32
+        [int]$BorderColorRef = 0x00522D32,
+        # Light title bar in the shell palette (white caption, ink text, line border).
+        [switch]$Light
     )
+    if ($Light) { $CaptionColorRef = 0x00FFFFFF; $TextColorRef = 0x001C1414; $BorderColorRef = 0x00ECE4E4 }
     if (-not ('FfDwmChromeWin32' -as [type])) {
         Add-Type -TypeDefinition @'
 using System;
@@ -526,7 +649,7 @@ public static class FfDwmChromeWin32 {
             if ($env:FF_P0_TECHNICAL -eq '1' -and -not [FfDwmChromeWin32]::TryExclude($h)) {
                 $Window.Title = 'P0 - NIE UDOSTEPNIAJ EKRANU'
             }
-            [int]$dark = 1
+            [int]$dark = if ($Light) { 0 } else { 1 }
             [void][FfDwmChromeWin32]::DwmSetWindowAttribute($h, 20, [ref]$dark, 4)
             [void][FfDwmChromeWin32]::DwmSetWindowAttribute($h, 19, [ref]$dark, 4)
             [int]$cap = $CaptionColorRef
@@ -663,7 +786,9 @@ function global:Add-FfInlineRuns {
     param(
         [System.Windows.Controls.TextBlock]$TextBlock,
         [string]$Content,
-        $CodeFgBrush
+        $CodeFgBrush,
+        $StrongBrush = $null,
+        $LinkBrush = $null
     )
     [System.Windows.Media.TextOptions]::SetTextFormattingMode($TextBlock, [System.Windows.Media.TextFormattingMode]::Display)
     foreach ($seg in (ConvertFrom-FfInlineMarkdown $Content)) {
@@ -673,7 +798,7 @@ function global:Add-FfInlineRuns {
                 $link = New-Object System.Windows.Documents.Hyperlink($linkRun)
                 $link.NavigateUri = [Uri]$seg.url
                 $link.ToolTip = [string]$seg.url
-                $link.Foreground = New-FfWpfBrush '#93C5FD'
+                $link.Foreground = if ($null -ne $LinkBrush) { $LinkBrush } else { New-FfWpfBrush '#93C5FD' }
                 $link.Cursor = [System.Windows.Input.Cursors]::Hand
                 $link.Add_RequestNavigate({
                     param($sender, $e)
@@ -692,7 +817,7 @@ function global:Add-FfInlineRuns {
         $run = New-Object System.Windows.Documents.Run($seg.text)
         if ($seg.bold) {
             $run.FontWeight = [System.Windows.FontWeights]::SemiBold
-            $run.Foreground = [System.Windows.Media.Brushes]::White
+            $run.Foreground = if ($null -ne $StrongBrush) { $StrongBrush } else { [System.Windows.Media.Brushes]::White }
         }
         if ($seg.italic) {
             $run.FontStyle = [System.Windows.FontStyles]::Italic
@@ -710,7 +835,9 @@ function global:Set-FfWpfFormattedBody {
         [System.Windows.Controls.StackPanel]$Panel,
         [string]$Text,
         [switch]$FullDocument,
-        [switch]$PlainStream
+        [switch]$PlainStream,
+        # Shell palette for light windows (full result, wrap-up, Knowledge brief); the hint card stays dark.
+        [switch]$Light
     )
     if ([string]::IsNullOrWhiteSpace($Text)) {
         $Panel.Children.Clear()
@@ -718,7 +845,7 @@ function global:Set-FfWpfFormattedBody {
     }
     [System.Windows.Media.TextOptions]::SetTextFormattingMode($Panel, [System.Windows.Media.TextFormattingMode]::Display)
     [System.Windows.Media.TextOptions]::SetTextRenderingMode($Panel, [System.Windows.Media.TextRenderingMode]::ClearType)
-    $whiteBrush = New-FfWpfBrush '#F2F1FA'
+    $whiteBrush = New-FfWpfBrush $(if ($Light) { '#14141C' } else { '#F2F1FA' })
     $baseFontSize = if ($FullDocument) { 14 } else { 13 }
     $bodyLineHeight = if ($FullDocument) { 21.5 } else { 19.5 }
 
@@ -770,22 +897,24 @@ function global:Set-FfWpfFormattedBody {
     }
 
     $Panel.Children.Clear()
-    $headingBrush = New-FfWpfBrush '#E4DAFF'
-    $h1Brush = New-FfWpfBrush '#F5F3FF'
-    $h3Brush = New-FfWpfBrush '#C9BAFF'
-    $accentBarBrush = New-FfWpfBrush '#8F6EFF'
-    $ruleBrush = New-FfWpfBrush '#2F2B4D'
-    $bulletBrush = New-FfWpfBrush '#A78BFA'
-    $subBulletBrush = New-FfWpfBrush '#8E84B8'
-    $numBrush = New-FfWpfBrush '#B794F4'
-    $quoteBg = New-FfWpfBrush '#211D38'
-    $quoteBorder = New-FfWpfBrush '#8F6EFF'
-    $codeBg = New-FfWpfBrush '#111327'
-    $codeBorder = New-FfWpfBrush '#3A3358'
-    $codeFg = New-FfWpfBrush '#C4B5FD'
-    $tblHeaderBg = New-FfWpfBrush '#282542'
-    $tblRowAltBg = New-FfWpfBrush '#1B1D36'
-    $tblBorder = New-FfWpfBrush '#393B60'
+    $headingBrush = New-FfWpfBrush $(if ($Light) { '#14141C' } else { '#E4DAFF' })
+    $h1Brush = New-FfWpfBrush $(if ($Light) { '#14141C' } else { '#F5F3FF' })
+    $h3Brush = New-FfWpfBrush $(if ($Light) { '#3C3C4C' } else { '#C9BAFF' })
+    $accentBarBrush = New-FfWpfBrush $(if ($Light) { '#6A3DE8' } else { '#8F6EFF' })
+    $ruleBrush = New-FfWpfBrush $(if ($Light) { '#E4E4EC' } else { '#2F2B4D' })
+    $bulletBrush = New-FfWpfBrush $(if ($Light) { '#6A3DE8' } else { '#A78BFA' })
+    $subBulletBrush = New-FfWpfBrush $(if ($Light) { '#6B6B80' } else { '#8E84B8' })
+    $numBrush = New-FfWpfBrush $(if ($Light) { '#5830C7' } else { '#B794F4' })
+    $quoteBg = New-FfWpfBrush $(if ($Light) { '#F4F1FF' } else { '#211D38' })
+    $quoteBorder = New-FfWpfBrush $(if ($Light) { '#6A3DE8' } else { '#8F6EFF' })
+    $codeBg = New-FfWpfBrush $(if ($Light) { '#F7F7FA' } else { '#111327' })
+    $codeBorder = New-FfWpfBrush $(if ($Light) { '#E4E4EC' } else { '#3A3358' })
+    $codeFg = New-FfWpfBrush $(if ($Light) { '#5830C7' } else { '#C4B5FD' })
+    $tblHeaderBg = New-FfWpfBrush $(if ($Light) { '#F4F1FF' } else { '#282542' })
+    $tblRowAltBg = New-FfWpfBrush $(if ($Light) { '#F7F7FA' } else { '#1B1D36' })
+    $tblBorder = New-FfWpfBrush $(if ($Light) { '#E4E4EC' } else { '#393B60' })
+    $strongBrush = if ($Light) { New-FfWpfBrush '#14141C' } else { $null }
+    $linkBrush = if ($Light) { New-FfWpfBrush '#1D4ED8' } else { $null }
     $lines = ($Text -replace "\r\n", "`n") -split "`n"
     $i = 0
     $pendingGap = $false
@@ -900,7 +1029,7 @@ function global:Set-FfWpfFormattedBody {
                         $cellText.Foreground = if ($rIdx -eq 0) { $headingBrush } else { $whiteBrush }
                         if ($rIdx -eq 0) { $cellText.FontWeight = [System.Windows.FontWeights]::SemiBold }
                         $val = if ($cIdx -lt $rowCells.Count) { [string]$rowCells[$cIdx] } else { '' }
-                        Add-FfInlineRuns -TextBlock $cellText -Content $val -CodeFgBrush $codeFg
+                        Add-FfInlineRuns -TextBlock $cellText -Content $val -CodeFgBrush $codeFg -StrongBrush $strongBrush -LinkBrush $linkBrush
                         $cellBorder.Child = $cellText
                         [System.Windows.Controls.Grid]::SetRow($cellBorder, $rIdx)
                         [System.Windows.Controls.Grid]::SetColumn($cellBorder, $cIdx)
@@ -928,7 +1057,7 @@ function global:Set-FfWpfFormattedBody {
             }
             $tb.FontWeight = [System.Windows.FontWeights]::SemiBold
             $tb.TextWrapping = [System.Windows.TextWrapping]::Wrap
-            Add-FfInlineRuns -TextBlock $tb -Content $hText -CodeFgBrush $codeFg
+            Add-FfInlineRuns -TextBlock $tb -Content $hText -CodeFgBrush $codeFg -StrongBrush $strongBrush -LinkBrush $linkBrush
             if ($lvl -le 2) {
                 $hGrid = New-Object System.Windows.Controls.Grid
                 $hGrid.Margin = New-Object System.Windows.Thickness(0, $topPad, 0, 4)
@@ -982,7 +1111,7 @@ function global:Set-FfWpfFormattedBody {
                     $qtb.LineHeight = $bodyLineHeight
                     $qtb.TextWrapping = [System.Windows.TextWrapping]::Wrap
                     if ($qi -lt ($qLines.Count - 1)) { $qtb.Margin = New-Object System.Windows.Thickness(0, 0, 0, 3) }
-                    Add-FfInlineRuns -TextBlock $qtb -Content $qLines[$qi] -CodeFgBrush $codeFg
+                    Add-FfInlineRuns -TextBlock $qtb -Content $qLines[$qi] -CodeFgBrush $codeFg -StrongBrush $strongBrush -LinkBrush $linkBrush
                     [void]$qStack.Children.Add($qtb)
                 }
                 $qb.Child = $qStack
@@ -1014,7 +1143,7 @@ function global:Set-FfWpfFormattedBody {
         $tb.FontSize = $baseFontSize
         $tb.LineHeight = $bodyLineHeight
         $tb.TextWrapping = [System.Windows.TextWrapping]::Wrap
-        Add-FfInlineRuns -TextBlock $tb -Content $content -CodeFgBrush $codeFg
+        Add-FfInlineRuns -TextBlock $tb -Content $content -CodeFgBrush $codeFg -StrongBrush $strongBrush -LinkBrush $linkBrush
         if ($isBullet) {
             $grid = New-Object System.Windows.Controls.Grid
             $leftIndent = $indentLevel * 14

@@ -33,8 +33,8 @@ $xaml = @'
         MinWidth="860"
         MinHeight="640"
         WindowStartupLocation="CenterScreen"
-        Background="#0F101E"
-        Foreground="#F4F5FA"
+        Background="#F7F7FA"
+        Foreground="#14141C"
         FontFamily="Segoe UI"
         SnapsToDevicePixels="True"
         UseLayoutRounding="True"
@@ -43,7 +43,7 @@ $xaml = @'
     __FF_ED_DARK_STYLES__
     <Style x:Key="FfEdPrimaryBtn" TargetType="Button">
       <Setter Property="Foreground" Value="#FFFFFF"/>
-      <Setter Property="BorderBrush" Value="#A58BFF"/>
+      <Setter Property="BorderBrush" Value="#5830C7"/>
       <Setter Property="BorderThickness" Value="1"/>
       <Setter Property="Padding" Value="15,7"/>
       <Setter Property="FontSize" Value="12.5"/>
@@ -52,8 +52,8 @@ $xaml = @'
       <Setter Property="Background">
         <Setter.Value>
           <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-            <GradientStop Color="#754CE7" Offset="0"/>
-            <GradientStop Color="#6A45E6" Offset="1"/>
+            <GradientStop Color="#6A3DE8" Offset="0"/>
+            <GradientStop Color="#6A3DE8" Offset="1"/>
           </LinearGradientBrush>
         </Setter.Value>
       </Setter>
@@ -64,8 +64,8 @@ $xaml = @'
               <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
             </Border>
             <ControlTemplate.Triggers>
-              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="bd" Property="BorderBrush" Value="#F1E8FF"/></Trigger>
-              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="bd" Property="Opacity" Value="0.93"/><Setter TargetName="bd" Property="BorderBrush" Value="#C4B2FF"/></Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="bd" Property="BorderBrush" Value="#47289E"/></Trigger>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="bd" Property="Opacity" Value="0.93"/><Setter TargetName="bd" Property="BorderBrush" Value="#5830C7"/></Trigger>
               <Trigger Property="IsPressed" Value="True"><Setter TargetName="bd" Property="Opacity" Value="0.85"/></Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
@@ -73,9 +73,9 @@ $xaml = @'
       </Setter>
     </Style>
     <Style x:Key="FfEdSecBtn" TargetType="Button">
-      <Setter Property="Foreground" Value="#E6E8F7"/>
-      <Setter Property="Background" Value="#1E2038"/>
-      <Setter Property="BorderBrush" Value="#34375C"/>
+      <Setter Property="Foreground" Value="#3C3C4C"/>
+      <Setter Property="Background" Value="#FFFFFF"/>
+      <Setter Property="BorderBrush" Value="#D2D2DD"/>
       <Setter Property="BorderThickness" Value="1"/>
       <Setter Property="Padding" Value="11,6"/>
       <Setter Property="FontSize" Value="12"/>
@@ -88,20 +88,20 @@ $xaml = @'
               <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
             </Border>
             <ControlTemplate.Triggers>
-              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="bd" Property="BorderBrush" Value="#F1E8FF"/></Trigger>
-              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="bd" Property="Background" Value="#2A2D4F"/><Setter TargetName="bd" Property="BorderBrush" Value="#8E6BFF"/></Trigger>
-              <Trigger Property="IsPressed" Value="True"><Setter TargetName="bd" Property="Background" Value="#232645"/></Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="bd" Property="BorderBrush" Value="#47289E"/></Trigger>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="bd" Property="Background" Value="#F4F1FF"/><Setter TargetName="bd" Property="BorderBrush" Value="#5830C7"/></Trigger>
+              <Trigger Property="IsPressed" Value="True"><Setter TargetName="bd" Property="Background" Value="#EFEFF4"/></Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
         </Setter.Value>
       </Setter>
     </Style>
     <Style x:Key="FfEdTextBox" TargetType="TextBox">
-      <Setter Property="Background" Value="#121426"/>
-      <Setter Property="Foreground" Value="#F4F5FA"/>
-      <Setter Property="CaretBrush" Value="#A88BFF"/>
-      <Setter Property="SelectionBrush" Value="#6D4AD8"/>
-      <Setter Property="BorderBrush" Value="#343860"/>
+      <Setter Property="Background" Value="#FFFFFF"/>
+      <Setter Property="Foreground" Value="#14141C"/>
+      <Setter Property="CaretBrush" Value="#5830C7"/>
+      <Setter Property="SelectionBrush" Value="#6A3DE8"/>
+      <Setter Property="BorderBrush" Value="#D2D2DD"/>
       <Setter Property="BorderThickness" Value="1"/>
       <Setter Property="Padding" Value="9,6"/>
       <Setter Property="FontSize" Value="12.5"/>
@@ -112,8 +112,8 @@ $xaml = @'
               <ScrollViewer x:Name="PART_ContentHost" Focusable="False" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Auto"/>
             </Border>
             <ControlTemplate.Triggers>
-              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="tbBd" Property="BorderBrush" Value="#5C529E"/></Trigger>
-              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="tbBd" Property="BorderBrush" Value="#8E6BFF"/></Trigger>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="tbBd" Property="BorderBrush" Value="#CFC3F7"/></Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="tbBd" Property="BorderBrush" Value="#5830C7"/></Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
         </Setter.Value>
@@ -121,32 +121,32 @@ $xaml = @'
     </Style>
     <Style x:Key="FfEdSwitch" TargetType="CheckBox">
       <Setter Property="Cursor" Value="Hand"/>
-      <Setter Property="Foreground" Value="#E6E8F7"/>
+      <Setter Property="Foreground" Value="#3C3C4C"/>
       <Setter Property="FontSize" Value="12.5"/>
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="CheckBox">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-              <Border x:Name="track" Width="36" Height="20" CornerRadius="10" Background="#252846" BorderBrush="#3E426D" BorderThickness="1" Margin="0,0,8,0">
-                <Ellipse x:Name="knob" Width="14" Height="14" Fill="#B4B8D4" HorizontalAlignment="Left" Margin="2,0,2,0"/>
+              <Border x:Name="track" Width="36" Height="20" CornerRadius="10" Background="#E4E4EC" BorderBrush="#D2D2DD" BorderThickness="1" Margin="0,0,8,0">
+                <Ellipse x:Name="knob" Width="14" Height="14" Fill="#55556A" HorizontalAlignment="Left" Margin="2,0,2,0"/>
               </Border>
               <ContentPresenter VerticalAlignment="Center"/>
             </StackPanel>
             <ControlTemplate.Triggers>
               <Trigger Property="IsChecked" Value="True">
-                <Setter TargetName="track" Property="Background" Value="#7C5CFF"/>
-                <Setter TargetName="track" Property="BorderBrush" Value="#A78BFA"/>
+                <Setter TargetName="track" Property="Background" Value="#6A3DE8"/>
+                <Setter TargetName="track" Property="BorderBrush" Value="#5830C7"/>
                 <Setter TargetName="knob" Property="Fill" Value="#FFFFFF"/>
                 <Setter TargetName="knob" Property="HorizontalAlignment" Value="Right"/>
               </Trigger>
-              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="track" Property="BorderBrush" Value="#B8A3FF"/></Trigger>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="track" Property="BorderBrush" Value="#5830C7"/></Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
         </Setter.Value>
       </Setter>
     </Style>
     <Style TargetType="ListBoxItem">
-      <Setter Property="Foreground" Value="#D6D9EE"/>
+      <Setter Property="Foreground" Value="#3C3C4C"/>
       <Setter Property="Background" Value="Transparent"/>
       <Setter Property="BorderBrush" Value="Transparent"/>
       <Setter Property="BorderThickness" Value="1"/>
@@ -161,11 +161,11 @@ $xaml = @'
               <ContentPresenter VerticalAlignment="Center"/>
             </Border>
             <ControlTemplate.Triggers>
-              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="liBd" Property="Background" Value="#1E213C"/></Trigger>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="liBd" Property="Background" Value="#F4F1FF"/></Trigger>
               <Trigger Property="IsSelected" Value="True">
-                <Setter TargetName="liBd" Property="Background" Value="#2B2252"/>
-                <Setter TargetName="liBd" Property="BorderBrush" Value="#8E6BFF"/>
-                <Setter Property="Foreground" Value="#FFFFFF"/>
+                <Setter TargetName="liBd" Property="Background" Value="#F4F1FF"/>
+                <Setter TargetName="liBd" Property="BorderBrush" Value="#5830C7"/>
+                <Setter Property="Foreground" Value="#14141C"/>
                 <Setter Property="FontWeight" Value="SemiBold"/>
               </Trigger>
             </ControlTemplate.Triggers>
@@ -178,9 +178,9 @@ $xaml = @'
   <Grid Margin="18,14,18,14">
     <Grid.Background>
       <LinearGradientBrush StartPoint="0,0" EndPoint="0.3,1">
-        <GradientStop Color="#0F101E" Offset="0"/>
-        <GradientStop Color="#141528" Offset="0.6"/>
-        <GradientStop Color="#111223" Offset="1"/>
+        <GradientStop Color="#F7F7FA" Offset="0"/>
+        <GradientStop Color="#F7F7FA" Offset="0.6"/>
+        <GradientStop Color="#F7F7FA" Offset="1"/>
       </LinearGradientBrush>
     </Grid.Background>
     <Grid.RowDefinitions>
@@ -204,25 +204,25 @@ $xaml = @'
         <Border x:Name="EdBrandBadge" Width="30" Height="30" CornerRadius="8" Margin="0,0,10,0">
           <Border.Background>
             <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-              <GradientStop Color="#9B7BFF" Offset="0"/>
-              <GradientStop Color="#6843E6" Offset="1"/>
+              <GradientStop Color="#5830C7" Offset="0"/>
+              <GradientStop Color="#6A3DE8" Offset="1"/>
             </LinearGradientBrush>
           </Border.Background>
         </Border>
-        <TextBlock Text="Polecenia i skr&#x00F3;ty" Foreground="#F4F5FA" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center"/>
+        <TextBlock Text="Polecenia i skr&#x00F3;ty" Foreground="#14141C" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center"/>
       </StackPanel>
-      <Border Grid.Row="1" Grid.Column="0" Margin="0,8,12,0" Background="#16182B" BorderBrush="#2A2D4D" BorderThickness="1" CornerRadius="9" Padding="3" VerticalAlignment="Center">
+      <Border Grid.Row="1" Grid.Column="0" Margin="0,8,12,0" Background="#FFFFFF" BorderBrush="#E4E4EC" BorderThickness="1" CornerRadius="9" Padding="3" VerticalAlignment="Center">
         <StackPanel Orientation="Horizontal">
           <Button x:Name="FfEdTabCmdsBtn" Style="{StaticResource FfEdPrimaryBtn}" Padding="11,5" Content="Polecenia" Margin="0,0,4,0"/>
           <Button x:Name="FfEdTabActionsBtn" Style="{StaticResource FfEdSecBtn}" Padding="11,5" Content="Skr&#x00F3;ty akcji i mysz"/>
         </StackPanel>
       </Border>
       <WrapPanel Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" x:Name="FfEdTemplateBar" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,8,0,-6">
-        <TextBlock Text="Szablon:" Foreground="#9FA4C6" VerticalAlignment="Center" Margin="0,0,7,6"/>
+        <TextBlock Text="Szablon:" Foreground="#6B6B80" VerticalAlignment="Center" Margin="0,0,7,6"/>
         <ComboBox x:Name="FfEdTemplateBox" AutomationProperties.Name="Szablon polecenia" Width="195" Margin="0,0,8,6"/>
         <Button x:Name="FfEdAddTpl" Style="{StaticResource FfEdSecBtn}" Content="Z szablonu" Margin="0,0,0,6"/>
       </WrapPanel>
-      <TextBlock Grid.Column="2" x:Name="FfEdCount" Text="Polece&#x0144; w profilu: 0" Foreground="#9FA4C6" FontSize="12" VerticalAlignment="Center"/>
+      <TextBlock Grid.Column="2" x:Name="FfEdCount" Text="Polece&#x0144; w profilu: 0" Foreground="#6B6B80" FontSize="12" VerticalAlignment="Center"/>
     </Grid>
 
     <!-- Main 2-column Body (Tab 1: Commands) -->
@@ -238,7 +238,7 @@ $xaml = @'
       </Grid.RowDefinitions>
 
       <!-- Left Sidebar -->
-      <Border x:Name="FfEdListCard" Grid.Column="0" Background="#16182B" BorderBrush="#2A2D4D" BorderThickness="1" CornerRadius="12" Padding="10">
+      <Border x:Name="FfEdListCard" Grid.Column="0" Background="#FFFFFF" BorderBrush="#E4E4EC" BorderThickness="1" CornerRadius="12" Padding="10">
         <Grid>
           <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
@@ -246,13 +246,13 @@ $xaml = @'
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
           </Grid.RowDefinitions>
-          <Border Grid.Row="0" Background="#111324" BorderBrush="#32365E" BorderThickness="1" CornerRadius="8" Margin="0,0,0,8">
+          <Border Grid.Row="0" Background="#F7F7FA" BorderBrush="#E4E4EC" BorderThickness="1" CornerRadius="8" Margin="0,0,0,8">
             <Grid>
-              <TextBlock x:Name="EdSearchPlaceholder" Text="Szukaj (nazwa / skrót / treść)..." Foreground="#777CA3" FontSize="12" Margin="10,0,10,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
-              <TextBox x:Name="FfEdSearch" Background="Transparent" Foreground="#F4F5FA" CaretBrush="#A88BFF" SelectionBrush="#6D4AD8" BorderThickness="0" Padding="9,6" FontSize="12.5"/>
+              <TextBlock x:Name="EdSearchPlaceholder" Text="Szukaj (nazwa / skrót / treść)..." Foreground="#6B6B80" FontSize="12" Margin="10,0,10,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+              <TextBox x:Name="FfEdSearch" Background="Transparent" Foreground="#14141C" CaretBrush="#5830C7" SelectionBrush="#6A3DE8" BorderThickness="0" Padding="9,6" FontSize="12.5"/>
             </Grid>
           </Border>
-          <Border Grid.Row="1" Background="#111324" BorderBrush="#26294A" BorderThickness="1" CornerRadius="8" Padding="3" Margin="0,0,0,8">
+          <Border Grid.Row="1" Background="#F7F7FA" BorderBrush="#E4E4EC" BorderThickness="1" CornerRadius="8" Padding="3" Margin="0,0,0,8">
             <ListBox x:Name="FfEdList" Background="Transparent" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
           </Border>
           <Grid Grid.Row="2" Margin="0,0,0,6">
@@ -263,8 +263,8 @@ $xaml = @'
             <Button Grid.Column="2" x:Name="FfEdDup" Style="{StaticResource FfEdSecBtn}" Content="Duplikuj"/>
             <Button Grid.Column="4" x:Name="FfEdRemove" Style="{StaticResource FfEdSecBtn}" Content="Usuń"/>
           </Grid>
-          <Expander Grid.Row="3" x:Name="FfEdProfileActions" Foreground="#E6E8F7" AutomationProperties.Name="Operacje na profilu">
-            <Expander.Header><TextBlock Text="Operacje na profilu" Foreground="#E6E8F7" FontWeight="SemiBold"/></Expander.Header>
+          <Expander Grid.Row="3" x:Name="FfEdProfileActions" Foreground="#3C3C4C" AutomationProperties.Name="Operacje na profilu">
+            <Expander.Header><TextBlock Text="Operacje na profilu" Foreground="#3C3C4C" FontWeight="SemiBold"/></Expander.Header>
             <StackPanel Margin="0,5,0,0">
               <Button x:Name="FfEdImport" Style="{StaticResource FfEdSecBtn}" Content="Importuj" Margin="0,0,0,4"/>
               <Button x:Name="FfEdExport" Style="{StaticResource FfEdSecBtn}" Content="Eksportuj" Margin="0,0,0,4"/>
@@ -275,26 +275,26 @@ $xaml = @'
       </Border>
 
       <!-- Right Editor Card -->
-      <Border x:Name="FfEdEditorCard" Grid.Column="2" Background="#16182B" BorderBrush="#2A2D4D" BorderThickness="1" CornerRadius="12" Padding="14">
+      <Border x:Name="FfEdEditorCard" Grid.Column="2" Background="#FFFFFF" BorderBrush="#E4E4EC" BorderThickness="1" CornerRadius="12" Padding="14">
         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
           <StackPanel Margin="0,0,4,0">
-            <TextBlock Text="Podstawowe" Foreground="#E4DAFF" FontWeight="SemiBold" Margin="0,0,0,10"/>
+            <TextBlock Text="Podstawowe" Foreground="#5830C7" FontWeight="SemiBold" Margin="0,0,0,10"/>
             <!-- Name -->
             <Grid Margin="0,0,0,4">
-              <TextBlock Text="Nazwa" Foreground="#9FA4C6" FontSize="12"/>
-              <TextBlock x:Name="EdNameCounter" Text="0/80" Foreground="#7D82A8" FontSize="11.5" HorizontalAlignment="Right"/>
+              <TextBlock Text="Nazwa" Foreground="#6B6B80" FontSize="12"/>
+              <TextBlock x:Name="EdNameCounter" Text="0/80" Foreground="#6B6B80" FontSize="11.5" HorizontalAlignment="Right"/>
             </Grid>
             <TextBox x:Name="FfEdName" Style="{StaticResource FfEdTextBox}" MaxLength="80" Margin="0,0,0,10"/>
 
             <!-- Prompt -->
             <Grid Margin="0,0,0,4">
-              <TextBlock Text="Instrukcja dla OpenAI" Foreground="#9FA4C6" FontSize="12"/>
-              <TextBlock x:Name="EdPromptCounter" Text="0/12000" Foreground="#7D82A8" FontSize="11.5" HorizontalAlignment="Right"/>
+              <TextBlock Text="Instrukcja dla OpenAI" Foreground="#6B6B80" FontSize="12"/>
+              <TextBlock x:Name="EdPromptCounter" Text="0/12000" Foreground="#6B6B80" FontSize="11.5" HorizontalAlignment="Right"/>
             </Grid>
             <TextBox x:Name="FfEdPrompt" Style="{StaticResource FfEdTextBox}" Height="96" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" MaxLength="12000" Margin="0,0,0,10"/>
 
             <!-- Shortcut + Enabled Switch -->
-            <TextBlock Text="Skrót globalny (np. Ctrl+Alt+1, Ctrl+Alt+F12)" Foreground="#9FA4C6" FontSize="12" Margin="0,0,0,4"/>
+            <TextBlock Text="Skrót globalny (np. Ctrl+Alt+1, Ctrl+Alt+F12)" Foreground="#6B6B80" FontSize="12" Margin="0,0,0,4"/>
             <Grid Margin="0,0,0,4">
               <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" MinWidth="100"/>
@@ -307,9 +307,9 @@ $xaml = @'
               <Button Grid.Column="2" x:Name="FfEdClearSc" Style="{StaticResource FfEdSecBtn}" Content="Wyczyść" Margin="0,0,12,0"/>
               <CheckBox Grid.Column="3" x:Name="FfEdEnabled" Style="{StaticResource FfEdSwitch}" Content="Polecenie włączone" VerticalAlignment="Center" HorizontalAlignment="Right"/>
             </Grid>
-            <TextBlock x:Name="FfEdScWarn" Text="" Foreground="#9FA4C6" FontSize="11.5" TextWrapping="Wrap" Margin="0,2,0,10"/>
+            <TextBlock x:Name="FfEdScWarn" Text="" Foreground="#6B6B80" FontSize="11.5" TextWrapping="Wrap" Margin="0,2,0,10"/>
 
-            <TextBlock Text="Wynik" Foreground="#E4DAFF" FontWeight="SemiBold" Margin="0,0,0,8"/>
+            <TextBlock Text="Wynik" Foreground="#5830C7" FontWeight="SemiBold" Margin="0,0,0,8"/>
             <!-- Options Grid Row 1 & 2 -->
             <Grid Margin="0,0,0,10">
               <Grid.ColumnDefinitions>
@@ -322,14 +322,14 @@ $xaml = @'
                 <RowDefinition Height="Auto"/>
               </Grid.RowDefinitions>
               <StackPanel Grid.Row="0" Grid.Column="0" Margin="0,0,0,10">
-                <TextBlock Text="Długość odpowiedzi" Foreground="#9FA4C6" FontSize="12" Margin="0,0,0,4"/>
+                <TextBlock Text="Długość odpowiedzi" Foreground="#6B6B80" FontSize="12" Margin="0,0,0,4"/>
                 <ComboBox x:Name="FfEdProfile">
                   <ComboBoxItem Content="Rozszerzona (podsumowanie / tłumaczenie)"/>
                   <ComboBoxItem Content="Krótka (1–2 zdania na żywo)"/>
                 </ComboBox>
               </StackPanel>
               <StackPanel Grid.Row="0" Grid.Column="2" Margin="0,0,0,10">
-                <TextBlock Text="Gdzie pokazać wynik" Foreground="#9FA4C6" FontSize="12" Margin="0,0,0,4"/>
+                <TextBlock Text="Gdzie pokazać wynik" Foreground="#6B6B80" FontSize="12" Margin="0,0,0,4"/>
                 <ComboBox x:Name="FfEdOutput">
                   <ComboBoxItem Content="Karta + Pełny wynik (both)"/>
                   <ComboBoxItem Content="Tylko mini-karta (widget)"/>
@@ -337,7 +337,7 @@ $xaml = @'
                 </ComboBox>
               </StackPanel>
               <StackPanel Grid.Row="1" Grid.Column="0">
-                <TextBlock Text="Styl odpowiedzi" Foreground="#9FA4C6" FontSize="12" Margin="0,0,0,4"/>
+                <TextBlock Text="Styl odpowiedzi" Foreground="#6B6B80" FontSize="12" Margin="0,0,0,4"/>
                 <ComboBox x:Name="FfEdStyle">
                   <ComboBoxItem Content="Zwykły tekst (plain)"/>
                   <ComboBoxItem Content="Nagłówki i listy (structured)"/>
@@ -351,7 +351,7 @@ $xaml = @'
                   <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0">
-                  <TextBlock Text="Język wyniku" Foreground="#9FA4C6" FontSize="12" Margin="0,0,0,4"/>
+                  <TextBlock Text="Język wyniku" Foreground="#6B6B80" FontSize="12" Margin="0,0,0,4"/>
                   <ComboBox x:Name="FfEdLang">
                     <ComboBoxItem Content="auto"/><ComboBoxItem Content="pl"/><ComboBoxItem Content="en"/><ComboBoxItem Content="fr"/>
                   </ComboBox>
@@ -360,8 +360,8 @@ $xaml = @'
               </Grid>
             </Grid>
 
-            <Expander x:Name="FfEdAdvanced" Foreground="#E6E8F7" Margin="0,3,0,10" AutomationProperties.Name="Zaawansowane ustawienia polecenia">
-              <Expander.Header><TextBlock Text="Zaawansowane: model i rola" Foreground="#E6E8F7" FontWeight="SemiBold"/></Expander.Header>
+            <Expander x:Name="FfEdAdvanced" Foreground="#3C3C4C" Margin="0,3,0,10" AutomationProperties.Name="Zaawansowane ustawienia polecenia">
+              <Expander.Header><TextBlock Text="Zaawansowane: model i rola" Foreground="#3C3C4C" FontWeight="SemiBold"/></Expander.Header>
               <StackPanel Margin="0,8,0,0">
                 <!-- Model & Reasoning Effort Row -->
                 <Grid Margin="0,0,0,10">
@@ -371,7 +371,7 @@ $xaml = @'
                     <ColumnDefinition Width="*"/>
                   </Grid.ColumnDefinitions>
                   <StackPanel Grid.Column="0">
-                    <TextBlock Text="Model OpenAI (puste = domyślny)" Foreground="#9FA4C6" FontSize="12" Margin="0,0,0,4"/>
+                    <TextBlock Text="Model OpenAI (puste = domyślny)" Foreground="#6B6B80" FontSize="12" Margin="0,0,0,4"/>
                     <Grid>
                       <ComboBox x:Name="FfEdModel" IsEditable="True">
                         <ComboBoxItem Content="(domyślny sesji)"/>
@@ -381,11 +381,11 @@ $xaml = @'
                         <ComboBoxItem Content="gpt-4.1-mini"/>
                         <ComboBoxItem Content="gpt-4.1"/>
                       </ComboBox>
-                      <TextBlock x:Name="FfEdModelPh" Text="Domyślny (z profilu / env)" Foreground="#7D82A8" FontSize="12.5" Margin="11,0,30,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                      <TextBlock x:Name="FfEdModelPh" Text="Domyślny (z profilu / env)" Foreground="#6B6B80" FontSize="12.5" Margin="11,0,30,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
                     </Grid>
                   </StackPanel>
                   <StackPanel Grid.Column="2">
-                    <TextBlock Text="Moc modelu (rozumowanie)" Foreground="#9FA4C6" FontSize="12" Margin="0,0,0,4"/>
+                    <TextBlock Text="Moc modelu (rozumowanie)" Foreground="#6B6B80" FontSize="12" Margin="0,0,0,4"/>
                     <ComboBox x:Name="FfEdReasoning">
                       <ComboBoxItem Content="Domyślna (auto)"/>
                       <ComboBoxItem Content="Najszybsza — bez rozumowania (none)"/>
@@ -403,7 +403,7 @@ $xaml = @'
                     <ColumnDefinition Width="136"/>
                     <ColumnDefinition Width="*"/>
                   </Grid.ColumnDefinitions>
-                  <TextBlock Grid.Column="0" Text="Rola / perspektywa:" Foreground="#9FA4C6" FontSize="12.5" VerticalAlignment="Center"/>
+                  <TextBlock Grid.Column="0" Text="Rola / perspektywa:" Foreground="#6B6B80" FontSize="12.5" VerticalAlignment="Center"/>
                   <ComboBox Grid.Column="1" x:Name="FfEdRoleBox" IsEditable="True">
                     <ComboBoxItem Content="Automatyczna (auto)"/>
                     <ComboBoxItem Content="Neutralna (neutral)"/>
@@ -417,7 +417,7 @@ $xaml = @'
             </Expander>
 
             <!-- Notion V1.1 -->
-            <Border Background="#121427" BorderBrush="#272B4C" BorderThickness="1" CornerRadius="10" Padding="10,8">
+            <Border Background="#F7F7FA" BorderBrush="#E4E4EC" BorderThickness="1" CornerRadius="10" Padding="10,8">
               <Grid>
                 <Grid.ColumnDefinitions>
                   <ColumnDefinition Width="*"/>
@@ -427,11 +427,11 @@ $xaml = @'
                   <ColumnDefinition Width="72"/>
                 </Grid.ColumnDefinitions>
                 <CheckBox Grid.Column="0" x:Name="FfEdUseNotion" Style="{StaticResource FfEdSwitch}" Content="Kontekst z Notion" ToolTip="Dołącz wybrane notatki jako kontekst polecenia dla OpenAI" VerticalAlignment="Center"/>
-                <TextBlock Grid.Column="1" Text="Tryb:" Foreground="#9FA4C6" FontSize="12" VerticalAlignment="Center" Margin="10,0,6,0"/>
+                <TextBlock Grid.Column="1" Text="Tryb:" Foreground="#6B6B80" FontSize="12" VerticalAlignment="Center" Margin="10,0,6,0"/>
                 <ComboBox Grid.Column="2" x:Name="FfEdNotionMode" Margin="0,0,10,0">
                   <ComboBoxItem Content="auto"/><ComboBoxItem Content="decisions"/><ComboBoxItem Content="tasks"/><ComboBoxItem Content="risks"/><ComboBoxItem Content="reply"/>
                 </ComboBox>
-                <TextBlock Grid.Column="3" Text="Źródła:" Foreground="#9FA4C6" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                <TextBlock Grid.Column="3" Text="Źródła:" Foreground="#6B6B80" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0"/>
                 <ComboBox Grid.Column="4" x:Name="FfEdNotionLimit">
                   <ComboBoxItem Content="1"/><ComboBoxItem Content="2"/><ComboBoxItem Content="3"/><ComboBoxItem Content="4"/><ComboBoxItem Content="5"/><ComboBoxItem Content="6"/><ComboBoxItem Content="7"/><ComboBoxItem Content="8"/>
                 </ComboBox>
@@ -445,12 +445,12 @@ $xaml = @'
     <!-- Tab 2: Action Hotkeys & Mouse Bindings -->
     <ScrollViewer Grid.Row="1" x:Name="FfEdTabActionsPanel" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
       <StackPanel>
-        <Border Background="#16182B" BorderBrush="#2A2D4D" BorderThickness="1" CornerRadius="12" Padding="16" Margin="0,0,0,12">
+        <Border Background="#FFFFFF" BorderBrush="#E4E4EC" BorderThickness="1" CornerRadius="12" Padding="16" Margin="0,0,0,12">
           <StackPanel>
             <Grid Margin="0,0,0,10">
               <StackPanel>
-                <TextBlock Text="Skr&#x00F3;ty globalne akcji karty odpowiedzi" Foreground="#F4F5FA" FontSize="14.5" FontWeight="SemiBold"/>
-                <TextBlock Text="Dzia&#x0142;aj&#x0105; globalnie w aktywnej sesji, tak&#x017C;e gdy okno asystenta jest w trayu (wyczy&#x015B;&#x0107; pole, aby wy&#x0142;&#x0105;czy&#x0107; dany skr&#x00F3;t)." Foreground="#9FA4C6" FontSize="12" Margin="0,2,0,0" TextWrapping="Wrap"/>
+                <TextBlock Text="Skr&#x00F3;ty globalne akcji karty odpowiedzi" Foreground="#14141C" FontSize="14.5" FontWeight="SemiBold"/>
+                <TextBlock Text="Dzia&#x0142;aj&#x0105; globalnie w aktywnej sesji, tak&#x017C;e gdy okno asystenta jest w trayu (wyczy&#x015B;&#x0107; pole, aby wy&#x0142;&#x0105;czy&#x0107; dany skr&#x00F3;t)." Foreground="#6B6B80" FontSize="12" Margin="0,2,0,0" TextWrapping="Wrap"/>
               </StackPanel>
               <Button x:Name="FfEdActReset" Style="{StaticResource FfEdSecBtn}" Content="Przywr&#x00F3;&#x0107; domy&#x015B;lne (Q/K/R/P/F/V)" HorizontalAlignment="Right" VerticalAlignment="Top"/>
             </Grid>
@@ -459,7 +459,7 @@ $xaml = @'
               <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" MaxWidth="260"/><ColumnDefinition Width="190"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
               </Grid.ColumnDefinitions>
-              <TextBlock Grid.Column="0" Text="Fokus w&#x0142;asnego pytania na karcie:" Foreground="#D6D9EE" FontSize="12.5" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0"/>
+              <TextBlock Grid.Column="0" Text="Fokus w&#x0142;asnego pytania na karcie:" Foreground="#3C3C4C" FontSize="12.5" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0"/>
               <TextBox Grid.Column="1" x:Name="FfEdActAdHoc" Style="{StaticResource FfEdTextBox}" Margin="0,0,8,0"/>
               <Button Grid.Column="2" x:Name="FfEdActAdHocRec" Style="{StaticResource FfEdSecBtn}" Content="Nagraj" Margin="0,0,6,0"/>
               <Button Grid.Column="3" x:Name="FfEdActAdHocClr" Style="{StaticResource FfEdSecBtn}" Content="Wyczy&#x015B;&#x0107;"/>
@@ -469,7 +469,7 @@ $xaml = @'
               <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" MaxWidth="260"/><ColumnDefinition Width="190"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
               </Grid.ColumnDefinitions>
-              <TextBlock Grid.Column="0" Text="Kopiuj ostatni&#x0105; odpowied&#x017A;:" Foreground="#D6D9EE" FontSize="12.5" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0"/>
+              <TextBlock Grid.Column="0" Text="Kopiuj ostatni&#x0105; odpowied&#x017A;:" Foreground="#3C3C4C" FontSize="12.5" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0"/>
               <TextBox Grid.Column="1" x:Name="FfEdActCopy" Style="{StaticResource FfEdTextBox}" Margin="0,0,8,0"/>
               <Button Grid.Column="2" x:Name="FfEdActCopyRec" Style="{StaticResource FfEdSecBtn}" Content="Nagraj" Margin="0,0,6,0"/>
               <Button Grid.Column="3" x:Name="FfEdActCopyClr" Style="{StaticResource FfEdSecBtn}" Content="Wyczy&#x015B;&#x0107;"/>
@@ -479,7 +479,7 @@ $xaml = @'
               <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" MaxWidth="260"/><ColumnDefinition Width="190"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
               </Grid.ColumnDefinitions>
-              <TextBlock Grid.Column="0" Text="Pobierz aktualny fragment (Od&#x015B;wie&#x017C;):" Foreground="#D6D9EE" FontSize="12.5" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0"/>
+              <TextBlock Grid.Column="0" Text="Pobierz aktualny fragment (Od&#x015B;wie&#x017C;):" Foreground="#3C3C4C" FontSize="12.5" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0"/>
               <TextBox Grid.Column="1" x:Name="FfEdActRefresh" Style="{StaticResource FfEdTextBox}" Margin="0,0,8,0"/>
               <Button Grid.Column="2" x:Name="FfEdActRefreshRec" Style="{StaticResource FfEdSecBtn}" Content="Nagraj" Margin="0,0,6,0"/>
               <Button Grid.Column="3" x:Name="FfEdActRefreshClr" Style="{StaticResource FfEdSecBtn}" Content="Wyczy&#x015B;&#x0107;"/>
@@ -489,7 +489,7 @@ $xaml = @'
               <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" MaxWidth="260"/><ColumnDefinition Width="190"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
               </Grid.ColumnDefinitions>
-              <TextBlock Grid.Column="0" Text="Przypnij / odepnij kart&#x0119;:" Foreground="#D6D9EE" FontSize="12.5" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0"/>
+              <TextBlock Grid.Column="0" Text="Przypnij / odepnij kart&#x0119;:" Foreground="#3C3C4C" FontSize="12.5" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0"/>
               <TextBox Grid.Column="1" x:Name="FfEdActPin" Style="{StaticResource FfEdTextBox}" Margin="0,0,8,0"/>
               <Button Grid.Column="2" x:Name="FfEdActPinRec" Style="{StaticResource FfEdSecBtn}" Content="Nagraj" Margin="0,0,6,0"/>
               <Button Grid.Column="3" x:Name="FfEdActPinClr" Style="{StaticResource FfEdSecBtn}" Content="Wyczy&#x015B;&#x0107;"/>
@@ -499,7 +499,7 @@ $xaml = @'
               <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" MaxWidth="260"/><ColumnDefinition Width="190"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
               </Grid.ColumnDefinitions>
-              <TextBlock Grid.Column="0" Text="Otw&#x00F3;rz pe&#x0142;ny wynik:" Foreground="#D6D9EE" FontSize="12.5" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0"/>
+              <TextBlock Grid.Column="0" Text="Otw&#x00F3;rz pe&#x0142;ny wynik:" Foreground="#3C3C4C" FontSize="12.5" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0"/>
               <TextBox Grid.Column="1" x:Name="FfEdActFull" Style="{StaticResource FfEdTextBox}" Margin="0,0,8,0"/>
               <Button Grid.Column="2" x:Name="FfEdActFullRec" Style="{StaticResource FfEdSecBtn}" Content="Nagraj" Margin="0,0,6,0"/>
               <Button Grid.Column="3" x:Name="FfEdActFullClr" Style="{StaticResource FfEdSecBtn}" Content="Wyczy&#x015B;&#x0107;"/>
@@ -509,7 +509,7 @@ $xaml = @'
               <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" MaxWidth="260"/><ColumnDefinition Width="190"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
               </Grid.ColumnDefinitions>
-              <TextBlock Grid.Column="0" Text="Zaznaczony tekst / schowek:" Foreground="#D6D9EE" FontSize="12.5" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0"/>
+              <TextBlock Grid.Column="0" Text="Zaznaczony tekst / schowek:" Foreground="#3C3C4C" FontSize="12.5" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0"/>
               <TextBox Grid.Column="1" x:Name="FfEdActClip" Style="{StaticResource FfEdTextBox}" Margin="0,0,8,0"/>
               <Button Grid.Column="2" x:Name="FfEdActClipRec" Style="{StaticResource FfEdSecBtn}" Content="Nagraj" Margin="0,0,6,0"/>
               <Button Grid.Column="3" x:Name="FfEdActClipClr" Style="{StaticResource FfEdSecBtn}" Content="Wyczy&#x015B;&#x0107;"/>
@@ -518,7 +518,7 @@ $xaml = @'
               <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" MaxWidth="260"/><ColumnDefinition Width="190"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
               </Grid.ColumnDefinitions>
-              <TextBlock Grid.Column="0" Text="Kalendarz spotka&#x0144;:" Foreground="#D6D9EE" FontSize="12.5" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0"/>
+              <TextBlock Grid.Column="0" Text="Kalendarz spotka&#x0144;:" Foreground="#3C3C4C" FontSize="12.5" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0"/>
               <TextBox Grid.Column="1" x:Name="FfEdActCalendar" Style="{StaticResource FfEdTextBox}" Margin="0,0,8,0"/>
               <Button Grid.Column="2" x:Name="FfEdActCalendarRec" Style="{StaticResource FfEdSecBtn}" Content="Nagraj" Margin="0,0,6,0"/>
               <Button Grid.Column="3" x:Name="FfEdActCalendarClr" Style="{StaticResource FfEdSecBtn}" Content="Wyczy&#x015B;&#x0107;"/>
@@ -528,7 +528,7 @@ $xaml = @'
               <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" MaxWidth="260"/><ColumnDefinition Width="190"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
               </Grid.ColumnDefinitions>
-              <TextBlock Grid.Column="0" Text="Zatrzymaj odczyt (audio):" Foreground="#D6D9EE" FontSize="12.5" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0"/>
+              <TextBlock Grid.Column="0" Text="Zatrzymaj odczyt (audio):" Foreground="#3C3C4C" FontSize="12.5" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0"/>
               <TextBox Grid.Column="1" x:Name="FfEdActStopAudio" Style="{StaticResource FfEdTextBox}" Margin="0,0,8,0"/>
               <Button Grid.Column="2" x:Name="FfEdActStopAudioRec" Style="{StaticResource FfEdSecBtn}" Content="Nagraj" Margin="0,0,6,0"/>
               <Button Grid.Column="3" x:Name="FfEdActStopAudioClr" Style="{StaticResource FfEdSecBtn}" Content="Wyczy&#x015B;&#x0107;"/>
@@ -537,7 +537,7 @@ $xaml = @'
               <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" MaxWidth="260"/><ColumnDefinition Width="190"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
               </Grid.ColumnDefinitions>
-              <TextBlock Grid.Column="0" Text="Pauza / wzn&#x00F3;w Live:" Foreground="#D6D9EE" FontSize="12.5" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0"/>
+              <TextBlock Grid.Column="0" Text="Pauza / wzn&#x00F3;w Live:" Foreground="#3C3C4C" FontSize="12.5" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0"/>
               <TextBox Grid.Column="1" x:Name="FfEdActPauseLive" Style="{StaticResource FfEdTextBox}" Margin="0,0,8,0"/>
               <Button Grid.Column="2" x:Name="FfEdActPauseLiveRec" Style="{StaticResource FfEdSecBtn}" Content="Nagraj" Margin="0,0,6,0"/>
               <Button Grid.Column="3" x:Name="FfEdActPauseLiveClr" Style="{StaticResource FfEdSecBtn}" Content="Wyczy&#x015B;&#x0107;"/>
@@ -546,25 +546,25 @@ $xaml = @'
               <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" MaxWidth="260"/><ColumnDefinition Width="190"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
               </Grid.ColumnDefinitions>
-              <TextBlock Grid.Column="0" Text="Wycisz / w&#x0142;&#x0105;cz d&#x017A;wi&#x0119;k:" Foreground="#D6D9EE" FontSize="12.5" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0"/>
+              <TextBlock Grid.Column="0" Text="Wycisz / w&#x0142;&#x0105;cz d&#x017A;wi&#x0119;k:" Foreground="#3C3C4C" FontSize="12.5" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0"/>
               <TextBox Grid.Column="1" x:Name="FfEdActMuteAudio" Style="{StaticResource FfEdTextBox}" Margin="0,0,8,0"/>
               <Button Grid.Column="2" x:Name="FfEdActMuteAudioRec" Style="{StaticResource FfEdSecBtn}" Content="Nagraj" Margin="0,0,6,0"/>
               <Button Grid.Column="3" x:Name="FfEdActMuteAudioClr" Style="{StaticResource FfEdSecBtn}" Content="Wyczy&#x015B;&#x0107;"/>
             </Grid>
-            <TextBlock x:Name="FfEdActWarn" Text="" Foreground="#9FA4C6" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0"/>
+            <TextBlock x:Name="FfEdActWarn" Text="" Foreground="#6B6B80" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0"/>
           </StackPanel>
         </Border>
 
-        <Border Background="#16182B" BorderBrush="#2A2D4D" BorderThickness="1" CornerRadius="12" Padding="16">
+        <Border Background="#FFFFFF" BorderBrush="#E4E4EC" BorderThickness="1" CornerRadius="12" Padding="16">
           <StackPanel>
-            <TextBlock Text="Boczne przyciski myszy i Logitech (FF-022 / FF-083)" Foreground="#F4F5FA" FontSize="14.5" FontWeight="SemiBold"/>
+            <TextBlock Text="Boczne przyciski myszy i Logitech (FF-022 / FF-083)" Foreground="#14141C" FontSize="14.5" FontWeight="SemiBold"/>
             <CheckBox x:Name="FfEdMouseHookChk" Style="{StaticResource FfEdSwitch}" Content="Przechwytuj boczne przyciski myszy (XButton1 / XButton2) podczas aktywnej sesji" Margin="0,10,0,12"/>
             <Grid Margin="0,0,0,10">
               <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/><ColumnDefinition Width="14"/><ColumnDefinition Width="*"/>
               </Grid.ColumnDefinitions>
               <StackPanel Grid.Column="0">
-                <TextBlock Text="Przycisk boczny 1 (Wstecz / Mouse4)" Foreground="#9FA4C6" FontSize="12" Margin="0,0,0,4"/>
+                <TextBlock Text="Przycisk boczny 1 (Wstecz / Mouse4)" Foreground="#6B6B80" FontSize="12" Margin="0,0,0,4"/>
                 <ComboBox x:Name="FfEdMouseX1">
                   <ComboBoxItem Content="Wy&#x0142;&#x0105;czony (normalna nawigacja)"/>
                   <ComboBoxItem Content="Wy&#x015B;lij domy&#x015B;ln&#x0105; podpowied&#x017A;"/>
@@ -580,7 +580,7 @@ $xaml = @'
                 </ComboBox>
               </StackPanel>
               <StackPanel Grid.Column="2">
-                <TextBlock Text="Przycisk boczny 2 (Dalej / Mouse5)" Foreground="#9FA4C6" FontSize="12" Margin="0,0,0,4"/>
+                <TextBlock Text="Przycisk boczny 2 (Dalej / Mouse5)" Foreground="#6B6B80" FontSize="12" Margin="0,0,0,4"/>
                 <ComboBox x:Name="FfEdMouseX2">
                   <ComboBoxItem Content="Wy&#x0142;&#x0105;czony (normalna nawigacja)"/>
                   <ComboBoxItem Content="Wy&#x015B;lij domy&#x015B;ln&#x0105; podpowied&#x017A;"/>
@@ -596,8 +596,8 @@ $xaml = @'
                 </ComboBox>
               </StackPanel>
             </Grid>
-            <Border Background="#121427" BorderBrush="#272B4C" BorderThickness="1" CornerRadius="9" Padding="11,8">
-              <TextBlock Foreground="#A8ADD0" FontSize="11.5" TextWrapping="Wrap" Text="Mysz Logitech (Logi Options+ / G Hub): mo&#x017C;esz w&#x0142;&#x0105;czy&#x0107; powy&#x017C;sze przechwytywanie standardowych przycisk&#x00F3;w XButton1/XButton2 (dzia&#x0142;a wy&#x0142;&#x0105;cznie gdy sesja FF Assistant jest po&#x0142;&#x0105;czona) albo przypisa&#x0107; dowolny z powy&#x017C;szych skr&#x00F3;t&#x00F3;w Ctrl+Alt+... bezpo&#x015B;rednio w profilu aplikacji Logi Options+."/>
+            <Border Background="#F7F7FA" BorderBrush="#E4E4EC" BorderThickness="1" CornerRadius="9" Padding="11,8">
+              <TextBlock Foreground="#55556A" FontSize="11.5" TextWrapping="Wrap" Text="Mysz Logitech (Logi Options+ / G Hub): mo&#x017C;esz w&#x0142;&#x0105;czy&#x0107; powy&#x017C;sze przechwytywanie standardowych przycisk&#x00F3;w XButton1/XButton2 (dzia&#x0142;a wy&#x0142;&#x0105;cznie gdy sesja FF Assistant jest po&#x0142;&#x0105;czona) albo przypisa&#x0107; dowolny z powy&#x017C;szych skr&#x00F3;t&#x00F3;w Ctrl+Alt+... bezpo&#x015B;rednio w profilu aplikacji Logi Options+."/>
             </Border>
           </StackPanel>
         </Border>
@@ -610,7 +610,7 @@ $xaml = @'
         <ColumnDefinition Width="*"/>
         <ColumnDefinition Width="Auto"/>
       </Grid.ColumnDefinitions>
-      <TextBlock Grid.Column="0" x:Name="FfEdStatus" Text="Gotowe. Zmiany zapisywane s&#x0105; bezpiecznie z kopi&#x0105; .bak." Foreground="#9FA4C6" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,12,0"/>
+      <TextBlock Grid.Column="0" x:Name="FfEdStatus" Text="Gotowe. Zmiany zapisywane s&#x0105; bezpiecznie z kopi&#x0105; .bak." Foreground="#6B6B80" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,12,0"/>
       <StackPanel Grid.Column="1" Orientation="Horizontal">
         <Button x:Name="FfEdDiscard" Style="{StaticResource FfEdSecBtn}" Content="Odrzu&#x0107; zmiany" Margin="0,0,8,0"/>
         <Button x:Name="FfEdSave" Style="{StaticResource FfEdPrimaryBtn}" Content="Zapisz"/>
@@ -620,12 +620,12 @@ $xaml = @'
 </Window>
 '@
 
-$xaml = $xaml.Replace('__FF_ED_DARK_STYLES__', (Get-FfWpfDarkControlStylesXaml))
+$xaml = $xaml.Replace('__FF_ED_DARK_STYLES__', (Get-FfWpfLightControlStylesXaml))
 $reader = New-Object System.Xml.XmlNodeReader ([xml]$xaml)
 $win = [Windows.Markup.XamlReader]::Load($reader)
 $brandWindowIcon = Get-FfBrandWpfImage -Size 32
 if ($brandWindowIcon) { $win.Icon = $brandWindowIcon }
-Set-FfWpfWindowDarkChrome -Window $win
+Set-FfWpfWindowDarkChrome -Window $win -Light
 if (Get-Command Set-FfWpfClampWindowToScreen -CommandType Function -ErrorAction SilentlyContinue) {
     Set-FfWpfClampWindowToScreen -Window $win -MinW 680 -MinH 500
 }
@@ -704,19 +704,19 @@ $mouseX1Box = $wpfRoot.FindName('FfEdMouseX1')
 $mouseX2Box = $wpfRoot.FindName('FfEdMouseX2')
 
 Set-FfBrandBadge -Badge $edBrandBadge
-Set-FfWpfBtnIconText -Button $addTemplateBtn -IconName 'plus' -Text 'Z szablonu' -IconHex '#C4B5FD' -IconSize 11.5
-Set-FfWpfBtnIconText -Button $add -IconName 'plus' -Text 'Dodaj' -IconHex '#C4B5FD' -IconSize 11.5
-Set-FfWpfBtnIconText -Button $duplicate -IconName 'copy' -Text 'Duplikuj' -IconHex '#C4B5FD' -IconSize 11.5
-Set-FfWpfBtnIconText -Button $remove -IconName 'trash' -Text 'Usuń' -IconHex '#FCA5A5' -IconSize 11.5
-Set-FfWpfBtnIconText -Button $importBtn -IconName 'folder' -Text 'Importuj profil' -IconHex '#C4B5FD' -IconSize 11.5
-Set-FfWpfBtnIconText -Button $exportBtn -IconName 'folder' -Text 'Eksportuj profil' -IconHex '#C4B5FD' -IconSize 11.5
-Set-FfWpfBtnIconText -Button $rollbackBtn -IconName 'undo' -Text 'Przywróć kopię zapasową' -IconHex '#C4B5FD' -IconSize 11.5
-Set-FfWpfBtnIconText -Button $recordBtn -IconName 'wave' -Text 'Nagraj skrót' -IconHex '#C4B5FD' -IconSize 11.5
-Set-FfWpfBtnIconText -Button $clearShortcutBtn -IconName 'close' -Text 'Wyczyść' -IconHex '#C8CCE6' -IconSize 11
-Set-FfWpfBtnIconText -Button $discardBtn -IconName 'undo' -Text 'Odrzuć zmiany' -IconHex '#C8CCE6' -IconSize 11.5
+Set-FfWpfBtnIconText -Button $addTemplateBtn -IconName 'plus' -Text 'Z szablonu' -IconHex '#5830C7' -IconSize 11.5
+Set-FfWpfBtnIconText -Button $add -IconName 'plus' -Text 'Dodaj' -IconHex '#5830C7' -IconSize 11.5
+Set-FfWpfBtnIconText -Button $duplicate -IconName 'copy' -Text 'Duplikuj' -IconHex '#5830C7' -IconSize 11.5
+Set-FfWpfBtnIconText -Button $remove -IconName 'trash' -Text 'Usuń' -IconHex '#B4232A' -IconSize 11.5
+Set-FfWpfBtnIconText -Button $importBtn -IconName 'folder' -Text 'Importuj profil' -IconHex '#5830C7' -IconSize 11.5
+Set-FfWpfBtnIconText -Button $exportBtn -IconName 'folder' -Text 'Eksportuj profil' -IconHex '#5830C7' -IconSize 11.5
+Set-FfWpfBtnIconText -Button $rollbackBtn -IconName 'undo' -Text 'Przywróć kopię zapasową' -IconHex '#5830C7' -IconSize 11.5
+Set-FfWpfBtnIconText -Button $recordBtn -IconName 'wave' -Text 'Nagraj skrót' -IconHex '#5830C7' -IconSize 11.5
+Set-FfWpfBtnIconText -Button $clearShortcutBtn -IconName 'close' -Text 'Wyczyść' -IconHex '#55556A' -IconSize 11
+Set-FfWpfBtnIconText -Button $discardBtn -IconName 'undo' -Text 'Odrzuć zmiany' -IconHex '#55556A' -IconSize 11.5
 Set-FfWpfBtnIconText -Button $save -IconName 'check' -Text 'Zapisz' -IconHex '#FFFFFF' -IconSize 12.5
 foreach ($rb in @($actAdHocRec, $actCopyRec, $actRefreshRec, $actPinRec, $actFullRec, $actClipRec, $actCalendarRec, $actStopAudioRec, $actPauseLiveRec, $actMuteAudioRec)) {
-    Set-FfWpfBtnIconText -Button $rb -IconName 'wave' -Text 'Nagraj' -IconHex '#C4B5FD' -IconSize 11
+    Set-FfWpfBtnIconText -Button $rb -IconName 'wave' -Text 'Nagraj' -IconHex '#5830C7' -IconSize 11
 }
 
 $builtinTemplates = @(Get-FirefliesCommandTemplates)
@@ -727,9 +727,9 @@ foreach ($tpl in $builtinTemplates) {
 }
 if ($templateBox.Items.Count -gt 0) { $templateBox.SelectedIndex = 0 }
 
-$fgMutedBrush = New-FfWpfBrush '#9FA4C6'
-$fgAccentBrush = New-FfWpfBrush '#C4B5FD'
-$fgErrBrush = New-FfWpfBrush '#FCA5A5'
+$fgMutedBrush = New-FfWpfBrush '#6B6B80'
+$fgAccentBrush = New-FfWpfBrush '#5830C7'
+$fgErrBrush = New-FfWpfBrush '#B4232A'
 
 $edState = [pscustomobject]@{
     Updating = $false
@@ -1020,7 +1020,7 @@ $stopRecording = {
     $edState.RecordBtn = $null
     if ($null -ne $prevBtn) {
         $sz = if ($prevBtn -eq $recordBtn) { 11.5 } else { 11 }
-        Set-FfWpfBtnIconText -Button $prevBtn -IconName 'wave' -Text $prevDef -IconHex '#C4B5FD' -IconSize $sz
+        Set-FfWpfBtnIconText -Button $prevBtn -IconName 'wave' -Text $prevDef -IconHex '#5830C7' -IconSize $sz
     }
     if (-not $Silent) {
         & $setStatusMsg ('Zatrzymano nagrywanie skr' + [char]0x00F3 + 'tu.') $fgMutedBrush

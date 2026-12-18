@@ -193,14 +193,14 @@ function global:New-FfWpfKnowledgeWindow {
         MinWidth="760"
         MinHeight="580"
         WindowStartupLocation="CenterScreen"
-        Background="#111327"
-        Foreground="#F4F5FA"
+        Background="#F7F7FA"
+        Foreground="#14141C"
         FontFamily="Segoe UI">
   <Window.Resources>
     <Style x:Key="FfKnBtn" TargetType="Button">
-      <Setter Property="Foreground" Value="#F4F5FA"/>
-      <Setter Property="Background" Value="#252745"/>
-      <Setter Property="BorderBrush" Value="#464972"/>
+      <Setter Property="Foreground" Value="#14141C"/>
+      <Setter Property="Background" Value="#FFFFFF"/>
+      <Setter Property="BorderBrush" Value="#D2D2DD"/>
       <Setter Property="BorderThickness" Value="1"/>
       <Setter Property="Padding" Value="12,6"/>
       <Setter Property="Margin" Value="0,0,8,0"/>
@@ -215,8 +215,8 @@ function global:New-FfWpfKnowledgeWindow {
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="bd" Property="Background" Value="#363965"/>
-                <Setter TargetName="bd" Property="BorderBrush" Value="#8F6EFF"/>
+                <Setter TargetName="bd" Property="Background" Value="#D2D2DD"/>
+                <Setter TargetName="bd" Property="BorderBrush" Value="#5830C7"/>
               </Trigger>
               <Trigger Property="IsEnabled" Value="False">
                 <Setter Property="Opacity" Value="0.45"/>
@@ -227,8 +227,9 @@ function global:New-FfWpfKnowledgeWindow {
       </Setter>
     </Style>
     <Style x:Key="FfKnPrimaryBtn" TargetType="Button" BasedOn="{StaticResource FfKnBtn}">
-      <Setter Property="Background" Value="#6D4AD8"/>
-      <Setter Property="BorderBrush" Value="#9B7BFF"/>
+      <Setter Property="Foreground" Value="#FFFFFF"/>
+      <Setter Property="Background" Value="#6A3DE8"/>
+      <Setter Property="BorderBrush" Value="#5830C7"/>
     </Style>
     __FF_KN_STYLES__
   </Window.Resources>
@@ -241,7 +242,7 @@ function global:New-FfWpfKnowledgeWindow {
     </Grid.RowDefinitions>
 
     <!-- Header & Active Client Bar -->
-    <Border Grid.Row="0" Background="#17192D" BorderBrush="#2E3259" BorderThickness="1" CornerRadius="10" Padding="14,10" Margin="0,0,0,10">
+    <Border Grid.Row="0" Background="#FFFFFF" BorderBrush="#E4E4EC" BorderThickness="1" CornerRadius="10" Padding="14,10" Margin="0,0,0,10">
       <Grid x:Name="KnHeaderGrid">
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="*"/>
@@ -252,11 +253,11 @@ function global:New-FfWpfKnowledgeWindow {
           <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
         <StackPanel Grid.Column="0">
-          <TextBlock x:Name="KnHeaderTitle" Text="Wiedza Notion (tylko odczyt, indeks RAM)" Foreground="#F4F5FA" FontSize="15.5" FontWeight="SemiBold" TextWrapping="Wrap"/>
-          <TextBlock x:Name="KnIndexStatus" Text="Stan: oczekiwanie na synchronizacje" Foreground="#B6B8CE" FontSize="11.5" Margin="0,3,0,0" TextWrapping="Wrap"/>
+          <TextBlock x:Name="KnHeaderTitle" Text="Wiedza Notion (tylko odczyt, indeks RAM)" Foreground="#14141C" FontSize="15.5" FontWeight="SemiBold" TextWrapping="Wrap"/>
+          <TextBlock x:Name="KnIndexStatus" Text="Stan: oczekiwanie na synchronizacje" Foreground="#55556A" FontSize="11.5" Margin="0,3,0,0" TextWrapping="Wrap"/>
         </StackPanel>
         <StackPanel x:Name="KnHeaderControls" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-          <TextBlock x:Name="KnClientLbl" Text="Klient:" Foreground="#C8CCE6" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0"/>
+          <TextBlock x:Name="KnClientLbl" Text="Klient:" Foreground="#55556A" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0"/>
           <ComboBox x:Name="KnClientCombo" Width="170" Margin="0,0,8,0"/>
           <Button x:Name="KnSyncBtn" Style="{StaticResource FfKnPrimaryBtn}" Content="Synchronizuj" Margin="0"/>
         </StackPanel>
@@ -291,34 +292,34 @@ function global:New-FfWpfKnowledgeWindow {
           <RowDefinition Height="Auto"/>
           <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
-        <Border x:Name="KnSearchField" Grid.Column="0" Background="#1C1E38" BorderBrush="#464972" BorderThickness="1" CornerRadius="8" Margin="0,0,8,0">
+        <Border x:Name="KnSearchField" Grid.Column="0" Background="#FFFFFF" BorderBrush="#D2D2DD" BorderThickness="1" CornerRadius="8" Margin="0,0,8,0">
           <Grid>
-            <TextBlock x:Name="KnSearchPlaceholder" Text="Szukaj po frazie, decyzji, kliencie..." Foreground="#7D82A8" FontSize="12.5" Margin="10,0,10,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
-            <TextBox x:Name="KnSearchBox" Background="Transparent" Foreground="#F4F5FA" CaretBrush="#A88BFF" SelectionBrush="#6D4AD8" BorderThickness="0" Padding="9,6" FontSize="13"/>
+            <TextBlock x:Name="KnSearchPlaceholder" Text="Szukaj po frazie, decyzji, kliencie..." Foreground="#6B6B80" FontSize="12.5" Margin="10,0,10,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+            <TextBox x:Name="KnSearchBox" Background="Transparent" Foreground="#14141C" CaretBrush="#5830C7" SelectionBrush="#6A3DE8" BorderThickness="0" Padding="9,6" FontSize="13"/>
           </Grid>
         </Border>
         <ComboBox x:Name="KnFilterClientBox" Grid.Column="1" Width="168" Margin="0,0,8,0"/>
-        <Border x:Name="KnDateField" Grid.Column="2" Background="#1C1E38" BorderBrush="#464972" BorderThickness="1" CornerRadius="8" Margin="0,0,8,0">
+        <Border x:Name="KnDateField" Grid.Column="2" Background="#FFFFFF" BorderBrush="#D2D2DD" BorderThickness="1" CornerRadius="8" Margin="0,0,8,0">
           <Grid>
-            <TextBlock x:Name="KnDatePlaceholder" Text="RRRR-MM-DD" Foreground="#7D82A8" FontSize="12" Margin="9,0,9,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
-            <TextBox x:Name="KnDateFromBox" Width="98" Background="Transparent" Foreground="#F4F5FA" CaretBrush="#A88BFF" BorderThickness="0" Padding="8,6" ToolTip="RRRR-MM-DD"/>
+            <TextBlock x:Name="KnDatePlaceholder" Text="RRRR-MM-DD" Foreground="#6B6B80" FontSize="12" Margin="9,0,9,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+            <TextBox x:Name="KnDateFromBox" Width="98" Background="Transparent" Foreground="#14141C" CaretBrush="#5830C7" BorderThickness="0" Padding="8,6" ToolTip="RRRR-MM-DD"/>
           </Grid>
         </Border>
         <Button x:Name="KnSearchBtn" Grid.Column="3" Style="{StaticResource FfKnPrimaryBtn}" Content="Szukaj" Margin="0,0,6,0"/>
         <Button x:Name="KnAskAiBtn" Grid.Column="4" Style="{StaticResource FfKnBtn}" Content="Zapytaj AI" Margin="0" Visibility="Collapsed"/>
       </Grid>
 
-      <Border x:Name="KnConflictBanner" Grid.Row="1" Visibility="Collapsed" Background="#362418" BorderBrush="#D69E2E" BorderThickness="1" CornerRadius="8" Padding="10,7" Margin="0,0,0,8">
-        <TextBlock x:Name="KnConflictText" Foreground="#FBD38D" FontSize="12" TextWrapping="Wrap"/>
+      <Border x:Name="KnConflictBanner" Grid.Row="1" Visibility="Collapsed" Background="#FFF7E6" BorderBrush="#F2D19B" BorderThickness="1" CornerRadius="8" Padding="10,7" Margin="0,0,0,8">
+        <TextBlock x:Name="KnConflictText" Foreground="#8A5000" FontSize="12" TextWrapping="Wrap"/>
       </Border>
 
-      <Border Grid.Row="2" Background="#17192D" BorderBrush="#2E3259" BorderThickness="1" CornerRadius="10" Padding="10">
+      <Border Grid.Row="2" Background="#FFFFFF" BorderBrush="#E4E4EC" BorderThickness="1" CornerRadius="10" Padding="10">
         <Grid>
-          <Border x:Name="KnEmptyStateCard" MaxWidth="460" HorizontalAlignment="Center" VerticalAlignment="Center" Background="#13162A" BorderBrush="#2A2F54" BorderThickness="1" CornerRadius="12" Padding="24,20" Margin="16">
+          <Border x:Name="KnEmptyStateCard" MaxWidth="460" HorizontalAlignment="Center" VerticalAlignment="Center" Background="#F7F7FA" BorderBrush="#E4E4EC" BorderThickness="1" CornerRadius="12" Padding="24,20" Margin="16">
             <StackPanel HorizontalAlignment="Center">
-              <Border x:Name="KnEmptyIconBadge" Width="42" Height="42" CornerRadius="11" Background="#231E44" BorderBrush="#483B88" BorderThickness="1" HorizontalAlignment="Center" Margin="0,0,0,11"/>
-              <TextBlock x:Name="KnEmptyTitle" Text="Wyszukiwanie notatek Notion" Foreground="#F4F5FA" FontSize="14" FontWeight="SemiBold" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"/>
-              <TextBlock x:Name="KnEmptyStateHint" Text="Wpisz zapytanie lub kliknij Synchronizuj, aby przeszuka&#x0107; notatki Notion." Foreground="#9BA0C4" FontSize="12" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Margin="0,6,0,14"/>
+              <Border x:Name="KnEmptyIconBadge" Width="42" Height="42" CornerRadius="11" Background="#F4F1FF" BorderBrush="#CFC3F7" BorderThickness="1" HorizontalAlignment="Center" Margin="0,0,0,11"/>
+              <TextBlock x:Name="KnEmptyTitle" Text="Wyszukiwanie notatek Notion" Foreground="#14141C" FontSize="14" FontWeight="SemiBold" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"/>
+              <TextBlock x:Name="KnEmptyStateHint" Text="Wpisz zapytanie lub kliknij Synchronizuj, aby przeszuka&#x0107; notatki Notion." Foreground="#6B6B80" FontSize="12" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Margin="0,6,0,14"/>
               <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
                 <Button x:Name="KnEmptyPrimaryBtn" Style="{StaticResource FfKnPrimaryBtn}" Content="Synchronizuj teraz" Margin="0,0,8,0"/>
                 <Button x:Name="KnEmptyConfigBtn" Style="{StaticResource FfKnBtn}" Content="&#x0179;r&#x00F3;d&#x0142;a i bezpiecze&#x0144;stwo" Margin="0"/>
@@ -340,11 +341,11 @@ function global:New-FfWpfKnowledgeWindow {
       </Grid.RowDefinitions>
 
       <!-- Notion Token (DPAPI) -->
-      <Border Grid.Row="0" Background="#17192D" BorderBrush="#2E3259" BorderThickness="1" CornerRadius="10" Padding="14" Margin="0,0,0,10">
+      <Border Grid.Row="0" Background="#FFFFFF" BorderBrush="#E4E4EC" BorderThickness="1" CornerRadius="10" Padding="14" Margin="0,0,0,10">
         <StackPanel>
-          <TextBlock x:Name="KnTokHeader" Text="Token integracji Notion (tylko odczyt, DPAPI Windows)" Foreground="#EDE9FE" FontSize="13.5" FontWeight="SemiBold"/>
-          <TextBlock x:Name="KnTokStatusText" Text="Status tokena: brak" Foreground="#B6B8CE" FontSize="12" Margin="0,4,0,8"/>
-          <PasswordBox x:Name="KnTokInput" MinWidth="180" Background="#1C1E38" Foreground="#F4F5FA" BorderBrush="#464972" BorderThickness="1" Padding="6,5" Margin="0,0,0,8"/>
+          <TextBlock x:Name="KnTokHeader" Text="Token integracji Notion (tylko odczyt, DPAPI Windows)" Foreground="#14141C" FontSize="13.5" FontWeight="SemiBold"/>
+          <TextBlock x:Name="KnTokStatusText" Text="Status tokena: brak" Foreground="#55556A" FontSize="12" Margin="0,4,0,8"/>
+          <PasswordBox x:Name="KnTokInput" MinWidth="180" Background="#FFFFFF" Foreground="#14141C" BorderBrush="#D2D2DD" BorderThickness="1" Padding="6,5" Margin="0,0,0,8"/>
           <WrapPanel Orientation="Horizontal" Margin="0,0,0,-6">
             <Button x:Name="KnTokSaveBtn" Style="{StaticResource FfKnPrimaryBtn}" Padding="10,6" Margin="0,0,8,6" Content="Zapisz (DPAPI)"/>
             <Button x:Name="KnTokClearBtn" Style="{StaticResource FfKnBtn}" Padding="10,6" Margin="0,0,8,6" Content="Usu&#x0144; token"/>
@@ -355,7 +356,7 @@ function global:New-FfWpfKnowledgeWindow {
       </Border>
 
       <!-- Allowlist Sources -->
-      <Border Grid.Row="1" Background="#17192D" BorderBrush="#2E3259" BorderThickness="1" CornerRadius="10" Padding="14">
+      <Border Grid.Row="1" Background="#FFFFFF" BorderBrush="#E4E4EC" BorderThickness="1" CornerRadius="10" Padding="14">
         <Grid>
           <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
@@ -366,12 +367,12 @@ function global:New-FfWpfKnowledgeWindow {
             <RowDefinition Height="Auto"/>
           </Grid.RowDefinitions>
           <StackPanel Grid.Row="0" Margin="0,0,0,8">
-            <TextBlock x:Name="KnSrcHeader" Text="Zakres dost&#x0119;pu i &#x017A;r&#x00F3;d&#x0142;a Notion (tylko odczyt)" Foreground="#EDE9FE" FontSize="13.5" FontWeight="SemiBold"/>
+            <TextBlock x:Name="KnSrcHeader" Text="Zakres dost&#x0119;pu i &#x017A;r&#x00F3;d&#x0142;a Notion (tylko odczyt)" Foreground="#14141C" FontSize="13.5" FontWeight="SemiBold"/>
             <WrapPanel Orientation="Horizontal" Margin="0,6,0,2">
-              <RadioButton x:Name="KnScopeWorkspaceRadio" GroupName="FfNotionScope" Foreground="#EDE9FE" FontSize="12.5" FontWeight="SemiBold" Margin="0,0,18,4" Content="Cale Notion udostepnione tokenowi"/>
-              <RadioButton x:Name="KnScopeAllowlistRadio" GroupName="FfNotionScope" Foreground="#EDE9FE" FontSize="12.5" Margin="0,0,0,4" Content="Tylko wybrane zrodla"/>
+              <RadioButton x:Name="KnScopeWorkspaceRadio" GroupName="FfNotionScope" Foreground="#14141C" FontSize="12.5" FontWeight="SemiBold" Margin="0,0,18,4" Content="Cale Notion udostepnione tokenowi"/>
+              <RadioButton x:Name="KnScopeAllowlistRadio" GroupName="FfNotionScope" Foreground="#14141C" FontSize="12.5" Margin="0,0,0,4" Content="Tylko wybrane zrodla"/>
             </WrapPanel>
-            <TextBlock x:Name="KnScopeHintText" Text="W Notion kliknij ... -> Connections na glownych stronach/bazach, aby objelo caly obszar." Foreground="#9BA0C4" FontSize="11.5" TextWrapping="Wrap"/>
+            <TextBlock x:Name="KnScopeHintText" Text="W Notion kliknij ... -> Connections na glownych stronach/bazach, aby objelo caly obszar." Foreground="#6B6B80" FontSize="11.5" TextWrapping="Wrap"/>
           </StackPanel>
           <Grid x:Name="KnAllowlistInputsGrid" Grid.Row="1" Margin="0,0,0,8">
             <Grid.ColumnDefinitions>
@@ -381,16 +382,16 @@ function global:New-FfWpfKnowledgeWindow {
               <ColumnDefinition Width="*"/>
               <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
-            <TextBox x:Name="KnNewSrcIdBox" Grid.Column="0" Background="#1C1E38" Foreground="#F4F5FA" BorderBrush="#464972" BorderThickness="1" Padding="6,5" Margin="0,0,6,0" ToolTip="ID lub URL strony/bazy Notion"/>
+            <TextBox x:Name="KnNewSrcIdBox" Grid.Column="0" Background="#FFFFFF" Foreground="#14141C" BorderBrush="#D2D2DD" BorderThickness="1" Padding="6,5" Margin="0,0,6,0" ToolTip="ID lub URL strony/bazy Notion"/>
             <ComboBox x:Name="KnNewSrcKindBox" Grid.Column="1" Width="112" Margin="0,0,6,0"/>
-            <TextBox x:Name="KnNewSrcLabelBox" Grid.Column="2" Background="#1C1E38" Foreground="#F4F5FA" BorderBrush="#464972" BorderThickness="1" Padding="6,5" Margin="0,0,6,0" ToolTip="Etykieta"/>
-            <TextBox x:Name="KnNewSrcClientBox" Grid.Column="3" Background="#1C1E38" Foreground="#F4F5FA" BorderBrush="#464972" BorderThickness="1" Padding="6,5" Margin="0,0,6,0" ToolTip="Domyslny klient (opcjonalny)"/>
+            <TextBox x:Name="KnNewSrcLabelBox" Grid.Column="2" Background="#FFFFFF" Foreground="#14141C" BorderBrush="#D2D2DD" BorderThickness="1" Padding="6,5" Margin="0,0,6,0" ToolTip="Etykieta"/>
+            <TextBox x:Name="KnNewSrcClientBox" Grid.Column="3" Background="#FFFFFF" Foreground="#14141C" BorderBrush="#D2D2DD" BorderThickness="1" Padding="6,5" Margin="0,0,6,0" ToolTip="Domyslny klient (opcjonalny)"/>
             <Button x:Name="KnAddSrcBtn" Grid.Column="4" Style="{StaticResource FfKnPrimaryBtn}" Content="Dodaj &#x017A;r&#x00F3;d&#x0142;o" Margin="0"/>
           </Grid>
-          <Border x:Name="KnDiscoveredPanel" Grid.Row="2" Visibility="Collapsed" Background="#13162A" BorderBrush="#353A66" BorderThickness="1" CornerRadius="8" Padding="8" Margin="0,0,0,8">
+          <Border x:Name="KnDiscoveredPanel" Grid.Row="2" Visibility="Collapsed" Background="#F7F7FA" BorderBrush="#E4E4EC" BorderThickness="1" CornerRadius="8" Padding="8" Margin="0,0,0,8">
             <StackPanel>
               <Grid Margin="0,0,0,4">
-                <TextBlock x:Name="KnDiscoveredHeader" Text="Udostepnione strony i bazy (kliknij, aby dodac):" Foreground="#C4B5FD" FontSize="11.5" FontWeight="SemiBold"/>
+                <TextBlock x:Name="KnDiscoveredHeader" Text="Udostepnione strony i bazy (kliknij, aby dodac):" Foreground="#5830C7" FontSize="11.5" FontWeight="SemiBold"/>
               </Grid>
               <ScrollViewer MaxHeight="96" VerticalScrollBarVisibility="Auto">
                 <WrapPanel x:Name="KnDiscoveredWrap" Orientation="Horizontal"/>
@@ -398,39 +399,39 @@ function global:New-FfWpfKnowledgeWindow {
             </StackPanel>
           </Border>
           <Grid Grid.Row="3" Margin="0,0,0,8" MinHeight="104">
-            <ListBox x:Name="KnSourcesList" MinHeight="104" Background="#111327" Foreground="#F4F5FA" BorderBrush="#363965" BorderThickness="1"/>
+            <ListBox x:Name="KnSourcesList" MinHeight="104" Background="#F7F7FA" Foreground="#14141C" BorderBrush="#D2D2DD" BorderThickness="1"/>
             <Border x:Name="KnSourcesEmptyOverlay" IsHitTestVisible="False" MaxWidth="420" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="18,14" Visibility="Collapsed">
               <StackPanel HorizontalAlignment="Center">
-                <Border x:Name="KnSourcesEmptyIconBadge" Width="36" Height="36" CornerRadius="10" Background="#231E44" BorderBrush="#483B88" BorderThickness="1" HorizontalAlignment="Center" Margin="0,0,0,8"/>
-                <TextBlock x:Name="KnSourcesEmptyTitle" Text="Brak wybranych zrodel" Foreground="#EDE9FE" FontSize="13" FontWeight="SemiBold" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"/>
-                <TextBlock x:Name="KnSourcesEmptyDesc" Text="Wklej powy&#x017C;ej ID lub adres strony Notion i kliknij Dodaj &#x017A;r&#x00F3;d&#x0142;o." Foreground="#9BA0C4" FontSize="11.5" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                <Border x:Name="KnSourcesEmptyIconBadge" Width="36" Height="36" CornerRadius="10" Background="#F4F1FF" BorderBrush="#CFC3F7" BorderThickness="1" HorizontalAlignment="Center" Margin="0,0,0,8"/>
+                <TextBlock x:Name="KnSourcesEmptyTitle" Text="Brak wybranych zrodel" Foreground="#14141C" FontSize="13" FontWeight="SemiBold" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"/>
+                <TextBlock x:Name="KnSourcesEmptyDesc" Text="Wklej powy&#x017C;ej ID lub adres strony Notion i kliknij Dodaj &#x017A;r&#x00F3;d&#x0142;o." Foreground="#6B6B80" FontSize="11.5" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Margin="0,4,0,0"/>
               </StackPanel>
             </Border>
           </Grid>
           <StackPanel Grid.Row="4" Margin="0,0,0,8">
-            <TextBlock x:Name="KnSchemaHintText" Text="Mapowanie kolumn bazy (opcjonalne, puste = domyslne Client|Klient / Project / Date):" Foreground="#9BA0C4" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,4"/>
+            <TextBlock x:Name="KnSchemaHintText" Text="Mapowanie kolumn bazy (opcjonalne, puste = domyslne Client|Klient / Project / Date):" Foreground="#6B6B80" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,4"/>
             <Grid>
               <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="*"/>
               </Grid.ColumnDefinitions>
-              <Border Grid.Column="0" Background="#1C1E38" BorderBrush="#464972" BorderThickness="1" CornerRadius="6" Margin="0,0,6,0">
+              <Border Grid.Column="0" Background="#FFFFFF" BorderBrush="#D2D2DD" BorderThickness="1" CornerRadius="6" Margin="0,0,6,0">
                 <Grid>
-                  <TextBlock x:Name="KnMapClientPh" Text="Kolumna Klient (np. Klient|Account)" Foreground="#6F7499" FontSize="11.5" Margin="7,0,7,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
-                  <TextBox x:Name="KnMapClientBox" Background="Transparent" Foreground="#F4F5FA" CaretBrush="#A88BFF" BorderThickness="0" Padding="6,4" ToolTip="Kolumna Klient (np. Klient|Account)"/>
+                  <TextBlock x:Name="KnMapClientPh" Text="Kolumna Klient (np. Klient|Account)" Foreground="#6B6B80" FontSize="11.5" Margin="7,0,7,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                  <TextBox x:Name="KnMapClientBox" Background="Transparent" Foreground="#14141C" CaretBrush="#5830C7" BorderThickness="0" Padding="6,4" ToolTip="Kolumna Klient (np. Klient|Account)"/>
                 </Grid>
               </Border>
-              <Border Grid.Column="1" Background="#1C1E38" BorderBrush="#464972" BorderThickness="1" CornerRadius="6" Margin="0,0,6,0">
+              <Border Grid.Column="1" Background="#FFFFFF" BorderBrush="#D2D2DD" BorderThickness="1" CornerRadius="6" Margin="0,0,6,0">
                 <Grid>
-                  <TextBlock x:Name="KnMapProjectPh" Text="Kolumna Projekt (np. Projekt)" Foreground="#6F7499" FontSize="11.5" Margin="7,0,7,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
-                  <TextBox x:Name="KnMapProjectBox" Background="Transparent" Foreground="#F4F5FA" CaretBrush="#A88BFF" BorderThickness="0" Padding="6,4" ToolTip="Kolumna Projekt (np. Projekt|Engagement)"/>
+                  <TextBlock x:Name="KnMapProjectPh" Text="Kolumna Projekt (np. Projekt)" Foreground="#6B6B80" FontSize="11.5" Margin="7,0,7,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                  <TextBox x:Name="KnMapProjectBox" Background="Transparent" Foreground="#14141C" CaretBrush="#5830C7" BorderThickness="0" Padding="6,4" ToolTip="Kolumna Projekt (np. Projekt|Engagement)"/>
                 </Grid>
               </Border>
-              <Border Grid.Column="2" Background="#1C1E38" BorderBrush="#464972" BorderThickness="1" CornerRadius="6" Margin="0">
+              <Border Grid.Column="2" Background="#FFFFFF" BorderBrush="#D2D2DD" BorderThickness="1" CornerRadius="6" Margin="0">
                 <Grid>
-                  <TextBlock x:Name="KnMapDatePh" Text="Kolumna Data (np. Data|Termin)" Foreground="#6F7499" FontSize="11.5" Margin="7,0,7,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
-                  <TextBox x:Name="KnMapDateBox" Background="Transparent" Foreground="#F4F5FA" CaretBrush="#A88BFF" BorderThickness="0" Padding="6,4" ToolTip="Kolumna Data (np. Data|Termin)"/>
+                  <TextBlock x:Name="KnMapDatePh" Text="Kolumna Data (np. Data|Termin)" Foreground="#6B6B80" FontSize="11.5" Margin="7,0,7,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                  <TextBox x:Name="KnMapDateBox" Background="Transparent" Foreground="#14141C" CaretBrush="#5830C7" BorderThickness="0" Padding="6,4" ToolTip="Kolumna Data (np. Data|Termin)"/>
                 </Grid>
               </Border>
             </Grid>
@@ -449,19 +450,19 @@ function global:New-FfWpfKnowledgeWindow {
         <ColumnDefinition Width="*"/>
         <ColumnDefinition Width="Auto"/>
       </Grid.ColumnDefinitions>
-      <TextBlock x:Name="KnFooterMsg" Grid.Column="0" Text="Gotowy. Indeks jest tylko w pami&#x0119;ci, tre&#x015B;&#x0107; notatek nie trafia na dysk." Foreground="#A2A7C8" FontSize="11.5" VerticalAlignment="Center" TextWrapping="Wrap"/>
+      <TextBlock x:Name="KnFooterMsg" Grid.Column="0" Text="Gotowy. Indeks jest tylko w pami&#x0119;ci, tre&#x015B;&#x0107; notatek nie trafia na dysk." Foreground="#6B6B80" FontSize="11.5" VerticalAlignment="Center" TextWrapping="Wrap"/>
       <Button x:Name="KnCloseBtn" Grid.Column="1" Style="{StaticResource FfKnBtn}" Content="Zamknij" Margin="0"/>
     </Grid>
   </Grid>
 </Window>
 '@
 
-    $knStyles = if (Get-Command Get-FfWpfDarkControlStylesXaml -CommandType Function -ErrorAction SilentlyContinue) { Get-FfWpfDarkControlStylesXaml } else { '' }
+    $knStyles = if (Get-Command Get-FfWpfLightControlStylesXaml -CommandType Function -ErrorAction SilentlyContinue) { Get-FfWpfLightControlStylesXaml } else { '' }
     $xaml = $xaml.Replace('__FF_KN_STYLES__', $knStyles)
     $reader = New-Object System.Xml.XmlNodeReader ([xml]$xaml)
     $win = [Windows.Markup.XamlReader]::Load($reader)
     try { [System.Windows.Forms.Integration.ElementHost]::EnableModelessKeyboardInterop($win) } catch {}
-    if (Get-Command Set-FfWpfWindowDarkChrome -CommandType Function -ErrorAction SilentlyContinue) { Set-FfWpfWindowDarkChrome -Window $win }
+    if (Get-Command Set-FfWpfWindowDarkChrome -CommandType Function -ErrorAction SilentlyContinue) { Set-FfWpfWindowDarkChrome -Window $win -Light }
 
     $headerTitle = $win.FindName('KnHeaderTitle')
     $indexStatus = $win.FindName('KnIndexStatus')
@@ -591,8 +592,8 @@ function global:New-FfWpfKnowledgeWindow {
     if (Get-Command Set-FfWpfBtnIconText -CommandType Function -ErrorAction SilentlyContinue) {
         Set-FfWpfBtnIconText -Button $syncBtn -IconName 'refresh' -Text 'Synchronizuj' -IconHex '#FFFFFF' -IconSize 12
         Set-FfWpfBtnIconText -Button $searchBtn -IconName 'search' -Text 'Szukaj' -IconHex '#FFFFFF' -IconSize 12
-        if ($null -ne $askAiBtn) { Set-FfWpfBtnIconText -Button $askAiBtn -IconName 'sparkles' -Text 'Zapytaj AI' -IconHex '#C4B5FD' -IconSize 12 }
-        Set-FfWpfBtnIconText -Button $closeBtn -IconName 'close' -Text 'Zamknij' -IconHex '#C8CCE6' -IconSize 11.5
+        if ($null -ne $askAiBtn) { Set-FfWpfBtnIconText -Button $askAiBtn -IconName 'sparkles' -Text 'Zapytaj AI' -IconHex '#5830C7' -IconSize 12 }
+        Set-FfWpfBtnIconText -Button $closeBtn -IconName 'close' -Text 'Zamknij' -IconHex '#55556A' -IconSize 11.5
     }
     if ($null -ne $askAiBtn -and $null -ne $OnAskAiNotion) {
         $askAiBtn.Visibility = [System.Windows.Visibility]::Visible
@@ -684,8 +685,8 @@ function global:New-FfWpfKnowledgeWindow {
             try { $isOn = [bool](& $OnGetCtrlAlt7Notion) } catch {}
         }
         $toggleCtrl7Btn.Content = if ($isOn) { 'Ctrl+Alt+7 + Notion: W' + [char]0x0141 + '.' } else { 'Ctrl+Alt+7 + Notion: WY' + [char]0x0141 + '.' }
-        $toggleCtrl7Btn.Background = if ($isOn) { New-FfWpfBrush '#1E3A2F' } else { New-FfWpfBrush '#252745' }
-        $toggleCtrl7Btn.BorderBrush = if ($isOn) { New-FfWpfBrush '#38A169' } else { New-FfWpfBrush '#464972' }
+        $toggleCtrl7Btn.Background = if ($isOn) { New-FfWpfBrush '#EEF8F1' } else { New-FfWpfBrush '#FFFFFF' }
+        $toggleCtrl7Btn.BorderBrush = if ($isOn) { New-FfWpfBrush '#B7E0C4' } else { New-FfWpfBrush '#D2D2DD' }
     }.GetNewClosure()
 
     $refreshTokenLabel = {
@@ -716,12 +717,12 @@ function global:New-FfWpfKnowledgeWindow {
     $refreshSourcesEmptyOverlay = {
         if ($null -eq $sourcesEmptyOverlay) { return }
         if ($ctx.AccessScope -eq 'workspace') {
-            & $setKnBadgeIcon $sourcesEmptyIconBadge 'shield' '#231E44' '#483B88' '#C4B5FD' 16
+            & $setKnBadgeIcon $sourcesEmptyIconBadge 'shield' '#F4F1FF' '#CFC3F7' '#5830C7' 16
             $sourcesEmptyTitle.Text = 'Aktywny tryb: Ca' + [char]0x0142 + 'e Notion (Connections)'
             $sourcesEmptyDesc.Text = 'Indeks obejmuje wszystkie strony udost' + [char]0x0119 + 'pnione tokenowi w Notion; lista wybranych ' + [char]0x017A + 'r' + [char]0x00F3 + 'de' + [char]0x0142 + ' poni' + [char]0x017C + 'ej nie jest teraz u' + [char]0x017C + 'ywana.'
             $sourcesEmptyOverlay.Visibility = [System.Windows.Visibility]::Visible
         } elseif ($ctx.Sources.Count -eq 0) {
-            & $setKnBadgeIcon $sourcesEmptyIconBadge 'folder' '#231E44' '#483B88' '#C4B5FD' 16
+            & $setKnBadgeIcon $sourcesEmptyIconBadge 'folder' '#F4F1FF' '#CFC3F7' '#5830C7' 16
             $sourcesEmptyTitle.Text = 'Brak wybranych ' + [char]0x017A + 'r' + [char]0x00F3 + 'de' + [char]0x0142
             $sourcesEmptyDesc.Text = 'Wklej powy' + [char]0x017C + 'ej link lub ID strony/bazy Notion i kliknij Dodaj ' + [char]0x017A + 'r' + [char]0x00F3 + 'd' + [char]0x0142 + 'o.'
             $sourcesEmptyOverlay.Visibility = [System.Windows.Visibility]::Visible
@@ -751,21 +752,21 @@ function global:New-FfWpfKnowledgeWindow {
         }
         if (-not $hasToken) {
             $ctx.EmptyPrimaryMode = 'config'
-            & $setKnBadgeIcon $emptyIconBadge 'key' '#2E2318' '#6D4B28' '#FBBF24' 18
+            & $setKnBadgeIcon $emptyIconBadge 'key' '#FFF7E6' '#F2D19B' '#8A5000' 18
             $emptyTitle.Text = 'Brak po' + [char]0x0142 + [char]0x0105 + 'czenia z Notion'
             $emptyStateHint.Text = 'Dodaj token integracji Notion (tylko odczyt), aby indeksowa' + [char]0x0107 + ' i przeszukiwa' + [char]0x0107 + ' notatki wy' + [char]0x0142 + [char]0x0105 + 'cznie w pami' + [char]0x0119 + 'ci RAM.'
             & $setPrimaryTxt 'shield' 'Skonfiguruj token Notion'
             $emptyConfigBtn.Visibility = [System.Windows.Visibility]::Collapsed
         } elseif (-not $IsDemo -and $ctx.AccessScope -eq 'allowlist' -and $ctx.Sources.Count -eq 0) {
             $ctx.EmptyPrimaryMode = 'config'
-            & $setKnBadgeIcon $emptyIconBadge 'folder' '#231E44' '#483B88' '#C4B5FD' 18
+            & $setKnBadgeIcon $emptyIconBadge 'folder' '#F4F1FF' '#CFC3F7' '#5830C7' 18
             $emptyTitle.Text = 'Lista wybranych ' + [char]0x017A + 'r' + [char]0x00F3 + 'de' + [char]0x0142 + ' jest pusta'
             $emptyStateHint.Text = 'Dodaj co najmniej jedn' + [char]0x0105 + ' stron' + [char]0x0119 + ' lub baz' + [char]0x0119 + ' Notion albo prze' + [char]0x0142 + [char]0x0105 + 'cz zakres na ca' + [char]0x0142 + 'e udost' + [char]0x0119 + 'pnione Notion.'
             & $setPrimaryTxt 'plus' ('Dodaj ' + [char]0x017A + 'r' + [char]0x00F3 + 'd' + [char]0x0142 + 'o Notion')
             $emptyConfigBtn.Visibility = [System.Windows.Visibility]::Collapsed
         } else {
             $ctx.EmptyPrimaryMode = 'sync'
-            & $setKnBadgeIcon $emptyIconBadge 'book' '#231E44' '#483B88' '#C4B5FD' 18
+            & $setKnBadgeIcon $emptyIconBadge 'book' '#F4F1FF' '#CFC3F7' '#5830C7' 18
             $emptyTitle.Text = if ($ctx.NoteCount -gt 0) {
                 'Indeks gotowy do przeszukania (' + $ctx.NoteCount + ')'
             } else {
@@ -775,7 +776,7 @@ function global:New-FfWpfKnowledgeWindow {
             & $setPrimaryTxt 'refresh' 'Synchronizuj notatki'
             $emptyConfigBtn.Visibility = [System.Windows.Visibility]::Visible
             if (Get-Command Set-FfWpfBtnIconText -CommandType Function -ErrorAction SilentlyContinue) {
-                Set-FfWpfBtnIconText -Button $emptyConfigBtn -IconName 'shield' -Text ([string][char]0x0179 + 'r' + [char]0x00F3 + 'd' + [char]0x0142 + 'a i token') -IconHex '#DFD6FF' -IconSize 12
+                Set-FfWpfBtnIconText -Button $emptyConfigBtn -IconName 'shield' -Text ([string][char]0x0179 + 'r' + [char]0x00F3 + 'd' + [char]0x0142 + 'a i token') -IconHex '#5830C7' -IconSize 12
             } else {
                 $emptyConfigBtn.Content = [string][char]0x0179 + 'r' + [char]0x00F3 + 'd' + [char]0x0142 + 'a i token'
             }
@@ -796,8 +797,8 @@ function global:New-FfWpfKnowledgeWindow {
         $tSearchTxt = 'Przegl' + [char]0x0105 + 'darka notatek'
         $tCfgTxt = [string][char]0x0179 + 'r' + [char]0x00F3 + 'd' + [char]0x0142 + 'a i bezpiecze' + [char]0x0144 + 'stwo'
         if (Get-Command Set-FfWpfBtnIconText -CommandType Function -ErrorAction SilentlyContinue) {
-            Set-FfWpfBtnIconText -Button $tabSearchBtn -IconName 'book' -Text $tSearchTxt -IconHex $(if ($isSearch) { '#FFFFFF' } else { '#DFD6FF' }) -IconSize 12
-            Set-FfWpfBtnIconText -Button $tabConfigBtn -IconName 'shield' -Text $tCfgTxt -IconHex $(if ($isSearch) { '#DFD6FF' } else { '#FFFFFF' }) -IconSize 12
+            Set-FfWpfBtnIconText -Button $tabSearchBtn -IconName 'book' -Text $tSearchTxt -IconHex $(if ($isSearch) { '#FFFFFF' } else { '#5830C7' }) -IconSize 12
+            Set-FfWpfBtnIconText -Button $tabConfigBtn -IconName 'shield' -Text $tCfgTxt -IconHex $(if ($isSearch) { '#5830C7' } else { '#FFFFFF' }) -IconSize 12
         } else {
             $tabSearchBtn.Content = $tSearchTxt
             $tabConfigBtn.Content = $tCfgTxt
@@ -946,8 +947,8 @@ function global:New-FfWpfKnowledgeWindow {
             [bool]$ShowSyncBtn = $true
         )
         $card = New-Object System.Windows.Controls.Border
-        $card.Background = New-FfWpfBrush '#13162A'
-        $card.BorderBrush = New-FfWpfBrush '#2A2F54'
+        $card.Background = New-FfWpfBrush '#F7F7FA'
+        $card.BorderBrush = New-FfWpfBrush '#E4E4EC'
         $card.BorderThickness = [System.Windows.Thickness]::new(1)
         $card.CornerRadius = [System.Windows.CornerRadius]::new(12)
         $card.Padding = [System.Windows.Thickness]::new(24, 20, 24, 20)
@@ -970,7 +971,7 @@ function global:New-FfWpfKnowledgeWindow {
 
         $tTb = New-Object System.Windows.Controls.TextBlock
         $tTb.Text = $Title
-        $tTb.Foreground = New-FfWpfBrush '#F4F5FA'
+        $tTb.Foreground = New-FfWpfBrush '#14141C'
         $tTb.FontSize = 14
         $tTb.FontWeight = [System.Windows.FontWeights]::SemiBold
         $tTb.TextWrapping = [System.Windows.TextWrapping]::Wrap
@@ -980,7 +981,7 @@ function global:New-FfWpfKnowledgeWindow {
 
         $dTb = New-Object System.Windows.Controls.TextBlock
         $dTb.Text = $Description
-        $dTb.Foreground = New-FfWpfBrush '#9BA0C4'
+        $dTb.Foreground = New-FfWpfBrush '#6B6B80'
         $dTb.FontSize = 12
         $dTb.TextWrapping = [System.Windows.TextWrapping]::Wrap
         $dTb.TextAlignment = [System.Windows.TextAlignment]::Center
@@ -999,7 +1000,7 @@ function global:New-FfWpfKnowledgeWindow {
             if ($null -ne $btnStyle) { $rb.Style = $btnStyle }
             $rstTxt = 'Wyczy' + [char]0x015B + [char]0x0107 + ' filtry'
             if (Get-Command Set-FfWpfBtnIconText -CommandType Function -ErrorAction SilentlyContinue) {
-                Set-FfWpfBtnIconText -Button $rb -IconName 'undo' -Text $rstTxt -IconHex '#C8CCE6' -IconSize 12
+                Set-FfWpfBtnIconText -Button $rb -IconName 'undo' -Text $rstTxt -IconHex '#55556A' -IconSize 12
             } else { $rb.Content = $rstTxt }
             $sbRef = $searchBox
             $dbRef = $dateFromBox
@@ -1026,7 +1027,7 @@ function global:New-FfWpfKnowledgeWindow {
             if ($null -ne $btnStyle) { $cb.Style = $btnStyle }
             $cfgTxt = [string][char]0x0179 + 'r' + [char]0x00F3 + 'd' + [char]0x0142 + 'a i token'
             if (Get-Command Set-FfWpfBtnIconText -CommandType Function -ErrorAction SilentlyContinue) {
-                Set-FfWpfBtnIconText -Button $cb -IconName 'shield' -Text $cfgTxt -IconHex '#DFD6FF' -IconSize 12
+                Set-FfWpfBtnIconText -Button $cb -IconName 'shield' -Text $cfgTxt -IconHex '#5830C7' -IconSize 12
             } else { $cb.Content = $cfgTxt }
             $cb.Add_Click($openConfigTab)
             [void]$btnRow.Children.Add($cb)
@@ -1060,7 +1061,7 @@ function global:New-FfWpfKnowledgeWindow {
         }
         if ($null -ne $emptyStateCard) { $emptyStateCard.Visibility = [System.Windows.Visibility]::Collapsed }
         if ($res.PSObject.Properties['ok'] -and $res.ok -eq $false) {
-            $errCard = & $newKnNoticeCard 'shield' '#331A24' '#7F1D1D' '#FCA5A5' 'Wyszukiwanie Notion wstrzymane' ('Kod stanu: ' + [string]$res.code + '. Sprawd' + [char]0x017A + ' token, zakres dost' + [char]0x0119 + 'pu lub kliknij Synchronizuj.') $false $true $true
+            $errCard = & $newKnNoticeCard 'shield' '#FDEEEE' '#F4C4C4' '#B4232A' 'Wyszukiwanie Notion wstrzymane' ('Kod stanu: ' + [string]$res.code + '. Sprawd' + [char]0x017A + ' token, zakres dost' + [char]0x0119 + 'pu lub kliknij Synchronizuj.') $false $true $true
             [void]$resultsStack.Children.Add($errCard)
             return
         }
@@ -1087,7 +1088,7 @@ function global:New-FfWpfKnowledgeWindow {
             } else {
                 'Spr' + [char]0x00F3 + 'buj kr' + [char]0x00F3 + 'tszej frazy, usu' + [char]0x0144 + ' filtr klienta/daty albo od' + [char]0x015B + 'wie' + [char]0x017C + ' indeks Notion.'
             }
-            $emptyCard = & $newKnNoticeCard 'search' '#231E44' '#483B88' '#C4B5FD' $zeroTitle $zeroDesc $hasFilter $false $true
+            $emptyCard = & $newKnNoticeCard 'search' '#F4F1FF' '#CFC3F7' '#5830C7' $zeroTitle $zeroDesc $hasFilter $false $true
             [void]$resultsStack.Children.Add($emptyCard)
             return
         }
@@ -1095,8 +1096,8 @@ function global:New-FfWpfKnowledgeWindow {
         $openCb = $OnOpenUrl
         foreach ($it in $items) {
             $card = New-Object System.Windows.Controls.Border
-            $card.Background = New-FfWpfBrush '#1E2038'
-            $card.BorderBrush = New-FfWpfBrush '#33375E'
+            $card.Background = New-FfWpfBrush '#FFFFFF'
+            $card.BorderBrush = New-FfWpfBrush '#E4E4EC'
             $card.BorderThickness = [System.Windows.Thickness]::new(1)
             $card.CornerRadius = [System.Windows.CornerRadius]::new(8)
             $card.Padding = [System.Windows.Thickness]::new(12, 9, 12, 9)
@@ -1110,7 +1111,7 @@ function global:New-FfWpfKnowledgeWindow {
 
             $tTb = New-Object System.Windows.Controls.TextBlock
             $tTb.Text = [string]$it.title
-            $tTb.Foreground = New-FfWpfBrush '#EDE9FE'
+            $tTb.Foreground = New-FfWpfBrush '#14141C'
             $tTb.FontWeight = [System.Windows.FontWeights]::SemiBold
             $tTb.FontSize = 13
             $tTb.TextWrapping = [System.Windows.TextWrapping]::Wrap
@@ -1122,9 +1123,9 @@ function global:New-FfWpfKnowledgeWindow {
                 $openBtn.Content = 'Otw' + [char]0x00F3 + 'rz w Notion'
                 $openBtn.Tag = [string]$it.url
                 $openBtn.Padding = [System.Windows.Thickness]::new(8, 3, 8, 3)
-                $openBtn.Background = New-FfWpfBrush '#2B2252'
-                $openBtn.Foreground = New-FfWpfBrush '#D4C4FF'
-                $openBtn.BorderBrush = New-FfWpfBrush '#6D4AD8'
+                $openBtn.Background = New-FfWpfBrush '#F4F1FF'
+                $openBtn.Foreground = New-FfWpfBrush '#5830C7'
+                $openBtn.BorderBrush = New-FfWpfBrush '#6A3DE8'
                 $openBtn.BorderThickness = [System.Windows.Thickness]::new(1)
                 $openBtn.Cursor = [System.Windows.Input.Cursors]::Hand
                 $openBtn.Add_Click({
@@ -1145,7 +1146,7 @@ function global:New-FfWpfKnowledgeWindow {
             if ($it.heading) { $metaParts += [string]$it.heading }
             $metaTb = New-Object System.Windows.Controls.TextBlock
             $metaTb.Text = ($metaParts -join '  |  ')
-            $metaTb.Foreground = New-FfWpfBrush '#9BA0C4'
+            $metaTb.Foreground = New-FfWpfBrush '#6B6B80'
             $metaTb.FontSize = 11
             $metaTb.Margin = [System.Windows.Thickness]::new(0, 3, 0, 5)
             [void]$sp.Children.Add($metaTb)
@@ -1153,7 +1154,7 @@ function global:New-FfWpfKnowledgeWindow {
             $exTb = New-Object System.Windows.Controls.TextBlock
             # Plain text: drop Markdown emphasis markers so '**Date:**' reads as 'Date:'.
             $exTb.Text = ([string]$it.excerpt -replace '\*\*', '')
-            $exTb.Foreground = New-FfWpfBrush '#E2E4F5'
+            $exTb.Foreground = New-FfWpfBrush '#14141C'
             $exTb.FontSize = 12.5
             $exTb.TextWrapping = [System.Windows.TextWrapping]::Wrap
             [void]$sp.Children.Add($exTb)
@@ -1456,7 +1457,7 @@ function global:New-FfWpfKnowledgeWindow {
 
     if ($null -ne $briefBtn) {
         if (Get-Command Set-FfWpfBtnIconText -CommandType Function -ErrorAction SilentlyContinue) {
-            Set-FfWpfBtnIconText -Button $briefBtn -IconName 'book' -Text 'Brief spotkania (FF-179)' -IconHex '#DFD6FF' -IconSize 12
+            Set-FfWpfBtnIconText -Button $briefBtn -IconName 'book' -Text 'Brief spotkania (FF-179)' -IconHex '#5830C7' -IconSize 12
         }
         $briefBtn.Add_Click({
             & $setActiveTab 'search'
@@ -1478,37 +1479,37 @@ function global:New-FfWpfKnowledgeWindow {
         if ($null -ne $emptyStateCard) { $emptyStateCard.Visibility = [System.Windows.Visibility]::Collapsed }
         if ($null -eq $briefRes) { return }
         if ($briefRes.PSObject.Properties['ok'] -and $briefRes.ok -eq $false) {
-            $errCard = & $newKnNoticeCard 'shield' '#331A24' '#7F1D1D' '#FCA5A5' 'Brief przed spotkaniem niedostepny' ('Kod stanu: ' + [string]$briefRes.code) $false $true $true
+            $errCard = & $newKnNoticeCard 'shield' '#FDEEEE' '#F4C4C4' '#B4232A' 'Brief przed spotkaniem niedostepny' ('Kod stanu: ' + [string]$briefRes.code) $false $true $true
             [void]$resultsStack.Children.Add($errCard)
             return
         }
         if ($briefRes.PSObject.Properties['needsClientPick'] -and $briefRes.needsClientPick -eq $true) {
             $cList = (@($briefRes.candidates) -join ', ')
-            $pickCard = & $newKnNoticeCard 'shield' '#2E2318' '#6D4B28' '#FBBF24' 'Wybierz konkretnego klienta (izolacja danych)' ('Wykryto wielu lub niejednoznacznego klienta: ' + $cList + '. Wybierz klienta na liscie u gory i kliknij Brief ponownie.') $false $false $false
+            $pickCard = & $newKnNoticeCard 'shield' '#FFF7E6' '#F2D19B' '#8A5000' 'Wybierz konkretnego klienta (izolacja danych)' ('Wykryto wielu lub niejednoznacznego klienta: ' + $cList + '. Wybierz klienta na liscie u gory i kliknij Brief ponownie.') $false $false $false
             [void]$resultsStack.Children.Add($pickCard)
             return
         }
         $briefMd = if ($briefRes.PSObject.Properties['markdown']) { [string]$briefRes.markdown } else { '' }
         $card = New-Object System.Windows.Controls.Border
-        $card.Background = New-FfWpfBrush '#1E2038'
-        $card.BorderBrush = New-FfWpfBrush '#4A3F85'
+        $card.Background = New-FfWpfBrush '#FFFFFF'
+        $card.BorderBrush = New-FfWpfBrush '#CFC3F7'
         $card.BorderThickness = [System.Windows.Thickness]::new(1)
         $card.CornerRadius = [System.Windows.CornerRadius]::new(9)
         $card.Padding = [System.Windows.Thickness]::new(14, 12, 14, 12)
         $sp = New-Object System.Windows.Controls.StackPanel
         $hdr = New-Object System.Windows.Controls.TextBlock
         $hdr.Text = ('Brief przed spotkaniem' + $(if ($briefRes.resolvedClient) { (' ' + [char]0x2014 + ' ' + [string]$briefRes.resolvedClient) } else { '' }))
-        $hdr.Foreground = New-FfWpfBrush '#EDE9FE'
+        $hdr.Foreground = New-FfWpfBrush '#14141C'
         $hdr.FontSize = 14
         $hdr.FontWeight = [System.Windows.FontWeights]::SemiBold
         $hdr.Margin = [System.Windows.Thickness]::new(0, 0, 0, 8)
         [void]$sp.Children.Add($hdr)
         $bodyPanel = New-Object System.Windows.Controls.StackPanel
         if (Get-Command Set-FfWpfFormattedBody -CommandType Function -ErrorAction SilentlyContinue) {
-            Set-FfWpfFormattedBody -Panel $bodyPanel -Text $briefMd -FullDocument
+            Set-FfWpfFormattedBody -Panel $bodyPanel -Text $briefMd -FullDocument -Light
         } else {
             $bodyTb = New-Object System.Windows.Controls.TextBlock
-            $bodyTb.Foreground = New-FfWpfBrush '#E2E4F5'
+            $bodyTb.Foreground = New-FfWpfBrush '#14141C'
             $bodyTb.FontSize = 12.5
             $bodyTb.TextWrapping = [System.Windows.TextWrapping]::Wrap
             $bodyTb.Text = $briefMd

@@ -3450,8 +3450,9 @@ if (typeof document !== 'undefined' && document.body) {
 }
 
 try {
+  // Inside FF Assistant the app has one (light) theme; the toggle is only offered standalone.
   const initialTheme = isEmbedded
-    ? (localStorage.getItem('ff-coach-embedded-theme') || 'light')
+    ? 'light'
     : (localStorage.getItem('ff-coach-theme') || 'dark');
   applyTheme(initialTheme);
 } catch {
