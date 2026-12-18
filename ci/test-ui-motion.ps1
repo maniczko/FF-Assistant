@@ -135,6 +135,13 @@ try {
             if ($n -gt 1) { [void](& $unified.Leave); Wait-Ms 400 }
             if (-not (& $unified.Open)) { throw 'Commands page did not open.' }
         } { $page.Opacity } 'Commands page fade-in'
+        # Reopened with the same content, the page fades in again.
+        [void](& $unified.Leave); Wait-Ms 400
+        Assert-Fades {
+            param($n)
+            if ($n -gt 1) { [void](& $unified.Leave); Wait-Ms 400 }
+            if (-not (& $unified.Open)) { throw 'Commands page did not reopen.' }
+        } { $page.Opacity } 'Commands page fade-in on reopen'
         $commandButtons = @(Get-Buttons $page | Where-Object { $null -ne (Get-HoverLayer $_) })
         if ($commandButtons.Count -lt 3) { throw "Commands page buttons have no hover transition ($($commandButtons.Count))." }
         Assert-HoverMotion $commandButtons[0] 'Commands button'
