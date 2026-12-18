@@ -114,6 +114,8 @@ try {
     Assert-Layout ($connText.Text -eq 'Sesja trwa') "Connected idle pill expected, got '$($connText.Text)'."
     & $surface.SetLiveFlags $true $false
     Assert-Layout ($connText.Text -eq 'Wstrzymano') "Paused Live should show its own pill, got '$($connText.Text)'."
+    $footerDotFill = [string]$root.FindName('FooterDot').Fill
+    Assert-Layout ($footerDotFill -eq '#FFB45309') "Paused Live should turn the footer dot amber, got '$footerDotFill'."
     & $surface.SetLiveFlags $false $true
     Assert-Layout ($connText.Text -match '^Sesja trwa .+ bez d') "Muted audio should be noted in the pill, got '$($connText.Text)'."
     & $surface.SetLiveFlags $false $false
@@ -129,6 +131,35 @@ try {
     $approveBottom = $approve.TranslatePoint($zero, $viewport).Y + $approve.ActualHeight
     Assert-Layout ($scroll.VerticalOffset -gt 1 -and $previewTop -ge -1 -and $approveBottom -le $scroll.ViewportHeight + 1) 'Opening preview must scroll its header and approval into the actual viewport.'
     Assert-Layout ([object]::ReferenceEquals($focusBefore, [Windows.Input.Keyboard]::FocusedElement)) 'Revealing the preview must not change keyboard focus.'
+    # Production readiness: a preview waiting for the user is not "processing", and the side
+    # navigation stays in view (full height) while the workspace scrolls.
+    Assert-Layout ($connText.Text -eq 'Czeka na zatwierdzenie') "Preview awaiting approval should say so in the pill, got '$($connText.Text)'."
+    $navEl = $root.FindName('MainNavigation')
+    $compactWidth = $window.Width
+    $root.Width = 1000
+    $window.Width = 1000
+    Complete-Layout $window $root
+    Assert-Layout ([Windows.Controls.Grid]::GetColumn($navEl) -eq 0) 'Sidebar breakpoint expected at 1000 DIP.'
+    $scroll.ScrollToVerticalOffset(160)
+    Complete-Layout $window $root
+    $navTop = $navEl.TranslatePoint($zero, $viewport).Y
+    Assert-Layout ($scroll.VerticalOffset -gt 1) 'Sidebar fixture should be scrollable.'
+    Assert-Layout ([Math]::Abs($navTop) -le 1) "Side navigation should stay pinned at the top while scrolled, got top $navTop at offset $($scroll.VerticalOffset)."
+    Assert-Layout ($navEl.ActualHeight -ge $scroll.ViewportHeight - 1) "Side navigation should fill the viewport height, got $($navEl.ActualHeight) of $($scroll.ViewportHeight)."
+    # A short page (like Ton) used to leave the white navigation ending half way down.
+    $workspaceEl = $root.FindName('MainWorkspace')
+    $workspaceEl.Visibility = [Windows.Visibility]::Collapsed
+    Complete-Layout $window $root
+    Assert-Layout ($navEl.ActualHeight -ge $scroll.ViewportHeight - 1) "Side navigation should fill the window next to a short page, got $($navEl.ActualHeight) of $($scroll.ViewportHeight)."
+    $workspaceEl.Visibility = [Windows.Visibility]::Visible
+    Complete-Layout $window $root
+    $root.Width = $compactWidth
+    $window.Width = $compactWidth
+    Complete-Layout $window $root
+    Assert-Layout ([Windows.Controls.Grid]::GetColumn($navEl) -eq 1) 'Compact breakpoint should put the navigation back on top.'
+    $scroll.ScrollToVerticalOffset(160)
+    Complete-Layout $window $root
+    Assert-Layout ([Math]::Abs($navEl.TranslatePoint($zero, $viewport).Y + $scroll.VerticalOffset) -le 1) 'Top navigation should scroll away with the content in the compact layout.'
 
     $surface.Controls.PreviewBox.Select(4, 8)
     $scroll.ScrollToTop()

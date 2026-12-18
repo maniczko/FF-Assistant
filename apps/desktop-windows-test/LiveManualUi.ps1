@@ -3005,12 +3005,27 @@ public static class FfStdoutWakeup {
         $state.AudioMuted = [bool]$msg.muted
         $mainHost = $Form.Tag.WpfMainHost
         if ($null -ne $mainHost -and $null -ne $mainHost.SetLiveFlags) { & $mainHost.SetLiveFlags $state.LivePaused $state.AudioMuted }
-        $Status.Text = switch ([string]$msg.action) {
+        $confirmation = switch ([string]$msg.action) {
             'pause'  { 'Live wstrzymany: nowe żądania nie są wysyłane. Wznów tym samym skrótem.' }
             'resume' { 'Live wznowiony.' }
             'mute'   { 'Dźwięk wyciszony. Odpowiedzi tekstowe działają dalej.' }
             'unmute' { 'Dźwięk włączony.' }
-            default  { $Status.Text }
+            default  { $null }
+        }
+        if ($null -eq $confirmation) { return }
+        $Status.Text = $confirmation
+        # Pause stays in the footer while it lasts; the other confirmations fade back to the session
+        # state after a few seconds (the status pill keeps showing pause and mute).
+        if ([string]$msg.action -ne 'pause') {
+            $fadeTimer = New-Object System.Windows.Forms.Timer
+            $fadeTimer.Interval = 6000
+            $fadeTimer.Add_Tick({
+                $fadeTimer.Stop(); $fadeTimer.Dispose()
+                if ($Status.Text -ceq $confirmation) {
+                    $Status.Text = if ($state.LivePaused) { 'Live wstrzymany: nowe żądania nie są wysyłane. Wznów tym samym skrótem.' } else { 'Sesja trwa.' }
+                }
+            }.GetNewClosure())
+            $fadeTimer.Start()
         }
     }.GetNewClosure()
     $dispatchCardAction = {
@@ -3672,7 +3687,7 @@ public static class FfStdoutWakeup {
                         $btnSlice.Enabled = $true
                         $btnRestoreSlice.Enabled = $false
                         $approve.Enabled = $true
-                        $previewNote = 'Sprawdź fragment w oknie FF Assistant (możesz zaznaczyć wycinek) i kliknij Wyślij.'
+                        $previewNote = 'Sprawdź fragment (możesz zaznaczyć wycinek) i kliknij „' + [string]$approve.Text + '”.'
                         if ($null -ne $state.PendingPreviewNotion) {
                             $pnSrcCount = @($state.PendingPreviewNotion.sources).Count
                             $pnCl = [string]$state.PendingPreviewNotion.client
@@ -4629,7 +4644,7 @@ public static class FfStdoutWakeup {
         $trayMenu.BackColor = [Drawing.Color]::FromArgb(20, 21, 40)
         $trayMenu.ForeColor = [Drawing.Color]::FromArgb(244, 245, 250)
         $miToggle = New-Object Windows.Forms.ToolStripMenuItem 'Schowaj do zasobnika'
-        $miHint = New-Object Windows.Forms.ToolStripMenuItem 'Wyślij podpowiedź (Ctrl+Alt+7)'
+        $miHint = New-Object Windows.Forms.ToolStripMenuItem 'Podpowiedź'
         $miAdHoc = New-Object Windows.Forms.ToolStripMenuItem 'Własne pytanie na karcie (Ctrl+Alt+Q)'
         $miClipboard = New-Object Windows.Forms.ToolStripMenuItem 'Ze schowka / zaznaczenia (Ctrl+Alt+V)'
         $miRefresh = New-Object Windows.Forms.ToolStripMenuItem 'Pobierz aktualny fragment (Ctrl+Alt+R)'
@@ -4675,7 +4690,14 @@ public static class FfStdoutWakeup {
         }.GetNewClosure())
         $miWrapUp.Add_Click({ & $requestWrapUp }.GetNewClosure())
         $miExit.Add_Click({ if (-not $Form.IsDisposed) { $Form.Close() } }.GetNewClosure())
-        [void]$trayMenu.Items.AddRange(@($miToggle, $miHint, $miAdHoc, $miClipboard, $miRefresh, $miCopy, $miFull, $miPin, $miStopAudio, $miPauseLive, $miMuteAudio, $miAuto, $miWrapUp, $miCalendar, $miCoach, $miFirefliesKey, $miSep, $miExit))
+        # Top level keeps what is used during a meeting; card actions and the rest go under "Więcej".
+        $miMore = New-Object Windows.Forms.ToolStripMenuItem 'Więcej'
+        $miMoreSep = New-Object Windows.Forms.ToolStripSeparator
+        [void]$miMore.DropDownItems.AddRange(@($miAdHoc, $miClipboard, $miRefresh, $miCopy, $miFull, $miPin, $miStopAudio, $miMoreSep, $miAuto, $miWrapUp, $miFirefliesKey))
+        $miMore.DropDown.BackColor = $trayMenu.BackColor
+        $miMore.DropDown.ForeColor = $trayMenu.ForeColor
+        $miMore.DropDown.Renderer = $trayMenu.Renderer
+        [void]$trayMenu.Items.AddRange(@($miToggle, $miHint, $miPauseLive, $miMuteAudio, $miCalendar, $miCoach, $miMore, $miSep, $miExit))
 
         $trayMenu.Add_Opening({
             $isHiddenOrMin = (-not $Form.Visible) -or $state.MinimizedToTray -or ($Form.WindowState -eq [Windows.Forms.FormWindowState]::Minimized)

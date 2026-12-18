@@ -717,7 +717,7 @@ function global:New-FfWpfKnowledgeWindow {
         } elseif (-not $IsDemo -and $ctx.AccessScope -eq 'allowlist' -and $ctx.Sources.Count -eq 0) {
             $ctx.EmptyPrimaryMode = 'config'
             & $setKnBadgeIcon $emptyIconBadge 'folder' '#231E44' '#483B88' '#C4B5FD' 18
-            $emptyTitle.Text = 'Allowlista ' + [char]0x017A + 'r' + [char]0x00F3 + 'de' + [char]0x0142 + ' jest pusta'
+            $emptyTitle.Text = 'Lista wybranych ' + [char]0x017A + 'r' + [char]0x00F3 + 'de' + [char]0x0142 + ' jest pusta'
             $emptyStateHint.Text = 'Dodaj co najmniej jedn' + [char]0x0105 + ' stron' + [char]0x0119 + ' lub baz' + [char]0x0119 + ' Notion albo prze' + [char]0x0142 + [char]0x0105 + 'cz zakres na ca' + [char]0x0142 + 'e udost' + [char]0x0119 + 'pnione Notion.'
             & $setPrimaryTxt 'plus' ('Dodaj ' + [char]0x017A + 'r' + [char]0x00F3 + 'd' + [char]0x0142 + 'o Notion')
             $emptyConfigBtn.Visibility = [System.Windows.Visibility]::Collapsed
@@ -826,7 +826,7 @@ function global:New-FfWpfKnowledgeWindow {
         $pin = if ($null -ne $st.PSObject.Properties['pinnedClient'] -and $st.pinnedClient) { [string]$st.pinnedClient } else { '' }
         $err = if ($null -ne $st.PSObject.Properties['errorCode'] -and $st.errorCode) { [string]$st.errorCode } else { '' }
         $scVal = if ($null -ne $st.PSObject.Properties['accessScope'] -and $st.accessScope) { [string]$st.accessScope } else { $ctx.AccessScope }
-        $scLbl = if ($scVal -eq 'workspace') { 'Ca' + [char]0x0142 + 'e Notion' } else { 'Allowlista' }
+        $scLbl = if ($scVal -eq 'workspace') { 'Ca' + [char]0x0142 + 'e Notion' } else { 'Wybrane ' + [char]0x017A + 'r' + [char]0x00F3 + 'd' + [char]0x0142 + 'a' }
         $stateWord = if ($err -eq 'notion_rate_limited') {
             'Notion ograniczy' + [char]0x0142 + 'o liczb' + [char]0x0119 + ' ' + [char]0x017C + [char]0x0105 + 'da' + [char]0x0144 + '. Spr' + [char]0x00F3 + 'buj ponownie za chwil' + [char]0x0119
         } elseif ($err -eq 'notion_sync_incomplete') {

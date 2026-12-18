@@ -217,6 +217,9 @@ function global:New-FfUnifiedEditorView {
                 if ($null -eq $view) { throw 'Productivity content unavailable.' }
                 $productivity.Window.Content = $null
                 $view.Resources.MergedDictionaries.Add($productivity.Window.Resources)
+                # The dark module paints its background on the Window; once embedded the header text
+                # (light on dark) would sit on the light shell. Carry the background over.
+                if ($view -is [Windows.Controls.Panel] -and $null -eq $view.Background) { $view.Background = $productivity.Window.Background }
                 $state.ProductivityView = $view
             }
             $page.Content = $state.ProductivityView

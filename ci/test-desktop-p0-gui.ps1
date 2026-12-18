@@ -626,12 +626,12 @@ try {
     Save-FirefliesActionShortcuts -Path $actScPath -ActionShortcuts (Get-DefaultFirefliesActionShortcuts) -Commands $sessState.CommandDefs
     $null = & $form.Tag.ReloadActionShortcuts
 
-    # Krok 1: Card multi-turn Follow-up ("Do odp.") on existing answer
+    # Krok 1: Card multi-turn Follow-up ("Dopytaj") on existing answer
     if ($wpf.Context.Controls.AdHocFollowUpToggle.Visibility -ne [System.Windows.Visibility]::Visible -or -not $wpf.Context.Controls.AdHocFollowUpToggle.IsEnabled) {
-        throw 'AdHocFollowUpToggle (Do odp.) should be visible and enabled after an answer.'
+        throw 'AdHocFollowUpToggle (Dopytaj) should be visible and enabled after an answer.'
     }
     $wpf.Context.Controls.AdHocFollowUpToggle.RaiseEvent($trayClickEv)
-    if ($wpf.Context.FollowUpForAdHoc -ne $true) { throw 'Clicking Do odp. pill did not enable FollowUpForAdHoc.' }
+    if ($wpf.Context.FollowUpForAdHoc -ne $true) { throw 'Clicking Dopytaj pill did not enable FollowUpForAdHoc.' }
     Start-Sleep -Milliseconds 1350
     $sessState.LastAskUtc = [DateTime]::UtcNow.AddSeconds(-5)
     $wpf.Context.Controls.AdHocInput.Text = 'Skroc te odpowiedz do dwoch zdan dla zarzadu'
@@ -728,7 +728,9 @@ try {
         }
     }
 
-    $trayTexts = @($sessState.TrayMenu.Items | ForEach-Object { [string]$_.Text })
+    $trayTop = @($sessState.TrayMenu.Items | Where-Object { $_ -is [System.Windows.Forms.ToolStripMenuItem] })
+    if ($trayTop.Count -gt 8) { throw ('TrayMenu top level should stay short (<= 8 items), got ' + $trayTop.Count) }
+    $trayTexts = @($trayTop | ForEach-Object { [string]$_.Text; foreach ($sub in $_.DropDownItems) { [string]$sub.Text } })
     if (-not ($trayTexts | Where-Object { $_ -like 'Ze schowka*' }) -or -not ($trayTexts | Where-Object { $_ -like 'Podsumuj spotkanie*' })) {
         throw 'TrayMenu is missing Krok 1 / Krok 2 items.'
     }

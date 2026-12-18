@@ -1077,13 +1077,14 @@ function global:Show-FfWpfBudgetDialog {
       <TextBlock x:Name="BdDetails" Text="" Foreground="#E2E4F5" FontSize="12.5" LineHeight="20" TextWrapping="Wrap"/>
     </Border>
     <Grid Grid.Row="2">
-      <WrapPanel Orientation="Horizontal" HorizontalAlignment="Left">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+      <WrapPanel Grid.Column="0" Orientation="Horizontal" HorizontalAlignment="Left" Margin="0,0,8,0">
         <Button x:Name="BdOpenDirBtn" Style="{StaticResource FfBdSecondaryBtn}" Content="Folder config" Margin="0,0,6,0"/>
         <Button x:Name="BdPricingBtn" Style="{StaticResource FfBdSecondaryBtn}" Content="Cennik OpenAI" Margin="0,0,6,0"/>
         <Button x:Name="BdRenewBtn" Style="{StaticResource FfBdSecondaryBtn}" Content="Przedluz o 30 dni" Background="#173835" BorderBrush="#2D7A72" Foreground="#CCFBF1" Margin="0,0,6,0" Visibility="Collapsed"/>
         <Button x:Name="BdNotionBtn" Style="{StaticResource FfBdSecondaryBtn}" Content="Wiedza (Notion)"/>
       </WrapPanel>
-      <Button x:Name="BdCloseBtn" Style="{StaticResource FfBdSecondaryBtn}" Content="Zamknij" HorizontalAlignment="Right"/>
+      <Button x:Name="BdCloseBtn" Grid.Column="1" Style="{StaticResource FfBdSecondaryBtn}" Content="Zamknij" HorizontalAlignment="Right" VerticalAlignment="Top"/>
     </Grid>
   </Grid>
 </Window>
@@ -1115,9 +1116,9 @@ function global:Show-FfWpfBudgetDialog {
         } elseif (-not $curSum.ValidJson) {
             'Niepoprawny JSON konfiguracji bud' + [char]0x017C + 'etu'
         } elseif ($curSum.Expired) {
-            'WYGAS' + [char]0x0141 + ' (' + $curSum.ValidUntil + ') ' + [char]0x2014 + ' sprawd' + [char]0x017A + ' stawki i od' + [char]0x015B + 'wie' + [char]0x017C + ' cennik OpenAI!'
+            'Cennik wygas' + [char]0x0142 + ' ' + $curSum.ValidUntil + '. Sprawd' + [char]0x017A + ' stawki OpenAI i od' + [char]0x015B + 'wie' + [char]0x017C + ' plik.'
         } elseif ($curSum.DaysLeft -le 7) {
-            'UWAGA: wygasa za ' + $curSum.DaysLeft + ' dni (' + $curSum.ValidUntil + ') ' + [char]0x2014 + ' zweryfikuj cennik OpenAI.'
+            'Cennik wygasa za ' + $curSum.DaysLeft + ' dni (' + $curSum.ValidUntil + '). Sprawd' + [char]0x017A + ' stawki OpenAI.'
         } else {
             'Aktywny ' + [char]0x2014 + ' wa' + [char]0x017C + 'ny do ' + $curSum.ValidUntil + ' (pozosta' + [char]0x0142 + 'o ' + $curSum.DaysLeft + ' dni)'
         }
@@ -1132,9 +1133,11 @@ function global:Show-FfWpfBudgetDialog {
         $detailsTb.Text = @(
             'Domy' + [char]0x015B + 'lny model: ' + $(if ($curSum.ModelId) { $curSum.ModelId } else { 'nieznany' })
             ('Koszt dzienny: $' + $curSum.SpentDayUsd + ' / $' + $curSum.MaxDayUsd + ' USD (' + $curSum.DayRequests + ' zapyta' + [char]0x0144 + ' dzisiaj)')
-            'Plik bud' + [char]0x017C + 'etu: ' + $curSum.BudgetPath
-            'Licznik lokalny: ' + $(if ($curSum.LedgerPath) { $curSum.LedgerPath } else { 'brak' })
+            'Plik bud' + [char]0x017C + 'etu: ' + $(if ($curSum.BudgetPath) { [IO.Path]::GetFileName([string]$curSum.BudgetPath) } else { 'brak' })
+            'Licznik lokalny: ' + $(if ($curSum.LedgerPath) { [IO.Path]::GetFileName([string]$curSum.LedgerPath) } else { 'brak' })
         ) -join [Environment]::NewLine
+        # Full paths (with the user name) only on hover; "Folder config" opens the folder.
+        $detailsTb.ToolTip = (@([string]$curSum.BudgetPath, [string]$curSum.LedgerPath) | Where-Object { $_ }) -join [Environment]::NewLine
         if ($null -ne $renewBtn) {
             $canRenew = ($null -ne $OnRenewBudget) -and $curSum.Exists -and $curSum.ValidJson
             $renewBtn.Visibility = if ($canRenew) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
@@ -2652,11 +2655,15 @@ function global:New-FfWpfProductivityWindow {
         <ColumnDefinition Width="*"/>
         <ColumnDefinition Width="Auto"/>
       </Grid.ColumnDefinitions>
-      <StackPanel Grid.Column="0">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto"/>
+        <RowDefinition Height="Auto"/>
+      </Grid.RowDefinitions>
+      <StackPanel Grid.Row="0" Grid.ColumnSpan="2">
         <TextBlock x:Name="PrTitle" Text="Produktywno&#x015B;&#x0107; spotkania" Foreground="#F4F5FA" FontSize="16" FontWeight="SemiBold"/>
         <TextBlock x:Name="PrMeta" Text="Tryb offline po spotkaniu (bez automatycznego zapisu i wysylki)" Foreground="#B6B8CE" FontSize="11.5" Margin="0,2,0,0"/>
       </StackPanel>
-      <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+      <StackPanel Grid.Row="1" Grid.ColumnSpan="2" Orientation="Horizontal" HorizontalAlignment="Left" Margin="0,10,0,0">
         <TextBox x:Name="PrSpeakerBox" Width="130" Background="#1C1E38" Foreground="#F4F5FA" BorderBrush="#464972" BorderThickness="1" Padding="6,5" Margin="0,0,6,0" ToolTip="Twoj podpis w transkrypcji (EN Coach i Moje zobowiazania)"/>
         <ComboBox x:Name="PrLangCombo" Width="90" Margin="0,0,6,0">
           <ComboBoxItem Content="PL" Tag="pl" IsSelected="True"/>
