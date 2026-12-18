@@ -217,11 +217,11 @@ $xaml = @'
           <Button x:Name="FfEdTabActionsBtn" Style="{StaticResource FfEdSecBtn}" Padding="11,5" Content="Skr&#x00F3;ty akcji i mysz"/>
         </StackPanel>
       </Border>
-      <StackPanel Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" x:Name="FfEdTemplateBar" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,8,0,0">
-        <TextBlock Text="Szablon:" Foreground="#9FA4C6" VerticalAlignment="Center" Margin="0,0,7,0"/>
-        <ComboBox x:Name="FfEdTemplateBox" AutomationProperties.Name="Szablon polecenia" Width="195" Margin="0,0,8,0"/>
-        <Button x:Name="FfEdAddTpl" Style="{StaticResource FfEdSecBtn}" Content="Z szablonu"/>
-      </StackPanel>
+      <WrapPanel Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" x:Name="FfEdTemplateBar" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,8,0,-6">
+        <TextBlock Text="Szablon:" Foreground="#9FA4C6" VerticalAlignment="Center" Margin="0,0,7,6"/>
+        <ComboBox x:Name="FfEdTemplateBox" AutomationProperties.Name="Szablon polecenia" Width="195" Margin="0,0,8,6"/>
+        <Button x:Name="FfEdAddTpl" Style="{StaticResource FfEdSecBtn}" Content="Z szablonu" Margin="0,0,0,6"/>
+      </WrapPanel>
       <TextBlock Grid.Column="2" x:Name="FfEdCount" Text="Polece&#x0144; w profilu: 0" Foreground="#9FA4C6" FontSize="12" VerticalAlignment="Center"/>
     </Grid>
 
@@ -232,9 +232,13 @@ $xaml = @'
         <ColumnDefinition Width="14"/>
         <ColumnDefinition Width="*"/>
       </Grid.ColumnDefinitions>
+      <Grid.RowDefinitions>
+        <RowDefinition Height="*"/>
+        <RowDefinition Height="Auto"/>
+      </Grid.RowDefinitions>
 
       <!-- Left Sidebar -->
-      <Border Grid.Column="0" Background="#16182B" BorderBrush="#2A2D4D" BorderThickness="1" CornerRadius="12" Padding="10">
+      <Border x:Name="FfEdListCard" Grid.Column="0" Background="#16182B" BorderBrush="#2A2D4D" BorderThickness="1" CornerRadius="12" Padding="10">
         <Grid>
           <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
@@ -271,7 +275,7 @@ $xaml = @'
       </Border>
 
       <!-- Right Editor Card -->
-      <Border Grid.Column="2" Background="#16182B" BorderBrush="#2A2D4D" BorderThickness="1" CornerRadius="12" Padding="14">
+      <Border x:Name="FfEdEditorCard" Grid.Column="2" Background="#16182B" BorderBrush="#2A2D4D" BorderThickness="1" CornerRadius="12" Padding="14">
         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
           <StackPanel Margin="0,0,4,0">
             <TextBlock Text="Podstawowe" Foreground="#E4DAFF" FontWeight="SemiBold" Margin="0,0,0,10"/>
@@ -453,9 +457,9 @@ $xaml = @'
 
             <Grid Margin="0,4,0,6">
               <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="260"/><ColumnDefinition Width="190"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*" MaxWidth="260"/><ColumnDefinition Width="190"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
               </Grid.ColumnDefinitions>
-              <TextBlock Grid.Column="0" Text="Fokus w&#x0142;asnego pytania na karcie:" Foreground="#D6D9EE" FontSize="12.5" VerticalAlignment="Center"/>
+              <TextBlock Grid.Column="0" Text="Fokus w&#x0142;asnego pytania na karcie:" Foreground="#D6D9EE" FontSize="12.5" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0"/>
               <TextBox Grid.Column="1" x:Name="FfEdActAdHoc" Style="{StaticResource FfEdTextBox}" Margin="0,0,8,0"/>
               <Button Grid.Column="2" x:Name="FfEdActAdHocRec" Style="{StaticResource FfEdSecBtn}" Content="Nagraj" Margin="0,0,6,0"/>
               <Button Grid.Column="3" x:Name="FfEdActAdHocClr" Style="{StaticResource FfEdSecBtn}" Content="Wyczy&#x015B;&#x0107;"/>
@@ -463,9 +467,9 @@ $xaml = @'
 
             <Grid Margin="0,4,0,6">
               <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="260"/><ColumnDefinition Width="190"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*" MaxWidth="260"/><ColumnDefinition Width="190"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
               </Grid.ColumnDefinitions>
-              <TextBlock Grid.Column="0" Text="Kopiuj ostatni&#x0105; odpowied&#x017A;:" Foreground="#D6D9EE" FontSize="12.5" VerticalAlignment="Center"/>
+              <TextBlock Grid.Column="0" Text="Kopiuj ostatni&#x0105; odpowied&#x017A;:" Foreground="#D6D9EE" FontSize="12.5" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0"/>
               <TextBox Grid.Column="1" x:Name="FfEdActCopy" Style="{StaticResource FfEdTextBox}" Margin="0,0,8,0"/>
               <Button Grid.Column="2" x:Name="FfEdActCopyRec" Style="{StaticResource FfEdSecBtn}" Content="Nagraj" Margin="0,0,6,0"/>
               <Button Grid.Column="3" x:Name="FfEdActCopyClr" Style="{StaticResource FfEdSecBtn}" Content="Wyczy&#x015B;&#x0107;"/>
@@ -473,9 +477,9 @@ $xaml = @'
 
             <Grid Margin="0,4,0,6">
               <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="260"/><ColumnDefinition Width="190"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*" MaxWidth="260"/><ColumnDefinition Width="190"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
               </Grid.ColumnDefinitions>
-              <TextBlock Grid.Column="0" Text="Pobierz aktualny fragment (Od&#x015B;wie&#x017C;):" Foreground="#D6D9EE" FontSize="12.5" VerticalAlignment="Center"/>
+              <TextBlock Grid.Column="0" Text="Pobierz aktualny fragment (Od&#x015B;wie&#x017C;):" Foreground="#D6D9EE" FontSize="12.5" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0"/>
               <TextBox Grid.Column="1" x:Name="FfEdActRefresh" Style="{StaticResource FfEdTextBox}" Margin="0,0,8,0"/>
               <Button Grid.Column="2" x:Name="FfEdActRefreshRec" Style="{StaticResource FfEdSecBtn}" Content="Nagraj" Margin="0,0,6,0"/>
               <Button Grid.Column="3" x:Name="FfEdActRefreshClr" Style="{StaticResource FfEdSecBtn}" Content="Wyczy&#x015B;&#x0107;"/>
@@ -483,9 +487,9 @@ $xaml = @'
 
             <Grid Margin="0,4,0,6">
               <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="260"/><ColumnDefinition Width="190"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*" MaxWidth="260"/><ColumnDefinition Width="190"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
               </Grid.ColumnDefinitions>
-              <TextBlock Grid.Column="0" Text="Przypnij / odepnij kart&#x0119;:" Foreground="#D6D9EE" FontSize="12.5" VerticalAlignment="Center"/>
+              <TextBlock Grid.Column="0" Text="Przypnij / odepnij kart&#x0119;:" Foreground="#D6D9EE" FontSize="12.5" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0"/>
               <TextBox Grid.Column="1" x:Name="FfEdActPin" Style="{StaticResource FfEdTextBox}" Margin="0,0,8,0"/>
               <Button Grid.Column="2" x:Name="FfEdActPinRec" Style="{StaticResource FfEdSecBtn}" Content="Nagraj" Margin="0,0,6,0"/>
               <Button Grid.Column="3" x:Name="FfEdActPinClr" Style="{StaticResource FfEdSecBtn}" Content="Wyczy&#x015B;&#x0107;"/>
@@ -493,9 +497,9 @@ $xaml = @'
 
             <Grid Margin="0,4,0,6">
               <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="260"/><ColumnDefinition Width="190"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*" MaxWidth="260"/><ColumnDefinition Width="190"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
               </Grid.ColumnDefinitions>
-              <TextBlock Grid.Column="0" Text="Otw&#x00F3;rz pe&#x0142;ny wynik:" Foreground="#D6D9EE" FontSize="12.5" VerticalAlignment="Center"/>
+              <TextBlock Grid.Column="0" Text="Otw&#x00F3;rz pe&#x0142;ny wynik:" Foreground="#D6D9EE" FontSize="12.5" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0"/>
               <TextBox Grid.Column="1" x:Name="FfEdActFull" Style="{StaticResource FfEdTextBox}" Margin="0,0,8,0"/>
               <Button Grid.Column="2" x:Name="FfEdActFullRec" Style="{StaticResource FfEdSecBtn}" Content="Nagraj" Margin="0,0,6,0"/>
               <Button Grid.Column="3" x:Name="FfEdActFullClr" Style="{StaticResource FfEdSecBtn}" Content="Wyczy&#x015B;&#x0107;"/>
@@ -503,18 +507,18 @@ $xaml = @'
 
             <Grid Margin="0,4,0,6">
               <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="260"/><ColumnDefinition Width="190"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*" MaxWidth="260"/><ColumnDefinition Width="190"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
               </Grid.ColumnDefinitions>
-              <TextBlock Grid.Column="0" Text="Zaznaczony tekst / schowek:" Foreground="#D6D9EE" FontSize="12.5" VerticalAlignment="Center"/>
+              <TextBlock Grid.Column="0" Text="Zaznaczony tekst / schowek:" Foreground="#D6D9EE" FontSize="12.5" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0"/>
               <TextBox Grid.Column="1" x:Name="FfEdActClip" Style="{StaticResource FfEdTextBox}" Margin="0,0,8,0"/>
               <Button Grid.Column="2" x:Name="FfEdActClipRec" Style="{StaticResource FfEdSecBtn}" Content="Nagraj" Margin="0,0,6,0"/>
               <Button Grid.Column="3" x:Name="FfEdActClipClr" Style="{StaticResource FfEdSecBtn}" Content="Wyczy&#x015B;&#x0107;"/>
             </Grid>
             <Grid Margin="0,4,0,6">
               <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="260"/><ColumnDefinition Width="190"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*" MaxWidth="260"/><ColumnDefinition Width="190"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
               </Grid.ColumnDefinitions>
-              <TextBlock Grid.Column="0" Text="Kalendarz spotka&#x0144;:" Foreground="#D6D9EE" FontSize="12.5" VerticalAlignment="Center"/>
+              <TextBlock Grid.Column="0" Text="Kalendarz spotka&#x0144;:" Foreground="#D6D9EE" FontSize="12.5" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0"/>
               <TextBox Grid.Column="1" x:Name="FfEdActCalendar" Style="{StaticResource FfEdTextBox}" Margin="0,0,8,0"/>
               <Button Grid.Column="2" x:Name="FfEdActCalendarRec" Style="{StaticResource FfEdSecBtn}" Content="Nagraj" Margin="0,0,6,0"/>
               <Button Grid.Column="3" x:Name="FfEdActCalendarClr" Style="{StaticResource FfEdSecBtn}" Content="Wyczy&#x015B;&#x0107;"/>
@@ -522,27 +526,27 @@ $xaml = @'
 
             <Grid Margin="0,4,0,6">
               <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="260"/><ColumnDefinition Width="190"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*" MaxWidth="260"/><ColumnDefinition Width="190"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
               </Grid.ColumnDefinitions>
-              <TextBlock Grid.Column="0" Text="Zatrzymaj odczyt (audio):" Foreground="#D6D9EE" FontSize="12.5" VerticalAlignment="Center"/>
+              <TextBlock Grid.Column="0" Text="Zatrzymaj odczyt (audio):" Foreground="#D6D9EE" FontSize="12.5" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0"/>
               <TextBox Grid.Column="1" x:Name="FfEdActStopAudio" Style="{StaticResource FfEdTextBox}" Margin="0,0,8,0"/>
               <Button Grid.Column="2" x:Name="FfEdActStopAudioRec" Style="{StaticResource FfEdSecBtn}" Content="Nagraj" Margin="0,0,6,0"/>
               <Button Grid.Column="3" x:Name="FfEdActStopAudioClr" Style="{StaticResource FfEdSecBtn}" Content="Wyczy&#x015B;&#x0107;"/>
             </Grid>
             <Grid Margin="0,4,0,6">
               <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="260"/><ColumnDefinition Width="190"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*" MaxWidth="260"/><ColumnDefinition Width="190"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
               </Grid.ColumnDefinitions>
-              <TextBlock Grid.Column="0" Text="Pauza / wzn&#x00F3;w Live:" Foreground="#D6D9EE" FontSize="12.5" VerticalAlignment="Center"/>
+              <TextBlock Grid.Column="0" Text="Pauza / wzn&#x00F3;w Live:" Foreground="#D6D9EE" FontSize="12.5" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0"/>
               <TextBox Grid.Column="1" x:Name="FfEdActPauseLive" Style="{StaticResource FfEdTextBox}" Margin="0,0,8,0"/>
               <Button Grid.Column="2" x:Name="FfEdActPauseLiveRec" Style="{StaticResource FfEdSecBtn}" Content="Nagraj" Margin="0,0,6,0"/>
               <Button Grid.Column="3" x:Name="FfEdActPauseLiveClr" Style="{StaticResource FfEdSecBtn}" Content="Wyczy&#x015B;&#x0107;"/>
             </Grid>
             <Grid Margin="0,4,0,6">
               <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="260"/><ColumnDefinition Width="190"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*" MaxWidth="260"/><ColumnDefinition Width="190"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
               </Grid.ColumnDefinitions>
-              <TextBlock Grid.Column="0" Text="Wycisz / w&#x0142;&#x0105;cz d&#x017A;wi&#x0119;k:" Foreground="#D6D9EE" FontSize="12.5" VerticalAlignment="Center"/>
+              <TextBlock Grid.Column="0" Text="Wycisz / w&#x0142;&#x0105;cz d&#x017A;wi&#x0119;k:" Foreground="#D6D9EE" FontSize="12.5" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0"/>
               <TextBox Grid.Column="1" x:Name="FfEdActMuteAudio" Style="{StaticResource FfEdTextBox}" Margin="0,0,8,0"/>
               <Button Grid.Column="2" x:Name="FfEdActMuteAudioRec" Style="{StaticResource FfEdSecBtn}" Content="Nagraj" Margin="0,0,6,0"/>
               <Button Grid.Column="3" x:Name="FfEdActMuteAudioClr" Style="{StaticResource FfEdSecBtn}" Content="Wyczy&#x015B;&#x0107;"/>
@@ -1062,6 +1066,54 @@ $switchTab = {
 
 $tabCmdsBtn.Add_Click({ & $switchTab 'commands' }.GetNewClosure())
 $tabActionsBtn.Add_Click({ & $switchTab 'actions' }.GetNewClosure())
+
+# Embedded in the main window the editor gets about 700-800 DIP. Two fixed columns
+# (285 DIP list + editor) clipped the shortcut row there, so below 880 DIP the command
+# list sits above the editor in one column.
+$cmdsListCard = $wpfRoot.FindName('FfEdListCard')
+$cmdsEditorCard = $wpfRoot.FindName('FfEdEditorCard')
+$cmdsHeaderGrid = $templateBar.Parent
+while ($cmdsHeaderGrid.RowDefinitions.Count -lt 3) { $cmdsHeaderGrid.RowDefinitions.Add((New-Object System.Windows.Controls.RowDefinition -Property @{ Height = [System.Windows.GridLength]::Auto })) }
+$cmdsLayout = @{ Narrow = $null }
+$applyCmdsLayout = {
+    param([double]$Width)
+    if ($Width -le 0) { return }
+    $narrow = $Width -lt 880
+    if ($cmdsLayout.Narrow -eq $narrow) { return }
+    $cmdsLayout.Narrow = $narrow
+    $cols = $tabCmdsPanel.ColumnDefinitions
+    $rows = $tabCmdsPanel.RowDefinitions
+    $star = New-Object System.Windows.GridLength(1, [System.Windows.GridUnitType]::Star)
+    if ($narrow) {
+        $cols[0].Width = $star
+        $cols[1].Width = New-Object System.Windows.GridLength(0)
+        $cols[2].Width = New-Object System.Windows.GridLength(0)
+        $rows[0].Height = [System.Windows.GridLength]::Auto
+        $rows[1].Height = $star
+        [System.Windows.Controls.Grid]::SetRow($cmdsEditorCard, 1)
+        [System.Windows.Controls.Grid]::SetColumn($cmdsEditorCard, 0)
+        $cmdsEditorCard.Margin = New-Object System.Windows.Thickness(0, 12, 0, 0)
+        $cmdsListCard.MaxHeight = 300
+        # Template picker gets its own row under the tabs instead of wrapping beside them.
+        [System.Windows.Controls.Grid]::SetRow($templateBar, 2)
+        [System.Windows.Controls.Grid]::SetColumn($templateBar, 0)
+        [System.Windows.Controls.Grid]::SetColumnSpan($templateBar, 3)
+    } else {
+        $cols[0].Width = New-Object System.Windows.GridLength(285)
+        $cols[1].Width = New-Object System.Windows.GridLength(14)
+        $cols[2].Width = $star
+        $rows[0].Height = $star
+        $rows[1].Height = [System.Windows.GridLength]::Auto
+        [System.Windows.Controls.Grid]::SetRow($cmdsEditorCard, 0)
+        [System.Windows.Controls.Grid]::SetColumn($cmdsEditorCard, 2)
+        $cmdsEditorCard.Margin = New-Object System.Windows.Thickness(0)
+        $cmdsListCard.ClearValue([System.Windows.FrameworkElement]::MaxHeightProperty)
+        [System.Windows.Controls.Grid]::SetRow($templateBar, 1)
+        [System.Windows.Controls.Grid]::SetColumn($templateBar, 1)
+        [System.Windows.Controls.Grid]::SetColumnSpan($templateBar, 2)
+    }
+}.GetNewClosure()
+$tabCmdsPanel.Add_SizeChanged({ param($s, $e) & $applyCmdsLayout $e.NewSize.Width }.GetNewClosure())
 
 foreach ($row in $actionFieldMap) {
     $rBox = $row.box

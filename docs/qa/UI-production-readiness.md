@@ -81,7 +81,7 @@ Porównanie z Fireflies opiera się na publicznie znanym wyglądzie i zachowaniu
 | R1-6 | Zasobnik: 17 pozycji i niezgodne etykiety | `23` | Najwyżej 7 pozycji; etykiety identyczne z kafelkami. |
 | R1-7 | Ta sama ikona dla Poleceń i Ustawień; drugie Ustawienia w Kalendarzu | `WpfNotification.ps1:3198/3202`, `14` | Ustawienia: `gear`. Kalendarz kieruje do zakładki Ustawienia. |
 | R1-8 | Boczna nawigacja kończy się w połowie wysokości | `12` | `VerticalAlignment=Stretch` dla kolumny nawigacji. |
-| R1-9 | Wolne przełączanie Poleceń i Wiedzy | `timings.json`: 447 i 474 ms | Budować widok raz i ukrywać zamiast tworzyć ponownie; zmierzyć po R0-1. |
+| R1-9 | Wolne **pierwsze** otwarcie Poleceń i Wiedzy | `timings.json`: 447 i 474 ms | Pomiar po R0-1 (krok 4): widoki już są budowane raz i trzymane, kolejne przełączenia trwają 12–20 ms. Wolne jest tylko pierwsze otwarcie. Około 1 s z 1,3 s pierwszej budowy Poleceń to rozgrzewka PowerShella i WPF, która musi działać w wątku interfejsu. Budowa z wyprzedzeniem zamroziłaby okno po starcie i pokazałaby nieaktualny plik poleceń (edytor nie wczytuje go ponownie). Do zrobienia: odświeżanie edytora z dysku, potem budowa w tle. |
 | R1-10 | Rozmyty tekst przy skalowaniu 125% i 150% | Wątek UI ma `DPI_AWARENESS_UNAWARE` (pomiar na ekranie 144 DPI). `SetThreadDpiAwarenessContext` w repo działa tylko chwilowo, przy odczycie okna Fireflies (`FirefliesUiaCommon.ps1`). | Obsługa DPI dla okien WPF przed utworzeniem pierwszego okna (`PerMonitorV2`) i test układu przy 150%. Docelowo host natywny z `docs/NATIVE-HOST-MSIX-PLAN.md` (`PerMonitorV2` w `app.manifest`). |
 
 ### P2: detale

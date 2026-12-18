@@ -4,6 +4,7 @@ if ([Threading.Thread]::CurrentThread.ApartmentState -ne 'STA') { throw 'STA req
 $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $root 'apps\desktop-windows-test\WpfNotification.ps1')
 . (Join-Path $root 'scripts\UnifiedEditorView.ps1')
+. (Join-Path $root 'scripts\NotionKnowledgeWindow.ps1')
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ('ff-unified-surface-' + [guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($tmp)
 try {
@@ -39,8 +40,59 @@ try {
         [void](& $unified.Leave)
         [void](& $unified.ShowCalendar)
         if ($choice.CalendarStarted -ne 2) { throw 'Calendar re-open not invoked.' }
+        [void](& $unified.Leave)
+
+        # Production readiness R0-1: the embedded Commands and Knowledge views must fit the
+        # content area of the main window (no clipped buttons, pickers or fields) at the
+        # sidebar (1120) and top-navigation (780) widths.
+        $knowledge = New-FfWpfKnowledgeWindow -IsDemo $true -OnOpenUrl { param($u) $null = $u }
+        $page = $unified.Page
+        $clipped = {
+            param([string]$label)
+            [void]$window.Dispatcher.Invoke([Action]{}, [Windows.Threading.DispatcherPriority]::ApplicationIdle)
+            $surface.Root.UpdateLayout()
+            $bad = New-Object Collections.Generic.List[string]
+            $queue = New-Object Collections.Generic.Queue[object]
+            $queue.Enqueue($page)
+            while ($queue.Count -gt 0) {
+                $node = $queue.Dequeue()
+                if ($node -is [Windows.UIElement] -and -not $node.IsVisible) { continue }
+                if ($node -is [Windows.Controls.Button] -or $node -is [Windows.Controls.ComboBox] -or $node -is [Windows.Controls.TextBox] -or $node -is [Windows.Controls.PasswordBox] -or $node -is [Windows.Controls.RadioButton] -or ($node -is [Windows.Controls.TextBlock] -and $node.Name -like 'Kn*Title')) {
+                    $left = $node.TranslatePoint([Windows.Point]::new(0, 0), $page).X
+                    $squeezed = $node.ActualWidth + 0.5 -lt $node.DesiredSize.Width - $node.Margin.Left - $node.Margin.Right
+                    if ($left -lt -1 -or $left + $node.ActualWidth -gt $page.ActualWidth + 1 -or $squeezed) {
+                        $name = if ($node.Name) { $node.Name } else { [string]$node.GetType().Name + ':' + [string]$node.Content }
+                        $bad.Add(('{0} x={1:0} w={2:0}/{3:0}' -f $name, $left, $node.ActualWidth, $node.DesiredSize.Width))
+                    }
+                }
+                for ($i = 0; $i -lt [Windows.Media.VisualTreeHelper]::GetChildrenCount($node); $i++) { $queue.Enqueue([Windows.Media.VisualTreeHelper]::GetChild($node, $i)) }
+            }
+            if ($bad.Count -gt 0) { throw ($label + ' clips: ' + ($bad -join '; ')) }
+        }.GetNewClosure()
+        foreach ($width in @(1120, 780)) {
+            $surface.Root.Width = $width
+            $window.Width = $width + 40
+            if (-not (& $unified.Open)) { throw 'Commands page did not open.' }
+            & $clipped "Commands at $width"
+            $unified.State.Editor.Editor.TabActionsBtn.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+            & $clipped "Command shortcuts at $width"
+            $unified.State.Editor.Editor.TabCommandsBtn.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+            if (-not (& $unified.Leave)) { throw 'Commands page did not close.' }
+            if (-not (& $unified.ShowKnowledge $knowledge)) { throw 'Knowledge page did not open.' }
+            & $clipped "Knowledge at $width"
+            $knSearch = $knowledge.Window.FindName('KnSearchBox')
+            $knStatus = $knowledge.Window.FindName('KnIndexStatus')
+            $knStatus.Text = 'Stan: zsynchronizowano | Zakres: Wybrane zrodla | Notatki: 3 (10 fragmentow) | Ostatnia synchronizacja: 18 gru, 10:45'
+            [void]$window.Dispatcher.Invoke([Action]{}, [Windows.Threading.DispatcherPriority]::ApplicationIdle)
+            if ($knSearch.ActualWidth -lt 240) { throw "Knowledge search field squeezed to $($knSearch.ActualWidth) DIP at $width." }
+            if ($knStatus.ActualHeight -gt 3.2 * $knStatus.FontSize * 1.4) { throw "Knowledge status wraps to $([Math]::Round($knStatus.ActualHeight / ($knStatus.FontSize * 1.33))) lines at $width." }
+            $knowledge.Window.FindName('KnTabConfigBtn').RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+            & $clipped "Knowledge sources at $width"
+            $knowledge.Window.FindName('KnTabSearchBtn').RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+            [void](& $unified.Leave)
+        }
         & $unified.Dispose
         if ($choice.CalendarDisposed -ne 1) { throw 'Calendar was not disposed.' }
-        Write-Output 'PASS: editor is hosted on main surface and save/cancel transitions work.'
+        Write-Output 'PASS: editor is hosted on main surface, save/cancel transitions work, embedded Commands and Knowledge fit 1120 and 780 DIP.'
     } finally { $window.Close() }
 } finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
