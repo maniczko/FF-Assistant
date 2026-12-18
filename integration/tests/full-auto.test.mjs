@@ -58,6 +58,15 @@ test('LC-Q19: unknown speaker or a question without a clear addressee - an offer
   assert.equal(autoConfident('Iwo, kiedy możesz wysłać ofertę?', {speaker: null, selfNames: ['Iwo']}), false);
   assert.equal(autoConfident('Iwo, kiedy możesz wysłać ofertę?', {speaker: 'Iwo', selfNames: ['Iwo']}), false, 'own speech');
   assert.equal(autoConfident('Kiedy dostaniemy raport z testów bezpieczeństwa?', {speaker: 'Anna', selfNames: ['Iwo'], participants: ['Anna', 'Marek']}), false, 'no addressee');
+  // An unfinished line (the reader has no proof the turn is closed) stays an offer.
+  for (const cut of ['Iwo, możesz', 'Iwo, czy możesz potwierdzić termin,', 'Iwo, potwierdź termin do piątku', 'Iwo, kiedy wyślesz ofertę'])
+    assert.equal(autoConfident(cut, {speaker: 'Anna', selfNames: ['Iwo']}), false, cut);
+  assert.equal(autoConfident('Iwo, czy możesz potwierdzić termin?', {speaker: 'Anna', selfNames: ['Iwo']}), true, 'complete question');
+  const g = fixture();
+  await g.say();
+  await g.say(['Anna', 'Iwo, czy możesz potwierdzić termin,']);
+  assert.equal(g.calls.length, 0);
+  assert.equal(g.offers().at(-1).reason, 'low_confidence');
 });
 
 test('LC-Q20: a long conversation without questions - no requests, no notifications', async () => {

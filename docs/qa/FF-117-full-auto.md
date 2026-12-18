@@ -52,3 +52,8 @@ Dla porównania próg „zrównoważony” daje w holdout2 56% propozycji na tak
 - Stary przełącznik startu `paid-now`/`notion-now` (bez profilu) nie dostał tych zabezpieczeń. Interfejs go nie wysyła, używają go tylko testy. Jedyną ścieżką pełnego automatu w aplikacji jest profil.
 - Odstęp 90 s i limit 20 na sesję to wartości wstępne, bez ustawień w interfejsie.
 - Brak testu na prawdziwych spotkaniach (Gate L2). Pomiar dotyczy zestawów pytań, nie żywej transkrypcji Fireflies.
+
+## Poprawka po przeglądzie (Codex, #42)
+
+Czytnik widzi ostatnią widoczną linię bez dowodu, że rozmówca skończył. Automat wymaga więc zdania zakończonego `.`, `?` lub `!` (`classifyEnding` = `complete`); linia urwana (`Iwo, możesz`, `…termin,`) lub bez znaku końca (`Iwo, kiedy wyślesz ofertę`) daje zwykłą propozycję z powodem `low_confidence`. Test: LC-Q19; mutanty (usunięcie warunku, dopuszczenie `neutral`) zabite. Pomiar bez zmian.
+

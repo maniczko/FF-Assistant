@@ -3,6 +3,7 @@ import {createMeetingIdentityResolver,extractExternalMeetingId} from '../capture
 import {evaluateNegotiationUtterance} from '../productivity/negotiation-assistant.mjs';
 import {suggestLiveEnglishPhrasing} from '../productivity/english-coach.mjs';
 import {classifyTurn} from './intent-classifier.mjs';
+import {classifyEnding} from './turn-detector.mjs';
 import {normalizeSuggestionProfile,enabledCategories} from './suggestion-profile.mjs';
 import {isPermanentAiFailure} from './api-availability.mjs';
 
@@ -74,6 +75,10 @@ export function classifyWithSpeaker(line,enabled,{speaker=null,selfNames=[],self
 // Turn order is not used: in classifyTurn it only infers the addressee with 'turn_order_only' uncertainty, which is never 'auto'.
 export function autoConfident(line,{speaker=null,selfNames=[],selfLabels=[],participants=[]}={}){
   if(!speaker||isOwnLabel(speaker,{selfNames,selfLabels}))return false;
+  // The desktop reader sees the latest visible line, with no proof that the speaker has finished. Only a line
+  // that ends as a complete sentence counts as a closed turn; an unfinished or ambiguous one ("Iwo, możesz")
+  // stays an offer the user clicks.
+  if(classifyEnding(line)!=='complete')return false;
   const cls=classifyTurn({text:line,speakerLabel:speaker,speakerKnown:true,isSelf:false,endsAs:'complete',closedBy:'silence'},
     {selfNames,participants,rosterDeclared:false});
   return cls.trigger==='auto';
