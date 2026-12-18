@@ -9,17 +9,17 @@ if (isEmbedded) {
 if (location.hash || location.search) history.replaceState(null, '', '/coach-ui');
 
 const VIEW_LABELS = {
-  dashboard: 'Dashboard',
-  meeting_review: 'Meeting Review',
-  voice_coach: 'Voice Coach',
-  executive_coach: 'Executive Coach',
-  english_coach: 'English Coach',
-  polish_coach: 'Polish Coach',
-  training_center: 'Training Center (SM-2)',
-  progress: 'Progress Tracker',
-  audio_library: 'Audio Library & Import',
-  settings: 'Settings & Consents',
-  api_usage: 'API Usage & $10 Wallet'
+  dashboard: 'Panel',
+  meeting_review: 'Przegląd spotkania',
+  voice_coach: 'Głos',
+  executive_coach: 'Komunikacja menedżerska',
+  english_coach: 'Angielski',
+  polish_coach: 'Polszczyzna',
+  training_center: 'Centrum treningu',
+  progress: 'Postępy',
+  audio_library: 'Nagrania i import',
+  settings: 'Ustawienia i zgody',
+  api_usage: 'Zużycie API i portfel'
 };
 
 let currentView = 'dashboard';

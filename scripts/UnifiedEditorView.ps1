@@ -138,7 +138,7 @@ function global:New-FfUnifiedEditorView {
             $run = New-Object Windows.Controls.Button
             $primaryStyle = $Surface.Root.TryFindResource('FfPrimaryBtn')
             if ($primaryStyle) { $run.Style = $primaryStyle }
-            $run.Content = 'Uruchom analize tonu'
+            $run.Content = ('Uruchom analiz' + [char]0x0119 + ' tonu')
             $run.HorizontalAlignment = [Windows.HorizontalAlignment]::Left
             if (-not $primaryStyle) { $run.Padding = [Windows.Thickness]::new(12,8,12,8) }
             $fnOnTone = $OnTone
@@ -242,7 +242,7 @@ function global:New-FfUnifiedEditorView {
                 $heading.FontWeight = [Windows.FontWeights]::SemiBold
                 $heading.Margin = [Windows.Thickness]::new(0, 0, 0, 4)
                 $sub = New-Object Windows.Controls.TextBlock
-                $sub.Text = 'Sterowanie sesja, pamiec spotkania, klucze API i diagnostyka polaczen.'
+                $sub.Text = ('Sterowanie sesj' + [char]0x0105 + ', pami' + [char]0x0119 + [char]0x0107 + ' spotkania, klucze API i diagnostyka po' + [char]0x0142 + [char]0x0105 + 'cze' + [char]0x0144 + '.')
                 $sub.Foreground = New-FfWpfBrush '#55556A'
                 $sub.FontSize = 12.5
                 $sub.Margin = [Windows.Thickness]::new(0, 0, 0, 12)
@@ -255,7 +255,7 @@ function global:New-FfUnifiedEditorView {
                 $keysBorder.Margin = [Windows.Thickness]::new(0, 0, 0, 12)
                 $keysStack = New-Object Windows.Controls.StackPanel
                 $keysTitle = New-Object Windows.Controls.TextBlock
-                $keysTitle.Text = 'Klucze API i budzet'
+                $keysTitle.Text = ('Klucze API i bud' + [char]0x017C + 'et')
                 $keysTitle.Foreground = New-FfWpfBrush '#14141C'
                 $keysTitle.FontSize = 15
                 $keysTitle.FontWeight = [Windows.FontWeights]::SemiBold
@@ -268,7 +268,7 @@ function global:New-FfUnifiedEditorView {
                 foreach ($kDef in @(
                     @{ Label = 'Klucz API OpenAI...'; Fn = $fnAi },
                     @{ Label = 'Klucz API Fireflies...'; Fn = $fnFf },
-                    @{ Label = 'Budzet i cennik...'; Fn = $fnBd }
+                    @{ Label = ('Bud' + [char]0x017C + 'et i cennik' + [char]0x2026); Fn = $fnBd }
                 )) {
                     $kb = New-Object Windows.Controls.Button
                     if ($secBtnStyle) { $kb.Style = $secBtnStyle }

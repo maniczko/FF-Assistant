@@ -108,7 +108,8 @@ try {
         & $knWin.UpdateStatus ([pscustomobject]@{ state='synced'; accessScope='workspace'; noteCount=3; chunkCount=7; clients=@(); indexComplete=$false; lastSyncIncomplete=$true; truncatedPages=1; truncatedBlocks=2; errorCode='notion_rate_limited' })
         if ($knWin.Controls.IndexStatus.Text -notmatch ('indeks niepe' + [char]0x0142 + 'ny') -or $knWin.Controls.IndexStatus.Text -notmatch ('ostatnia synchronizacja niepe' + [char]0x0142 + 'na') -or $knWin.Controls.IndexStatus.Text -notmatch 'ograniczy') { throw 'Incomplete or rate-limit status not visible' }
         & $knWin.UpdateStatus ([pscustomobject]@{ state = 'synced'; accessScope = 'workspace'; noteCount = 3; chunkCount = 7; lastSyncedAt = '2026-11-28T07:00:00Z'; clients = @('Klient Alfa','Klient Beta'); pinnedClient = 'Klient Alfa'; errorCode = $null })
-        if ($knWin.Controls.IndexStatus.Text -notmatch 'Notatki w RAM: 3') { throw 'Knowledge status render failed' }
+        $ixText = [string]$knWin.Controls.IndexStatus.Text
+if ($ixText -notmatch 'Notatki: 3' -or $ixText -notmatch 'Stan: zsynchronizowano' -or $ixText -match 'T07:00:00Z' -or $ixText -notmatch 'Ostatnia synchronizacja: ') { throw ('Knowledge status render failed: ' + $ixText) }
         & $knWin.UpdateResults ([pscustomobject]@{
             ok = $true; indexVersion = 2; retrievalMs = 1.8;
             conflicts = @([pscustomobject]@{ reason = 'date_changed'; newer = @{ title = 'Nowsza'; meetingDate = '2026-11-26' }; older = @{ title = 'Starsza'; meetingDate = '2026-11-20' } });

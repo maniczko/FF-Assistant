@@ -3003,6 +3003,8 @@ public static class FfStdoutWakeup {
         if ($msg.action -eq 'blocked') { $Status.Text = $errorMessages['live_paused']; return }
         $state.LivePaused = [bool]$msg.paused
         $state.AudioMuted = [bool]$msg.muted
+        $mainHost = $Form.Tag.WpfMainHost
+        if ($null -ne $mainHost -and $null -ne $mainHost.SetLiveFlags) { & $mainHost.SetLiveFlags $state.LivePaused $state.AudioMuted }
         $Status.Text = switch ([string]$msg.action) {
             'pause'  { 'Live wstrzymany: nowe żądania nie są wysyłane. Wznów tym samym skrótem.' }
             'resume' { 'Live wznowiony.' }
@@ -3238,7 +3240,7 @@ public static class FfStdoutWakeup {
             }
         }.GetNewClosure()) -OnOpenUrl $fnOpenUrl -OnCloseEmbedded ({ if ($stRef.UnifiedEditor) { [void](& $stRef.UnifiedEditor.Leave) } else { & $stRef.KnowledgeForm.Close } }.GetNewClosure()) -OnBuildBrief ({
             param([string]$cl, [string]$qTxt)
-            if (-not $stRef.Connected) { $lblSt.Text = 'Uruchom sesję Desktop, aby wygenerować Brief FF-179.'; return }
+            if (-not $stRef.Connected) { $lblSt.Text = 'Uruchom sesję, aby przygotować brief.'; return }
             $opId = [Guid]::NewGuid().ToString('N')
             $stRef.LastBriefOpId = $opId
             $bPay = (@{ client = $cl; query = $qTxt; meetingTitle = $stRef.ActiveMeetingWindowTitle } | ConvertTo-Json -Compress)
@@ -3488,11 +3490,11 @@ public static class FfStdoutWakeup {
                         $mouseNote = if ($hkRes.mouseActive) { ' | Mysz: XBtn' } elseif ($hkRes.mouseFailed) { ' | Mysz: blokada haka' } else { '' }
                         $actSuffix = if ($hkRes.actionOk.Count -gt 0) { ' | Karta: ' + ($hkRes.actionOk -join ', ') + $mouseNote } else { $mouseNote }
                         if ($hkRes.ok.Count -eq 0) {
-                            $Status.Text = 'LIVE: sesja gotowa. Skróty są zajęte — kliknij Podpowiedź.' + $actSuffix
+                            $Status.Text = 'Sesja gotowa. Skróty są zajęte — kliknij Podpowiedź.'
                         } elseif ($hkRes.busy.Count -gt 0) {
-                            $Status.Text = 'LIVE: gotowe. Aktywne: ' + ($hkRes.ok -join ', ') + ' (zajęte: ' + ($hkRes.busy -join ', ') + ')' + $actSuffix + '.'
+                            $Status.Text = 'Sesja gotowa. Skróty poleceń: ' + ($hkRes.ok -join ', ') + ' (zajęte: ' + ($hkRes.busy -join ', ') + ').'
                         } else {
-                            $Status.Text = 'LIVE: sesja gotowa. Skróty: ' + ($hkRes.ok -join ', ') + $actSuffix + '.'
+                            $Status.Text = 'Sesja gotowa. Skróty poleceń: ' + ($hkRes.ok -join ', ') + '.'
                         }
                         if ($isLive -or $isOpenAITest -or ($isDesktop -and $DesktopMode -eq 'Live')) {
                             try {
@@ -4109,7 +4111,7 @@ public static class FfStdoutWakeup {
                             & $state.KnowledgeForm.UpdateBrief $msg
                         }
                         if ($msg.PSObject.Properties['needsClientPick'] -and $msg.needsClientPick -eq $true) {
-                            $Status.Text = 'Brief FF-179: wybierz klienta w oknie Wiedza (ochrona przed mieszaniem projektów).'
+                            $Status.Text = 'Brief: wybierz klienta w oknie Wiedza (ochrona przed mieszaniem projektów).'
                         } elseif ($msg.PSObject.Properties['markdown'] -and $msg.markdown) {
                             $Status.Text = 'Brief przed spotkaniem (FF-179) gotowy.'
                         }
@@ -4125,7 +4127,7 @@ public static class FfStdoutWakeup {
                 } elseif ($msg.type -eq 'productivity.ready') {
                     $state.LastProductivityData = $msg
                     if ($state.ProductivityForm -and -not $state.ProductivityForm.IsDisposed) { & $state.ProductivityForm.UpdateAnalysis $msg }
-                    $Status.Text = 'Produktywność spotkania (FF-188..193): analiza offline gotowa.'
+                    $Status.Text = 'Produktywność spotkania: analiza offline gotowa.'
                 } elseif ($msg.type -eq 'productivity.weekly') {
                     $state.LastProductivityWeekly = $msg
                     if ($state.ProductivityForm -and -not $state.ProductivityForm.IsDisposed) { & $state.ProductivityForm.UpdateWeekly $msg }
@@ -4337,7 +4339,7 @@ public static class FfStdoutWakeup {
         if ($null -ne $state.Process -and $p.HasExited -and
             ($null -eq $state.PendingLine -or $state.PendingLine.IsCompleted)) {
             $wasAwaitingPreConn = ($state.AwaitingConnection -and -not $state.Connected -and ($isLive -or $isOpenAITest -or ($isDesktop -and $DesktopMode -eq 'Live')))
-            & $terminate 'worker zakończył pracę'
+            & $terminate 'sesja zakończona'
             if ($wasAwaitingPreConn) {
                 try {
                     $bPre = & $readBudgetSummary -Force
@@ -4641,7 +4643,7 @@ public static class FfStdoutWakeup {
         $miWrapUp = New-Object Windows.Forms.ToolStripMenuItem 'Podsumuj spotkanie (MoM + Mail)'
         $miCalendar = New-Object Windows.Forms.ToolStripMenuItem 'Kalendarz spotkań'
         $miCalendar.Add_Click({ & $openCalendar }.GetNewClosure())
-        $miCoach = New-Object Windows.Forms.ToolStripMenuItem 'Executive Coach'
+        $miCoach = New-Object Windows.Forms.ToolStripMenuItem 'Coach'
         $miCoach.Add_Click({ & $openCoach }.GetNewClosure())
         $miFirefliesKey = New-Object Windows.Forms.ToolStripMenuItem 'Klucz API Fireflies...'
         $miFirefliesKey.Add_Click({ & $openFirefliesKeyDialog }.GetNewClosure())
@@ -5565,7 +5567,7 @@ public static class FfStdoutWakeup {
             }.GetNewClosure()) -OnProductivity ({
                 if (-not $fState.Connected) {
                     if ($fState.UnifiedEditor -and -not (& $fState.UnifiedEditor.Leave)) { return }
-                    $fStatus.Text = 'Najpierw uruchom sesję Desktop, aby otworzyć panel produktywności (FF-188..194).'
+                    $fStatus.Text = 'Najpierw uruchom sesję, aby otworzyć panel produktywności.'
                     return
                 }
                 if ($fForm.Tag -is [hashtable] -and $fForm.Tag.ContainsKey('OpenProductivityWindow')) {

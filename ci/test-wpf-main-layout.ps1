@@ -106,6 +106,18 @@ try {
     Complete-Layout $window $root
     Assert-Layout ($null -ne $queuedReveal -and $queuedReveal.Status -eq [Windows.Threading.DispatcherOperationStatus]::Aborted) 'Closing a preview must abort its queued reveal.'
     Assert-Layout ($scroll.VerticalOffset -le 1 -and -not $surface.Controls.PreviewCard.IsVisible) 'Cancelled preview must stay hidden without scrolling.'
+    # UI audit quick wins: every window carries the brand icon; pause and mute have their own session pill.
+    Assert-Layout ($null -ne $window.Icon) 'Every WPF window should carry the brand icon.'
+    $plain = [Windows.Markup.XamlReader]::Parse('<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Width="200" Height="80" ShowInTaskbar="False" WindowStartupLocation="Manual" Left="-4000"/>')
+    try { $plain.Show(); $plain.Dispatcher.Invoke([Action]{}, [Windows.Threading.DispatcherPriority]::ContextIdle); Assert-Layout ($null -ne $plain.Icon) 'A plain dialog without its own Loaded handler should also carry the brand icon.' } finally { $plain.Close() }
+    $connText = $root.FindName('ConnText')
+    Assert-Layout ($connText.Text -eq 'Sesja trwa') "Connected idle pill expected, got '$($connText.Text)'."
+    & $surface.SetLiveFlags $true $false
+    Assert-Layout ($connText.Text -eq 'Wstrzymano') "Paused Live should show its own pill, got '$($connText.Text)'."
+    & $surface.SetLiveFlags $false $true
+    Assert-Layout ($connText.Text -match '^Sesja trwa .+ bez d') "Muted audio should be noted in the pill, got '$($connText.Text)'."
+    & $surface.SetLiveFlags $false $false
+    Assert-Layout ($connText.Text -eq 'Sesja trwa') 'Clearing the flags should restore the pill.'
 
     $focusBefore = [Windows.Input.Keyboard]::FocusedElement
     & $surface.SyncState $true $false $true $true $true $false $true $true $false 'Synthetic preview ready.' $preview $true '' $diag

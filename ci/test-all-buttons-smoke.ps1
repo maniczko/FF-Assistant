@@ -257,8 +257,8 @@ try {
     Pump-Ui 100
     if (-not $sessState.UnifiedEditor.State.IsTone) { throw 'Main.BtnEmotion did not open UnifiedEditor Tone view.' }
     $editorButtons = @(Find-WpfDescendantsByType -Root $main.Root -Type ([System.Windows.Controls.Button]))
-    $toneRunBtn = @($editorButtons | Where-Object { [string]$_.Content -eq 'Uruchom analize tonu' })[0]
-    if ($null -eq $toneRunBtn) { throw 'Missing Uruchom analize tonu button inside UnifiedEditor.' }
+    $toneRunBtn = @($editorButtons | Where-Object { [string]$_.Content -eq ('Uruchom analiz' + [char]0x0119 + ' tonu') })[0]
+    if ($null -eq $toneRunBtn) { throw 'Missing tone analysis run button inside UnifiedEditor.' }
     Invoke-WithModalCloser -StepName 'UnifiedEditor.ToneRunBtn(opt-in)' -TargetButtonNames @('CfgYesBtn') -Trigger {
         Invoke-WpfClick $toneRunBtn 'UnifiedEditor.ToneRunBtn'
     }
@@ -477,8 +477,8 @@ try {
 
     # 16. TrayMenu items (including Coach & Calendar, and Exit last)
     if ($sessState.TrayMenu) {
-        $coachMi = @($sessState.TrayMenu.Items | Where-Object { [string]$_.Text -match 'Executive Coach' })[0]
-        if ($null -eq $coachMi) { throw 'Missing Executive Coach item in TrayMenu.' }
+        $coachMi = @($sessState.TrayMenu.Items | Where-Object { [string]$_.Text -eq 'Coach' })[0]
+        if ($null -eq $coachMi) { throw 'Missing Coach item in TrayMenu.' }
         $beforeTrayCoach = $script:launchedProcesses.Count
         $coachMi.PerformClick()
         Pump-Ui 120
