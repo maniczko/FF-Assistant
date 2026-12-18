@@ -2868,8 +2868,18 @@ function global:New-FfWpfMainSurface {
         if ($IsDesktop -and $OnSuggestions) {
             $suggest.Visibility = [System.Windows.Visibility]::Visible
             $menu = New-Object System.Windows.Controls.ContextMenu
-            $suggestionSettings = @{ Seconds = 60 }
+            # FF-119: restored from suggestion-profile.json; every change is saved at once.
+            $suggestionSettings = @{ Profile = (Read-FfSuggestionProfile); Refresh = $null }
+            $suggestionSettings.Seconds = [int]$suggestionSettings.Profile.seconds
             $categoryItems = @{}
+            $optionItems = New-Object System.Collections.ArrayList
+            $fieldLabels = [ordered]@{
+                level = [ordered]@{ Header = 'Poziom'; off = ('Wy' + [char]0x0142 + [char]0x0105 + 'czone'); offer = ('Propozycja (wysy' + [char]0x0142 + 'a po klikni' + [char]0x0119 + 'ciu)'); auto = ('Automatycznie (wysy' + [char]0x0142 + 'a od razu)') }
+                threshold = [ordered]@{ Header = ('Pr' + [char]0x00F3 + 'g'); strict = ('Ostro' + [char]0x017C + 'ny (tylko pytania i pro' + [char]0x015B + 'by)'); balanced = ('Zr' + [char]0x00F3 + 'wnowa' + [char]0x017C + 'ony'); sensitive = ('Czu' + [char]0x0142 + 'y (wi' + [char]0x0119 + 'cej propozycji)') }
+                detail = [ordered]@{ Header = ('Szczeg' + [char]0x00F3 + [char]0x0142 + 'owo' + [char]0x015B + [char]0x0107); brief = ('Kr' + [char]0x00F3 + 'tko'); standard = 'Standardowo'; detailed = ('Szczeg' + [char]0x00F3 + [char]0x0142 + 'owo') }
+                language = [ordered]@{ Header = ('J' + [char]0x0119 + 'zyk'); auto = 'Jak w rozmowie'; pl = 'Polski'; en = 'Angielski'; fr = 'Francuski' }
+            }
+            $levelShort = @{ off = ('wy' + [char]0x0142 + [char]0x0105 + 'czone'); offer = 'propozycja'; auto = 'automatycznie' }
             $catLabels = [ordered]@{
                 question = 'Pytania'
                 risk = 'Ryzyka'
@@ -2880,25 +2890,69 @@ function global:New-FfWpfMainSurface {
                 negotiation = 'Negocjacje i zakres (FF-194)'
                 english = ('Wsparcie EN na ' + [char]0x017C + 'ywo (opcja OFF dom.)')
             }
+            # Each category: its own level, threshold, detail and language (FF-119). The category item is
+            # checked when its level is not 'off'; changes apply from the next start of suggestions.
             foreach ($entry in $catLabels.GetEnumerator()) {
                 $item = New-Object System.Windows.Controls.MenuItem
-                $item.Header = $entry.Value
-                $item.IsCheckable = $true
-                $item.IsChecked = ($entry.Key -cne 'english')
-                $categoryItems[$entry.Key] = $item
+                $item.Tag = $entry.Value
+                $catKey = $entry.Key
+                foreach ($fEntry in $fieldLabels.GetEnumerator()) {
+                    $group = New-Object System.Windows.Controls.MenuItem
+                    $group.Header = $fEntry.Value.Header
+                    foreach ($oEntry in $fEntry.Value.GetEnumerator()) {
+                        if ($oEntry.Key -ceq 'Header') { continue }
+                        $opt = New-Object System.Windows.Controls.MenuItem
+                        $opt.Header = $oEntry.Value
+                        $opt.Tag = @{ Category = $catKey; Field = $fEntry.Key; Value = $oEntry.Key }
+                        $opt.Add_Click({
+                            param($sender, $e)
+                            $t = $sender.Tag
+                            $suggestionSettings.Profile.categories[$t.Category][$t.Field] = $t.Value
+                            [void](Save-FfSuggestionProfile $suggestionSettings.Profile)
+                            & $suggestionSettings.Refresh
+                        }.GetNewClosure())
+                        [void]$optionItems.Add($opt)
+                        [void]$group.Items.Add($opt)
+                    }
+                    [void]$item.Items.Add($group)
+                }
+                $categoryItems[$catKey] = $item
                 [void]$menu.Items.Add($item)
             }
             $period = New-Object System.Windows.Controls.MenuItem
             $periodPrefix = 'Odst' + [char]0x0119 + 'p odczytu'
-            $period.Header = ($periodPrefix + ' (60 s)')
             foreach ($s in @(30, 60, 180)) {
                 $item = New-Object System.Windows.Controls.MenuItem
                 $item.Header = "$s s"
                 $secVal = $s
-                $item.Add_Click({ $suggestionSettings.Seconds = $secVal; $period.Header = ($periodPrefix + ' (' + $secVal + ' s)') }.GetNewClosure())
+                $item.Add_Click({
+                    $suggestionSettings.Seconds = $secVal
+                    $suggestionSettings.Profile.seconds = $secVal
+                    [void](Save-FfSuggestionProfile $suggestionSettings.Profile)
+                    & $suggestionSettings.Refresh
+                }.GetNewClosure())
                 [void]$period.Items.Add($item)
             }
             [void]$menu.Items.Add($period)
+            $suggestionSettings.Refresh = {
+                $p = $suggestionSettings.Profile
+                foreach ($k in @($categoryItems.Keys)) {
+                    $lvl = [string]$p.categories[$k].level
+                    $categoryItems[$k].Header = ([string]$categoryItems[$k].Tag + ': ' + $levelShort[$lvl])
+                    $categoryItems[$k].IsChecked = ($lvl -cne 'off')
+                }
+                foreach ($o in $optionItems) {
+                    $o.IsChecked = ([string]$p.categories[$o.Tag.Category][$o.Tag.Field] -ceq $o.Tag.Value)
+                }
+                $period.Header = ($periodPrefix + ' (' + $suggestionSettings.Seconds + ' s)')
+            }.GetNewClosure()
+            & $suggestionSettings.Refresh
+            $suggestionArgs = {
+                $p = $suggestionSettings.Profile
+                $on = @($categoryItems.Keys | Where-Object { [string]$p.categories[$_].level -cne 'off' })
+                $autoCount = @($on | Where-Object { [string]$p.categories[$_].level -ceq 'auto' }).Count
+                return @(($on -join ','), (ConvertTo-FfSuggestionProfileArg $p), $autoCount)
+            }.GetNewClosure()
             $actionLabels = [ordered]@{
                 local = 'Rozpocznij lokalnie'
                 paid = ('Rozpocznij z OpenAI' + [char]0x2026)
@@ -2913,8 +2967,8 @@ function global:New-FfWpfMainSurface {
                 $item.Header = $entry.Value
                 $action = $entry.Key
                 $item.Add_Click({
-                    $enabled = @($categoryItems.Keys | Where-Object { $categoryItems[$_].IsChecked })
-                    & $OnSuggestions $action $suggestionSettings.Seconds ($enabled -join ',')
+                    $a = & $suggestionArgs
+                    & $OnSuggestions $action $suggestionSettings.Seconds $a[0] $a[1] $a[2]
                 }.GetNewClosure())
                 [void]$menu.Items.Add($item)
             }
@@ -2929,8 +2983,8 @@ function global:New-FfWpfMainSurface {
                 $pItem.Header = $pEntry.Value
                 $pAct = $pEntry.Key
                 $pItem.Add_Click({
-                    $enabled = @($categoryItems.Keys | Where-Object { $categoryItems[$_].IsChecked })
-                    & $OnSuggestions $pAct $suggestionSettings.Seconds ($enabled -join ',')
+                    $a = & $suggestionArgs
+                    & $OnSuggestions $pAct $suggestionSettings.Seconds $a[0] $a[1] $a[2]
                 }.GetNewClosure())
                 [void]$menu.Items.Add($pItem)
             }
@@ -3747,6 +3801,77 @@ function global:New-FfWpfMemoryTimelineWindow {
     )
     if (-not (Import-FfWpfDialogsModule)) { throw 'Brak modulu dialogow WPF (scripts\WpfDialogs.ps1).' }
     & 'New-FfWpfMemoryTimelineWindow' @PSBoundParameters
+}
+
+# FF-119: per-category suggestion profile (level, threshold, detail, language) and the read interval.
+# Mirrors integration/live/suggestion-profile.mjs; the worker normalises it again. Saved on every change,
+# restored on start. A missing or damaged file gives the defaults (and is not overwritten until a change).
+function global:Get-FfSuggestionProfileSchema {
+    return [ordered]@{
+        Categories = @('question','risk','action','conflict','reply','language','negotiation','english')
+        level = @('off','offer','auto')
+        threshold = @('strict','balanced','sensitive')
+        detail = @('brief','standard','detailed')
+        language = @('auto','pl','en','fr')
+        Seconds = @(30,60,180)
+    }
+}
+function global:Get-FfSuggestionProfilePath {
+    if (-not [string]::IsNullOrWhiteSpace($env:FF_SUGGESTION_PROFILE_FILE)) { return [string]$env:FF_SUGGESTION_PROFILE_FILE }
+    return (Join-Path (Join-Path $env:LOCALAPPDATA 'FfAssistant-P0') 'suggestion-profile.json')
+}
+function global:ConvertTo-FfSuggestionProfile {
+    param($Raw)
+    $schema = Get-FfSuggestionProfileSchema
+    $get = {
+        param($o, [string]$k)
+        if ($o -is [System.Collections.IDictionary]) { if ($o.Contains($k)) { return $o[$k] } else { return $null } }
+        if ($null -ne $o -and $o -isnot [string] -and $o -isnot [array] -and $null -ne $o.PSObject.Properties[$k]) { return $o.$k }
+        return $null
+    }
+    $cats = & $get $Raw 'categories'
+    $secondsRaw = & $get $Raw 'seconds'
+    $seconds = 60
+    if (($secondsRaw -is [int] -or $secondsRaw -is [long]) -and [int]$secondsRaw -in $schema.Seconds) { $seconds = [int]$secondsRaw }
+    $out = [ordered]@{}
+    foreach ($c in $schema.Categories) {
+        $e = & $get $cats $c
+        $entry = [ordered]@{}
+        foreach ($field in @('level','threshold','detail','language')) {
+            $fallback = switch ($field) { 'level' { if ($c -ceq 'english') { 'off' } else { 'offer' } } 'threshold' { 'balanced' } 'detail' { 'standard' } default { 'auto' } }
+            $v = & $get $e $field
+            $entry[$field] = if ($v -is [string] -and $schema[$field] -ccontains $v) { $v } else { $fallback }
+        }
+        $out[$c] = $entry
+    }
+    return [ordered]@{ version = 1; seconds = $seconds; categories = $out }
+}
+function global:Read-FfSuggestionProfile {
+    param([string]$Path = (Get-FfSuggestionProfilePath))
+    try {
+        if ((Test-Path -LiteralPath $Path -PathType Leaf) -and (Get-Item -LiteralPath $Path).Length -le 65536) {
+            $raw = [IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8) | ConvertFrom-Json -ErrorAction Stop
+            if ($null -ne $raw -and $raw.PSObject.Properties['version'] -and $raw.version -eq 1) { return (ConvertTo-FfSuggestionProfile $raw) }
+        }
+    } catch { }
+    return (ConvertTo-FfSuggestionProfile $null)
+}
+function global:Save-FfSuggestionProfile {
+    param($SuggestionProfile, [string]$Path = (Get-FfSuggestionProfilePath))
+    try {
+        $dir = Split-Path -Parent $Path
+        if ($dir -and -not (Test-Path -LiteralPath $dir)) { [void](New-Item -ItemType Directory -Path $dir -Force) }
+        $json = (ConvertTo-FfSuggestionProfile $SuggestionProfile) | ConvertTo-Json -Depth 5 -Compress
+        $tmp = $Path + '.tmp'
+        [IO.File]::WriteAllText($tmp, $json, (New-Object Text.UTF8Encoding $false))
+        Move-Item -LiteralPath $tmp -Destination $Path -Force
+        return $true
+    } catch { return $false }
+}
+function global:ConvertTo-FfSuggestionProfileArg {
+    param($SuggestionProfile)
+    $json = (ConvertTo-FfSuggestionProfile $SuggestionProfile) | ConvertTo-Json -Depth 5 -Compress
+    return [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($json))
 }
 
 # FF-116: discreet "prepare a hint?" offer. A small translucent pill in the corner that never takes

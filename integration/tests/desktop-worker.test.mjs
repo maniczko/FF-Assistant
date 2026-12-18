@@ -775,6 +775,32 @@ test('FF-178: BOM on the first desktop command preserves the current suggestion 
   } finally { output.close(); child.kill(); }
 });
 
+test('FF-119: worker starts suggestions with a per-category profile and refuses a damaged one', {timeout:8000}, async () => {
+  const {encodeProfileArg}=await import('../live/suggestion-profile.mjs');
+  const child=spawn(process.execPath,[worker,'--desktop-demo'],{
+    env:{...process.env,NODE_OPTIONS:'',OPENAI_API_KEY:'',NOTION_API_KEY:''},stdio:['pipe','pipe','ignore']
+  });
+  const output=createInterface({input:child.stdout});
+  const [bad,allOff,good]=['a','b','c'].map(c=>c.repeat(32));
+  const off=Object.fromEntries(['question','risk','action','conflict','reply','language','negotiation','english'].map(c=>[c,{level:'off'}]));
+  const seen=[];
+  // A missing event must fail the test, not hang it: the worker is killed and the loop ends.
+  const guard=setTimeout(()=>child.kill(),6000);
+  try {
+    child.stdin.write('auto-start '+bad+' 30 local question '+Buffer.from('{"version":2}').toString('base64')+'\n');
+    child.stdin.write('auto-start '+allOff+' 30 local question '+encodeProfileArg({categories:off})+'\n');
+    child.stdin.write('auto-start '+good+' 30 local question '+encodeProfileArg({seconds:30,categories:{question:{level:'auto',threshold:'strict'}}})+'\n');
+    for await(const line of output){
+      const msg=JSON.parse(line);
+      if(msg.type!=='auto.status') continue;
+      seen.push([msg.token[0],msg.state,msg.reason]);
+      if(msg.token===good&&msg.reason==='baseline') break;
+    }
+    assert.deepEqual(seen.filter(s=>s[0]!=='c'),[['a','off','invalid_profile'],['b','off','unavailable']]);
+    assert.ok(seen.some(s=>s[0]==='c'&&s[2]==='baseline'));
+  } finally { clearTimeout(guard); output.close(); child.kill(); }
+});
+
 test('FF-116: worker accepts auto-accept/auto-dismiss only with an offer id; a stale click sends nothing', {timeout:8000}, async () => {
   const child=spawn(process.execPath,[worker,'--desktop-demo'],{
     env:{...process.env,NODE_OPTIONS:'',OPENAI_API_KEY:'',NOTION_API_KEY:''},stdio:['pipe','pipe','ignore']

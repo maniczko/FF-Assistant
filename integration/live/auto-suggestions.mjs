@@ -3,6 +3,7 @@ import {createMeetingIdentityResolver,extractExternalMeetingId} from '../capture
 import {evaluateNegotiationUtterance} from '../productivity/negotiation-assistant.mjs';
 import {suggestLiveEnglishPhrasing} from '../productivity/english-coach.mjs';
 import {classifyTurn} from './intent-classifier.mjs';
+import {normalizeSuggestionProfile,enabledCategories} from './suggestion-profile.mjs';
 
 const rules = [
   ['conflict', /sprzeczn|poprzedni termin|wcze[sś]niej ustal|previously agreed|contradict|contrairement|accord pr[ée]c[ée]dent/iu, 'Sprawdź datę i źródło poprzedniego ustalenia przed potwierdzeniem zmiany.'],
@@ -46,17 +47,22 @@ export function isOwnLabel(label,{selfNames=[],selfLabels=[]}={}){
   // 'Iwo Kowalski' is the user; 'Iwo (telefon)' is left to FF-114 as a label that only resembles the user.
   return Boolean(first)&&selfNames.some(n=>foldName(n)===first)&&!/[()]/.test(label);
 }
-export function classifyWithSpeaker(line,enabled,{speaker=null,selfNames=[],selfLabels=[],participants=[],previousSpeakerIsSelf=false}={}){
+// FF-119 threshold per category: 'sensitive' keeps the plain rules, 'balanced' is the classifier gate
+// below, 'strict' also needs the line to ask something (a question or a request the classifier accepts).
+export function classifyWithSpeaker(line,enabled,{speaker=null,selfNames=[],selfLabels=[],participants=[],previousSpeakerIsSelf=false,thresholdOf=()=>'balanced'}={}){
   const isSelf=isOwnLabel(speaker,{selfNames,selfLabels});
-  if(isSelf)return null;                       // own speech never triggers (FF-115)
+  if(isSelf)return null;                       // own speech never triggers (FF-115), whatever the threshold
+  const raw=classify(line,enabled);
+  if(raw&&thresholdOf(raw[0])==='sensitive')return raw;
   const cls=classifyTurn({text:line,speakerLabel:speaker,speakerKnown:Boolean(speaker),isSelf:false,endsAs:'complete',closedBy:'silence'},
     {selfNames,participants,previousSpeakerIsSelf,rosterDeclared:false});
   // A question the classifier recognised as rhetorical, self-answered or small talk is no topic event either
   // ('Who doesn't love a good deadline?' must not fire the deadline rule).
   if(cls.trigger==='none'&&/\?/.test(line)&&cls.reasons.some(x=>NOT_A_REAL_QUESTION.has(x)))return null;
-  const rule=classify(line,enabled);
-  if(rule&&QUESTION_LIKE.has(rule[0]))return cls.trigger==='none'?null:rule;
-  if(!rule&&enabled.includes('question')&&cls.trigger!=='none')return questionRule;   // e.g. a request without '?'
+  let rule=raw;
+  if(rule&&QUESTION_LIKE.has(rule[0]))rule=cls.trigger==='none'?null:rule;
+  else if(!rule&&enabled.includes('question')&&cls.trigger!=='none')rule=questionRule;   // e.g. a request without '?'
+  if(rule&&thresholdOf(rule[0])==='strict'&&(cls.trigger==='none'||!['user','group'].includes(cls.addressee)))return null;
   return rule;
 }
 export const optInCategories = Object.freeze(['negotiation', 'english']);
@@ -208,7 +214,7 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
     for(let i=fresh.length-1;i>=0;i--){
       const line=fresh[i];
       // Turn order (previousSpeakerIsSelf) is left out: it only decides automatic vs offer, and here everything is an offer.
-      const rule=classifyWithSpeaker(line,r.enabled,{speaker:speakerOf.get(line)??null,...self,participants});
+      const rule=classifyWithSpeaker(line,r.enabled,{speaker:speakerOf.get(line)??null,...self,participants,thresholdOf:r.thresholdOf});
       if(!rule || r.muted.has(rule[0]))continue;
       const topic=describeTopic(line,rule[0]);
       const duplicate=r.seen.find(item=>sameTopic(item.topic,topic));
@@ -221,7 +227,7 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
     const valid=()=>!signal.aborted&&run===r&&now()-frame.capturedAt<=120000;
     if(!valid())return;
     let result={text:localText,sources:[]};
-    if(r.paid&&r.confirm){
+    if(r.paid&&r.confirmOf(category)){
       if(r.offered.length>=r.maxOffers)return;
       // A newer question replaces the open offer.
       withdrawOffer(r,'superseded');
@@ -235,7 +241,7 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
       const checked=await reader.verify({signal,sourceId:r.source});
       if(!valid())return;
       if(!checked.ok){stop('source_changed');return;}
-      result=await generate({context:line.slice(-3000),meetingId:r.meeting,epoch:meta.epoch,category,notion:r.notion,signal});
+      result=await generate({context:line.slice(-3000),meetingId:r.meeting,epoch:meta.epoch,category,notion:r.notion,signal,...r.styleOf(category)});
       if(!valid())return;
       if(result.attempted)r.requests++;
       if(result.estimate)emit({type:'auto.usage',token:r.token,requests:r.requests,estimate:result.estimate});
@@ -255,7 +261,7 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
     const checked=await reader.verify({signal,sourceId:r.source});
     if(!valid())return;
     if(!checked.ok){stop('source_changed');return;}
-    const result=await generate({context:offer.line.slice(-3000),meetingId:r.meeting,epoch:offer.epoch,category:offer.category,notion:r.notion,signal});
+    const result=await generate({context:offer.line.slice(-3000),meetingId:r.meeting,epoch:offer.epoch,category:offer.category,notion:r.notion,signal,...r.styleOf(offer.category)});
     if(!valid())return;
     if(result.attempted)r.requests++;
     if(result.estimate)emit({type:'auto.usage',token:r.token,requests:r.requests,estimate:result.estimate});
@@ -266,9 +272,17 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
     emit({type:'auto.suggestion',token:r.token,category:offer.category,text:result.text,sources:result.sources||[],offerId:offer.offerId});
   }
   return {
-    start({token,seconds,paid=false,notion=false,enabled=categories,confirm=false,offerTtlMs=30000,maxOffers=10,selfNames=[],selfLabels=[]}){
+    // FF-119: with a profile each category has its own level, threshold, detail and language; without one the
+    // old global switches apply (enabled list, confirm for all, balanced threshold, the command's own style).
+    start({token,seconds,paid=false,notion=false,enabled=categories,confirm=false,offerTtlMs=30000,maxOffers=10,selfNames=[],selfLabels=[],profile=null}){
+      const prof=profile?normalizeSuggestionProfile(profile):null;
+      if(prof)enabled=enabledCategories(prof);
       if(run||pending||!/^[a-f0-9]{32}$/.test(token)||![30,60,180].includes(seconds)||!enabled.length||enabled.some(x=>!allCategories.includes(x)))return false;
-      run={token,interval:seconds*1000,paid,notion:paid&&notion,enabled,confirm:paid&&confirm,offerTtlMs,maxOffers,selfNames,selfLabels,offer:null,offerSeq:0,offered:[],controller:new AbortController(),paused:false,recent:[],seen:[],muted:new Set(),requests:0};
+      run={token,interval:seconds*1000,paid,notion:paid&&notion,enabled,confirm:paid&&confirm,profile:prof,
+        thresholdOf:c=>prof?.categories[c]?.threshold??'balanced',
+        confirmOf:c=>paid&&(prof?prof.categories[c]?.level!=='auto':confirm),
+        styleOf:c=>prof?{detail:prof.categories[c].detail,language:prof.categories[c].language}:{},
+        offerTtlMs,maxOffers,selfNames,selfLabels,offer:null,offerSeq:0,offered:[],controller:new AbortController(),paused:false,recent:[],seen:[],muted:new Set(),requests:0};
       status(run,'active','starting');schedule(run,0);return true;
     },
     pause,stop,

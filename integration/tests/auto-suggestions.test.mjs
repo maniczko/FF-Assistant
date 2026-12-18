@@ -317,3 +317,84 @@ test('FF-114 app: speaker labels from the screen reach the suggestion loop', asy
   const blind=evaluateAppSuggestions('question-suite-holdout2.json');
   assert.ok(blind.noiseRate<=0.56&&blind.recall>=0.95,JSON.stringify(blind));
 });
+// FF-119: per-category profile (level, threshold, detail, language).
+import {normalizeSuggestionProfile,defaultSuggestionProfile,encodeProfileArg,parseProfileArg,enabledCategories,PROFILE_CATEGORIES} from '../live/suggestion-profile.mjs';
+test('FF-119 profile: defaults, normalisation of a damaged file, and the auto-start argument round trip',()=>{
+  const d=defaultSuggestionProfile();
+  assert.deepEqual([...PROFILE_CATEGORIES].sort(),[...categories,'negotiation','english'].sort(),'every suggestion category has a profile');
+  assert.equal(d.seconds,60);
+  assert.deepEqual(d.categories.question,{level:'offer',threshold:'balanced',detail:'standard',language:'auto'});
+  assert.equal(d.categories.english.level,'off','live English coaching stays opt-in');
+  assert.deepEqual(enabledCategories(d),PROFILE_CATEGORIES.filter(c=>c!=='english'));
+  // Invalid values fall back per field; unknown categories and fields are dropped.
+  const n=normalizeSuggestionProfile({seconds:45,categories:{risk:{level:'auto',threshold:'paranoid',detail:'detailed',language:'de',extra:1},bogus:{level:'auto'},__proto__:{level:'auto'}}});
+  assert.equal(n.seconds,60);
+  assert.deepEqual(n.categories.risk,{level:'auto',threshold:'balanced',detail:'detailed',language:'auto'});
+  assert.equal('bogus' in n.categories,false);
+  assert.ok(Object.isFrozen(n)&&Object.isFrozen(n.categories.risk));
+  for(const bad of [null,'x',[],{categories:[]},{categories:'risk'}])assert.deepEqual(normalizeSuggestionProfile(bad),d);
+  const custom=normalizeSuggestionProfile({seconds:30,categories:{question:{level:'auto',threshold:'strict',detail:'brief',language:'en'}}});
+  assert.deepEqual(parseProfileArg(encodeProfileArg(custom)),custom);
+  for(const bad of ['',"a b",'!!!!','x'.repeat(5000),Buffer.from('{"version":2}').toString('base64'),Buffer.from('not json').toString('base64')])
+    assert.equal(parseProfileArg(bad),null,'refused: '+bad.slice(0,20));
+});
+test('FF-119 profile: each category uses its own level - off, discreet offer or sent at once - without changing the others',async()=>{
+  const f=fixture();
+  const calls=[];f.auto.start({token:'f'.repeat(32),seconds:60,paid:true,offerTtlMs:600000,profile:{categories:{
+    question:{level:'offer'},risk:{level:'auto',detail:'brief',language:'en'},action:{level:'off'}}}});
+  await f.tick();
+  await f.tick('Kiedy dostaniemy raport z testów bezpieczeństwa?');
+  assert.equal(f.events.filter(x=>x.type==='auto.offer').length,1,'question: offer');assert.equal(f.charged,0);
+  await f.tick('Mamy ryzyko opóźnienia dostawy serwerów.');
+  assert.equal(f.charged,1,'risk: sent at once');assert.equal(f.cards().at(-1).category,'risk');
+  await f.tick('Wdrożenie produkcyjne planujemy w lutym.');
+  assert.equal(f.charged,1,'action: off');assert.equal(f.cards().length,1);
+  assert.equal(f.events.filter(x=>x.type==='auto.offer').length,1,'action: off means no offer either');
+  // The threshold reaches the loop: a strict risk waits until someone asks about it.
+  const s=fixture();
+  s.auto.start({token:'f'.repeat(32),seconds:60,paid:true,profile:{categories:{risk:{level:'auto',threshold:'strict'},action:{level:'off'}}}});
+  await s.tick();await s.tick('Mamy ryzyko opóźnienia dostawy serwerów.');
+  assert.equal(s.charged,0,'strict: a statement is not enough');
+  await s.tick('Czy to ryzyko opóźnienia jest dla was akceptowalne?');
+  assert.equal(s.charged,1,'strict: a question about the risk is');
+  // Detail and language reach generate only for the category that set them.
+  const g=fixture({generate:async args=>{calls.push(args);return {ok:true,text:'OK'};}});
+  g.auto.start({token:'f'.repeat(32),seconds:60,paid:true,offerTtlMs:600000,profile:{categories:{risk:{level:'auto',detail:'brief',language:'en'}}}});
+  await g.tick();await g.tick('Mamy ryzyko opóźnienia dostawy serwerów.');
+  await g.tick('Kiedy dostaniemy raport z testów bezpieczeństwa?');
+  await g.auto.accept(g.events.find(x=>x.type==='auto.offer').offerId);
+  assert.deepEqual(calls.map(c=>[c.category,c.detail,c.language]),[['risk','brief','en'],['question','standard','auto']]);
+  // Without a profile nothing changes: no per-category style is sent, confirm applies to all.
+  const legacy=[];const h=fixture({generate:async args=>{legacy.push(args);return {ok:true,text:'OK'};}});
+  h.auto.start({token:'f'.repeat(32),seconds:60,paid:true});await h.tick();await h.tick('Mamy ryzyko opóźnienia dostawy serwerów.');
+  assert.equal(legacy.length,1);assert.equal('detail' in legacy[0]||'language' in legacy[0],false);
+});
+test('FF-119 profile: the threshold is per category - strict, balanced, sensitive',()=>{
+  const ctx={selfNames:['Iwo'],participants:['Iwo Żynda','Anna Kowalska','Marek Nowak'],speaker:'Anna Kowalska'};
+  const c=(line,th)=>classifyWithSpeaker(line,categories,{...ctx,thresholdOf:typeof th==='function'?th:()=>th})?.[0]??'none';
+  // Rhetorical: the plain rules fire, balanced and strict do not.
+  assert.equal(c("Who doesn't love a good deadline?",'sensitive'),'action');
+  assert.equal(c("Who doesn't love a good deadline?",'balanced'),'none');
+  // A statement about a risk: balanced and sensitive react, strict waits until someone asks.
+  assert.equal(c('Mamy ryzyko opóźnienia dostawy.','balanced'),'risk');
+  assert.equal(c('Mamy ryzyko opóźnienia dostawy.','strict'),'none');
+  assert.equal(c('Czy to ryzyko opóźnienia jest dla was akceptowalne?','strict'),'risk');
+  // Strict also needs the question to be for the user or the group, not an unknown addressee.
+  assert.equal(c('Kiedy dostaniemy raport z testów?','balanced'),'question');
+  assert.equal(c('Kiedy dostaniemy raport z testów?','strict'),'none');
+  assert.equal(c('Iwo, kiedy dostaniemy raport z testów?','strict'),'question');
+  // Own speech never triggers, even when sensitive.
+  assert.equal(classifyWithSpeaker('Mamy ryzyko opóźnienia dostawy.',categories,{...ctx,speaker:'Iwo Żynda',thresholdOf:()=>'sensitive'}),null);
+  // Per category: a sensitive risk does not loosen questions.
+  const mixed=cat=>cat==='risk'?'sensitive':'balanced';
+  assert.equal(c('Jak minął weekend?',mixed),'none');
+});
+test('FF-119 profile: measured thresholds on the question suites', async () => {
+  const {evaluateAppSuggestions,SUITES}=await import('../live/eval-app-suggestions.mjs');
+  for(const file of SUITES){
+    const [s,b,t]=['sensitive','balanced','strict'].map(threshold=>evaluateAppSuggestions(file,{threshold}));
+    assert.ok(s.noiseRate>=b.noiseRate&&b.noiseRate>=t.noiseRate,`${file}: noise must fall from sensitive to strict`);
+  }
+  const holdout=evaluateAppSuggestions('question-suite-holdout.json',{threshold:'strict'});
+  assert.ok(holdout.noise<=1&&holdout.reached>=17,JSON.stringify(holdout));
+});

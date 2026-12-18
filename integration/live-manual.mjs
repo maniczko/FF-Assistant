@@ -6,6 +6,7 @@
  */
 import { createInterface } from 'node:readline';
 import { createAutoSuggestions, createManualPriority } from './live/auto-suggestions.mjs';
+import { parseProfileArg } from './live/suggestion-profile.mjs';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -300,8 +301,12 @@ const autoService = modeDesktop ? new ManualHintService({
   commandRegistry: autoCommands,
   origin: modeDesktopDemo ? 'synthetic-fixture-only' : 'openai-manual'
 }) : null;
-async function generateSuggestion({ context, meetingId, epoch, notion, signal }) {
+async function generateSuggestion({ context, meetingId, epoch, notion, signal, detail, language }) {
   const commandId = notion ? 'auto-notion' : 'auto-text';
+  // FF-119: the category's own detail and language apply to this request only; the shared command is unchanged.
+  const commandOverride = detail || language
+    ? { ...autoCommands[commandId], ...(detail ? { length: detail } : {}), ...(language ? { language } : {}) }
+    : null;
   let ctx = null;
   if (notion) {
     const pin = notionService.status().pinnedClient;
@@ -315,7 +320,7 @@ async function generateSuggestion({ context, meetingId, epoch, notion, signal })
   autoSession.update(context, { meetingId, epoch });
   try {
     let attempted = false;
-    const res = await autoService.request({ commandId, signal, precomputedNotionContext: ctx, onAccepted: () => { attempted = true; } });
+    const res = await autoService.request({ commandId, commandOverride, signal, precomputedNotionContext: ctx, onAccepted: () => { attempted = true; } });
     const estimate = budgetGuard?.monthlyEstimate?.();
     if (!res.ok) return { ...res, attempted, estimate };
     return {
@@ -715,7 +720,13 @@ rl.on('line',async line=>{
       if (ended) return;
     if (trimmed.startsWith('auto-start ')) {
       // paid/notion: FF-116 asks first (a discreet offer, nothing sent before a click); paid-now/notion-now: send at once.
-      const startMatch = /^auto-start ([a-f0-9]{32}) (30|60|180) (local|paid|notion|paid-now|notion-now) ([a-z,]{1,80})$/.exec(trimmed);
+      // FF-119: an optional 6th field is the per-category profile (base64 JSON); an invalid one refuses the start.
+      const startMatch = /^auto-start ([a-f0-9]{32}) (30|60|180) (local|paid|notion|paid-now|notion-now) ([a-z,]{1,80})(?: ([A-Za-z0-9+/=]{4,4096}))?$/.exec(trimmed);
+      const profile = startMatch?.[5] ? parseProfileArg(startMatch[5]) : null;
+      if (startMatch && startMatch[5] && !profile) {
+        emit({ type: 'auto.status', token: startMatch[1], state: 'off', reason: 'invalid_profile' });
+        return;
+      }
       if (startMatch) {
         if (modeDesktopDemo) demoTick = 0;
         const ok = automatic?.start({
@@ -726,7 +737,8 @@ rl.on('line',async line=>{
           confirm: !startMatch[3].endsWith('-now'),
           // FF-114: whose speech is the user's own. Same default as the 'reply' rule; FF_SELF_NAMES overrides.
           selfNames: String(process.env.FF_SELF_NAMES ?? 'Iwo').split(',').map(s => s.trim()).filter(s => /^[\p{L}][\p{L}' -]{0,39}$/u.test(s)).slice(0, 5),
-          enabled: startMatch[4].split(',')
+          enabled: startMatch[4].split(','),
+          profile
         });
         if (!ok) emit({ type: 'auto.status', token: startMatch[1], state: 'off', reason: 'unavailable' });
       }

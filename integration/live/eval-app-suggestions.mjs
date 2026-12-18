@@ -9,7 +9,7 @@ import { allCategories, classify, classifyWithSpeaker } from './auto-suggestions
 
 export const SUITES = ['question-suite.json', 'question-suite-holdout.json', 'question-suite-holdout2.json'];
 
-export function evaluateAppSuggestions(file, { gate = 'classifier' } = {}) {
+export function evaluateAppSuggestions(file, { gate = 'classifier', threshold = 'balanced' } = {}) {
   const suite = loadSuite(fileURLToPath(new URL('./fixtures/' + file, import.meta.url)));
   let none = 0, noise = 0, toUser = 0, reached = 0;
   const noisy = [], missed = [];
@@ -19,18 +19,20 @@ export function evaluateAppSuggestions(file, { gate = 'classifier' } = {}) {
       ? classify(item.text, allCategories)
       : classifyWithSpeaker(item.text, allCategories, {
           speaker, selfNames: suite.selfNames, selfLabels: ['Ja'],
-          participants: suite.meetings[item.meeting], previousSpeakerIsSelf: Boolean(item.prevSelf)
+          participants: suite.meetings[item.meeting], previousSpeakerIsSelf: Boolean(item.prevSelf),
+          thresholdOf: () => threshold
         });
     if (item.expect === 'none') { none++; if (rule) { noise++; noisy.push(item.id); } }
     if (item.cat === 'question_to_user' || item.cat === 'action_to_user') { toUser++; if (rule) reached++; else missed.push(item.id); }
   }
-  return { file, gate, none, noise, noiseRate: noise / none, toUser, reached, recall: reached / toUser, noisy, missed };
+  return { file, gate, threshold, none, noise, noiseRate: noise / none, toUser, reached, recall: reached / toUser, noisy, missed };
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const pct = x => (100 * x).toFixed(1) + '%';
-  for (const file of SUITES) for (const gate of ['rules', 'classifier']) {
-    const r = evaluateAppSuggestions(file, { gate });
-    console.log(`${file.padEnd(28)} ${gate.padEnd(10)} offers on 'none' ${r.noise}/${r.none} (${pct(r.noiseRate)})  questions/requests to the user reached ${r.reached}/${r.toUser} (${pct(r.recall)})`);
+  const runs = [['rules', 'balanced'], ['classifier', 'sensitive'], ['classifier', 'balanced'], ['classifier', 'strict']];
+  for (const file of SUITES) for (const [gate, threshold] of runs) {
+    const r = evaluateAppSuggestions(file, { gate, threshold });
+    console.log(`${file.padEnd(28)} ${(gate === 'rules' ? 'rules' : threshold).padEnd(10)} offers on 'none' ${r.noise}/${r.none} (${pct(r.noiseRate)})  questions/requests to the user reached ${r.reached}/${r.toUser} (${pct(r.recall)})`);
   }
 }

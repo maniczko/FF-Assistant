@@ -1348,6 +1348,8 @@ public static class FfStdoutWakeup {
             500
         } elseif ($command.StartsWith('hint ', [StringComparison]::Ordinal)) {
             500
+        } elseif ($command.StartsWith('auto-start ', [StringComparison]::Ordinal)) {
+            4300  # FF-119: carries the per-category profile (base64 JSON, at most 4096 chars)
         } else {
             140
         }
@@ -5298,7 +5300,7 @@ public static class FfStdoutWakeup {
                 if ($fState.UnifiedEditor -and -not (& $fState.UnifiedEditor.Leave)) { return }
                 $fKnowledge.PerformClick()
             }.GetNewClosure()) -OnSuggestions ({
-                param($action, $seconds, $enabled)
+                param($action, $seconds, $enabled, $profileArg, $autoCount)
                 if ($fTechnical) { $fStatus.Text = 'Sugestie są wyłączone w profilu odbioru P0.'; return }
                 if ($action -eq 'closing_30') {
                     if (-not $fState.Connected -or $fState.Stopping) { $fStatus.Text = 'Uruchom sesję Desktop, aby ustawić alarm domykania.'; return }
@@ -5327,11 +5329,19 @@ public static class FfStdoutWakeup {
                     if (-not $enabled) { $fStatus.Text = 'Wybierz przynajmniej jedną kategorię.'; return }
                     if ($action -ne 'local') {
                         $info = if ($action -eq 'notion') { ' i fragmenty notatek przypiętego klienta z indeksu Notion' } else { '' }
-                        $choice = [System.Windows.MessageBox]::Show("Włączyć sugestie z AI? Gdy padnie pytanie, w rogu ekranu pojawi się mała propozycja 'Przygotować podpowiedź?'. Dopiero jej kliknięcie wyśle ten fragment transkrypcji$info do OpenAI i zużyje budżet API. Bez kliknięcia nic nie jest wysyłane.", 'Sugestie z AI', 'YesNo', 'Question', 'No')
+                        # FF-119: categories set to 'Automatycznie' send without a click; the dialog says so.
+                        $consentText = if ([int]$autoCount -gt 0) {
+                            "Włączyć sugestie z AI? Kategorie ustawione na 'Automatycznie' ($([int]$autoCount)) wyślą fragment transkrypcji$info do OpenAI od razu, bez kliknięcia, i zużyją budżet API. Pozostałe pokażą małą propozycję 'Przygotować podpowiedź?' i wyślą fragment dopiero po jej kliknięciu."
+                        } else {
+                            "Włączyć sugestie z AI? Gdy padnie pytanie, w rogu ekranu pojawi się mała propozycja 'Przygotować podpowiedź?'. Dopiero jej kliknięcie wyśle ten fragment transkrypcji$info do OpenAI i zużyje budżet API. Bez kliknięcia nic nie jest wysyłane."
+                        }
+                        $choice = [System.Windows.MessageBox]::Show($consentText, 'Sugestie z AI', 'YesNo', 'Question', 'No')
                         if ($choice -ne 'Yes') { return }
                     }
                     $token = [guid]::NewGuid().ToString('N')
-                    if (& $fSendCommand "auto-start $token $seconds $action $enabled") {
+                    $startLine = "auto-start $token $seconds $action $enabled"
+                    if ($profileArg -match '^[A-Za-z0-9+/]{4,4094}={0,2}$') { $startLine += ' ' + $profileArg }
+                    if (& $fSendCommand $startLine) {
                         $fState.AutoToken = $token
                         $fState.AutoPaused = $false
                     }
