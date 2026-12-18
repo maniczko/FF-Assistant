@@ -510,9 +510,10 @@ function global:Get-FfWpfDarkControlStylesXaml {
 
 # Production readiness R2-1: motion. 120 ms for hover, 200 ms for a card, view or window that
 # appears, ease-out. Off when Windows has "Animation effects" turned off (ClientAreaAnimation)
-# or FF_REDUCED_MOTION=1.
+# or FF_REDUCED_MOTION=1; FF_REDUCED_MOTION=0 keeps them on (tests on machines with animations off).
 function global:Test-FfWpfMotionEnabled {
     if ([string]$env:FF_REDUCED_MOTION -eq '1') { return $false }
+    if ([string]$env:FF_REDUCED_MOTION -eq '0') { return $true }
     try { return [bool][System.Windows.SystemParameters]::ClientAreaAnimation } catch { return $true }
 }
 

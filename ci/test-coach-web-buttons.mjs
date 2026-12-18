@@ -113,6 +113,8 @@ try {
 
   await cdp('Runtime.enable');
   await cdp('Page.enable');
+  // CI runners often have Windows animations off, which Edge reports as prefers-reduced-motion.
+  await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
 
   const evalJs = async (expression) => {
     const res = await cdp('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
@@ -247,6 +249,15 @@ try {
   assert.equal(report.backLinkIcon, 'prev', 'Back link shows the arrow icon');
   assert.deepEqual(report.glyphLabels, [], `Labels still start with a glyph: ${report.glyphLabels.join('; ')}`);
   assert.deepEqual(report.viewsWithoutFade, [], `Views without the 200 ms fade-in: ${report.viewsWithoutFade.join(', ')}`);
+  // With reduced motion (as on a machine with Windows animations off) views and buttons do not move.
+  await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  const stillMotion = await evalJs(`(() => {
+    const vb = document.getElementById('viewBody');
+    const b = document.querySelector('.coach-nav button');
+    return getComputedStyle(vb).animationName + '|' + getComputedStyle(b).transitionDuration;
+  })()`);
+  await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+  assert.match(stillMotion, /^none\|0s(, 0s)*$/, `Reduced motion still animates: ${stillMotion}`);
 
   // Verify embedded desktop WebView2 mode defaults to light theme & hides duplicate brand header
   const embeddedUrl = coachUrl.replace('/coach-ui#', '/coach-ui?embedded=1#');
