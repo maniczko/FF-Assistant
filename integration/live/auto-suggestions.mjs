@@ -66,6 +66,18 @@ export function classifyWithSpeaker(line,enabled,{speaker=null,selfNames=[],self
   if(rule&&thresholdOf(rule[0])==='strict'&&(cls.trigger==='none'||!['user','group'].includes(cls.addressee)))return null;
   return rule;
 }
+/**
+ * FF-117: may a suggestion be generated without a click? Only when the turn classifier is sure: a complete
+ * question or request from a known other speaker, addressed to the user (classifyTurn 'auto'). Unknown
+ * speaker, overlap, an unfinished turn, a question to someone else or a long monologue give 'offer'.
+ */
+// Turn order is not used: in classifyTurn it only infers the addressee with 'turn_order_only' uncertainty, which is never 'auto'.
+export function autoConfident(line,{speaker=null,selfNames=[],selfLabels=[],participants=[]}={}){
+  if(!speaker||isOwnLabel(speaker,{selfNames,selfLabels}))return false;
+  const cls=classifyTurn({text:line,speakerLabel:speaker,speakerKnown:true,isSelf:false,endsAs:'complete',closedBy:'silence'},
+    {selfNames,participants,rosterDeclared:false});
+  return cls.trigger==='auto';
+}
 export const optInCategories = Object.freeze(['negotiation', 'english']);
 export const allCategories = Object.freeze([...categories, ...optInCategories]);
 const hash=line=>createHash('sha256').update(line.trim().toLowerCase()).digest('hex');
@@ -214,34 +226,43 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
     let selected;
     for(let i=fresh.length-1;i>=0;i--){
       const line=fresh[i];
-      // Turn order (previousSpeakerIsSelf) is left out: it only decides automatic vs offer, and here everything is an offer.
       const rule=classifyWithSpeaker(line,r.enabled,{speaker:speakerOf.get(line)??null,...self,participants,thresholdOf:r.thresholdOf});
       if(!rule || r.muted.has(rule[0]))continue;
       const topic=describeTopic(line,rule[0]);
       const duplicate=r.seen.find(item=>sameTopic(item.topic,topic));
       if(duplicate){duplicate.at=at;continue;}
-      selected={line,rule,topic};
+      selected={line,rule,topic,speaker:speakerOf.get(line)??null};
       break;
     }
     if(!selected)return;
     const {line,rule:[category,,localText],topic}=selected;
+    // FF-117: a category set to 'auto' generates without a click only with every safeguard met; otherwise it is an offer.
+    let automaticNow=r.paid&&!r.confirmOf(category), downgrade=null;
+    // The profile's 'Automatycznie' level is the only full-auto path the app offers; the old '-now' start flag is not.
+    if(automaticNow&&r.profile){
+      if(!autoConfident(line,{speaker:selected.speaker,...self,participants}))downgrade='low_confidence';
+      else if(r.lastAutoAt!=null&&at-r.lastAutoAt<r.autoCooldownMs)downgrade='cooldown';
+      else if(r.autoCount>=r.maxAuto)downgrade='auto_limit';
+      if(downgrade)automaticNow=false;
+    }
     const valid=()=>!signal.aborted&&run===r&&now()-frame.capturedAt<=120000;
     if(!valid())return;
     let result={text:localText,sources:[]};
-    if(r.paid&&r.confirmOf(category)){
+    if(r.paid&&!automaticNow){
       if(r.offered.length>=r.maxOffers)return;
       // A newer question replaces the open offer.
       withdrawOffer(r,'superseded');
       const offerId='o'+(++r.offerSeq);
       r.offer={offerId,line,category,topic,epoch:meta.epoch,capturedAt:frame.capturedAt,expiresAt:at+r.offerTtlMs};
       r.seen.push({topic,at});r.offered.push(at);
-      emit({type:'auto.offer',token:r.token,offerId,category,expiresAtMs:r.offer.expiresAt});
+      emit({type:'auto.offer',token:r.token,offerId,category,expiresAtMs:r.offer.expiresAt,...(downgrade?{reason:downgrade}:{})});
       return;
     }
     if(r.paid){
       const checked=await reader.verify({signal,sourceId:r.source});
       if(!valid())return;
       if(!checked.ok){stop('source_changed');return;}
+      r.lastAutoAt=at;r.autoCount++;   // counted before the request: the limit bounds cost even when it fails
       result=await generate({context:line.slice(-3000),meetingId:r.meeting,epoch:meta.epoch,category,notion:r.notion,signal,...r.styleOf(category)});
       if(!valid())return;
       if(result.attempted)r.requests++;
@@ -280,7 +301,7 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
   return {
     // FF-119: with a profile each category has its own level, threshold, detail and language; without one the
     // old global switches apply (enabled list, confirm for all, balanced threshold, the command's own style).
-    start({token,seconds,paid=false,notion=false,enabled=categories,confirm=false,offerTtlMs=30000,maxOffers=10,selfNames=[],selfLabels=[],profile=null}){
+    start({token,seconds,paid=false,notion=false,enabled=categories,confirm=false,offerTtlMs=30000,maxOffers=10,selfNames=[],selfLabels=[],profile=null,autoCooldownMs=90000,maxAuto=20}){
       const prof=profile?normalizeSuggestionProfile(profile):null;
       if(prof)enabled=enabledCategories(prof);
       if(run||pending||!/^[a-f0-9]{32}$/.test(token)||![30,60,180].includes(seconds)||!enabled.length||enabled.some(x=>!allCategories.includes(x)))return false;
@@ -288,7 +309,7 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
         thresholdOf:c=>prof?.categories[c]?.threshold??'balanced',
         confirmOf:c=>paid&&(prof?prof.categories[c]?.level!=='auto':confirm),
         styleOf:c=>prof?{detail:prof.categories[c].detail,language:prof.categories[c].language}:{},
-        offerTtlMs,maxOffers,selfNames,selfLabels,offer:null,offerSeq:0,offered:[],controller:new AbortController(),paused:false,recent:[],seen:[],muted:new Set(),requests:0};
+        offerTtlMs,maxOffers,selfNames,selfLabels,autoCooldownMs,maxAuto,autoCount:0,lastAutoAt:null,offer:null,offerSeq:0,offered:[],controller:new AbortController(),paused:false,recent:[],seen:[],muted:new Set(),requests:0};
       status(run,'active','starting');schedule(run,0);return true;
     },
     pause,stop,

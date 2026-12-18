@@ -5396,7 +5396,7 @@ public static class FfStdoutWakeup {
                         $info = if ($action -eq 'notion') { ' i fragmenty notatek przypiętego klienta z indeksu Notion' } else { '' }
                         # FF-119: categories set to 'Automatycznie' send without a click; the dialog says so.
                         $consentText = if ([int]$autoCount -gt 0) {
-                            "Włączyć sugestie z AI? Kategorie ustawione na 'Automatycznie' ($([int]$autoCount)) wyślą fragment transkrypcji$info do OpenAI od razu, bez kliknięcia, i zużyją budżet API. Pozostałe pokażą małą propozycję 'Przygotować podpowiedź?' i wyślą fragment dopiero po jej kliknięciu."
+                            "Włączyć sugestie z AI? Kategorie ustawione na 'Automatycznie' ($([int]$autoCount)) wyślą fragment transkrypcji$info do OpenAI od razu, bez kliknięcia, i zużyją budżet API - ale tylko gdy znana osoba wyraźnie zwraca się do Ciebie, nie częściej niż co 90 s i najwyżej 20 razy w sesji; w innych przypadkach pokażą propozycję. Pauza Live (Ctrl+Alt+Shift+P) zatrzymuje wszystko od razu. Pozostałe pokażą małą propozycję 'Przygotować podpowiedź?' i wyślą fragment dopiero po jej kliknięciu."
                         } else {
                             "Włączyć sugestie z AI? Gdy padnie pytanie, w rogu ekranu pojawi się mała propozycja 'Przygotować podpowiedź?'. Dopiero jej kliknięcie wyśle ten fragment transkrypcji$info do OpenAI i zużyje budżet API. Bez kliknięcia nic nie jest wysyłane."
                         }

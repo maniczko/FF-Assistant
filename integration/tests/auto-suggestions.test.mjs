@@ -340,27 +340,37 @@ test('FF-119 profile: defaults, normalisation of a damaged file, and the auto-st
 });
 test('FF-119 profile: each category uses its own level - off, discreet offer or sent at once - without changing the others',async()=>{
   const f=fixture();
-  const calls=[];f.auto.start({token:'f'.repeat(32),seconds:60,paid:true,offerTtlMs:600000,profile:{categories:{
-    question:{level:'offer'},risk:{level:'auto',detail:'brief',language:'en'},action:{level:'off'}}}});
+  const calls=[];f.auto.start({token:'f'.repeat(32),seconds:60,paid:true,selfNames:['Iwo'],offerTtlMs:600000,profile:{categories:{
+    question:{level:'offer'},risk:{level:'auto',detail:'brief',language:'en'},action:{level:'off'},reply:{level:'off'}}}});
   await f.tick();
   await f.tick('Kiedy dostaniemy raport z testów bezpieczeństwa?');
   assert.equal(f.events.filter(x=>x.type==='auto.offer').length,1,'question: offer');assert.equal(f.charged,0);
+  // FF-117: 'auto' sends at once only for a confident turn (a known speaker asking the user); a statement is an offer.
+  const riskAsk='Iwo, czy to ryzyko opóźnienia jest dla was akceptowalne?';
   await f.tick('Mamy ryzyko opóźnienia dostawy serwerów.');
+  assert.equal(f.charged,0,'risk statement: not sent');assert.equal(f.events.at(-1).reason,'low_confidence');
+  // A different risk topic: the statement above already used up 'ryzyko opóźnienia' (topic dedupe).
+  const riskAsk2='Iwo, czy widzisz zagrożenie dla budżetu projektu?';
+  f.frame.speakers=[['Anna Kowalska',riskAsk2]];
+  await f.tick(riskAsk2);
   assert.equal(f.charged,1,'risk: sent at once');assert.equal(f.cards().at(-1).category,'risk');
   await f.tick('Wdrożenie produkcyjne planujemy w lutym.');
   assert.equal(f.charged,1,'action: off');assert.equal(f.cards().length,1);
-  assert.equal(f.events.filter(x=>x.type==='auto.offer').length,1,'action: off means no offer either');
+  assert.equal(f.events.filter(x=>x.type==='auto.offer').length,2,'action: off means no offer either');
   // The threshold reaches the loop: a strict risk waits until someone asks about it.
   const s=fixture();
-  s.auto.start({token:'f'.repeat(32),seconds:60,paid:true,profile:{categories:{risk:{level:'auto',threshold:'strict'},action:{level:'off'}}}});
+  s.auto.start({token:'f'.repeat(32),seconds:60,paid:true,selfNames:['Iwo'],profile:{categories:{risk:{level:'auto',threshold:'strict'},action:{level:'off'},reply:{level:'off'}}}});
   await s.tick();await s.tick('Mamy ryzyko opóźnienia dostawy serwerów.');
   assert.equal(s.charged,0,'strict: a statement is not enough');
-  await s.tick('Czy to ryzyko opóźnienia jest dla was akceptowalne?');
+  assert.equal(s.events.filter(x=>x.type==='auto.offer').length,0,'strict: not even an offer');
+  s.frame.speakers=[['Anna Kowalska',riskAsk]];
+  await s.tick(riskAsk);
   assert.equal(s.charged,1,'strict: a question about the risk is');
   // Detail and language reach generate only for the category that set them.
   const g=fixture({generate:async args=>{calls.push(args);return {ok:true,text:'OK'};}});
-  g.auto.start({token:'f'.repeat(32),seconds:60,paid:true,offerTtlMs:600000,profile:{categories:{risk:{level:'auto',detail:'brief',language:'en'}}}});
-  await g.tick();await g.tick('Mamy ryzyko opóźnienia dostawy serwerów.');
+  g.auto.start({token:'f'.repeat(32),seconds:60,paid:true,selfNames:['Iwo'],offerTtlMs:600000,profile:{categories:{risk:{level:'auto',detail:'brief',language:'en'},reply:{level:'off'}}}});
+  g.frame.speakers=[['Anna Kowalska',riskAsk]];
+  await g.tick();await g.tick(riskAsk);
   await g.tick('Kiedy dostaniemy raport z testów bezpieczeństwa?');
   await g.auto.accept(g.events.find(x=>x.type==='auto.offer').offerId);
   assert.deepEqual(calls.map(c=>[c.category,c.detail,c.language]),[['risk','brief','en'],['question','standard','auto']]);
