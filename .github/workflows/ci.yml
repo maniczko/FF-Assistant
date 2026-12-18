@@ -83,6 +83,8 @@ jobs:
         run: |
           powershell.exe -NoProfile -NonInteractive -STA -File .\ci\test-wpf-main-layout.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell.exe -NoProfile -NonInteractive -STA -File .\ci\test-taskbar-identity.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           powershell.exe -NoProfile -NonInteractive -STA -File .\ci\test-embedded-navigation.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           powershell.exe -NoProfile -NonInteractive -STA -File .\ci\test-embedded-editor-prototype.ps1

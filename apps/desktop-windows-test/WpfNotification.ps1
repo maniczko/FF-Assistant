@@ -150,6 +150,43 @@ function global:New-FfBrandDrawingIcon {
     } catch {}
 }
 
+# Windows groups taskbar buttons by AppUserModelID. Without an explicit ID every
+# FF window inherits powershell.exe's identity, so the taskbar shows the
+# PowerShell icon even though the window itself carries the brand icon. Call this
+# before the first window is shown; the taskbar then uses the window's own icon.
+$global:FfTaskbarAppId = 'FfAssistant.Desktop.P0'
+
+function global:Initialize-FfAppIdentityInterop {
+    if ('FfAppIdentityWin32' -as [type]) { return $true }
+    try {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class FfAppIdentityWin32 {
+    [DllImport("shell32.dll", CharSet=CharSet.Unicode)] public static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
+    [DllImport("shell32.dll")] public static extern int GetCurrentProcessExplicitAppUserModelID(out IntPtr appId);
+    public static string Get() {
+        IntPtr p;
+        if (GetCurrentProcessExplicitAppUserModelID(out p) != 0 || p == IntPtr.Zero) { return null; }
+        try { return Marshal.PtrToStringUni(p); } finally { Marshal.FreeCoTaskMem(p); }
+    }
+}
+'@ -ErrorAction Stop
+        return $true
+    } catch { return $false }
+}
+
+function global:Set-FfProcessAppIdentity {
+    param([string]$AppId = $global:FfTaskbarAppId)
+    if (-not (Initialize-FfAppIdentityInterop)) { return $false }
+    try { return ([FfAppIdentityWin32]::SetCurrentProcessExplicitAppUserModelID($AppId) -eq 0) } catch { return $false }
+}
+
+function global:Get-FfProcessAppIdentity {
+    if (-not (Initialize-FfAppIdentityInterop)) { return }
+    try { return [FfAppIdentityWin32]::Get() } catch {}
+}
+
 function global:Get-FfBrandWpfImage {
     param([int]$Size = 32)
     $bytes = Get-FfBrandIconBytes
