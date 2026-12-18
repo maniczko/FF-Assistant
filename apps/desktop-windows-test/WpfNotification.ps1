@@ -10,6 +10,7 @@ function global:Initialize-FfWpfRuntime {
     Add-Type -AssemblyName System.Windows.Forms
     Add-Type -AssemblyName System.Drawing
     try { Add-Type -AssemblyName WindowsFormsIntegration } catch {}
+    Register-FfBrandWindowIcon
 
     if (-not ('FfWpfPopupWin32' -as [type])) {
         Add-Type -TypeDefinition @'
@@ -198,6 +199,27 @@ function global:Get-FfBrandWpfImage {
             $frame = $decoder.Frames | Sort-Object { [Math]::Abs($_.PixelWidth - $Size) } | Select-Object -First 1
             if ($frame) { $frame.Freeze(); return $frame }
         } finally { $stream.Dispose() }
+    } catch {}
+}
+
+# Every WPF window of the app gets the brand icon (dialogs used to show the PowerShell one).
+# A class handler on SizeChanged: unlike Loaded, WPF raises it for every window on its first
+# layout, also for windows without a Loaded handler of their own. No compile on the startup path;
+# the image is decoded on first use. All FF WPF windows live on the thread that loaded this file.
+function global:Register-FfBrandWindowIcon {
+    if ($global:FfBrandWindowIconRegistered) { return }
+    $global:FfBrandWindowIconRegistered = $true
+    try {
+        $handler = [Windows.SizeChangedEventHandler]{
+            param($src, $e)
+            $null = $e
+            try {
+                if ($src -isnot [Windows.Window] -or $null -ne $src.Icon) { return }
+                if ($null -eq $global:FfBrandWindowIconImage) { $global:FfBrandWindowIconImage = Get-FfBrandWpfImage -Size 32 }
+                if ($null -ne $global:FfBrandWindowIconImage) { $src.Icon = $global:FfBrandWindowIconImage }
+            } catch {}
+        }
+        [Windows.EventManager]::RegisterClassHandler([Windows.Window], [Windows.FrameworkElement]::SizeChangedEvent, $handler)
     } catch {}
 }
 
@@ -1429,7 +1451,7 @@ function global:New-FfWpfNotification {
         }
         if ($OnCoach) {
             $coachMenuItem = New-Object Windows.Controls.MenuItem
-            $coachMenuItem.Header = 'Executive Coach'
+            $coachMenuItem.Header = 'Coach'
             $coachMenuItem.Add_Click({ & $OnCoach }.GetNewClosure())
             [void]$calendarMenu.Items.Add($coachMenuItem)
         }
@@ -2502,6 +2524,39 @@ function global:New-FfWpfMainSurface {
     <SolidColorBrush x:Key="FfMainAccent" Color="#6A3DE8"/>
     <SolidColorBrush x:Key="FfMainTint" Color="#F4F1FF"/>
     <SolidColorBrush x:Key="FfMainFocus" Color="#47289E"/>
+    <!-- Thin scroll bar matching the card (was the grey native one). The main surface only scrolls vertically. -->
+    <Style TargetType="ScrollBar">
+      <Setter Property="Width" Value="10"/>
+      <Setter Property="MinWidth" Value="10"/>
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ScrollBar">
+            <Grid Background="Transparent" Margin="2,4,2,4">
+              <Track x:Name="PART_Track" IsDirectionReversed="True">
+                <Track.Thumb>
+                  <Thumb>
+                    <Thumb.Template>
+                      <ControlTemplate TargetType="Thumb">
+                        <Border x:Name="thumbBd" Background="#B4B1CA" CornerRadius="4"/>
+                        <ControlTemplate.Triggers>
+                          <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="thumbBd" Property="Background" Value="#6A3DE8"/>
+                          </Trigger>
+                          <Trigger Property="IsDragging" Value="True">
+                            <Setter TargetName="thumbBd" Property="Background" Value="#5830C7"/>
+                          </Trigger>
+                        </ControlTemplate.Triggers>
+                      </ControlTemplate>
+                    </Thumb.Template>
+                  </Thumb>
+                </Track.Thumb>
+              </Track>
+            </Grid>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
     <SolidColorBrush x:Key="FfMainLine" Color="#E4E4EC"/>
 
     <Style x:Key="FfMainCard" TargetType="Border">
@@ -3160,7 +3215,7 @@ function global:New-FfWpfMainSurface {
     Set-FfWpfBtnIconText -Button $calendarButton -IconName 'calendar' -Text 'Kalendarz' -UseButtonForeground -IconSize 11
     if ($null -ne $btnCoach) {
         Set-FfWpfBtnIconText -Button $btnCoach -IconName 'sparkles' -Text 'Coach' -UseButtonForeground -IconSize 11
-        [Windows.Automation.AutomationProperties]::SetName($btnCoach, 'Executive Coach')
+        [Windows.Automation.AutomationProperties]::SetName($btnCoach, 'Coach')
         $btnCoach.ToolTip = ('Otw' + [char]0x00F3 + 'rz Executive Communication Coach (analiza audio, dykcja, EN i trening)')
     }
     Set-FfWpfBtnIconText -Button $btnMinimizeTray -IconName 'tray' -Text 'Do zasobnika' -UseButtonForeground -IconSize 11
@@ -3233,6 +3288,8 @@ function global:New-FfWpfMainSurface {
         ForcePreview = $false
         LastConnected = $null
         LastBusy = $null
+        LivePaused = $false
+        AudioMuted = $false
         LastHasApiKey = $null
         LastReadyKey = ''
         LastStatusKind = ''
@@ -3400,6 +3457,42 @@ function global:New-FfWpfMainSurface {
         }
     }.GetNewClosure())
 
+    # Session pill while connected. Pause wins (no new requests are sent), then work in progress, then
+    # the normal state; muted audio is noted next to it. Colours: warn / accent / ok tokens.
+    $paintConnBadge = {
+        if (-not $ctx.Connected) { return }
+        if ($ctx.LivePaused) {
+            $connBadge.Background = New-FfWpfBrush '#FFF7E6'
+            $connBadge.BorderBrush = New-FfWpfBrush '#F5D08A'
+            $connDot.Fill = New-FfWpfBrush '#B45309'
+            $connText.Text = 'Wstrzymano'
+            $connText.Foreground = New-FfWpfBrush '#8A4A06'
+        } elseif ($ctx.Busy) {
+            $connBadge.Background = New-FfWpfBrush '#F4F1FF'
+            $connBadge.BorderBrush = New-FfWpfBrush '#B9A1FF'
+            $connDot.Fill = New-FfWpfBrush '#6A3DE8'
+            $connText.Text = 'Przetwarzam' + [char]0x2026
+            $connText.Foreground = New-FfWpfBrush '#5830C7'
+        } else {
+            $connBadge.Background = New-FfWpfBrush '#EAF7EF'
+            $connBadge.BorderBrush = New-FfWpfBrush '#BFE6CD'
+            $connDot.Fill = New-FfWpfBrush '#0F7A3E'
+            $connText.Text = 'Sesja trwa'
+            $connText.Foreground = New-FfWpfBrush '#0F7A3E'
+        }
+        if ($ctx.AudioMuted -and -not $ctx.LivePaused) {
+            $connText.Text += ' ' + [char]0x00B7 + ' bez d' + [char]0x017A + 'wi' + [char]0x0119 + 'ku'
+        }
+        [Windows.Automation.AutomationProperties]::SetName($connBadge, $connText.Text)
+    }.GetNewClosure()
+
+    $setLiveFlags = {
+        param([bool]$Paused, [bool]$Muted)
+        $ctx.LivePaused = $Paused
+        $ctx.AudioMuted = $Muted
+        & $paintConnBadge
+    }.GetNewClosure()
+
     $syncState = {
         param(
             [bool]$Connected,
@@ -3434,20 +3527,10 @@ function global:New-FfWpfMainSurface {
                     $btnSession.Style = $dangerBtnStyle
                 }
                 $btnSession.IsEnabled = $StopEnabled
-                if ($CancelEnabled) {
-                    $connBadge.Background = New-FfWpfBrush '#F4F1FF'
-                    $connBadge.BorderBrush = New-FfWpfBrush '#B9A1FF'
-                    $connDot.Fill = New-FfWpfBrush '#6A3DE8'
-                    $connText.Text = 'Przetwarzam' + [char]0x2026
-                    $connText.Foreground = New-FfWpfBrush '#5830C7'
-                } else {
-                    $connBadge.Background = New-FfWpfBrush '#EAF7EF'
-                    $connBadge.BorderBrush = New-FfWpfBrush '#BFE6CD'
-                    $connDot.Fill = New-FfWpfBrush '#0F7A3E'
-                    $connText.Text = 'Sesja trwa'
-                    $connText.Foreground = New-FfWpfBrush '#0F7A3E'
-                }
+                & $paintConnBadge
             } else {
+                $ctx.LivePaused = $false
+                $ctx.AudioMuted = $false
                 if ($connChanged) {
                     Set-FfWpfBtnIconText -Button $btnSession -IconName 'play' -Text $ctx.StartLabel -UseButtonForeground -IconSize 11.5
                     [Windows.Automation.AutomationProperties]::SetName($btnSession, $ctx.StartLabel)
@@ -3736,6 +3819,7 @@ function global:New-FfWpfMainSurface {
         }
         SetCommands = $renderCommands
         SyncState = $syncState
+        SetLiveFlags = $setLiveFlags
         SetMemoryStats = $setMemoryStats
     }
 }

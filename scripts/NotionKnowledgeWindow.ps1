@@ -187,7 +187,7 @@ function global:New-FfWpfKnowledgeWindow {
     $xaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="FF Assistant - Wiedza (Notion Read-Only)"
+        Title="FF Assistant - Wiedza (Notion, tylko odczyt)"
         Width="920"
         Height="720"
         MinWidth="760"
@@ -262,7 +262,7 @@ function global:New-FfWpfKnowledgeWindow {
     <!-- Navigation Switch -->
     <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,10">
       <Button x:Name="KnTabSearchBtn" Style="{StaticResource FfKnPrimaryBtn}" Content="Przegladarka notatek"/>
-      <Button x:Name="KnTabConfigBtn" Style="{StaticResource FfKnBtn}" Content="Zrodla i bezpieczenstwo"/>
+      <Button x:Name="KnTabConfigBtn" Style="{StaticResource FfKnBtn}" Content="&#x0179;r&#x00F3;d&#x0142;a i bezpiecze&#x0144;stwo"/>
       <Button x:Name="KnToggleCtrl7Btn" Style="{StaticResource FfKnBtn}" Content="Ctrl+Alt+7 + Notion: WYL."/>
       <Button x:Name="KnBriefBtn" Style="{StaticResource FfKnBtn}" Content="Brief spotkania (FF-179)" Margin="0"/>
     </StackPanel>
@@ -310,10 +310,10 @@ function global:New-FfWpfKnowledgeWindow {
             <StackPanel HorizontalAlignment="Center">
               <Border x:Name="KnEmptyIconBadge" Width="42" Height="42" CornerRadius="11" Background="#231E44" BorderBrush="#483B88" BorderThickness="1" HorizontalAlignment="Center" Margin="0,0,0,11"/>
               <TextBlock x:Name="KnEmptyTitle" Text="Wyszukiwanie notatek Notion" Foreground="#F4F5FA" FontSize="14" FontWeight="SemiBold" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"/>
-              <TextBlock x:Name="KnEmptyStateHint" Text="Wpisz zapytanie lub kliknij Synchronizuj, aby przeszukac notatki Notion w pamieci RAM." Foreground="#9BA0C4" FontSize="12" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Margin="0,6,0,14"/>
+              <TextBlock x:Name="KnEmptyStateHint" Text="Wpisz zapytanie lub kliknij Synchronizuj, aby przeszuka&#x0107; notatki Notion." Foreground="#9BA0C4" FontSize="12" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Margin="0,6,0,14"/>
               <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
                 <Button x:Name="KnEmptyPrimaryBtn" Style="{StaticResource FfKnPrimaryBtn}" Content="Synchronizuj teraz" Margin="0,0,8,0"/>
-                <Button x:Name="KnEmptyConfigBtn" Style="{StaticResource FfKnBtn}" Content="Zrodla i bezpieczenstwo" Margin="0"/>
+                <Button x:Name="KnEmptyConfigBtn" Style="{StaticResource FfKnBtn}" Content="&#x0179;r&#x00F3;d&#x0142;a i bezpiecze&#x0144;stwo" Margin="0"/>
               </StackPanel>
             </StackPanel>
           </Border>
@@ -346,9 +346,9 @@ function global:New-FfWpfKnowledgeWindow {
             </Grid.ColumnDefinitions>
             <PasswordBox x:Name="KnTokInput" Grid.Column="0" MinWidth="180" Background="#1C1E38" Foreground="#F4F5FA" BorderBrush="#464972" BorderThickness="1" Padding="6,5" Margin="0,0,8,0"/>
             <Button x:Name="KnTokSaveBtn" Grid.Column="1" Style="{StaticResource FfKnPrimaryBtn}" Padding="10,6" Content="Zapisz (DPAPI)"/>
-            <Button x:Name="KnTokClearBtn" Grid.Column="2" Style="{StaticResource FfKnBtn}" Padding="10,6" Content="Usun token"/>
-            <Button x:Name="KnTestConnBtn" Grid.Column="3" Style="{StaticResource FfKnBtn}" Padding="10,6" Content="Testuj polaczenie"/>
-            <Button x:Name="KnDiscoverBtn" Grid.Column="4" Style="{StaticResource FfKnBtn}" Padding="10,6" Content="Wykryj zrodla" Margin="0"/>
+            <Button x:Name="KnTokClearBtn" Grid.Column="2" Style="{StaticResource FfKnBtn}" Padding="10,6" Content="Usu&#x0144; token"/>
+            <Button x:Name="KnTestConnBtn" Grid.Column="3" Style="{StaticResource FfKnBtn}" Padding="10,6" Content="Testuj po&#x0142;&#x0105;czenie"/>
+            <Button x:Name="KnDiscoverBtn" Grid.Column="4" Style="{StaticResource FfKnBtn}" Padding="10,6" Content="Wykryj &#x017A;r&#x00F3;d&#x0142;a" Margin="0"/>
           </Grid>
         </StackPanel>
       </Border>
@@ -365,7 +365,7 @@ function global:New-FfWpfKnowledgeWindow {
             <RowDefinition Height="Auto"/>
           </Grid.RowDefinitions>
           <StackPanel Grid.Row="0" Margin="0,0,0,8">
-            <TextBlock x:Name="KnSrcHeader" Text="Zakres dostepu i zrodla Notion (wylacznie odczyt)" Foreground="#EDE9FE" FontSize="13.5" FontWeight="SemiBold"/>
+            <TextBlock x:Name="KnSrcHeader" Text="Zakres dost&#x0119;pu i &#x017A;r&#x00F3;d&#x0142;a Notion (tylko odczyt)" Foreground="#EDE9FE" FontSize="13.5" FontWeight="SemiBold"/>
             <StackPanel Orientation="Horizontal" Margin="0,6,0,2">
               <RadioButton x:Name="KnScopeWorkspaceRadio" GroupName="FfNotionScope" Foreground="#EDE9FE" FontSize="12.5" FontWeight="SemiBold" Margin="0,0,18,0" Content="Cale Notion udostepnione tokenowi"/>
               <RadioButton x:Name="KnScopeAllowlistRadio" GroupName="FfNotionScope" Foreground="#EDE9FE" FontSize="12.5" Margin="0" Content="Tylko wybrana allowlista zrodel"/>
@@ -384,7 +384,7 @@ function global:New-FfWpfKnowledgeWindow {
             <ComboBox x:Name="KnNewSrcKindBox" Grid.Column="1" Width="112" Margin="0,0,6,0"/>
             <TextBox x:Name="KnNewSrcLabelBox" Grid.Column="2" Background="#1C1E38" Foreground="#F4F5FA" BorderBrush="#464972" BorderThickness="1" Padding="6,5" Margin="0,0,6,0" ToolTip="Etykieta"/>
             <TextBox x:Name="KnNewSrcClientBox" Grid.Column="3" Background="#1C1E38" Foreground="#F4F5FA" BorderBrush="#464972" BorderThickness="1" Padding="6,5" Margin="0,0,6,0" ToolTip="Domyslny klient (opcjonalny)"/>
-            <Button x:Name="KnAddSrcBtn" Grid.Column="4" Style="{StaticResource FfKnPrimaryBtn}" Content="Dodaj zrodlo" Margin="0"/>
+            <Button x:Name="KnAddSrcBtn" Grid.Column="4" Style="{StaticResource FfKnPrimaryBtn}" Content="Dodaj &#x017A;r&#x00F3;d&#x0142;o" Margin="0"/>
           </Grid>
           <Border x:Name="KnDiscoveredPanel" Grid.Row="2" Visibility="Collapsed" Background="#13162A" BorderBrush="#353A66" BorderThickness="1" CornerRadius="8" Padding="8" Margin="0,0,0,8">
             <StackPanel>
@@ -402,7 +402,7 @@ function global:New-FfWpfKnowledgeWindow {
               <StackPanel HorizontalAlignment="Center">
                 <Border x:Name="KnSourcesEmptyIconBadge" Width="36" Height="36" CornerRadius="10" Background="#231E44" BorderBrush="#483B88" BorderThickness="1" HorizontalAlignment="Center" Margin="0,0,0,8"/>
                 <TextBlock x:Name="KnSourcesEmptyTitle" Text="Brak zrodel na allowliscie" Foreground="#EDE9FE" FontSize="13" FontWeight="SemiBold" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"/>
-                <TextBlock x:Name="KnSourcesEmptyDesc" Text="Wklej powyzej ID lub adres strony Notion i kliknij Dodaj zrodlo." Foreground="#9BA0C4" FontSize="11.5" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                <TextBlock x:Name="KnSourcesEmptyDesc" Text="Wklej powy&#x017C;ej ID lub adres strony Notion i kliknij Dodaj &#x017A;r&#x00F3;d&#x0142;o." Foreground="#9BA0C4" FontSize="11.5" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Margin="0,4,0,0"/>
               </StackPanel>
             </Border>
           </Grid>
@@ -435,7 +435,7 @@ function global:New-FfWpfKnowledgeWindow {
             </Grid>
           </StackPanel>
           <StackPanel Grid.Row="5" Orientation="Horizontal">
-            <Button x:Name="KnRemoveSrcBtn" Style="{StaticResource FfKnBtn}" Content="Usun zaznaczone"/>
+            <Button x:Name="KnRemoveSrcBtn" Style="{StaticResource FfKnBtn}" Content="Usu&#x0144; zaznaczone"/>
             <Button x:Name="KnSaveSrcBtn" Style="{StaticResource FfKnPrimaryBtn}" Content="Zapisz i przeladuj w sesji" Margin="0"/>
           </StackPanel>
         </Grid>
@@ -448,7 +448,7 @@ function global:New-FfWpfKnowledgeWindow {
         <ColumnDefinition Width="*"/>
         <ColumnDefinition Width="Auto"/>
       </Grid.ColumnDefinitions>
-      <TextBlock x:Name="KnFooterMsg" Grid.Column="0" Text="Gotowy (indeks wylacznie w pamieci RAM, brak zapisu tresci notatek na dysk)." Foreground="#A2A7C8" FontSize="11.5" VerticalAlignment="Center" TextWrapping="Wrap"/>
+      <TextBlock x:Name="KnFooterMsg" Grid.Column="0" Text="Gotowy. Indeks jest tylko w pami&#x0119;ci, tre&#x015B;&#x0107; notatek nie trafia na dysk." Foreground="#A2A7C8" FontSize="11.5" VerticalAlignment="Center" TextWrapping="Wrap"/>
       <Button x:Name="KnCloseBtn" Grid.Column="1" Style="{StaticResource FfKnBtn}" Content="Zamknij" Margin="0"/>
     </Grid>
   </Grid>
@@ -822,7 +822,7 @@ function global:New-FfWpfKnowledgeWindow {
         $nCnt = if ($null -ne $st.PSObject.Properties['noteCount']) { [int]$st.noteCount } else { 0 }
         $ctx.NoteCount = $nCnt
         $cCnt = if ($null -ne $st.PSObject.Properties['chunkCount']) { [int]$st.chunkCount } else { 0 }
-        $syncAt = if ($null -ne $st.PSObject.Properties['lastSyncedAt'] -and $st.lastSyncedAt) { [string]$st.lastSyncedAt } else { 'brak' }
+        $syncAt = if ($null -ne $st.PSObject.Properties['lastSyncedAt'] -and $st.lastSyncedAt) { $(try { ([DateTimeOffset]::Parse([string]$st.lastSyncedAt)).ToLocalTime().ToString('d MMM, HH:mm', [Globalization.CultureInfo]::GetCultureInfo('pl-PL')) } catch { [string]$st.lastSyncedAt }) } else { 'brak' }
         $pin = if ($null -ne $st.PSObject.Properties['pinnedClient'] -and $st.pinnedClient) { [string]$st.pinnedClient } else { '' }
         $err = if ($null -ne $st.PSObject.Properties['errorCode'] -and $st.errorCode) { [string]$st.errorCode } else { '' }
         $scVal = if ($null -ne $st.PSObject.Properties['accessScope'] -and $st.accessScope) { [string]$st.accessScope } else { $ctx.AccessScope }
@@ -834,7 +834,14 @@ function global:New-FfWpfKnowledgeWindow {
         } elseif ($err) {
             'B' + [char]0x0142 + [char]0x0105 + 'd: ' + $err
         } else {
-            [string]$st.state
+            switch ([string]$st.state) {
+                'synced' { 'zsynchronizowano' }
+                'syncing' { 'synchronizacja' + [char]0x2026 }
+                'ready' { 'gotowy' }
+                'idle' { 'gotowy' }
+                'empty' { 'brak notatek' }
+                default { [string]$st.state }
+            }
         }
         if ($null -ne $st.PSObject.Properties['indexComplete'] -and $st.indexComplete -eq $false) {
             $stateWord += ' - indeks niepe' + [char]0x0142 + 'ny'
@@ -847,7 +854,7 @@ function global:New-FfWpfKnowledgeWindow {
         if ($truncPages -gt 0 -or $truncBlocks -gt 0) {
             $stateWord += ' (uci' + [char]0x0119 + 'cia: ' + $truncPages + ' ' + [char]0x017A + 'r./' + $truncBlocks + ' str.)'
         }
-        $indexStatus.Text = ('Stan: ' + $stateWord + ' | Zakres: ' + $scLbl + ' | Notatki w RAM: ' + $nCnt + ' (' + $cCnt + ' fragment' + [char]0x00F3 + 'w) | Ost. sync: ' + $syncAt)
+        $indexStatus.Text = ('Stan: ' + $stateWord + ' | Zakres: ' + $scLbl + ' | Notatki: ' + $nCnt + ' (' + $cCnt + ' fragment' + [char]0x00F3 + 'w) | Ostatnia synchronizacja: ' + $syncAt)
 
         $newClients = @()
         if ($null -ne $st.PSObject.Properties['clients'] -and $null -ne $st.clients) {
@@ -1021,7 +1028,7 @@ function global:New-FfWpfKnowledgeWindow {
             $conflictBanner.Visibility = [System.Windows.Visibility]::Visible
             $cMsgs = @()
             foreach ($cf in $conflicts) {
-                $cMsgs += ([string]$cf.newer.title + ' (' + [string]$cf.newer.meetingDate + ') vs ' + [string]$cf.older.title + ' (' + [string]$cf.older.meetingDate + ') [' + [string]$cf.reason + ']')
+                $cMsgs += ([string]$cf.newer.title + ' (' + [string]$cf.newer.meetingDate + ') vs ' + [string]$cf.older.title + ' (' + [string]$cf.older.meetingDate + ') - ' + $(switch ([string]$cf.reason) { 'date_changed' { 'zmiana daty' } 'amount_changed' { 'zmiana kwoty' } 'status_conflict' { 'sprzeczny status' } default { 'rozbie' + [char]0x017C + 'no' + [char]0x015B + [char]0x0107 } }))
             }
             $conflictText.Text = 'Wykryto sprzeczno' + [char]0x015B + 'ci mi' + [char]0x0119 + 'dzy ' + [char]0x017A + 'r' + [char]0x00F3 + 'd' + [char]0x0142 + 'ami: ' + ($cMsgs -join '; ')
         }
@@ -1102,7 +1109,8 @@ function global:New-FfWpfKnowledgeWindow {
             [void]$sp.Children.Add($metaTb)
 
             $exTb = New-Object System.Windows.Controls.TextBlock
-            $exTb.Text = [string]$it.excerpt
+            # Plain text: drop Markdown emphasis markers so '**Date:**' reads as 'Date:'.
+            $exTb.Text = ([string]$it.excerpt -replace '\*\*', '')
             $exTb.Foreground = New-FfWpfBrush '#E2E4F5'
             $exTb.FontSize = 12.5
             $exTb.TextWrapping = [System.Windows.TextWrapping]::Wrap
@@ -1191,11 +1199,11 @@ function global:New-FfWpfKnowledgeWindow {
             return
         }
         foreach ($ex in $ctx.Sources) {
-            if ([string]$ex.id -eq $cid) { $footerMsg.Text = 'To zrodlo jest juz na allowliscie.'; return }
+            if ([string]$ex.id -eq $cid) { $footerMsg.Text = ('To ' + [char]0x017A + 'r' + [char]0x00F3 + 'd' + [char]0x0142 + 'o jest ju' + [char]0x017C + ' na li' + [char]0x015B + 'cie dozwolonych.'); return }
         }
         $k = if ($newSrcKindBox.SelectedIndex -ge 0) { [string]$newSrcKindBox.SelectedItem } else { 'page' }
         $lbl = ([string]$newSrcLabelBox.Text).Trim()
-        if (-not $lbl) { $lbl = 'Zrodlo ' + ($ctx.Sources.Count + 1) }
+        if (-not $lbl) { $lbl = ([char]0x0179 + 'r' + [char]0x00F3 + 'd' + [char]0x0142 + 'o ') + ($ctx.Sources.Count + 1) }
         [void]$ctx.Sources.Add([pscustomobject]@{
             id = $cid; kind = $k; label = $lbl; clientHint = ([string]$newSrcClientBox.Text).Trim(); projectHint = ''; enabled = $true
         })
@@ -1401,7 +1409,7 @@ function global:New-FfWpfKnowledgeWindow {
         param($candidates)
         $listTxt = (@($candidates) -join ', ')
         $indexStatus.Text = 'Wymagany reczny wybor klienta (niejednoznaczne dopasowanie): ' + $listTxt
-        $footerMsg.Text = 'Wybierz klienta na gornej liscie i ponow zapytanie.'
+        $footerMsg.Text = ('Wybierz klienta na g' + [char]0x00F3 + 'rnej li' + [char]0x015B + 'cie i pon' + [char]0x00F3 + 'w zapytanie.')
     }.GetNewClosure())
 
     if ($null -ne $briefBtn) {
@@ -1467,7 +1475,7 @@ function global:New-FfWpfKnowledgeWindow {
         [void]$sp.Children.Add($bodyPanel)
         $card.Child = $sp
         [void]$resultsStack.Children.Add($card)
-        $footerMsg.Text = ('Brief FF-179 gotowy | Zrodla: ' + @($briefRes.sources).Count)
+        $footerMsg.Text = (('Brief gotowy ' + [char]0x00B7 + ' ' + [char]0x017A + 'r' + [char]0x00F3 + 'd' + [char]0x0142 + 'a: ') + @($briefRes.sources).Count)
     }.GetNewClosure())
 
     return $ctx

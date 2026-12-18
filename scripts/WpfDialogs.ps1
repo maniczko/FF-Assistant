@@ -642,7 +642,7 @@ function global:Show-FfWpfAdHocDialog {
     $xaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="FF Assistant - Wlasne polecenie"
+        Title="FF Assistant - W&#x0142;asne polecenie"
         Width="560"
         SizeToContent="Height"
         MinWidth="460"
@@ -666,8 +666,8 @@ function global:Show-FfWpfAdHocDialog {
       <Setter Property="Background">
         <Setter.Value>
           <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-            <GradientStop Color="#8E6BFF" Offset="0"/>
-            <GradientStop Color="#6A45E6" Offset="1"/>
+            <GradientStop Color="#6A3DE8" Offset="0"/>
+            <GradientStop Color="#5830C7" Offset="1"/>
           </LinearGradientBrush>
         </Setter.Value>
       </Setter>
@@ -730,7 +730,7 @@ function global:Show-FfWpfAdHocDialog {
         </Border.Background>
       </Border>
       <StackPanel VerticalAlignment="Center">
-        <TextBlock x:Name="AdHeaderTitle" Text="Wlasne polecenie" Foreground="#F4F5FA" FontSize="15" FontWeight="SemiBold"/>
+        <TextBlock x:Name="AdHeaderTitle" Text="W&#x0142;asne polecenie" Foreground="#F4F5FA" FontSize="15" FontWeight="SemiBold"/>
         <TextBlock x:Name="AdHeaderSub" Text="" Foreground="#9FA4C6" FontSize="11.5"/>
       </StackPanel>
     </StackPanel>
@@ -838,7 +838,7 @@ function global:Show-FfWpfApiKeyDialog {
     $xaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="FF Assistant - Klucz API OpenAI (DPAPI)"
+        Title="FF Assistant - Klucz API OpenAI"
         Width="510"
         SizeToContent="Height"
         MinWidth="440"
@@ -862,8 +862,8 @@ function global:Show-FfWpfApiKeyDialog {
       <Setter Property="Background">
         <Setter.Value>
           <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-            <GradientStop Color="#8E6BFF" Offset="0"/>
-            <GradientStop Color="#6A45E6" Offset="1"/>
+            <GradientStop Color="#6A3DE8" Offset="0"/>
+            <GradientStop Color="#5830C7" Offset="1"/>
           </LinearGradientBrush>
         </Setter.Value>
       </Setter>
@@ -917,7 +917,7 @@ function global:Show-FfWpfApiKeyDialog {
     <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,12">
       <Border x:Name="KeyIconBadge" Width="28" Height="28" CornerRadius="8" Background="#251F46" BorderBrush="#4C3E8F" BorderThickness="1" Margin="0,0,10,0"/>
       <StackPanel VerticalAlignment="Center">
-        <TextBlock Text="Klucz API OpenAI (DPAPI)" Foreground="#F4F5FA" FontSize="15" FontWeight="SemiBold"/>
+        <TextBlock Text="Klucz API OpenAI" Foreground="#F4F5FA" FontSize="15" FontWeight="SemiBold"/>
         <TextBlock x:Name="KeySubTitle" Text="Szyfrowany lokalny magazyn Windows CurrentUser" Foreground="#9FA4C6" FontSize="11.5"/>
       </StackPanel>
     </StackPanel>
@@ -933,8 +933,8 @@ function global:Show-FfWpfApiKeyDialog {
     <TextBlock x:Name="KeyMsgLbl" Grid.Row="3" Text="" Foreground="#A2A7C8" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,14"/>
     <Grid Grid.Row="4">
       <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
-        <Button x:Name="KeySaveBtn" Style="{StaticResource FfKeyPrimaryBtn}" Content="Zapisz (DPAPI)" Margin="0,0,8,0"/>
-        <Button x:Name="KeyClearBtn" Style="{StaticResource FfKeySecondaryBtn}" Content="Usun z DPAPI"/>
+        <Button x:Name="KeySaveBtn" Style="{StaticResource FfKeyPrimaryBtn}" Content="Zapisz bezpiecznie" Margin="0,0,8,0"/>
+        <Button x:Name="KeyClearBtn" Style="{StaticResource FfKeySecondaryBtn}" Content="Usu&#x0144; klucz"/>
       </StackPanel>
       <Button x:Name="KeyCloseBtn" Style="{StaticResource FfKeySecondaryBtn}" Content="Zamknij" HorizontalAlignment="Right"/>
     </Grid>
@@ -956,10 +956,10 @@ function global:Show-FfWpfApiKeyDialog {
     $clearBtn = $win.FindName('KeyClearBtn')
     $closeBtn = $win.FindName('KeyCloseBtn')
 
-    $win.Title = 'FF Assistant ' + [char]0x2014 + ' Klucz API OpenAI (DPAPI)'
+    $win.Title = 'FF Assistant ' + [char]0x2014 + ' Klucz API OpenAI'
     if ($null -ne $badge) { $badge.Child = New-FfWpfIconPath -Name 'key' -Size 14 -BrushHex '#C4B5FD' }
-    Set-FfWpfBtnIconText -Button $saveBtn -IconName 'check' -Text 'Zapisz (DPAPI)' -IconHex '#FFFFFF' -IconSize 12.5
-    Set-FfWpfBtnIconText -Button $clearBtn -IconName 'trash' -Text ('Usu' + [char]0x0144 + ' z DPAPI') -IconHex '#FCA5A5' -IconSize 12
+    Set-FfWpfBtnIconText -Button $saveBtn -IconName 'check' -Text 'Zapisz bezpiecznie' -IconHex '#FFFFFF' -IconSize 12.5
+    Set-FfWpfBtnIconText -Button $clearBtn -IconName 'trash' -Text ('Usu' + [char]0x0144 + ' klucz') -IconHex '#FCA5A5' -IconSize 12
     Set-FfWpfBtnIconText -Button $closeBtn -IconName 'close' -Text 'Zamknij' -IconHex '#C8CCE6' -IconSize 11.5
 
     $refreshStatus = {
@@ -981,7 +981,7 @@ function global:Show-FfWpfApiKeyDialog {
                 $pwdBox.Password = ''
                 & $refreshStatus
                 $msgLbl.Foreground = New-FfWpfBrush '#86EFAC'
-                $msgLbl.Text = 'Zapisano klucz w bezpiecznym magazynie Windows (DPAPI).'
+                $msgLbl.Text = 'Zapisano klucz w bezpiecznym magazynie Windows.'
             }
         } catch {
             $msgLbl.Foreground = New-FfWpfBrush '#FCA5A5'
@@ -993,7 +993,7 @@ function global:Show-FfWpfApiKeyDialog {
             $removed = if ($OnClearKey) { & $OnClearKey } else { $false }
             & $refreshStatus
             $msgLbl.Foreground = New-FfWpfBrush '#C8CCE6'
-            $msgLbl.Text = if ($removed) { 'Usuni' + [char]0x0119 + 'to klucz z magazynu DPAPI.' } else { 'Brak zapisanego pliku DPAPI do usuni' + [char]0x0119 + 'cia.' }
+            $msgLbl.Text = if ($removed) { 'Usuni' + [char]0x0119 + 'to zapisany klucz.' } else { 'Brak zapisanego pliku DPAPI do usuni' + [char]0x0119 + 'cia.' }
         } catch {
             $msgLbl.Foreground = New-FfWpfBrush '#FCA5A5'
             $msgLbl.Text = [string]$_.Exception.Message
@@ -1019,7 +1019,7 @@ function global:Show-FfWpfBudgetDialog {
     $xaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="FF Assistant - Budzet i cennik modelu"
+        Title="FF Assistant - Bud&#x017C;et i cennik modelu"
         Width="600"
         SizeToContent="Height"
         MinWidth="500"
@@ -1069,7 +1069,7 @@ function global:Show-FfWpfBudgetDialog {
     <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,12">
       <Border x:Name="BdIconBadge" Width="28" Height="28" CornerRadius="8" Background="#251F46" BorderBrush="#4C3E8F" BorderThickness="1" Margin="0,0,10,0"/>
       <StackPanel VerticalAlignment="Center">
-        <TextBlock x:Name="BdTitle" Text="Budzet i cennik modelu" Foreground="#F4F5FA" FontSize="15" FontWeight="SemiBold"/>
+        <TextBlock x:Name="BdTitle" Text="Bud&#x017C;et i cennik modelu" Foreground="#F4F5FA" FontSize="15" FontWeight="SemiBold"/>
         <TextBlock x:Name="BdStatusSub" Text="" Foreground="#9FA4C6" FontSize="11.5" TextWrapping="Wrap"/>
       </StackPanel>
     </StackPanel>
@@ -1499,7 +1499,7 @@ function global:New-FfWpfWrapUpWindow {
         <Button x:Name="WuEditToggleBtn" Style="{StaticResource FfWuBtn}" Content="Edytuj" Margin="0,0,8,4"/>
         <Button x:Name="WuSaveNotionBtn" Style="{StaticResource FfWuBtn}" Background="#173835" BorderBrush="#2D7A72" Foreground="#CCFBF1" Content="Zapisz do Notion" Margin="0,0,8,4"/>
         <Button x:Name="WuOpenNotionBtn" Style="{StaticResource FfWuBtn}" Background="#1E3A5F" BorderBrush="#3B82F6" Foreground="#DBEAFE" Content="Otworz w Notion" Margin="0,0,8,4" Visibility="Collapsed"/>
-        <Button x:Name="WuProductivityBtn" Style="{StaticResource FfWuBtn}" Background="#251F47" BorderBrush="#6D4AD8" Foreground="#EDE9FE" Content="Produktywnosc (FF-188..193)" Margin="0,0,8,4"/>
+        <Button x:Name="WuProductivityBtn" Style="{StaticResource FfWuBtn}" Background="#251F47" BorderBrush="#6D4AD8" Foreground="#EDE9FE" Content="Produktywno&#x015B;&#x0107;" Margin="0,0,8,4"/>
         <Button x:Name="WuCoachBtn" Style="{StaticResource FfWuBtn}" Background="#2B1F52" BorderBrush="#9B7BFF" Foreground="#F3E8FF" Content="Ocen w Coachu" Margin="0,0,8,4"/>
       </WrapPanel>
       <Button x:Name="WuCloseBtn" Style="{StaticResource FfWuBtn}" HorizontalAlignment="Right" Margin="0,0,0,4" Content="Zamknij"/>
@@ -1970,7 +1970,7 @@ function global:Show-FfWpfNotionWritePreviewDialog {
         <RowDefinition Height="Auto"/>
         <RowDefinition Height="*"/>
       </Grid.RowDefinitions>
-      <TextBlock x:Name="NwBodyHdr" Grid.Row="0" Text="Dokladna tresc do wyslania (mozesz jeszcze poprawic):" Foreground="#B6B8CE" FontSize="11.5" Margin="0,0,0,5"/>
+      <TextBlock x:Name="NwBodyHdr" Grid.Row="0" Text="Dok&#x0142;adna tre&#x015B;&#x0107; do wys&#x0142;ania (mo&#x017C;esz jeszcze poprawi&#x0107;):" Foreground="#B6B8CE" FontSize="11.5" Margin="0,0,0,5"/>
       <TextBox x:Name="NwBodyBox" Grid.Row="1" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Background="#101222" Foreground="#F4F5FA" CaretBrush="#A88BFF" BorderBrush="#393D6B" BorderThickness="1" Padding="10,8" FontFamily="Consolas, Segoe UI" FontSize="12.5"/>
     </Grid>
     <Grid Grid.Row="5">
@@ -2227,7 +2227,7 @@ function global:New-FfWpfMemoryTimelineWindow {
     $xaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="FF Assistant - Pamiec spotkania (RAM)"
+        Title="FF Assistant - Pami&#x0119;&#x0107; spotkania"
         Width="760"
         Height="580"
         MinWidth="560"
@@ -2281,7 +2281,7 @@ function global:New-FfWpfMemoryTimelineWindow {
       <RowDefinition Height="Auto"/>
     </Grid.RowDefinitions>
     <StackPanel Grid.Row="0" Margin="0,0,0,10">
-      <TextBlock x:Name="MemTitle" Text="Os czasu biezacego spotkania (wylacznie w RAM)" Foreground="#F4F5FA" FontSize="16" FontWeight="SemiBold"/>
+      <TextBlock x:Name="MemTitle" Text="O&#x015B; czasu bie&#x017C;&#x0105;cego spotkania (tylko w pami&#x0119;ci)" Foreground="#F4F5FA" FontSize="16" FontWeight="SemiBold"/>
       <TextBlock x:Name="MemStatsText" Text="" Foreground="#A2A7C8" FontSize="12" Margin="0,3,0,0" TextWrapping="Wrap"/>
     </StackPanel>
     <Grid Grid.Row="1" Margin="0,0,0,10">
@@ -2291,8 +2291,8 @@ function global:New-FfWpfMemoryTimelineWindow {
     <ListBox x:Name="MemListBox" Grid.Row="2" Background="#14162B" Foreground="#ECEDFA" BorderBrush="#2E3258" BorderThickness="1" Padding="6" FontSize="12.5" ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
     <Grid Grid.Row="3" Margin="0,12,0,0">
       <WrapPanel Orientation="Horizontal" HorizontalAlignment="Left">
-        <Button x:Name="MemRefreshBtn" Style="{StaticResource FfMemBtn}" Content="Odswiez teraz (0 API)"/>
-        <Button x:Name="MemDeleteBtn" Style="{StaticResource FfMemBtn}" Content="Usun zaznaczona" IsEnabled="False"/>
+        <Button x:Name="MemRefreshBtn" Style="{StaticResource FfMemBtn}" Content="Od&#x015B;wie&#x017C; teraz"/>
+        <Button x:Name="MemDeleteBtn" Style="{StaticResource FfMemBtn}" Content="Usu&#x0144; zaznaczon&#x0105;" IsEnabled="False"/>
         <Button x:Name="MemResetBtn" Style="{StaticResource FfMemBtn}" Content="Resetuj RAM"/>
         <Button x:Name="MemWrapUpBtn" Style="{StaticResource FfMemPrimaryBtn}" Content="Podsumuj spotkanie"/>
       </WrapPanel>
@@ -2490,7 +2490,7 @@ function global:Show-FfWpfClipboardActionDialog {
         </Grid.ColumnDefinitions>
         <TextBox x:Name="CbAdHocBox" Grid.Column="0" Background="#17192D" Foreground="#F4F5FA" CaretBrush="#A88BFF" BorderBrush="#464972" BorderThickness="1" Padding="8,6" Margin="0,0,8,0"/>
         <CheckBox x:Name="CbNotionChk" Grid.Column="1" Content="+ Notion" Foreground="#DFD6FF" VerticalAlignment="Center" Margin="0,0,8,0"/>
-        <Button x:Name="CbSendAdHocBtn" Grid.Column="2" Style="{StaticResource FfCbPrimaryBtn}" Content="Wyslij wlasne" Margin="0"/>
+        <Button x:Name="CbSendAdHocBtn" Grid.Column="2" Style="{StaticResource FfCbPrimaryBtn}" Content="Wy&#x015B;lij w&#x0142;asne" Margin="0"/>
       </Grid>
     </StackPanel>
     <Button x:Name="CbCancelBtn" Grid.Row="3" Style="{StaticResource FfCbBtn}" Content="Anuluj" HorizontalAlignment="Right" Margin="0"/>
@@ -2597,7 +2597,7 @@ function global:New-FfWpfProductivityWindow {
     $xaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="FF Assistant - Produktywnosc spotkan (FF-188..194)"
+        Title="FF Assistant - Produktywno&#x015B;&#x0107; spotka&#x0144;"
         Width="880"
         Height="680"
         MinWidth="660"
@@ -2653,7 +2653,7 @@ function global:New-FfWpfProductivityWindow {
         <ColumnDefinition Width="Auto"/>
       </Grid.ColumnDefinitions>
       <StackPanel Grid.Column="0">
-        <TextBlock x:Name="PrTitle" Text="Produktywnosc spotkania" Foreground="#F4F5FA" FontSize="16" FontWeight="SemiBold"/>
+        <TextBlock x:Name="PrTitle" Text="Produktywno&#x015B;&#x0107; spotkania" Foreground="#F4F5FA" FontSize="16" FontWeight="SemiBold"/>
         <TextBlock x:Name="PrMeta" Text="Tryb offline po spotkaniu (bez automatycznego zapisu i wysylki)" Foreground="#B6B8CE" FontSize="11.5" Margin="0,2,0,0"/>
       </StackPanel>
       <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
@@ -2666,11 +2666,11 @@ function global:New-FfWpfProductivityWindow {
       </StackPanel>
     </Grid>
     <WrapPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,10">
-      <Button x:Name="PrTabCommitBtn" Style="{StaticResource FfPrPrimaryBtn}" Content="Zobowiazania (FF-189)"/>
-      <Button x:Name="PrTabRiskBtn" Style="{StaticResource FfPrBtn}" Content="Ryzyka i CR (FF-190)"/>
-      <Button x:Name="PrTabFollowBtn" Style="{StaticResource FfPrBtn}" Content="Follow-up i Diff (FF-191)"/>
-      <Button x:Name="PrTabCoachBtn" Style="{StaticResource FfPrBtn}" Content="EN Coach i Ocena (FF-192/193)"/>
-      <Button x:Name="PrTabClosingBtn" Style="{StaticResource FfPrBtn}" Content="Domykanie (FF-188)" Margin="0"/>
+      <Button x:Name="PrTabCommitBtn" Style="{StaticResource FfPrPrimaryBtn}" Content="Zobowi&#x0105;zania"/>
+      <Button x:Name="PrTabRiskBtn" Style="{StaticResource FfPrBtn}" Content="Ryzyka i zmiany"/>
+      <Button x:Name="PrTabFollowBtn" Style="{StaticResource FfPrBtn}" Content="Follow-up i r&#x00F3;&#x017C;nice"/>
+      <Button x:Name="PrTabCoachBtn" Style="{StaticResource FfPrBtn}" Content="Angielski i ocena"/>
+      <Button x:Name="PrTabClosingBtn" Style="{StaticResource FfPrBtn}" Content="Domykanie" Margin="0"/>
     </WrapPanel>
     <Border Grid.Row="2" Background="#17192D" BorderBrush="#2E3259" BorderThickness="1" CornerRadius="10" Padding="14">
       <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
@@ -2834,7 +2834,7 @@ function global:New-FfWpfProductivityWindow {
         } elseif ($prState.ActiveTab -ceq 'coach') {
             $eng = $d.english
             if ($null -ne $eng) {
-                & $addText ('EN Coach (FF-192): ' + [string]$eng.summaryPl) 13.5 '#EDE9FE' $true
+                & $addText ('Angielski: ' + [string]$eng.summaryPl) 13.5 '#EDE9FE' $true
                 foreach ($f in @($eng.findings)) {
                     $fn = ('[' + [string]$f.category + '] "' + [string]$f.original + '" -> "' + [string]$f.improved + '" | ' + [string]$f.explanationPl)
                     [void]$linesOut.Add($fn)
@@ -2847,7 +2847,7 @@ function global:New-FfWpfProductivityWindow {
             $perf = $d.performance
             if ($null -ne $perf) {
                 $avgTxt = if ($null -ne $perf.averageScore) { [string]$perf.averageScore + '/5' } else { 'brak danych' }
-                & $addText ('Ocena spotkania (FF-193) | srednia: ' + $avgTxt) 13.5 '#EDE9FE' $true
+                & $addText ('Ocena spotkania | ' + [char]0x015B + 'rednia: ' + $avgTxt) 13.5 '#EDE9FE' $true
                 foreach ($prop in $perf.rubric.PSObject.Properties) {
                     $rv = $prop.Value
                     $sc = if ($null -ne $rv.score) { [string]$rv.score + '/5' } else { 'n/d' }
@@ -2864,7 +2864,7 @@ function global:New-FfWpfProductivityWindow {
             }
         } elseif ($prState.ActiveTab -ceq 'closing') {
             $cl = $d.closing
-            & $addText 'Meeting Closing Assistant (FF-188)' 14 '#EDE9FE' $true
+            & $addText 'Domykanie spotkania' 14 '#EDE9FE' $true
             $timerRow = New-Object System.Windows.Controls.StackPanel
             $timerRow.Orientation = 'Horizontal'
             $timerRow.Margin = [System.Windows.Thickness]::new(0, 4, 0, 10)
