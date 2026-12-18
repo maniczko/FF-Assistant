@@ -31,6 +31,7 @@ import {acceptsTechnicalCommand} from './live/technical-profile.mjs';
 import {createMeetingMemory} from './live/meeting-memory.mjs';
 import {commitNotionWrite, inspectNotionWriteTarget} from './notion/notion-writer.mjs';
 import {createProductivitySuite} from './productivity/suite.mjs';
+import {createLiveControls, LIVE_CONTROL_ACTIONS} from './live/live-controls.mjs';
 
 const argv = new Set(process.argv.slice(2));
 const valid = new Set(['--demo', '--demo-openai', '--live', '--desktop', '--desktop-demo', '--consent', '--send-to-openai']);
@@ -345,6 +346,8 @@ automatic = !technical && modeDesktop && (modeDesktopDemo || (process.env.FF_CAP
       canRead: manualPriority.canRead
     })
   : null;
+// FF-125: Stop audio / Pause Live / Mute. No text-to-speech player is wired in yet (FF-128), so audio is reported as 'none'.
+const liveControls = createLiveControls({ emit, auto: automatic });
 const getProductivityTranscript = () => {
   const fb = desktop?.getEmotionFallbackContext?.({ maxChars: 14000 })?.text || '';
   if (fb.trim()) return fb;
@@ -573,6 +576,23 @@ rl.on('line',async line=>{
     }
     const trimmed = line.trim();
     if (!trimmed) return;
+    if (LIVE_CONTROL_ACTIONS.includes(trimmed)) {
+      if (trimmed === 'live-pause') liveControls.pause();
+      else if (trimmed === 'live-resume') liveControls.resume();
+      else if (trimmed === 'audio-stop') liveControls.stopAudio();
+      else if (trimmed === 'audio-mute') liveControls.mute();
+      else if (trimmed === 'audio-unmute') liveControls.unmute();
+      else liveControls.report('status');
+      return;
+    }
+    // FF-125: while Live is paused no command may start a new request.
+    const verb = trimmed.split(/\s+/, 1)[0];
+    if (!liveControls.admits(verb)) {
+      const operationId = trimmed.split(/\s+/).find(p => /^[a-f0-9]{32}$/.test(p));
+      if (operationId) emit({ type: 'desktop.error', operationId, code: 'live_paused' });
+      else liveControls.report('blocked');
+      return;
+    }
     if (trimmed.length <= 520) {
       const [action, first, second, third, fourth, ...rest] = trimmed.split(/\s+/);
       if (!rest.length) {
@@ -987,6 +1007,13 @@ rl.on('line',async line=>{
   if(rest.length || (operationId && ((action!=='hint' && action!=='emotion') || !/^[a-f0-9]{32}$/.test(operationId)))){
     emit({type:'command.error',code:'invalid_command'});return;
   }
+  if(LIVE_CONTROL_ACTIONS.includes(action) && !argument){
+    if(action==='live-pause')liveControls.pause();else if(action==='live-resume')liveControls.resume();
+    else if(action==='audio-stop')liveControls.stopAudio();else if(action==='audio-mute')liveControls.mute();
+    else if(action==='audio-unmute')liveControls.unmute();else liveControls.report('status');
+    return;
+  }
+  if(!liveControls.admits(action)){emit({type:'hint.error',code:'live_paused',jobId:null});return;}
   const extendLatency = process.env.FF_LATENCY === '1';
   const latency = operationId ? {started:performance.now()} : undefined;
   function withLatency(message) {

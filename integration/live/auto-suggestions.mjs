@@ -292,6 +292,8 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
       status(run,'active','starting');schedule(run,0);return true;
     },
     pause,stop,
+    /** FF-125: running and not paused (by the user, a failure or Pause Live). */
+    isActive:()=>Boolean(run&&!run.paused),
     resume(){
       if(!run?.paused)return false;
       if(pending){run.resumeRequested=true;return true;}

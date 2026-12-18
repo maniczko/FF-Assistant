@@ -73,6 +73,11 @@ jobs:
         run: |
           powershell.exe -NoProfile -NonInteractive -STA -File .\ci\test-suggestion-profile.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: FF-125 Stop audio, Pause Live and Mute controls
+        shell: powershell
+        run: |
+          powershell.exe -NoProfile -NonInteractive -STA -File .\ci\test-live-controls.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Question controls, automatic question scheduling and retained answers
         shell: powershell
         run: |
