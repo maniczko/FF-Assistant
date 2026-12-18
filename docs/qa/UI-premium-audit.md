@@ -1,6 +1,8 @@
 # Audyt UI: czy FF Assistant jest premium i spójny
 
-Data: 2026-12-18 · Wersja: `main` @ 320adf2 · Tryb: Demo (offline) · Ekran: 1280×720, 96 DPI (100%).
+Data: 2026-12-18 · Wersja: `main` @ 320adf2 · Tryb: Demo (offline) · Ekran: 1920×1080 przy skalowaniu 150% (144 DPI), czyli 1280×720 DIP.
+
+> **Korekta (2026-12-18, przy `UI-production-readiness.md`).** Pierwsza wersja podawała ekran 96 DPI (100%). Ekran ma skalowanie 150%, a aplikacja go nie obsługuje, więc Windows rozciąga jej obraz i tekst jest rozmyty. P1-7 (długa karta) to fałszywy alarm. Ocena 5/10 pozostaje bez zmian.
 Zrzuty: [`docs/qa/ui-audit/`](ui-audit/) (prawdziwe piksele okna, `CopyFromScreen`). W `21` i `22` zamazano fragment klucza i ścieżki z nazwą użytkownika.
 
 ## Werdykt
@@ -48,7 +50,7 @@ Część z nich jest ucięta wewnątrz powłoki. Do tego dochodzą okna z ikoną
 | P1-4 | Asystent, pauza Live | `06` | `WpfNotification.ps1:3441-3447` | Przy pauzie pigułka statusu pokazuje „Przetwarzam…”, a o pauzie mówi tylko stopka. | Pigułka „Wstrzymano” w kolorze ostrzeżenia (`warn`) i ikona pauzy. „Wyciszono” analogicznie. | S |
 | P1-5 | Asystent, połączony | `03` | `WpfNotification.ps1:2864` (`FooterStatusText`) | Stopka wypisuje 15 skrótów w dwóch liniach, więc nie da się jej przeczytać w 2 sekundy. Kropka statusu jest zawsze fioletowa, także po błędzie i zatrzymaniu. | Krótki status („Sesja trwa · Ctrl+Alt+1–7”), pełna lista w podpowiedzi lub w Ustawieniach. Kropka w kolorach `ok` / `warn` / `bad`. | S |
 | P1-6 | Okno Budżet | `22` | `WpfDialogs.ps1:1072+` (rząd przycisków) | Przycisk „Zamknij” nachodzi na „Wie…” (Wiedza / cennik), bo 5 przycisków nie mieści się w 900 px. Pokazuje pełne ścieżki plików. „UWAGA:” wielkimi literami. | `WrapPanel` albo akcje drugorzędne w menu „Więcej”. Ścieżki pod przyciskiem „Pokaż folder”. Komunikat ostrzeżenia w kolorze `warn`, bez wersalików. | S |
-| P1-7 | Karta podpowiedzi, długa | `08` | `WpfNotification.ps1:1331` (`BodyScroll MaxHeight=340`) i wysokość okna | Okno karty (870 px) jest wyższe niż ekran 720 px, więc przyciski Kopiuj / Pełny wynik wychodzą poza ekran. | `MaxHeight` okna = obszar roboczy ekranu − margines; przewijać tylko treść. | S |
+| P1-7 | Karta podpowiedzi, długa | `08` | `WpfNotification.ps1:1331` (`BodyScroll MaxHeight=340`) i wysokość okna | **Wycofane.** Pierwotnie: okno karty (870 px) wyższe niż ekran 720 px. To porównanie pikseli fizycznych z DIP: karta ma 580 DIP i mieści się w obszarze roboczym 672 DIP. | Bez zmian. | – |
 | P1-8 | Powłoka | `01` `03` `13-640` | `WpfNotification.ps1:2653` (`MainScroll`) vs styl `ScrollBar` w karcie `:360` | Powłoka ma natywny szary pasek przewijania Windows, a karta ma własny, cienki. | Ten sam styl `ScrollBar` w zasobach powłoki. | S |
 | P1-9 | Nawigacja | `10` `13` | `WpfNotification.ps1:3143/3147` (`sliders` dla Polecenia i Ustawienia) | Dwie zakładki mają tę samą ikonę. Coach i Asystent mają prawie identyczną „iskrę”. | Polecenia: `sliders`; Ustawienia: `gear`; Coach: `mic` / `target`. | S |
 | P1-10 | Kalendarz | `14` | `integration/calendar/web/ui.mjs:13` | „Dodaj token w FF Assistant → Wiedza”, a klucze są teraz w „Ustawieniach”. Kalendarz ma też własne „▶ ⚙ Ustawienia”. Nagłówek ma 3 przyciski ułożone pionowo. | Kierować do „Ustawienia → Klucze API”. Jedno miejsce ustawień. Akcje nagłówka w jednym rzędzie. | S |
@@ -128,7 +130,7 @@ Potem P0-2 i P0-5 (układ osadzonych widoków, M), a na końcu P0-1 (jeden motyw
 
 - Przechwycono 22 kadry: 3 szerokości powłoki, 7 zakładek, karta (krótka i długa), pauza, po zatrzymaniu, 3 okna dialogowe, menu w zasobniku. Skrypt: `CopyFromScreen` okien procesu sterowanego jak `ci/test-all-buttons-smoke.ps1`.
 - **Nie sprawdzono:**
-  - skalowania 125% / 150% (ekran testowy ma 96 DPI; przy 150% powłoka 1120 px fizycznych ma około 747 DIP, więc P0-2 będzie jeszcze widoczniejsze);
+  - skalowania 100% i 125% (wszystkie kadry są z ekranu przy 150%; aplikacja nie obsługuje DPI, więc obraz jest rozciągnięty przez Windows, a układ liczony jest w DIP jak przy 96 DPI);
   - ciemnego motywu Coach web (WebView2 w trybie osadzonym startuje w jasnym; ciemny oceniony z `coach.css:1-15`);
   - stanów błędu API na żywo (Demo jest offline);
   - czasu reakcji po kliknięciu (wymaga pomiaru na prawdziwej sesji).
