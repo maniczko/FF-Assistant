@@ -516,7 +516,10 @@ function global:ConvertFrom-FfInlineMarkdown {
             $rawUrl = $Matches[2]
             $parsedUri = $null
             if ([Uri]::TryCreate($rawUrl, [UriKind]::Absolute, [ref]$parsedUri) -and $parsedUri.Scheme -in @('http', 'https')) {
-                [void]$parts.Add(@{ text = $lbl; url = $parsedUri.AbsoluteUri; bold = $false; italic = $false; code = $false })
+                # FF-133: a model answer can carry a link planted in the transcript; the real host is always shown.
+                $linkHost = $parsedUri.IdnHost
+                $shown = if ($lbl.IndexOf($linkHost, [StringComparison]::OrdinalIgnoreCase) -ge 0) { $lbl } else { $lbl + ' (' + $linkHost + ')' }
+                [void]$parts.Add(@{ text = $shown; url = $parsedUri.AbsoluteUri; bold = $false; italic = $false; code = $false })
             } else {
                 [void]$parts.Add(@{ text = $tok; url = ''; bold = $false; italic = $false; code = $false })
             }
@@ -609,6 +612,7 @@ function global:Add-FfInlineRuns {
                 $linkRun = New-Object System.Windows.Documents.Run([string]$seg.text)
                 $link = New-Object System.Windows.Documents.Hyperlink($linkRun)
                 $link.NavigateUri = [Uri]$seg.url
+                $link.ToolTip = [string]$seg.url
                 $link.Foreground = New-FfWpfBrush '#93C5FD'
                 $link.Cursor = [System.Windows.Input.Cursors]::Hand
                 $link.Add_RequestNavigate({

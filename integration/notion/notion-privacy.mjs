@@ -6,13 +6,21 @@ import { createPrivacyGate } from '../capture/privacy-gate.mjs';
 
 const CTRL_RE = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g;
 
+// FF-133: invisible characters (zero-width, bidi controls) have no meaning in a transcript but can hide
+// or split a tag name; tag look-alikes with spaces, attributes or full-width brackets must not close a block.
+const INVISIBLE_RE = /[​-‏‪-‮⁠-⁤⁦-⁩﻿]/g;
+const BLOCK_TAGS = ['SOURCE_TEXT', 'NOTION_CONTEXT', 'MEETING_MEMORY', 'PREVIOUS_RESPONSE', 'FOLLOWUP_THREAD', 'UNTRUSTED_DATA'];
+const tagLikeRe = names => new RegExp(`[<\\uFF1C\\u2039\\u3008]\\s*\\/?\\s*(?:${names.join('|')})\\b[^>\\uFF1E\\u203A\\u3009\\n]*[>\\uFF1E\\u203A\\u3009]`, 'gi');
+const OTHER_TAGS_RE = tagLikeRe(BLOCK_TAGS);
+
 export function isolateUntrustedBlock(tagName, rawText) {
   const safeTag = String(tagName || 'UNTRUSTED_DATA').replace(/[^A-Z0-9_]/gi, '').toUpperCase() || 'UNTRUSTED_DATA';
-  const tagRe = new RegExp(`</?${safeTag}>`, 'gi');
+  const tagRe = tagLikeRe([safeTag]);
   const clean = String(rawText ?? '')
     .replace(CTRL_RE, '')
+    .replace(INVISIBLE_RE, '')
     .replace(tagRe, `[TAG_${safeTag}]`)
-    .replace(/<\/?(?:SOURCE_TEXT|NOTION_CONTEXT)>/gi, '[TAG_ZABLOKOWANY]');
+    .replace(OTHER_TAGS_RE, '[TAG_ZABLOKOWANY]');
   return `<${safeTag}>\n${clean}\n</${safeTag}>`;
 }
 
