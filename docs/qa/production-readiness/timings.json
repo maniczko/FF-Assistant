@@ -1,0 +1,11 @@
+﻿{
+    "register_to_surface_ms":  3590,
+    "card_setstate_present_ms":  98,
+    "switch_10-view-commands_ms":  447,
+    "switch_11-view-knowledge_ms":  474,
+    "switch_12-view-tone_ms":  39,
+    "switch_13-view-settings_ms":  54,
+    "switch_14-view-calendar_ms":  254,
+    "switch_15-view-productivity_ms":  151,
+    "switch_16-view-coach_ms":  39
+}
