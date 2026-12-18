@@ -42,9 +42,36 @@ try {
         if ($choice.CalendarStarted -ne 2) { throw 'Calendar re-open not invoked.' }
         [void](& $unified.Leave)
 
+        # Production readiness R0-3: Calendar and Coach are WebView2 pages, a native window WPF
+        # cannot clip. The page must end inside the visible part of the main area (never under
+        # the footer), also after the window is resized, and the shell must not scroll meanwhile.
+        $mainScroll = $surface.Root.FindName('MainScroll')
+        $assertWebFit = {
+            param([string]$Label)
+            $window.UpdateLayout()
+            if ($mainScroll.VerticalScrollBarVisibility -ne [Windows.Controls.ScrollBarVisibility]::Disabled) { throw "${Label}: main area still scrolls under the web page." }
+            $pageBottom = $unified.Page.TranslatePoint([Windows.Point]::new(0, $unified.Page.ActualHeight), $mainScroll).Y
+            if ($unified.Page.ActualHeight -lt 100 -or $pageBottom -gt $mainScroll.ViewportHeight + 1) { throw "${Label}: web page ends at $([int]$pageBottom) DIP, visible area is $([int]$mainScroll.ViewportHeight) DIP." }
+        }
+        foreach ($width in 1120, 520) {
+            $surface.Root.Width = $width; $window.Width = $width + 40; $window.Height = 800; $window.UpdateLayout()
+            if (-not (& $unified.ShowCalendar)) { throw 'Calendar page did not open.' }
+            & $assertWebFit "Calendar at $width"
+            $window.Height = 620
+            & $assertWebFit "Calendar at $width after resize"
+            if (-not (& $unified.ShowCoach)) { throw 'Coach page did not open.' }
+            & $assertWebFit "Coach at $width"
+            [void](& $unified.Leave)
+            $window.UpdateLayout()
+            if ($mainScroll.VerticalScrollBarVisibility -ne [Windows.Controls.ScrollBarVisibility]::Auto) { throw "Main area does not scroll again after leaving Coach at $width." }
+            if ($unified.Page.ReadLocalValue([Windows.FrameworkElement]::HeightProperty) -ne [Windows.DependencyProperty]::UnsetValue) { throw "Fixed page height kept after leaving Coach at $width." }
+        }
+        $window.Height = 800
+
         # Production readiness R0-1: the embedded Commands and Knowledge views must fit the
         # content area of the main window (no clipped buttons, pickers or fields) at the
-        # sidebar (1120) and top-navigation (780) widths.
+        # side-navigation widths (1120, 780) and at 520, the top-navigation layout the app gets
+        # from a 780 px window at 150% scaling.
         $knowledge = New-FfWpfKnowledgeWindow -IsDemo $true -OnOpenUrl { param($u) $null = $u }
         $page = $unified.Page
         $clipped = {
@@ -69,7 +96,7 @@ try {
             }
             if ($bad.Count -gt 0) { throw ($label + ' clips: ' + ($bad -join '; ')) }
         }.GetNewClosure()
-        foreach ($width in @(1120, 780)) {
+        foreach ($width in @(1120, 780, 520)) {
             $surface.Root.Width = $width
             $window.Width = $width + 40
             if (-not (& $unified.Open)) { throw 'Commands page did not open.' }
@@ -93,6 +120,6 @@ try {
         }
         & $unified.Dispose
         if ($choice.CalendarDisposed -ne 1) { throw 'Calendar was not disposed.' }
-        Write-Output 'PASS: editor is hosted on main surface, save/cancel transitions work, embedded Commands and Knowledge fit 1120 and 780 DIP.'
+        Write-Output 'PASS: editor is hosted on main surface, save/cancel transitions work, embedded Commands and Knowledge fit 1120, 780 and 520 DIP, Calendar and Coach stay above the footer.'
     } finally { $window.Close() }
 } finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }

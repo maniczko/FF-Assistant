@@ -52,13 +52,44 @@ function global:New-FfUnifiedEditorView {
     $Surface.Root.Add_SizeChanged({
         [Windows.Controls.Grid]::SetRow($page, [Windows.Controls.Grid]::GetRow($workspace))
     }.GetNewClosure())
+    # Calendar and Coach are WebView2 pages: a native child window that WPF cannot clip.
+    # Inside the scrolling shell it drew over the footer once the page was taller than the
+    # visible area. While one is shown the shell stops scrolling and the page gets exactly
+    # the visible height; the web page scrolls inside itself.
+    $mainScroll = $Surface.Root.FindName('MainScroll')
+    $mainNav = $Surface.Root.FindName('MainNavigation')
+    $webFit = [pscustomobject]@{ Active = $false }
+    $fitWebPage = {
+        if (-not $webFit.Active -or $null -eq $mainScroll) { return }
+        $above = if ([Windows.Controls.Grid]::GetRow($page) -gt 0 -and $null -ne $mainNav) { $mainNav.ActualHeight } else { 0 }
+        $page.Height = [Math]::Max(0, [Math]::Floor($mainScroll.ViewportHeight - $above))
+    }.GetNewClosure()
+    $holdWebPage = {
+        $webFit.Active = $true
+        $page.ClearValue([Windows.FrameworkElement]::MinHeightProperty)
+        if ($null -ne $mainScroll) {
+            $mainScroll.ScrollToTop()
+            $mainScroll.VerticalScrollBarVisibility = [Windows.Controls.ScrollBarVisibility]::Disabled
+            $mainScroll.UpdateLayout()
+        }
+        & $fitWebPage
+    }.GetNewClosure()
+    $releaseWebPage = {
+        if (-not $webFit.Active) { return }
+        $webFit.Active = $false
+        $page.ClearValue([Windows.FrameworkElement]::HeightProperty)
+        if ($null -ne $mainScroll) { $mainScroll.VerticalScrollBarVisibility = [Windows.Controls.ScrollBarVisibility]::Auto }
+    }.GetNewClosure()
+    # ViewportHeight is final only once the viewer reports it (SizeChanged comes before that).
+    if ($null -ne $mainScroll) { $mainScroll.Add_ScrollChanged({ param($s, $e) if ($e.ViewportHeightChange -ne 0) { & $fitWebPage } }.GetNewClosure()) }
+    if ($null -ne $mainNav) { $mainNav.Add_SizeChanged({ & $fitWebPage }.GetNewClosure()) }
     $open = {
         if ($state.IsOpen) { return $true }
         try {
             if ($null -eq $state.Editor) {
                 $state.Editor = New-FfEmbeddedCommandEditor -Root $Root -ConfigPath $ConfigPath -AskOnLeave $AskOnLeave -OwnerForm $OwnerForm -OnError $OnError -OnSaved $OnApply
             }
-            if ($state.IsKnowledge -or $state.IsTone -or $state.IsCalendar -or $state.IsCoach -or $state.IsProductivity -or $state.IsSettings) { $page.Content = $null; $page.ClearValue([Windows.FrameworkElement]::MinHeightProperty); $state.IsKnowledge = $false; $state.IsTone = $false; $state.IsCalendar = $false; $state.IsCoach = $false; $state.IsProductivity = $false; $state.IsSettings = $false }
+            if ($state.IsKnowledge -or $state.IsTone -or $state.IsCalendar -or $state.IsCoach -or $state.IsProductivity -or $state.IsSettings) { & $releaseWebPage; $page.Content = $null; $page.ClearValue([Windows.FrameworkElement]::MinHeightProperty); $state.IsKnowledge = $false; $state.IsTone = $false; $state.IsCalendar = $false; $state.IsCoach = $false; $state.IsProductivity = $false; $state.IsSettings = $false }
             $page.Content = $state.Editor.View
             $workspace.Visibility = [Windows.Visibility]::Collapsed
             $page.Visibility = [Windows.Visibility]::Visible
@@ -66,6 +97,7 @@ function global:New-FfUnifiedEditorView {
             & $markNavigation 'commands'
             return $true
         } catch {
+            & $releaseWebPage
             $page.Content = $null; $page.ClearValue([Windows.FrameworkElement]::MinHeightProperty); $page.Visibility = [Windows.Visibility]::Collapsed
             $workspace.Visibility = [Windows.Visibility]::Visible; $state.IsOpen = $false; $state.IsKnowledge = $false; $state.IsTone = $false; $state.IsCalendar = $false; $state.IsCoach = $false; $state.IsProductivity = $false; $state.IsSettings = $false
             if ($OnError) { & $OnError ([string]$_.Exception.Message) }; return $false
@@ -73,6 +105,7 @@ function global:New-FfUnifiedEditorView {
     }.GetNewClosure()
     $leave = {
         if ($state.IsKnowledge -or $state.IsTone -or $state.IsCalendar -or $state.IsCoach -or $state.IsProductivity -or $state.IsSettings) {
+            & $releaseWebPage
             $page.Content = $null
             $page.ClearValue([Windows.FrameworkElement]::MinHeightProperty)
             $page.Visibility = [Windows.Visibility]::Collapsed
@@ -160,14 +193,15 @@ function global:New-FfUnifiedEditorView {
             if (-not $CalendarFactory) { throw 'Calendar factory unavailable.' }
             if ($null -eq $state.Calendar) { $state.Calendar = & $CalendarFactory }
             $page.Content = $state.Calendar.View
-            $page.MinHeight = 600
             $workspace.Visibility = [Windows.Visibility]::Collapsed
             $page.Visibility = [Windows.Visibility]::Visible
+            & $holdWebPage
             $state.IsCalendar = $true
             & $markNavigation 'calendar'
             if ($state.Calendar.Navigate) { & $state.Calendar.Navigate 'calendar' } else { & $state.Calendar.Start }
             return $true
         } catch {
+            & $releaseWebPage
             $page.Content = $null; $page.ClearValue([Windows.FrameworkElement]::MinHeightProperty); $page.Visibility = [Windows.Visibility]::Collapsed
             $workspace.Visibility = [Windows.Visibility]::Visible; $state.IsCalendar = $false
             if ($CalendarFallback) { & $CalendarFallback }
@@ -193,14 +227,15 @@ function global:New-FfUnifiedEditorView {
             if (-not $CalendarFactory) { throw 'Coach factory unavailable.' }
             if ($null -eq $state.Calendar) { $state.Calendar = & $CalendarFactory }
             $page.Content = $state.Calendar.View
-            $page.MinHeight = 600
             $workspace.Visibility = [Windows.Visibility]::Collapsed
             $page.Visibility = [Windows.Visibility]::Visible
+            & $holdWebPage
             $state.IsCoach = $true
             & $markNavigation 'coach'
             if ($state.Calendar.Navigate) { & $state.Calendar.Navigate 'coach' } else { & $state.Calendar.Start }
             return $true
         } catch {
+            & $releaseWebPage
             $page.Content = $null; $page.ClearValue([Windows.FrameworkElement]::MinHeightProperty); $page.Visibility = [Windows.Visibility]::Collapsed
             $workspace.Visibility = [Windows.Visibility]::Visible; $state.IsCoach = $false
             if ($CoachFallback) { & $CoachFallback $HandoffB64 }

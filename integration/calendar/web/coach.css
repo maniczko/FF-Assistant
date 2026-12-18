@@ -68,6 +68,22 @@
   max-height: calc(100vh - 28px);
 }
 
+/* Narrow page (FF Assistant at 125-150% scaling): the view list becomes a wrapping strip and the
+   page scrolls as one, instead of a full-height list with its own scrollbar. */
+@media (max-width: 940px) {
+  :root[data-embedded="1"] .coach-sidebar {
+    max-height: none;
+  }
+  :root .coach-nav {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  :root .coach-nav button {
+    width: auto;
+  }
+}
+
 body {
   background: radial-gradient(1200px 600px at 15% -10%, rgba(114, 51, 216, 0.16), transparent 60%),
               radial-gradient(900px 500px at 95% 0%, rgba(198, 169, 255, 0.08), transparent 55%),
