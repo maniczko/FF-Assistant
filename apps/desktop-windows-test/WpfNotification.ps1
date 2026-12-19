@@ -1491,8 +1491,9 @@ function global:Set-FfWpfFormattedBody {
 }
 
 function global:Get-FfSystemDpiScale {
+    param([IntPtr]$Handle = [IntPtr]::Zero)
     try {
-        $g = [System.Drawing.Graphics]::FromHwnd([IntPtr]::Zero)
+        $g = [System.Drawing.Graphics]::FromHwnd($Handle)
         try { return [Math]::Max(1.0, [double]$g.DpiX / 96.0) } finally { $g.Dispose() }
     } catch {}
     return 1.0
@@ -1503,18 +1504,33 @@ function global:Set-FfWpfClampWindowToScreen {
         [Parameter(Mandatory=$true)][System.Windows.Window]$Window,
         [double]$MinW = 460,
         [double]$MinH = 340,
-        $OwnerWindow = $null
+        $OwnerWindow = $null,
+        $OverrideWorkingArea = $null,
+        [double]$OverrideDpiScale = 0
     )
     try {
-        $dpiScale = Get-FfSystemDpiScale
+        $targetHwnd = [IntPtr]::Zero
         $screen = $null
         if ($null -ne $OwnerWindow) {
             try {
                 if ($OwnerWindow -is [System.Windows.Forms.Control] -and $OwnerWindow.IsHandleCreated) {
+                    $targetHwnd = $OwnerWindow.Handle
                     $screen = [Windows.Forms.Screen]::FromControl($OwnerWindow)
                 } elseif ($OwnerWindow -is [System.Windows.Window]) {
                     $h = (New-Object System.Windows.Interop.WindowInteropHelper($OwnerWindow)).Handle
-                    if ($h -ne [IntPtr]::Zero) { $screen = [Windows.Forms.Screen]::FromHandle($h) }
+                    if ($h -ne [IntPtr]::Zero) {
+                        $targetHwnd = $h
+                        $screen = [Windows.Forms.Screen]::FromHandle($h)
+                    }
+                }
+            } catch {}
+        }
+        if ($targetHwnd -eq [IntPtr]::Zero) {
+            try {
+                $wh = (New-Object System.Windows.Interop.WindowInteropHelper($Window)).Handle
+                if ($wh -ne [IntPtr]::Zero) {
+                    $targetHwnd = $wh
+                    if ($null -eq $screen) { $screen = [Windows.Forms.Screen]::FromHandle($wh) }
                 }
             } catch {}
         }
@@ -1522,13 +1538,30 @@ function global:Set-FfWpfClampWindowToScreen {
             try { $screen = [Windows.Forms.Screen]::FromPoint([Windows.Forms.Cursor]::Position) } catch {}
         }
         if ($null -eq $screen) { $screen = [Windows.Forms.Screen]::PrimaryScreen }
-        $wa = $screen.WorkingArea
+        $dpiScale = if ($OverrideDpiScale -ge 1.0) { $OverrideDpiScale } else { Get-FfSystemDpiScale -Handle $targetHwnd }
+        $wa = if ($null -ne $OverrideWorkingArea) { $OverrideWorkingArea } else { $screen.WorkingArea }
+        $waL = [double]$wa.Left / $dpiScale
+        $waT = [double]$wa.Top / $dpiScale
+        $waR = [double]$wa.Right / $dpiScale
+        $waB = [double]$wa.Bottom / $dpiScale
         $waW = [double]$wa.Width / $dpiScale
         $waH = [double]$wa.Height / $dpiScale
-        if ($Window.MinWidth -gt ($waW - 32)) { $Window.MinWidth = [Math]::Max(360, $waW - 32) }
-        if ($Window.MinHeight -gt ($waH - 40)) { $Window.MinHeight = [Math]::Max(280, $waH - 40) }
-        if ($Window.Width -gt ($waW - 40)) { $Window.Width = [Math]::Max($MinW, [Math]::Min($waW - 40, $Window.Width)) }
-        if ($Window.Height -gt ($waH - 48)) { $Window.Height = [Math]::Max($MinH, [Math]::Min($waH - 48, $Window.Height)) }
+        $maxW = [Math]::Max(320, $waW - 40)
+        $maxH = [Math]::Max(240, $waH - 48)
+        $effMinW = [Math]::Min($MinW, $maxW)
+        $effMinH = [Math]::Min($MinH, $maxH)
+        if ($Window.MinWidth -gt ($waW - 32)) { $Window.MinWidth = [Math]::Max(300, [Math]::Min($effMinW, $waW - 32)) }
+        if ($Window.MinHeight -gt ($waH - 40)) { $Window.MinHeight = [Math]::Max(220, [Math]::Min($effMinH, $waH - 40)) }
+        if (-not [double]::IsNaN($Window.Width) -and $Window.Width -gt $maxW) { $Window.Width = [Math]::Max($effMinW, $maxW) }
+        if (-not [double]::IsNaN($Window.Height) -and $Window.Height -gt $maxH) { $Window.Height = [Math]::Max($effMinH, $maxH) }
+        $curW = if (-not [double]::IsNaN($Window.Width) -and $Window.Width -gt 0) { $Window.Width } elseif ($Window.ActualWidth -gt 0) { $Window.ActualWidth } else { $effMinW }
+        $curH = if (-not [double]::IsNaN($Window.Height) -and $Window.Height -gt 0) { $Window.Height } elseif ($Window.ActualHeight -gt 0) { $Window.ActualHeight } else { $effMinH }
+        if (-not [double]::IsNaN($Window.Left)) {
+            $Window.Left = [Math]::Max($waL + 8, [Math]::Min($Window.Left, $waR - $curW - 8))
+        }
+        if (-not [double]::IsNaN($Window.Top)) {
+            $Window.Top = [Math]::Max($waT + 8, [Math]::Min($Window.Top, $waB - $curH - 8))
+        }
     } catch {}
 }
 
@@ -1815,7 +1848,7 @@ function global:New-FfWpfNotification {
             <ColumnDefinition Width="Auto"/>
           </Grid.ColumnDefinitions>
           <Grid Grid.Column="0" VerticalAlignment="Center">
-            <TextBlock x:Name="AdHocPlaceholder" Text="Zapytaj..." Foreground="#7D769D" FontSize="11.5" Margin="4,0,4,0" VerticalAlignment="Center" IsHitTestVisible="False" TextTrimming="CharacterEllipsis"/>
+            <TextBlock x:Name="AdHocPlaceholder" Text="Zapytaj..." Foreground="#A39CC2" FontSize="11.5" Margin="4,0,4,0" VerticalAlignment="Center" IsHitTestVisible="False" TextTrimming="CharacterEllipsis"/>
             <TextBox x:Name="AdHocInputBox"
                      Focusable="False"
                      IsTabStop="False"
@@ -3034,7 +3067,7 @@ function global:New-FfWpfMainSurface {
               <Trigger Property="IsEnabled" Value="False">
                 <Setter TargetName="bd" Property="Background" Value="#EFEFF4"/>
                 <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource FfMainLine}"/>
-                <Setter Property="Foreground" Value="#6B6B80"/>
+                <Setter Property="Foreground" Value="#55556A"/>
                 <Setter Property="Cursor" Value="Arrow"/>
               </Trigger>
             </ControlTemplate.Triggers>

@@ -5406,11 +5406,29 @@ public static class FfStdoutWakeup {
             if ($fForm.ClientSize.Width -lt $targetW -or $fForm.ClientSize.Height -lt $targetH) {
                 $fForm.ClientSize = New-Object Drawing.Size($targetW, $targetH)
             }
-            if ($fIsDesktop) {
-                $left = [Math]::Max($wa.Left, [Math]::Min($fForm.Left, $wa.Right - $fForm.Width))
-                $top = [Math]::Max($wa.Top, [Math]::Min($fForm.Top, $wa.Bottom - $fForm.Height))
-                $fForm.Location = New-Object Drawing.Point($left, $top)
-            }
+            $left = [Math]::Max($wa.Left, [Math]::Min($fForm.Left, $wa.Right - $fForm.Width))
+            $top = [Math]::Max($wa.Top, [Math]::Min($fForm.Top, $wa.Bottom - $fForm.Height))
+            $fForm.Location = New-Object Drawing.Point($left, $top)
+            $clampFormToMonitor = {
+                try {
+                    if ($fForm.IsDisposed -or $fForm.WindowState -eq [Windows.Forms.FormWindowState]::Minimized) { return }
+                    $mWa = [Windows.Forms.Screen]::FromControl($fForm).WorkingArea
+                    $curDpi = $dpiScale
+                    try {
+                        $gg = $fForm.CreateGraphics()
+                        try { $curDpi = [Math]::Max(1.0, [double]$gg.DpiX / 96.0) } finally { $gg.Dispose() }
+                    } catch {}
+                    $mMinW = [int][Math]::Min(($mWa.Width - 24), [Math]::Round(780 * $curDpi))
+                    $mMinH = [int][Math]::Min(($mWa.Height - 24), [Math]::Round(520 * $curDpi))
+                    if ($fForm.MinimumSize.Width -gt $mMinW -or $fForm.MinimumSize.Height -gt $mMinH) {
+                        $fForm.MinimumSize = New-Object Drawing.Size([Math]::Max(320, $mMinW), [Math]::Max(240, $mMinH))
+                    }
+                    if ($fForm.Width -gt $mWa.Width -or $fForm.Height -gt $mWa.Height) {
+                        $fForm.Size = New-Object Drawing.Size([Math]::Min($fForm.Width, $mWa.Width), [Math]::Min($fForm.Height, $mWa.Height))
+                    }
+                } catch {}
+            }.GetNewClosure()
+            $fForm.Add_ResizeEnd($clampFormToMonitor)
 
             $badgeLbl = if ($fDesktopMode -eq 'Live') { 'Desktop Live' } elseif ($fDesktopMode -eq 'Demo') { 'Desktop Demo' } elseif ($fIsLive) { 'Live API' } elseif ($fIsOpenAI) { 'Test OpenAI' } else { 'Tryb Demo' }
             $guardedCalendar = { if ($fState.UnifiedEditor -and -not (& $fState.UnifiedEditor.Leave)) { return }; & $fOpenCalendar }.GetNewClosure()
