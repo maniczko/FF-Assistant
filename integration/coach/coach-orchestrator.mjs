@@ -822,7 +822,8 @@ export class CoachOrchestrator {
       rawAiReport: aiResult?.rawReport || null,
       hasAudio: Boolean(audioMeta),
       pronunciationProfile,
-      previousReport
+      previousReport,
+      aiProvider: aiResult?.provider || activeProvider?.providerName || null
     });
 
     if (reservationId) {

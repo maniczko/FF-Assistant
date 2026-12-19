@@ -3261,7 +3261,7 @@ public static class FfStdoutWakeup {
             $bPay = (@{ client = $cl; query = $qTxt; meetingTitle = $stRef.ActiveMeetingWindowTitle } | ConvertTo-Json -Compress)
             $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($bPay))
             [void](& $fnSend ('notion-brief ' + $opId + ' ' + $b64))
-            $lblSt.Text = 'Przygotowywanie Briefu przed spotkaniem (FF-179)...'
+            $lblSt.Text = 'Przygotowywanie Briefu przed spotkaniem...'
         }.GetNewClosure())
 
         if ($state.UnifiedEditor) { [void](& $state.UnifiedEditor.ShowKnowledge $state.KnowledgeForm) } else { & $state.KnowledgeForm.Show }
@@ -4128,14 +4128,14 @@ public static class FfStdoutWakeup {
                         if ($msg.PSObject.Properties['needsClientPick'] -and $msg.needsClientPick -eq $true) {
                             $Status.Text = 'Brief: wybierz klienta w oknie Wiedza (ochrona przed mieszaniem projektów).'
                         } elseif ($msg.PSObject.Properties['markdown'] -and $msg.markdown) {
-                            $Status.Text = 'Brief przed spotkaniem (FF-179) gotowy.'
+                            $Status.Text = 'Brief przed spotkaniem gotowy.'
                         }
                     }
                 } elseif ($msg.type -eq 'closing.alert') {
                     if (-not $state.Stopping) {
-                        $clTitle = if ($msg.PSObject.Properties['minutesRemaining'] -and $null -ne $msg.minutesRemaining) { 'Domykanie spotkania (T-' + [string]$msg.minutesRemaining + ' min)' } else { 'Domykanie spotkania (FF-188)' }
+                        $clTitle = if ($msg.PSObject.Properties['minutesRemaining'] -and $null -ne $msg.minutesRemaining) { 'Domykanie spotkania (T-' + [string]$msg.minutesRemaining + ' min)' } else { 'Domykanie spotkania' }
                         $clBody = if ($msg.PSObject.Properties['markdown'] -and $msg.markdown) { [string]$msg.markdown } else { [string]$msg.spokenRecap }
-                        $state.LastAnswer = $clBody; $state.LastMarkdown = $clBody; $state.LastCommandId = 'closing'; $state.LastCommandTitle = $clTitle; $state.LastSourceLabel = 'Meeting Closing Assistant (FF-188)'
+                        $state.LastAnswer = $clBody; $state.LastMarkdown = $clBody; $state.LastCommandId = 'closing'; $state.LastCommandTitle = $clTitle; $state.LastSourceLabel = 'Asystent domykania spotkania'
                         & $presentNotice $clTitle $clBody $state.LastSourceLabel $false $false $false 'closing' $false $false @() @()
                         $Status.Text = $clTitle + ' — zaktualizowano pojedynczą kartę (bez przejmowania fokusu).'
                     }

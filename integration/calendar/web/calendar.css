@@ -39,7 +39,20 @@ button,select,input,textarea {
   border:1px solid var(--line);
   border-radius:8px;
   background:var(--card);
-  padding:7px 12px
+  padding:8px 12px
+}
+.ff-icon {
+  display:inline-block;
+  vertical-align:middle;
+  flex-shrink:0
+}
+button svg,.calendar-settings summary svg,.nav-link svg {
+  vertical-align:-2px
+}
+.nav-link {
+  display:inline-flex;
+  align-items:center;
+  gap:6px
 }
 button {
   cursor:pointer;
@@ -66,7 +79,7 @@ header,.heading,.tools,.brand,.bar,.rangebar,.navigation,nav,footer,.asidehead,.
 }
 header {
   justify-content:space-between;
-  padding:7px clamp(16px,3vw,48px);
+  padding:8px clamp(16px,3vw,48px);
   background:var(--card);
   border-bottom:1px solid var(--line)
 }
@@ -92,23 +105,26 @@ header {
 }
 .calendar-settings summary {
   cursor:pointer;
-  padding:5px 8px;
-  border-radius:8px
+  padding:4px 8px;
+  border-radius:8px;
+  display:inline-flex;
+  align-items:center;
+  gap:6px
 }
 .settings-card {
   position:absolute;
   z-index:2;
   right:0;
   min-width:max-content;
-  margin-top:3px;
-  padding:6px;
+  margin-top:4px;
+  padding:8px;
   border:1px solid var(--line);
-  border-radius:10px;
+  border-radius:12px;
   background:var(--card);
   box-shadow:var(--shadow)
 }
 main {
-  padding:14px clamp(16px,3vw,48px) 20px;
+  padding:16px clamp(16px,3vw,48px) 20px;
   max-width:1840px;
   margin:auto
 }
@@ -184,10 +200,10 @@ p#status[data-error=true] {
   flex-wrap:wrap
 }
 .navigation {
-  gap:5px
+  gap:4px
 }
 .navigation h2 {
-  margin:0 14px 0 7px;
+  margin:0 16px 0 8px;
   font-size:20px;
   letter-spacing:-.025em
 }
@@ -195,18 +211,18 @@ p#status[data-error=true] {
   text-transform:uppercase
 }
 .navigation button {
-  padding:5px 10px
+  padding:6px 12px
 }
 .navigation #prev,.navigation #next {
-  font-size:20px;
-  line-height:1.1
+  font-size:16px;
+  line-height:1.2
 }
 nav {
-  gap:3px;
-  padding:3px;
+  gap:4px;
+  padding:4px;
   border:1px solid var(--line);
   background:var(--card);
-  border-radius:10px
+  border-radius:12px
 }
 nav button {
   border:0
@@ -219,7 +235,7 @@ nav button {
 #canvas,aside {
   background:var(--card);
   border:1px solid var(--line);
-  border-radius:14px;
+  border-radius:12px;
   box-shadow:var(--shadow)
 }
 #canvas {
@@ -405,7 +421,7 @@ footer {
 }
 dialog {
   border:1px solid var(--line);
-  border-radius:16px;
+  border-radius:12px;
   padding:24px;
   background:var(--card);
   color:var(--ink);
@@ -416,7 +432,12 @@ dialog::backdrop {
   background:#12101e80
 }
 .dismiss {
-  float:right
+  float:right;
+  padding:6px 8px;
+  border-radius:8px;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center
 }
 textarea {
   width:100%;

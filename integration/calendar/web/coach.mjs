@@ -459,9 +459,9 @@ async function addRewriteToSm2({ category = 'client_simulation', prompt, referen
       referenceAnswer,
       sourceReportId: reportId || null
     });
-    showToast(res.added ? 'Dodano kartę do talii SM-2 (Training Center).' : 'Ta karta jest już w Twojej talii SM-2.');
+    showToast(res.added ? 'Dodano kartę do talii powtórek (Trening).' : 'Ta karta jest już w Twojej talii powtórek.');
   } catch (err) {
-    showToast(`Błąd zapisu karty SM-2: ${err.message}`);
+    showToast(`Błąd zapisu karty: ${formatCoachError(err.message)}`);
   }
 }
 
@@ -536,7 +536,7 @@ function renderWallet(wallet) {
   if (!wallet) return;
   $('walletBalance').textContent = `$${Number(wallet.availableForCoachUsd ?? 0).toFixed(2)}`;
   const pausedTxt = wallet.pausedReason ? ` · PAUZA: ${wallet.pausedReason}` : '';
-  $('walletReserve').textContent = `Rezerwa Live P0: $${Number(wallet.hardFloorReserveUsd ?? 2.5).toFixed(2)} · Łącznie: $${Number(wallet.availableTotalUsd ?? 0).toFixed(2)}${pausedTxt}`;
+  $('walletReserve').textContent = `Rezerwa asystenta na żywo: $${Number(wallet.hardFloorReserveUsd ?? 2.5).toFixed(2)} · Łącznie: $${Number(wallet.availableTotalUsd ?? 0).toFixed(2)}${pausedTxt}`;
 }
 
 function buildReportPicker(data, body) {
@@ -586,6 +586,11 @@ function parseDim(raw) {
   return { score: Number.isFinite(n) ? n : null, evidenceQuote: '', assessment: '' };
 }
 
+function renderSimulationBanner(rep, body) {
+  if (!rep?.isSimulation) return;
+  body.append(el('div', 'Tryb podglądu offline (bez płatnego AI OpenAI): oceny komunikacji mają charakter poglądowy, a pomiary głosu pochodzą wyłącznie z lokalnego pliku audio.', 'diag-box'));
+}
+
 function renderDashboard(data, body) {
   const queueCard = buildPostMeetingQueueSection(data);
   if (queueCard) body.append(queueCard);
@@ -594,17 +599,23 @@ function renderDashboard(data, body) {
     const kpis = el('div', '', 'kpi-grid');
     for (const [label, val] of [
       ['Raporty w profilu', String(data.reportCount ?? 0)],
-      ['Do ćwiczeń SM-2', `${data.duePlan?.dueTotalCount ?? 0} (${data.duePlan?.selectedMinutes ?? 0} min)`]
+      ['Do powtórek', `${data.duePlan?.dueTotalCount ?? 0} (${data.duePlan?.selectedMinutes ?? 0} min)`]
     ]) {
       const c = el('div', '', 'kpi-card');
       c.append(el('div', label, 'wallet-title'), el('div', String(val), 'kpi-value'));
       kpis.append(c);
     }
     body.append(kpis);
-    body.append(cardSection('Brak raportów w profilu', el('p', 'Przejdź do Audio Library & Import, aby przeanalizować wybrane nagranie lub transkrypcję.', 'muted-text')));
+    const goRec = el('button', 'Przejdź do Nagrań →', 'btn-accent');
+    goRec.onclick = () => void loadView('audio_library');
+    body.append(cardSection('Brak raportów w profilu',
+      el('p', 'Przejdź do zakładki „Nagrania”, aby przeanalizować wybrane nagranie lub transkrypcję.', 'muted-text'),
+      goRec
+    ));
     return;
   }
 
+  renderSimulationBanner(rep, body);
   buildAudioPlayerBar(data, body);
 
   const curExec = Number(rep.executiveCoach?.overallScore);
@@ -615,7 +626,7 @@ function renderDashboard(data, body) {
 
   const dims = rep.executiveCoach?.dimensions || {};
   const dimLabels = {
-    clarity: 'Clarowość',
+    clarity: 'Klarowność',
     conciseness: 'Zwięzłość',
     executivePresence: 'Executive Presence',
     decisionCommunication: 'Decyzje'
@@ -644,7 +655,7 @@ function renderDashboard(data, body) {
   // KPI 2: Najniższy wymiar lub Do ćwiczeń
   const k2 = el('div', '', 'kpi-card');
   k2.append(
-    el('div', lowestDim ? 'Najsłabszy wymiar' : 'Do ćwiczeń SM-2', 'wallet-title'),
+    el('div', lowestDim ? 'Najsłabszy wymiar' : 'Do powtórek', 'wallet-title'),
     el('div', lowestDim ? `${lowestDim[1]} / 5` : `${data.duePlan?.dueTotalCount ?? 0} kart`, 'kpi-value'),
     el('div', lowestDim ? (dimLabels[lowestDim[0]] || lowestDim[0]) : `${data.duePlan?.selectedMinutes ?? 0} min na dziś`, 'muted-text')
   );
@@ -661,11 +672,11 @@ function renderDashboard(data, body) {
   );
   kpis.append(k3);
 
-  // KPI 4: Skuteczność spotkania + SM-2
+  // KPI 4: Skuteczność spotkania + ćwiczenia
   const k4 = el('div', '', 'kpi-card');
   k4.append(
     el('div', 'Skuteczność i trening', 'wallet-title'),
-    el('div', `${perf.overallScore ?? '?'}/5 · ${data.duePlan?.dueTotalCount ?? 0} SM-2`, 'kpi-value'),
+    el('div', `${perf.overallScore ?? '?'} / 5 · ${data.duePlan?.dueTotalCount ?? 0} ćwiczeń`, 'kpi-value'),
     el('div', `Straty czasu: ${perf.estimatedWasteCostPln ?? 0} PLN (140 PLN/h)`, 'muted-text')
   );
   kpis.append(k4);
@@ -714,7 +725,7 @@ function renderDashboard(data, body) {
       playBtn.onclick = () => playAtSeconds(Math.round(topRewrite.timestampMs / 1000));
       lBtns.append(playBtn);
     }
-    const smBtn = el('button', '+ Przećwicz w SM-2', 'mini-btn btn-accent');
+    const smBtn = el('button', '+ Dodaj do ćwiczeń', 'mini-btn btn-accent');
     smBtn.onclick = () => addRewriteToSm2({
       category: 'bluf_summary',
       prompt: `Zastąp wypowiedź z ${tsLabel || 'spotkania'} w formacie ${topRewrite.framework || 'BLUF'}: "${topRewrite.originalUtterance}"`,
@@ -774,7 +785,7 @@ function renderDashboard(data, body) {
       targetDurationSec: ds.targetDurationSec || 35,
       recordId: data.activeRecordId
     });
-    const goTrain = el('button', `Talia SM-2 (${data.duePlan?.dueTotalCount ?? 0} kart)`, 'btn-accent mini-btn');
+    const goTrain = el('button', `Talia ćwiczeń (${data.duePlan?.dueTotalCount ?? 0} kart)`, 'btn-accent mini-btn');
     goTrain.onclick = () => void loadView('training_center');
     row.append(goAb, goTrain);
     drillBox.append(row);
@@ -878,7 +889,7 @@ function buildNotionSyncSection(data, body) {
   };
 
   box.append(el('label', 'Docelowa strona / baza Notion (izolowana per profil):'), targetSel, customInput, btnRow, previewBox, cPrevLbl, cRecLbl, cAiLbl);
-  body.append(cardSection('Opcjonalna synchronizacja podsumowania z Notion (FF-221)', box));
+  body.append(cardSection('Opcjonalna synchronizacja podsumowania z Notion', box));
 }
 
 function renderMeetingReview(data, body) {
@@ -919,7 +930,7 @@ function renderMeetingReview(data, body) {
   const rmParts = [];
   if (perf.blufLatencyAvgSec !== null && perf.blufLatencyAvgSec !== undefined) rmParts.push(`BLUF latency: śr. ${perf.blufLatencyAvgSec} s`);
   if (rm.talkSharePct !== null && rm.talkSharePct !== undefined) rmParts.push(`Udział mowy (Talk/Listen): ${rm.talkSharePct}%`);
-  if (rm.hedgingPer100Words !== undefined) rmParts.push(`Wata / 100 słów: ${rm.hedgingPer100Words}`);
+  if (rm.hedgingPer100Words !== undefined) rmParts.push(`Wypełniacze / 100 słów: ${rm.hedgingPer100Words}`);
   if (rm.openQuestionCount !== undefined) rmParts.push(`Pytania otwarte: ${rm.openQuestionCount}`);
   if (rm.longestMonologueSec) rmParts.push(`Najdłuższy monolog: ${rm.longestMonologueSec} s`);
   if (rmParts.length) {
@@ -985,6 +996,7 @@ function renderVoiceCoach(data, body) {
     body.append(cardSection('Voice Coach niedostępny', el('p', `Powód: ${vc?.unavailableReason || 'brak toru audio (tryb tekstowy/PDF)'}. System nie generuje ocen akustycznych bez audio.`, 'muted-text')));
     return;
   }
+  renderSimulationBanner(data.latestReport, body);
   buildAudioPlayerBar(data, body);
   const obj = vc.objectiveMeasurements || {};
   const subj = vc.subjectiveObservations || {};
@@ -1098,7 +1110,7 @@ function renderVoiceCoach(data, body) {
   if (subj.timbreSummary) {
     timbreChildren.push(el('div', `${subj.timbreScore ? `Ocena barwy: ${subj.timbreScore}/5 · ` : ''}${subj.timbreSummary}`, obj.qualityGrade === 'poor' ? 'diag-box' : 'tip-box'));
   }
-  body.append(cardSection('Barwa, rezonans i stabilność głosu (FF-240)', ...timbreChildren));
+  body.append(cardSection('Barwa, rezonans i stabilność głosu', ...timbreChildren));
 
   // Zero-cost A/B Rehearsal Lab
   const recKey = data.activeRecordId || 'latest';
@@ -1283,8 +1295,11 @@ function renderVoiceCoach(data, body) {
       notesWrap.append(card);
     }
   }
-  body.append(cardSection('Ocena AI emisji głosu — oś czasu (Astra Audio, skala 1–5)',
-    el('p', `Dykcja: ${subj.dictionScore ?? 'n/a'}/5 · Intonacja: ${subj.intonationScore ?? 'n/a'}/5 · Energia końcówek: ${subj.sentenceEndingsQualityScore ?? 'n/a'}/5`),
+  const voiceSectionTitle = data.latestReport?.isSimulation
+    ? 'Ocena emisji głosu — tryb podglądu lokalnego (brak AI Astra Audio)'
+    : 'Ocena AI emisji głosu — oś czasu (Astra Audio, skala 1–5)';
+  body.append(cardSection(voiceSectionTitle,
+    el('p', `Dykcja: ${subj.dictionScore ?? 'n/a'}${subj.dictionScore != null ? '/5' : ''} · Intonacja: ${subj.intonationScore ?? 'n/a'}${subj.intonationScore != null ? '/5' : ''} · Energia końcówek: ${subj.sentenceEndingsQualityScore ?? 'n/a'}${subj.sentenceEndingsQualityScore != null ? '/5' : ''}`),
     notesWrap,
     el('p', 'Analiza obejmuje wyłącznie parametry emisji głosu — zero diagnoz medycznych i zero karania akcentu narodowego.', 'muted-text')
   ));
@@ -1296,12 +1311,13 @@ function renderExecutiveCoach(data, body) {
     body.append(cardSection('Executive Coach', el('p', 'Brak raportu Executive.', 'muted-text')));
     return;
   }
+  renderSimulationBanner(data.latestReport, body);
   buildAudioPlayerBar(data, body);
 
   const dims = ex.dimensions || {};
   const dimGrid = el('div', '', 'dim-list');
   for (const [key, label] of [
-    ['clarity', 'Clarowość przekazu'],
+    ['clarity', 'Klarowność przekazu'],
     ['conciseness', 'Zwięzłość'],
     ['executivePresence', 'Executive Presence'],
     ['decisionCommunication', 'Komunikacja decyzji']
@@ -1327,7 +1343,7 @@ function renderExecutiveCoach(data, body) {
   const exMeta = [];
   if (perf.blufLatencyAvgSec !== null && perf.blufLatencyAvgSec !== undefined) exMeta.push(`BLUF latency: ${perf.blufLatencyAvgSec} s`);
   if (rm.talkSharePct !== null && rm.talkSharePct !== undefined) exMeta.push(`Talk/Listen: ${rm.talkSharePct}%`);
-  if (rm.hedgingPer100Words !== undefined) exMeta.push(`Wata/100 słów: ${rm.hedgingPer100Words}`);
+  if (rm.hedgingPer100Words !== undefined) exMeta.push(`Wypełniacze/100 słów: ${rm.hedgingPer100Words}`);
   if (exMeta.length) execHeaderChildren.push(el('p', exMeta.join(' · '), 'muted-text'));
   if (ex.dominantHabit?.name) {
     execHeaderChildren.push(el('div', `Główny nawyk do przepracowania${ex.dominantHabit.count ? ` (${ex.dominantHabit.count}x)` : ''}: ${ex.dominantHabit.name}${ex.dominantHabit.weeklyRule ? ` — Reguła: ${ex.dominantHabit.weeklyRule}` : ''}`, 'diag-box'));
@@ -1375,7 +1391,7 @@ function renderExecutiveCoach(data, body) {
       recordId: data.activeRecordId
     });
     cardActions.append(tryBtn);
-    const sBtn = el('button', '+ Karta SM-2', 'mini-btn btn-accent');
+    const sBtn = el('button', '+ Do ćwiczeń', 'mini-btn btn-accent');
     sBtn.onclick = () => addRewriteToSm2({
       category: 'client_simulation',
       prompt: `Powiedz w stylu ${rw.framework || 'BLUF'} zamiast: "${rw.originalUtterance}"`,
@@ -1424,7 +1440,7 @@ function renderEnglishCoach(data, body) {
     ruleWrap.append(el('span', it.grammarRule || 'Business English', 'wallet-title'));
     if (it.asrSuspect) ruleWrap.append(' ', el('span', 'Możliwy błąd ASR', 'gate-badge gate-warn'));
     hdr.append(ruleWrap);
-    const sBtn = el('button', '+ Karta SM-2', 'mini-btn btn-accent');
+    const sBtn = el('button', '+ Do ćwiczeń', 'mini-btn btn-accent');
     sBtn.onclick = () => addRewriteToSm2({
       category: 'english_grammar',
       prompt: it.drillExercise || `Popraw i powiedz w wersji Executive: "${it.originalUtterance}"`,
@@ -1861,7 +1877,7 @@ function renderTrainingCenter(data, body) {
 
   const due = data.duePlan || { dueTotalCount: 0, selectedMinutes: 0, exercises: [] };
   const wrap = el('div');
-  wrap.append(el('p', `Zaplanowane na dziś: ${due.exercises.length} z ${due.dueTotalCount} zaległych ćwiczeń (${due.selectedMinutes} min, SM-2).`, 'muted-text'));
+  wrap.append(el('p', `Zaplanowane na dziś: ${due.exercises.length} z ${due.dueTotalCount} zaległych ćwiczeń (${due.selectedMinutes} min).`, 'muted-text'));
   if (!due.exercises.length) {
     wrap.append(el('p', 'Wszystkie dzisiejsze ćwiczenia wykonane!'));
   }
@@ -1877,7 +1893,7 @@ function renderTrainingCenter(data, body) {
     const btnRow = el('div', '', 'btn-row');
     const drillBtn = el('button', 'Przećwicz A/B', 'mini-btn');
     drillBtn.onclick = () => launchAbTrainingFromReport({
-      title: `Karta SM-2 (${ex.category})`,
+      title: `Ćwiczenie (${ex.category})`,
       prompt: ex.prompt,
       referenceExcerpt: ex.referenceExcerpt || ex.referenceAnswer || '',
       passCriteria: ex.passCriteria || '',
@@ -1889,7 +1905,7 @@ function renderTrainingCenter(data, body) {
       const b = el('button', label, q >= 4 ? 'btn-accent' : '');
       b.onclick = async () => {
         await coachApi({ action: 'review_training_card', profileId: $('profileSelect').value, cardId: ex.cardId, quality: q });
-        showToast(`Zapisano ocenę SM-2 (${q}/5).`);
+        showToast(`Zapisano ocenę ćwiczenia (${q}/5).`);
         void loadView(currentView);
       };
       btnRow.append(b);
@@ -2580,13 +2596,13 @@ function renderAudioLibrary(data, body) {
 }
 
 function renderSettings(data, body) {
-  body.append(cardSection('Bezpieczeństwo, izolacja i RODO',
-    el('p', `Aktywny profil izolacji: ${data.profileId}`),
+  body.append(cardSection('Bezpieczeństwo i izolacja profili',
+    el('p', `Aktywny profil: ${data.profileId}`),
     bulletList([
-      'Szyfrowanie AES-256-GCM z osobnym kluczem HKDF per organizacja (OneDynamics / Alfavox / Prywatne).',
-      'OpenAI Responses API z parametrem store: false oraz retencją plików tymczasowych 0/7 dni.',
+      'Szyfrowanie AES-256-GCM z osobnym kluczem dla każdej organizacji (OneDynamics / Alfavox / Prywatne).',
+      'OpenAI API bez zapisywania danych w historii modelu oraz automatyczne usuwanie plików po 0/7 dniach.',
       'Blokada eksportu danych służbowych (OneDynamics/Alfavox) do prywatnych dysków i Notion bez zgody.',
-      'Ochrona portfela: rezerwa $2.50 zastrzeżona dla Live Assistant P0, automatyczny backfill 151 MP3 z Drive wyłączony.'
+      'Ochrona portfela: rezerwa $2.50 zastrzeżona dla asystenta na żywo, automatyczne pobieranie archiwum MP3 wyłączone.'
     ], '')
   ));
 
@@ -2713,15 +2729,20 @@ function renderSettings(data, body) {
   };
   const oaStatusRow = el('div');
   oaStatusRow.append(oaStatusBadge);
-  driveBox.append(
-    el('div', 'Ścieżka A (0-config, bez Google Cloud): Lokalny folder Google Drive / Fireflies / WASAPI', 'wallet-title'),
-    detectLocalBtn,
-    detectInfo,
-    el('div', 'Ścieżka B (opcjonalnie): Jednorazowe logowanie Google Drive OAuth (drive.readonly + AES-GCM refresh token):', 'wallet-title'),
+  const advOauth = el('details', '', 'adv-details');
+  advOauth.append(
+    el('summary', 'Opcjonalne: własne poświadczenia Google Cloud (OAuth)'),
+    el('div', 'Jednorazowe logowanie Google Drive (tylko odczyt):', 'wallet-title'),
     oaStatusRow,
     cidInput,
     csecInput,
-    oaBtnRow,
+    oaBtnRow
+  );
+  driveBox.append(
+    el('div', 'Zalecane (bez konfiguracji chmury): Lokalny folder Google Drive / Fireflies / WASAPI', 'wallet-title'),
+    detectLocalBtn,
+    detectInfo,
+    advOauth,
     el('div', 'Aktywnie skanowane foldery MP3/WAV:', 'wallet-title'),
     detectedList,
     customWrap,
@@ -2743,7 +2764,7 @@ function renderSettings(data, body) {
   const recState = data.recordingStatus?.recording
     ? `Aktywne nagrywanie (profil: ${data.recordingStatus.activeProfileId})`
     : (data.recordingStatus?.lastTrainingWavPath ? `Ostatnie nagranie gotowe: ${data.recordingStatus.lastTrainingWavPath}` : 'Brak aktywnego nagrania treningowego.');
-  const cliCmd = `powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -File "C:\\workspace\\FF-Coach-work\\scripts\\Invoke-CoachStreamDeck.ps1" -Action start_daily_drill -Profile ${data.profileId}`;
+  const cliCmd = `powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -File "<katalog-FF-Assistant>\\scripts\\Invoke-CoachStreamDeck.ps1" -Action start_daily_drill -Profile ${data.profileId}`;
   const cliBox = el('pre', `Komenda dla Elgato Stream Deck MK.2 (System -> Open):\n${cliCmd}\n\nDostępne -Action: start_training | stop_recording | analyze_last_meeting | analyze_last_utterance | show_top_feedback | start_daily_drill\n(Dla nagrywania/analizy dopisz: -Consent -CloudAiAuthorized)`, 'quote-box');
   cliBox.style.whiteSpace = 'pre-wrap';
   const genSdBtn = el('button', 'Wygeneruj 6 gotowych skrótów .cmd dla Stream Decka', 'btn-accent');
@@ -2781,46 +2802,46 @@ function renderApiUsage(data, body) {
   }
   tbl.append(thead, tbody);
 
-  body.append(cardSection('Stan współdzielonego portfela $10 USD',
-    el('p', `Początkowy + dopłaty: $${Number(w.initialUsd ?? 10).toFixed(4)} · Wydane Coach: $${Number(w.spentUsd ?? 0).toFixed(4)} · Wydane Live P0: $${Number(w.liveSpentUsd ?? 0).toFixed(4)}`),
-    el('p', `Zarezerwowane w locie: $${Number(w.heldUsd ?? 0).toFixed(4)} · Pozostały limit PoC ($2.00): $${Number(w.pocRemainingUsd ?? 2).toFixed(4)}`)
+  body.append(cardSection('Stan współdzielonego portfela ($10 USD)',
+    el('p', `Początkowy + dopłaty: $${Number(w.initialUsd ?? 10).toFixed(2)} · Wydane Coach: $${Number(w.spentUsd ?? 0).toFixed(4)} · Wydane Asystent na żywo: $${Number(w.liveSpentUsd ?? 0).toFixed(4)}`),
+    el('p', `Zarezerwowane w locie: $${Number(w.heldUsd ?? 0).toFixed(4)} · Pozostały limit testowy ($2.00): $${Number(w.pocRemainingUsd ?? 2).toFixed(2)}`)
   ));
   body.append(cardSection('Katalog modeli i stawek OpenAI', tbl));
 
-  // FF-234 20-Sample Benchmark & Calibration Gate
+  // Kalibracja jakości (20 próbek)
   const bWrap = el('div', '', 'form-stack');
   const bCloudChk = el('input'); bCloudChk.type = 'checkbox';
   const bCloudLbl = el('label', '', 'form-inline');
-  bCloudLbl.append(bCloudChk, el('span', 'Zgoda na płatny benchmark PoC w chmurze (20 próbek, limit twardy $2.00)'));
+  bCloudLbl.append(bCloudChk, el('span', 'Zgoda na płatną kalibrację jakości w chmurze (20 próbek, limit twardy $2.00)'));
   const bBtns = el('div', '', 'btn-row');
-  const bOfflineBtn = el('button', 'Uruchom benchmark offline 20 próbek ($0.00)', 'btn-accent');
-  const bCloudBtn = el('button', 'Kalibracja PoC w chmurze (max $2.00)');
+  const bOfflineBtn = el('button', 'Uruchom test offline 20 próbek ($0.00)', 'btn-accent');
+  const bCloudBtn = el('button', 'Kalibracja w chmurze (max $2.00)');
   bOfflineBtn.onclick = async () => {
     bOfflineBtn.disabled = true;
     try {
       const res = await coachApi({ action: 'run_benchmark', profileId: $('profileSelect').value, useCloudAi: false });
       if (res.ok) {
-        showToast('Benchmark offline (20 próbek PL/EN) zakończony.');
+        showToast('Test offline (20 próbek PL/EN) zakończony.');
         void loadView('api_usage');
       }
     } finally { bOfflineBtn.disabled = false; }
   };
   bCloudBtn.onclick = async () => {
     if (!bCloudChk.checked) {
-      showToast('Zaznacz zgodę na płatny benchmark PoC w chmurze.');
+      showToast('Zaznacz zgodę na płatną kalibrację jakości w chmurze.');
       return;
     }
     bCloudBtn.disabled = true;
     try {
       const res = await coachApi({ action: 'run_benchmark', profileId: $('profileSelect').value, useCloudAi: true, cloudAiAuthorized: true });
       if (res.ok) {
-        showToast('Kalibracja PoC w chmurze zakończona.');
+        showToast('Kalibracja jakości w chmurze zakończona.');
         void loadView('api_usage');
       } else {
-        showToast(`Wstrzymano: ${res.reason}`);
+        showToast(`Wstrzymano: ${formatCoachError(res.reason)}`);
       }
     } catch (err) {
-      showToast(`Błąd kalibracji: ${err.message}`);
+      showToast(`Błąd kalibracji: ${formatCoachError(err.message)}`);
     } finally { bCloudBtn.disabled = false; }
   };
   bBtns.append(bOfflineBtn, bCloudBtn);
@@ -2860,7 +2881,7 @@ function renderApiUsage(data, body) {
     bTbl.append(btHead, btBody);
     bWrap.append(bTbl);
   }
-  body.append(cardSection('Kalibracja jakości i bramki Go/No-Go (FF-234 · 20 próbek PL/EN)', bWrap));
+  body.append(cardSection('Kalibracja jakości i weryfikacja modeli (20 próbek PL/EN)', bWrap));
 }
 
 // FF-256 / REQ-VC31: 12-week voice programme, daily session, checkpoints and station checklist.
@@ -3387,7 +3408,7 @@ async function loadView(view) {
         : localStorage.getItem('ff-coach-theme');
       if (!savedTheme && !isEmbedded && data.coachSettings?.uiTheme) applyTheme(data.coachSettings.uiTheme);
     } catch {}
-    $('isolationBadge').textContent = `Izolacja AES-GCM: ${profileId}`;
+    $('isolationBadge').textContent = `Profil chroniony: ${profileId}`;
     body.replaceChildren();
     if (REPORT_PICKER_VIEWS.has(view)) {
       buildReportPicker(data, body);
@@ -3401,7 +3422,10 @@ async function loadView(view) {
       body.classList.add('view-appear');
     }
   } catch (err) {
-    body.textContent = `Nie udało się załadować widoku (${err.message}).`;
+    if ($('walletBalance').textContent === '—') {
+      $('walletReserve').textContent = 'Portfel chwilowo niedostępny';
+    }
+    body.replaceChildren(cardSection('Nie udało się załadować widoku', el('p', formatCoachError(err.message), 'quote-box status-error')));
   }
 }
 

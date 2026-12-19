@@ -268,7 +268,7 @@ function global:New-FfWpfKnowledgeWindow {
       <Button x:Name="KnTabSearchBtn" Style="{StaticResource FfKnPrimaryBtn}" Content="Przegladarka notatek"/>
       <Button x:Name="KnTabConfigBtn" Style="{StaticResource FfKnBtn}" Content="&#x0179;r&#x00F3;d&#x0142;a i bezpiecze&#x0144;stwo"/>
       <Button x:Name="KnToggleCtrl7Btn" Style="{StaticResource FfKnBtn}" Content="Ctrl+Alt+7 + Notion: WYL."/>
-      <Button x:Name="KnBriefBtn" Style="{StaticResource FfKnBtn}" Content="Brief spotkania (FF-179)" Margin="0"/>
+      <Button x:Name="KnBriefBtn" Style="{StaticResource FfKnBtn}" Content="Brief spotkania" Margin="0"/>
     </WrapPanel>
 
     <!-- View 1: Search & Browse -->
@@ -1456,7 +1456,7 @@ function global:New-FfWpfKnowledgeWindow {
 
     if ($null -ne $briefBtn) {
         if (Get-Command Set-FfWpfBtnIconText -CommandType Function -ErrorAction SilentlyContinue) {
-            Set-FfWpfBtnIconText -Button $briefBtn -IconName 'book' -Text 'Brief spotkania (FF-179)' -IconHex '#5830C7' -IconSize 12
+            Set-FfWpfBtnIconText -Button $briefBtn -IconName 'book' -Text 'Brief spotkania' -IconHex '#5830C7' -IconSize 12
         }
         $briefBtn.Add_Click({
             & $setActiveTab 'search'
