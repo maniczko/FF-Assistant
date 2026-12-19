@@ -474,6 +474,7 @@ function formatCoachError(raw) {
     gdrive_rate_limited: 'Google Drive chwilowo ograniczył zapytania — spróbuj za chwilę.',
     audio_processing_failed: 'Nie udało się przekonwertować pliku audio (WMF/WAV). Sprawdź plik lub użyj trybu „Tylko tekst”.',
     speaker_specific_audio_required: 'Nagranie zawiera kilka osób. Przed analizą wybierz i wyodrębnij głos właściwego mówcy albo użyj trybu „Tylko tekst”.',
+    speaker_overlap_requires_manual_review: 'Wypowiedzi mówców nakładają się. Wybierz inny fragment lub użyj trybu „Tylko tekst”.',
     fireflies_key_missing: 'Brak klucza API Fireflies Pro — uzupełnij go w głównym oknie FF Assistant.',
     fireflies_transcript_not_found: 'Nie znaleziono wybranej transkrypcji w Fireflies Pro.',
     openai_api_key_required: 'Brak klucza OpenAI API — skonfiguruj go w FF Assistant.',
