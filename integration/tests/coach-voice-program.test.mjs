@@ -75,7 +75,7 @@ test('FF-256 AC: daily session has exactly 3 elements, 10–15 min, follows the 
   assert.match(none.elements[0].text, /Mapy głosu/);
   assert.equal(none.personalised, false);
 
-  // No stagnation: the same drill is not served 3 sessions in a row, and repeats raise the level.
+  // Rotate exercises, but do not treat recorded practice as a verified pass.
   const served = [];
   for (let d = 1; d <= 6; d += 1) {
     const s = buildDailySession({ state: st, baseline: mapA, now: at(d) });
@@ -86,7 +86,8 @@ test('FF-256 AC: daily session has exactly 3 elements, 10–15 min, follows the 
   for (let i = 1; i < ids.length; i += 1) assert.notEqual(ids[i], ids[i - 1], `no back-to-back drill: ${served.join(' ')}`);
   assert.ok(new Set(ids).size >= 2, served.join(' '));
   assert.ok(ids.filter(x => x === 'breath_costal').length >= 3, `priority drill dominates: ${served.join(' ')}`);
-  assert.ok(served.includes('breath_costal@2'), `levels progress: ${served.join(' ')}`);
+  assert.ok(served.every(x => x.endsWith('@1')), `unverified sessions must not raise levels: ${served.join(' ')}`);
+  assert.ok(st.sessions.every(s => s.evaluation?.status === 'not_evaluated'));
   assert.throws(() => recordProgramSession(st, { exerciseId: 'nope' }), /unknown_program_exercise/);
 
   // Stage 4 picks expression drills for an uptalk priority.
