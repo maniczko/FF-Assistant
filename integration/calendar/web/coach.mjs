@@ -3536,4 +3536,8 @@ if (themeToggleBtn) {
   });
 }
 
+if (window.matchMedia?.('(max-width: 720px)').matches) {
+  $('sdDetails')?.removeAttribute('open');
+}
+
 void loadView('dashboard');

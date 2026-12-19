@@ -1182,7 +1182,7 @@ public static class FfStdoutWakeup {
             $dialog = New-Object Windows.Forms.SaveFileDialog
             try {
                 $dialog.Filter = 'Pomiary JSON (*.json)|*.json'
-                $dialog.FileName = 'FF-041-pomiary.json'
+                $dialog.FileName = 'ff-assistant-pomiary.json'
                 if ($dialog.ShowDialog($Form) -ne 'OK') { return }
                 $json = ConvertTo-Json -InputObject ($LatencySamples.ToArray()) -Depth 3
                 $state.ExportTask = [FfLatencyExport]::Save($dialog.FileName, $json)

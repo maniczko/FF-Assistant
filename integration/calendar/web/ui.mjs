@@ -84,6 +84,14 @@ function render(){
   $('theme').textContent=p.theme==='dark'?'Motyw: ciemny · przełącz na jasny':'Motyw: jasny · przełącz na ciemny';
   document.querySelectorAll('[data-mode]').forEach(b=>{b.classList.toggle('active',b.dataset.mode===p.mode);b.setAttribute('aria-pressed',String(b.dataset.mode===p.mode));});
   const list=filtered(),c=$('canvas');c.replaceChildren();
+  if(!rows.length && status.error==='notion_token_required'){
+    const onboard=el('div','','onboarding-card');
+    onboard.append(
+      el('strong','Połącz spotkania z Notion, aby wypełnić kalendarz'),
+      el('p','Otwórz w głównym oknie FF Assistant zakładkę Wiedza → Źródła i bezpieczeństwo i dodaj token integracji Notion. Po zapisaniu kliknij Odśwież.','muted')
+    );
+    c.append(onboard);
+  }
   const week=p.mode==='week',isList=p.mode==='list';for(const id of ['prev','next','today'])$(id).hidden=isList;
   const period=range(p.day,week?'week':'month');
   $('period').textContent=isList?'Wszystkie spotkania':week?format(period[0],{day:'numeric',month:'short'})+' – '+format(period[1],{day:'numeric',month:'short',year:'numeric'}):format(p.day,{month:'long',year:'numeric'});
@@ -154,7 +162,7 @@ function aiDialog(ids){
   const send=btn('Wyślij do OpenAI',async()=>{send.disabled=true;const wanted=resolveIds();result.replaceChildren(el('p','Odczyt źródeł i analiza…'));
     try{const r=await api('analyze',{ids:wanted,question:q.value,transcript:include.checked});result.replaceChildren(el('p',r.answer,'bodytext'));if(r.shortened)result.append(el('p','Skrócone materiały źródłowe: '+r.shortened,'muted'));r.sources.forEach((s,i)=>{const div=el('div');div.append(link('['+(i+1)+'] '+s.title,s.url));result.append(div);});}
     catch(e){result.textContent=explain(e);}finally{send.disabled=false;}},'accent');
-  function describe(){const list=resolveIds();total.textContent='Do OpenAI trafią fragmenty z '+list.length+' spotkań (chronione limitem dziennym budżetu AI). '+(list.length<=3?rows.filter(m=>list.includes(m.id)).map(m=>m.title).join(' · '):'');send.disabled=!list.length;}
+  function describe(){const list=resolveIds();const overCap=list.length>125;total.textContent=overCap?'Wybrano '+list.length+' spotkań — przekracza limit pojedynczego zapytania (zawęź filtry lub okres).':'Do OpenAI trafią fragmenty z '+list.length+' spotkań (limit 11 300 zn., szacowany maks. koszt: <= $0.01 USD, model gpt-5.4-mini). '+(list.length<=3?rows.filter(m=>list.includes(m.id)).map(m=>m.title).join(' · '):'');send.disabled=!list.length||overCap;}
   scope.onchange=describe;describe();out.append(send,result);
 }
 function indexDialog(){const out=dialog('Indeksowanie treści'),list=filtered();out.append(el('p','Pobierz z Notion notatki i dostępne transkrypcje dla '+list.length+' spotkań po filtrach. Zapisany tekst będzie dostępny w wyszukiwarce offline.'));
