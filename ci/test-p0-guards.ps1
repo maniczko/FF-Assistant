@@ -46,7 +46,7 @@ function Get-FfObservation {
     }
     $wpf=[IO.File]::ReadAllText((Join-Path $root 'apps/desktop-windows-test/WpfNotification.ps1'))
     $interop=[regex]::Matches($wpf,'(?s)public static class FfDwmChromeWin32 \{.*?\r?\n\}')
-    if ($interop.Count -ne 2 -or $interop[0].Value -cne $interop[1].Value) { throw 'Inconsistent window interop' }
+    if ($interop.Count -ne 1) { throw 'Window interop must have exactly one definition' }
     Add-Type -TypeDefinition ("using System; using System.Runtime.InteropServices;" + $interop[0].Value)
     'PASS: offline-only, 5 selector fixtures, 2 restart refusals, C# compilation only'
 } finally {
