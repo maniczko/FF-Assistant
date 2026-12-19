@@ -217,6 +217,17 @@ $mainLauncher = if (Test-Path -LiteralPath (Join-Path $target 'RUN-DESKTOP-ACCEP
 $currentShim = Set-FfCurrentLauncherShim -ProfileRoot $ProfileRoot -MainLauncher $mainLauncher
 
 $defaultProfileRoot = Join-Path $env:LOCALAPPDATA 'FfAssistant-P0'
+$brandIcoFile = ''
+try {
+    $b64Path = Join-Path $target 'apps\desktop-windows-test\brand\ff-assistant.ico.b64'
+    if ([IO.File]::Exists($b64Path)) {
+        if (-not [IO.Directory]::Exists($ProfileRoot)) { [void][IO.Directory]::CreateDirectory($ProfileRoot) }
+        $icoDest = Join-Path $ProfileRoot 'ff-assistant.ico'
+        $icoBytes = [Convert]::FromBase64String([IO.File]::ReadAllText($b64Path))
+        [IO.File]::WriteAllBytes($icoDest, $icoBytes)
+        $brandIcoFile = $icoDest
+    }
+} catch {}
 if ($currentShim -and ($ProfileRoot.TrimEnd('\','/') -ieq $defaultProfileRoot.TrimEnd('\','/'))) {
     try {
         $desktopDir = [Environment]::GetFolderPath('Desktop')
@@ -228,6 +239,7 @@ if ($currentShim -and ($ProfileRoot.TrimEnd('\','/') -ieq $defaultProfileRoot.Tr
                     $sc = $wsh.CreateShortcut($lnkPath)
                     $sc.TargetPath = $currentShim
                     $sc.WorkingDirectory = $target
+                    if ($brandIcoFile -and [IO.File]::Exists($brandIcoFile)) { $sc.IconLocation = ($brandIcoFile + ',0') }
                     $sc.Save()
                 }
             }

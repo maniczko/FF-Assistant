@@ -169,6 +169,36 @@ function global:New-FfBrandDrawingIcon {
 # FF window inherits powershell.exe's identity, so the taskbar shows the
 # PowerShell icon even though the window itself carries the brand icon. Call this
 # before the first window is shown; the taskbar then uses the window's own icon.
+function global:Get-FfBrandIconFilePath {
+    param([string]$ProfileRoot = '')
+    $bytes = Get-FfBrandIconBytes -Kind 'window'
+    if ($null -eq $bytes) { return $null }
+    try {
+        $dir = if (-not [string]::IsNullOrWhiteSpace($ProfileRoot)) {
+            $ProfileRoot
+        } elseif (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+            Join-Path $env:LOCALAPPDATA 'FfAssistant-P0'
+        } else {
+            Join-Path ([IO.Path]::GetTempPath()) 'FfAssistant-P0'
+        }
+        if (-not [IO.Directory]::Exists($dir)) { [void][IO.Directory]::CreateDirectory($dir) }
+        $icoPath = Join-Path $dir 'ff-assistant.ico'
+        $write = $true
+        if ([IO.File]::Exists($icoPath)) {
+            $existing = [IO.File]::ReadAllBytes($icoPath)
+            if ($existing.Length -eq $bytes.Length) {
+                $same = $true
+                for ($i = 0; $i -lt $bytes.Length; $i++) {
+                    if ($existing[$i] -ne $bytes[$i]) { $same = $false; break }
+                }
+                if ($same) { $write = $false }
+            }
+        }
+        if ($write) { [IO.File]::WriteAllBytes($icoPath, $bytes) }
+        return $icoPath
+    } catch { return $null }
+}
+
 $global:FfTaskbarAppId = 'FfAssistant.Desktop.P0'
 
 function global:Initialize-FfAppIdentityInterop {
@@ -178,8 +208,69 @@ function global:Initialize-FfAppIdentityInterop {
 using System;
 using System.Runtime.InteropServices;
 public static class FfAppIdentityWin32 {
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    public struct PROPERTYKEY {
+        public Guid fmtid;
+        public uint pid;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    public struct PROPVARIANT {
+        public ushort vt;
+        public ushort r1;
+        public ushort r2;
+        public ushort r3;
+        public IntPtr ptr;
+        public IntPtr ptr2;
+    }
+    [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IPropertyStore {
+        int GetCount(out uint cProps);
+        int GetAt(uint iProp, out PROPERTYKEY pkey);
+        int GetValue(ref PROPERTYKEY key, out PROPVARIANT pv);
+        int SetValue(ref PROPERTYKEY key, ref PROPVARIANT pv);
+        int Commit();
+    }
     [DllImport("shell32.dll", CharSet=CharSet.Unicode)] public static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
     [DllImport("shell32.dll")] public static extern int GetCurrentProcessExplicitAppUserModelID(out IntPtr appId);
+    [DllImport("shell32.dll")] public static extern int SHGetPropertyStoreForWindow(IntPtr hwnd, ref Guid iid, out IPropertyStore propertyStore);
+    [DllImport("user32.dll", CharSet=CharSet.Auto)] public static extern IntPtr SendMessage(IntPtr hWnd, int Msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll", EntryPoint="SetClassLongPtr", SetLastError=true)] private static extern IntPtr SetClassLongPtr64(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+    [DllImport("user32.dll", EntryPoint="SetClassLong", SetLastError=true)] private static extern uint SetClassLong32(IntPtr hWnd, int nIndex, uint dwNewLong);
+    public static void SetClassIcon(IntPtr hwnd, IntPtr bigIcon, IntPtr smallIcon) {
+        if (hwnd == IntPtr.Zero) return;
+        if (bigIcon != IntPtr.Zero) {
+            SendMessage(hwnd, 0x0080, new IntPtr(1), bigIcon);
+            if (IntPtr.Size == 8) SetClassLongPtr64(hwnd, -14, bigIcon);
+            else SetClassLong32(hwnd, -14, unchecked((uint)bigIcon.ToInt32()));
+        }
+        if (smallIcon != IntPtr.Zero) {
+            SendMessage(hwnd, 0x0080, IntPtr.Zero, smallIcon);
+            if (IntPtr.Size == 8) SetClassLongPtr64(hwnd, -34, smallIcon);
+            else SetClassLong32(hwnd, -34, unchecked((uint)smallIcon.ToInt32()));
+        }
+    }
+    private static void SetProp(IPropertyStore ps, Guid fmtid, uint pid, string val) {
+        if (string.IsNullOrEmpty(val)) return;
+        PROPERTYKEY k = new PROPERTYKEY { fmtid = fmtid, pid = pid };
+        PROPVARIANT pv = new PROPVARIANT { vt = 31, ptr = Marshal.StringToCoTaskMemUni(val) };
+        try { ps.SetValue(ref k, ref pv); } finally { if (pv.ptr != IntPtr.Zero) Marshal.FreeCoTaskMem(pv.ptr); }
+    }
+    public static bool SetWindowIdentity(IntPtr hwnd, string appId, string iconResource, string displayName) {
+        if (hwnd == IntPtr.Zero) return false;
+        try {
+            Guid iid = new Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99");
+            IPropertyStore ps;
+            if (SHGetPropertyStoreForWindow(hwnd, ref iid, out ps) != 0 || ps == null) return false;
+            try {
+                Guid g = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3");
+                SetProp(ps, g, 5, appId);
+                SetProp(ps, g, 3, iconResource);
+                SetProp(ps, g, 4, displayName);
+                ps.Commit();
+                return true;
+            } finally { Marshal.ReleaseComObject(ps); }
+        } catch { return false; }
+    }
     public static string Get() {
         IntPtr p;
         if (GetCurrentProcessExplicitAppUserModelID(out p) != 0 || p == IntPtr.Zero) { return null; }
@@ -200,6 +291,53 @@ function global:Set-FfProcessAppIdentity {
 function global:Get-FfProcessAppIdentity {
     if (-not (Initialize-FfAppIdentityInterop)) { return }
     try { return [FfAppIdentityWin32]::Get() } catch {}
+}
+
+function global:Set-FfWindowTaskbarIdentity {
+    param(
+        [Parameter(Mandatory=$true)][IntPtr]$Handle,
+        [IntPtr]$IconHandle = [IntPtr]::Zero,
+        [string]$AppId = $global:FfTaskbarAppId,
+        [string]$DisplayName = 'FF Assistant'
+    )
+    if ($Handle -eq [IntPtr]::Zero) { return $false }
+    if (-not (Initialize-FfAppIdentityInterop)) { return $false }
+    $icoPath = Get-FfBrandIconFilePath
+    $icoRes = if ($icoPath) { $icoPath + ',0' } else { '' }
+    if ($IconHandle -ne [IntPtr]::Zero) {
+        try { [FfAppIdentityWin32]::SetClassIcon($Handle, $IconHandle, $IconHandle) } catch {}
+    }
+    return [FfAppIdentityWin32]::SetWindowIdentity($Handle, $AppId, $icoRes, $DisplayName)
+}
+
+function global:Set-FfFormBrandIcon {
+    param([Parameter(Mandatory=$true)]$Form)
+    if ($null -eq $Form -or $Form.IsDisposed) { return }
+    if (-not ($Form.Tag -is [hashtable])) { $Form.Tag = @{} }
+    $Form.ShowIcon = $true
+    if (-not $Form.Tag.ContainsKey('FfBrandIconApplied')) {
+        $Form.Tag.FfBrandIconApplied = $true
+        $brandIcon = New-FfBrandDrawingIcon
+        if ($brandIcon) {
+            $Form.Icon = $brandIcon
+            $Form.Add_Disposed({ try { $brandIcon.Dispose() } catch {} }.GetNewClosure())
+        }
+    }
+    if (-not $Form.Tag.ContainsKey('FfTaskbarIdentityHooked')) {
+        $Form.Tag.FfTaskbarIdentityHooked = $true
+        $applyTbId = {
+            try {
+                if ($Form.IsDisposed -or -not $Form.IsHandleCreated) { return }
+                $ih = if ($null -ne $Form.Icon) { $Form.Icon.Handle } else { [IntPtr]::Zero }
+                [void](Set-FfWindowTaskbarIdentity -Handle $Form.Handle -IconHandle $ih)
+            } catch {}
+        }.GetNewClosure()
+        $Form.Add_HandleCreated($applyTbId)
+        if ($Form.IsHandleCreated) { & $applyTbId }
+    } elseif ($Form.IsHandleCreated) {
+        $ih = if ($null -ne $Form.Icon) { $Form.Icon.Handle } else { [IntPtr]::Zero }
+        [void](Set-FfWindowTaskbarIdentity -Handle $Form.Handle -IconHandle $ih)
+    }
 }
 
 function global:Get-FfBrandWpfImage {
@@ -2697,11 +2835,8 @@ public static class FfDwmChromeWin32 {
 }
 '@ -ErrorAction SilentlyContinue
     }
-    $brandIcon = New-FfBrandDrawingIcon
-    if ($brandIcon) {
-        $Form.Icon = $brandIcon
-        $Form.Add_Disposed({ $brandIcon.Dispose() }.GetNewClosure())
-    } else { try {
+    Set-FfFormBrandIcon -Form $Form
+    if ($null -eq $Form.Icon) { try {
         $bmp = New-Object System.Drawing.Bitmap(32, 32)
         $g = [System.Drawing.Graphics]::FromImage($bmp)
         try {
