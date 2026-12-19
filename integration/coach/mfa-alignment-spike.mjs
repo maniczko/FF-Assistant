@@ -237,7 +237,11 @@ export function evaluatePolishStressPlacement(wordInterval, phoneIntervals = [],
   const expectedIndexFromEnd = isAntepenultimateException ? 3 : 2;
   const expectedIndexFromStart = syllableCount - expectedIndexFromEnd;
 
-  if (!Array.isArray(syllableAcoustics) || syllableAcoustics.length !== syllableCount) {
+  const hasValidAcousticEntry = s => Boolean(
+    s && typeof s === 'object' &&
+    ['f0ZScore', 'energyZScore', 'durationZScore'].some(k => typeof s[k] === 'number' && Number.isFinite(s[k]))
+  );
+  if (!Array.isArray(syllableAcoustics) || syllableAcoustics.length !== syllableCount || !syllableAcoustics.every(hasValidAcousticEntry)) {
     return {
       status: 'unobserved_acoustics',
       confidence: 'textgrid_only',
@@ -297,6 +301,6 @@ export function evaluateMfaFeasibilityDecision({
     hostReady,
     corpusValidated,
     readyForProduction: Boolean(hostReady && corpusValidated),
-    decision: corpusValidated ? 'GO_OPTIONAL_MODULE' : 'HOLD_PENDING_HOST_AND_CORPUS_T05'
+    decision: (hostReady && corpusValidated) ? 'GO_OPTIONAL_MODULE' : 'HOLD_PENDING_HOST_AND_CORPUS_T05'
   };
 }

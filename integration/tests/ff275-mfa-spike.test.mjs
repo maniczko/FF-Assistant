@@ -204,4 +204,22 @@ test('FF-275: TextGrid parser rejects empty/malformed bounds and feasibility gat
   });
   assert.equal(postCorpusGo.readyForProduction, true);
   assert.equal(postCorpusGo.decision, 'GO_OPTIONAL_MODULE');
+
+  // Negative checks: empty syllable objects cannot evaluate acoustic stress, and hostReady=false blocks GO
+  const tg = parsePraatTextGrid(SAMPLE_TEXTGRID);
+  const emptyObjs = evaluatePolishStressPlacement(tg.words[1], tg.phones, [{}, {}, {}]);
+  assert.equal(emptyObjs.status, 'unobserved_acoustics');
+  assert.equal(emptyObjs.confidence, 'textgrid_only');
+  assert.equal(emptyObjs.stressMatched, null);
+
+  const missingHostGate = evaluateMfaFeasibilityDecision({
+    hasMfaBinary: false,
+    hasPolishAcousticModel: false,
+    hasPolishDictionary: false,
+    corpusValidationMedianBoundaryMs: 18.5,
+    trainerAgreementRate: 0.91
+  });
+  assert.equal(missingHostGate.hostReady, false);
+  assert.equal(missingHostGate.readyForProduction, false);
+  assert.equal(missingHostGate.decision, 'HOLD_PENDING_HOST_AND_CORPUS_T05');
 });
