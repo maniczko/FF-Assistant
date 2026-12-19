@@ -3,19 +3,11 @@
 # Visual design: dark frosted card, subtle purple accent, formatted bullet/bold text,
 # quick-command switch pills, auto-hide paused on hover, zero focus stealing (WS_EX_NOACTIVATE).
 
-function global:Initialize-FfWpfRuntime {
-    Add-Type -AssemblyName PresentationFramework
-    Add-Type -AssemblyName PresentationCore
-    Add-Type -AssemblyName WindowsBase
-    Add-Type -AssemblyName System.Windows.Forms
-    Add-Type -AssemblyName System.Drawing
-    try { Add-Type -AssemblyName WindowsFormsIntegration } catch {}
-    Register-FfBrandWindowIcon
-
-    if (-not ('FfWpfPopupWin32' -as [type])) {
-        Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
+# All native types of the shell are compiled by one C# compiler run: each separate Add-Type
+# costs about 170 ms at startup.
+function global:Initialize-FfNativeInterop {
+    $sources = [ordered]@{
+        FfWpfPopupWin32 = @'
 public static class FfWpfPopupWin32 {
     public const int GWL_EXSTYLE = -20;
     public const long WS_EX_NOACTIVATE = 0x08000000L;
@@ -49,6 +41,113 @@ public static class FfWpfPopupWin32 {
     }
 }
 '@
+        FfAppIdentityWin32 = @'
+public static class FfAppIdentityWin32 {
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    public struct PROPERTYKEY {
+        public Guid fmtid;
+        public uint pid;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    public struct PROPVARIANT {
+        public ushort vt;
+        public ushort r1;
+        public ushort r2;
+        public ushort r3;
+        public IntPtr ptr;
+        public IntPtr ptr2;
+    }
+    [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IPropertyStore {
+        int GetCount(out uint cProps);
+        int GetAt(uint iProp, out PROPERTYKEY pkey);
+        int GetValue(ref PROPERTYKEY key, out PROPVARIANT pv);
+        int SetValue(ref PROPERTYKEY key, ref PROPVARIANT pv);
+        int Commit();
+    }
+    [DllImport("shell32.dll", CharSet=CharSet.Unicode)] public static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
+    [DllImport("shell32.dll")] public static extern int GetCurrentProcessExplicitAppUserModelID(out IntPtr appId);
+    [DllImport("shell32.dll")] public static extern int SHGetPropertyStoreForWindow(IntPtr hwnd, ref Guid iid, out IPropertyStore propertyStore);
+    [DllImport("user32.dll", CharSet=CharSet.Auto)] public static extern IntPtr SendMessage(IntPtr hWnd, int Msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll", EntryPoint="SetClassLongPtr", SetLastError=true)] private static extern IntPtr SetClassLongPtr64(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+    [DllImport("user32.dll", EntryPoint="SetClassLong", SetLastError=true)] private static extern uint SetClassLong32(IntPtr hWnd, int nIndex, uint dwNewLong);
+    public static void SetClassIcon(IntPtr hwnd, IntPtr bigIcon, IntPtr smallIcon) {
+        if (hwnd == IntPtr.Zero) return;
+        if (bigIcon != IntPtr.Zero) {
+            SendMessage(hwnd, 0x0080, new IntPtr(1), bigIcon);
+            if (IntPtr.Size == 8) SetClassLongPtr64(hwnd, -14, bigIcon);
+            else SetClassLong32(hwnd, -14, unchecked((uint)bigIcon.ToInt32()));
+        }
+        if (smallIcon != IntPtr.Zero) {
+            SendMessage(hwnd, 0x0080, IntPtr.Zero, smallIcon);
+            if (IntPtr.Size == 8) SetClassLongPtr64(hwnd, -34, smallIcon);
+            else SetClassLong32(hwnd, -34, unchecked((uint)smallIcon.ToInt32()));
+        }
+    }
+    private static void SetProp(IPropertyStore ps, Guid fmtid, uint pid, string val) {
+        if (string.IsNullOrEmpty(val)) return;
+        PROPERTYKEY k = new PROPERTYKEY { fmtid = fmtid, pid = pid };
+        PROPVARIANT pv = new PROPVARIANT { vt = 31, ptr = Marshal.StringToCoTaskMemUni(val) };
+        try { ps.SetValue(ref k, ref pv); } finally { if (pv.ptr != IntPtr.Zero) Marshal.FreeCoTaskMem(pv.ptr); }
+    }
+    public static bool SetWindowIdentity(IntPtr hwnd, string appId, string iconResource, string displayName) {
+        if (hwnd == IntPtr.Zero) return false;
+        try {
+            Guid iid = new Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99");
+            IPropertyStore ps;
+            if (SHGetPropertyStoreForWindow(hwnd, ref iid, out ps) != 0 || ps == null) return false;
+            try {
+                Guid g = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3");
+                SetProp(ps, g, 5, appId);
+                SetProp(ps, g, 3, iconResource);
+                SetProp(ps, g, 4, displayName);
+                ps.Commit();
+                return true;
+            } finally { Marshal.ReleaseComObject(ps); }
+        } catch { return false; }
+    }
+    public static string Get() {
+        IntPtr p;
+        if (GetCurrentProcessExplicitAppUserModelID(out p) != 0 || p == IntPtr.Zero) { return null; }
+        try { return Marshal.PtrToStringUni(p); } finally { Marshal.FreeCoTaskMem(p); }
+    }
+}
+'@
+        FfDwmChromeWin32 = @'
+public static class FfDwmChromeWin32 {
+    [DllImport("user32.dll", SetLastError=true)] public static extern bool SetWindowDisplayAffinity(IntPtr hwnd, uint affinity);
+    [DllImport("user32.dll", SetLastError=true)] public static extern bool GetWindowDisplayAffinity(IntPtr hwnd, out uint affinity);
+    public static bool TryExclude(IntPtr hwnd) {
+        uint actual;
+        return SetWindowDisplayAffinity(hwnd, 0x11) && GetWindowDisplayAffinity(hwnd, out actual) && actual == 0x11;
+    }
+    [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int val, int size);
+    [DllImport("user32.dll", SetLastError=true)] public static extern bool DestroyIcon(IntPtr hIcon);
+}
+'@
+    }
+    $missing = @($sources.Keys | Where-Object { -not ($_ -as [type]) })
+    if ($missing.Count -eq 0) { return }
+    $usings = "using System; using System.Runtime.InteropServices;`n"
+    try {
+        Add-Type -TypeDefinition ($usings + (@($missing | ForEach-Object { $sources[$_] }) -join "`n")) -ErrorAction Stop
+    } catch {
+        # One broken definition must not take the others down.
+        foreach ($name in $missing) { try { Add-Type -TypeDefinition ($usings + $sources[$name]) -ErrorAction Stop } catch {} }
+    }
+}
+
+function global:Initialize-FfWpfRuntime {
+    Add-Type -AssemblyName PresentationFramework
+    Add-Type -AssemblyName PresentationCore
+    Add-Type -AssemblyName WindowsBase
+    Add-Type -AssemblyName System.Windows.Forms
+    Add-Type -AssemblyName System.Drawing
+    try { Add-Type -AssemblyName WindowsFormsIntegration } catch {}
+    Register-FfBrandWindowIcon
+
+    if (-not ('FfWpfPopupWin32' -as [type])) {
+        Initialize-FfNativeInterop
     }
 }
 
@@ -203,83 +302,8 @@ $global:FfTaskbarAppId = 'FfAssistant.Desktop.P0'
 
 function global:Initialize-FfAppIdentityInterop {
     if ('FfAppIdentityWin32' -as [type]) { return $true }
-    try {
-        Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-public static class FfAppIdentityWin32 {
-    [StructLayout(LayoutKind.Sequential, Pack = 4)]
-    public struct PROPERTYKEY {
-        public Guid fmtid;
-        public uint pid;
-    }
-    [StructLayout(LayoutKind.Sequential)]
-    public struct PROPVARIANT {
-        public ushort vt;
-        public ushort r1;
-        public ushort r2;
-        public ushort r3;
-        public IntPtr ptr;
-        public IntPtr ptr2;
-    }
-    [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    public interface IPropertyStore {
-        int GetCount(out uint cProps);
-        int GetAt(uint iProp, out PROPERTYKEY pkey);
-        int GetValue(ref PROPERTYKEY key, out PROPVARIANT pv);
-        int SetValue(ref PROPERTYKEY key, ref PROPVARIANT pv);
-        int Commit();
-    }
-    [DllImport("shell32.dll", CharSet=CharSet.Unicode)] public static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
-    [DllImport("shell32.dll")] public static extern int GetCurrentProcessExplicitAppUserModelID(out IntPtr appId);
-    [DllImport("shell32.dll")] public static extern int SHGetPropertyStoreForWindow(IntPtr hwnd, ref Guid iid, out IPropertyStore propertyStore);
-    [DllImport("user32.dll", CharSet=CharSet.Auto)] public static extern IntPtr SendMessage(IntPtr hWnd, int Msg, IntPtr wParam, IntPtr lParam);
-    [DllImport("user32.dll", EntryPoint="SetClassLongPtr", SetLastError=true)] private static extern IntPtr SetClassLongPtr64(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
-    [DllImport("user32.dll", EntryPoint="SetClassLong", SetLastError=true)] private static extern uint SetClassLong32(IntPtr hWnd, int nIndex, uint dwNewLong);
-    public static void SetClassIcon(IntPtr hwnd, IntPtr bigIcon, IntPtr smallIcon) {
-        if (hwnd == IntPtr.Zero) return;
-        if (bigIcon != IntPtr.Zero) {
-            SendMessage(hwnd, 0x0080, new IntPtr(1), bigIcon);
-            if (IntPtr.Size == 8) SetClassLongPtr64(hwnd, -14, bigIcon);
-            else SetClassLong32(hwnd, -14, unchecked((uint)bigIcon.ToInt32()));
-        }
-        if (smallIcon != IntPtr.Zero) {
-            SendMessage(hwnd, 0x0080, IntPtr.Zero, smallIcon);
-            if (IntPtr.Size == 8) SetClassLongPtr64(hwnd, -34, smallIcon);
-            else SetClassLong32(hwnd, -34, unchecked((uint)smallIcon.ToInt32()));
-        }
-    }
-    private static void SetProp(IPropertyStore ps, Guid fmtid, uint pid, string val) {
-        if (string.IsNullOrEmpty(val)) return;
-        PROPERTYKEY k = new PROPERTYKEY { fmtid = fmtid, pid = pid };
-        PROPVARIANT pv = new PROPVARIANT { vt = 31, ptr = Marshal.StringToCoTaskMemUni(val) };
-        try { ps.SetValue(ref k, ref pv); } finally { if (pv.ptr != IntPtr.Zero) Marshal.FreeCoTaskMem(pv.ptr); }
-    }
-    public static bool SetWindowIdentity(IntPtr hwnd, string appId, string iconResource, string displayName) {
-        if (hwnd == IntPtr.Zero) return false;
-        try {
-            Guid iid = new Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99");
-            IPropertyStore ps;
-            if (SHGetPropertyStoreForWindow(hwnd, ref iid, out ps) != 0 || ps == null) return false;
-            try {
-                Guid g = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3");
-                SetProp(ps, g, 5, appId);
-                SetProp(ps, g, 3, iconResource);
-                SetProp(ps, g, 4, displayName);
-                ps.Commit();
-                return true;
-            } finally { Marshal.ReleaseComObject(ps); }
-        } catch { return false; }
-    }
-    public static string Get() {
-        IntPtr p;
-        if (GetCurrentProcessExplicitAppUserModelID(out p) != 0 || p == IntPtr.Zero) { return null; }
-        try { return Marshal.PtrToStringUni(p); } finally { Marshal.FreeCoTaskMem(p); }
-    }
-}
-'@ -ErrorAction Stop
-        return $true
-    } catch { return $false }
+    Initialize-FfNativeInterop
+    return [bool]('FfAppIdentityWin32' -as [type])
 }
 
 function global:Set-FfProcessAppIdentity {
@@ -924,20 +948,7 @@ function global:Set-FfWpfWindowDarkChrome {
     )
     if ($Light) { $CaptionColorRef = 0x00FFFFFF; $TextColorRef = 0x001C1414; $BorderColorRef = 0x00ECE4E4 }
     if (-not ('FfDwmChromeWin32' -as [type])) {
-        Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-public static class FfDwmChromeWin32 {
-    [DllImport("user32.dll", SetLastError=true)] public static extern bool SetWindowDisplayAffinity(IntPtr hwnd, uint affinity);
-    [DllImport("user32.dll", SetLastError=true)] public static extern bool GetWindowDisplayAffinity(IntPtr hwnd, out uint affinity);
-    public static bool TryExclude(IntPtr hwnd) {
-        uint actual;
-        return SetWindowDisplayAffinity(hwnd, 0x11) && GetWindowDisplayAffinity(hwnd, out actual) && actual == 0x11;
-    }
-    [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int val, int size);
-    [DllImport("user32.dll", SetLastError=true)] public static extern bool DestroyIcon(IntPtr hIcon);
-}
-'@ -ErrorAction SilentlyContinue
+        Initialize-FfNativeInterop
     }
     $applyFn = {
         try {
@@ -2820,20 +2831,7 @@ function global:Set-FfWindowDarkChrome {
         $BorderColorRef = 0x00ECE4E4
     }
     if (-not ('FfDwmChromeWin32' -as [type])) {
-        Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-public static class FfDwmChromeWin32 {
-    [DllImport("user32.dll", SetLastError=true)] public static extern bool SetWindowDisplayAffinity(IntPtr hwnd, uint affinity);
-    [DllImport("user32.dll", SetLastError=true)] public static extern bool GetWindowDisplayAffinity(IntPtr hwnd, out uint affinity);
-    public static bool TryExclude(IntPtr hwnd) {
-        uint actual;
-        return SetWindowDisplayAffinity(hwnd, 0x11) && GetWindowDisplayAffinity(hwnd, out actual) && actual == 0x11;
-    }
-    [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int val, int size);
-    [DllImport("user32.dll", SetLastError=true)] public static extern bool DestroyIcon(IntPtr hIcon);
-}
-'@ -ErrorAction SilentlyContinue
+        Initialize-FfNativeInterop
     }
     Set-FfFormBrandIcon -Form $Form
     if ($null -eq $Form.Icon) { try {
