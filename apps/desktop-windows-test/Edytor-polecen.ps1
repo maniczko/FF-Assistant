@@ -363,7 +363,7 @@ $xaml = @'
             </Grid>
 
             <Expander x:Name="FfEdAdvanced" Foreground="#3C3C4C" Margin="0,3,0,10" AutomationProperties.Name="Zaawansowane ustawienia polecenia">
-              <Expander.Header><TextBlock Text="Zaawansowane: model i rola" Foreground="#3C3C4C" FontWeight="SemiBold"/></Expander.Header>
+              <Expander.Header><TextBlock Text="Zaawansowane: model, rola i Live" Foreground="#3C3C4C" FontWeight="SemiBold"/></Expander.Header>
               <StackPanel Margin="0,8,0,0">
                 <!-- Model & Reasoning Effort Row -->
                 <Grid Margin="0,0,0,10">
@@ -415,6 +415,84 @@ $xaml = @'
                     <ComboBoxItem Content="Tech Lead (tech-lead)"/>
                   </ComboBox>
                 </Grid>
+
+                <!-- Live Command Options (FF-104) -->
+                <Grid Margin="0,0,0,10">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="12"/>
+                    <ColumnDefinition Width="*"/>
+                  </Grid.ColumnDefinitions>
+                  <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                  </Grid.RowDefinitions>
+                  <StackPanel Grid.Row="0" Grid.Column="0" Margin="0,0,0,10">
+                    <TextBlock Text="Szczegółowość odpowiedzi" Foreground="#6B6B80" FontSize="12" Margin="0,0,0,4"/>
+                    <ComboBox x:Name="FfEdLength" AutomationProperties.Name="Szczegółowość odpowiedzi">
+                      <ComboBoxItem Tag="standard" Content="Standardowa (standard)"/>
+                      <ComboBoxItem Tag="brief" Content="Krótka (brief)"/>
+                      <ComboBoxItem Tag="detailed" Content="Rozbudowana (detailed)"/>
+                    </ComboBox>
+                  </StackPanel>
+                  <StackPanel Grid.Row="0" Grid.Column="2" Margin="0,0,0,10">
+                    <TextBlock Text="Tryb wyzwolenia (Live)" Foreground="#6B6B80" FontSize="12" Margin="0,0,0,4"/>
+                    <ComboBox x:Name="FfEdTriggerMode" AutomationProperties.Name="Tryb wyzwolenia Live">
+                      <ComboBoxItem Tag="manual" Content="Ręczne — podgląd/skrót (manual)"/>
+                      <ComboBoxItem Tag="oneClick" Content="Jedno kliknięcie (oneClick)"/>
+                    </ComboBox>
+                  </StackPanel>
+                  <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,0,10">
+                    <TextBlock Text="Okno kontekstu Live" Foreground="#6B6B80" FontSize="12" Margin="0,0,0,4"/>
+                    <ComboBox x:Name="FfEdWindowSeconds" AutomationProperties.Name="Okno kontekstu Live">
+                      <ComboBoxItem Tag="" Content="Domyślne sesji"/>
+                      <ComboBoxItem Tag="30" Content="Ostatnie 30 s"/>
+                      <ComboBoxItem Tag="60" Content="Ostatnie 60 s"/>
+                      <ComboBoxItem Tag="120" Content="Ostatnie 120 s"/>
+                    </ComboBox>
+                  </StackPanel>
+                  <StackPanel Grid.Row="1" Grid.Column="2" Margin="0,0,0,10">
+                    <TextBlock Text="Autoukrywanie karty" Foreground="#6B6B80" FontSize="12" Margin="0,0,0,4"/>
+                    <ComboBox x:Name="FfEdAutoHide" AutomationProperties.Name="Autoukrywanie karty">
+                      <ComboBoxItem Tag="14" Content="Domyślne (14 s)"/>
+                      <ComboBoxItem Tag="0" Content="Wyłączone (0 s)"/>
+                      <ComboBoxItem Tag="5" Content="5 s"/>
+                      <ComboBoxItem Tag="10" Content="10 s"/>
+                      <ComboBoxItem Tag="20" Content="20 s"/>
+                      <ComboBoxItem Tag="30" Content="30 s"/>
+                      <ComboBoxItem Tag="60" Content="60 s"/>
+                    </ComboBox>
+                  </StackPanel>
+                  <StackPanel Grid.Row="2" Grid.Column="0">
+                    <TextBlock Text="Cooldown polecenia" Foreground="#6B6B80" FontSize="12" Margin="0,0,0,4"/>
+                    <ComboBox x:Name="FfEdCooldown" AutomationProperties.Name="Cooldown polecenia">
+                      <ComboBoxItem Tag="" Content="Domyślny sesji"/>
+                      <ComboBoxItem Tag="0" Content="0 s (wg minimum sesji)"/>
+                      <ComboBoxItem Tag="5" Content="5 s"/>
+                      <ComboBoxItem Tag="10" Content="10 s"/>
+                      <ComboBoxItem Tag="15" Content="15 s"/>
+                      <ComboBoxItem Tag="30" Content="30 s"/>
+                      <ComboBoxItem Tag="60" Content="60 s"/>
+                      <ComboBoxItem Tag="120" Content="120 s"/>
+                    </ComboBox>
+                  </StackPanel>
+                  <StackPanel Grid.Row="2" Grid.Column="2">
+                    <TextBlock Text="Maks. koszt na zapytanie (USD)" Foreground="#6B6B80" FontSize="12" Margin="0,0,0,4"/>
+                    <ComboBox x:Name="FfEdMaxCost" AutomationProperties.Name="Maksymalny koszt polecenia">
+                      <ComboBoxItem Tag="" Content="Domyślny budżet sesji"/>
+                      <ComboBoxItem Tag="0.01" Content="$0.01"/>
+                      <ComboBoxItem Tag="0.02" Content="$0.02"/>
+                      <ComboBoxItem Tag="0.05" Content="$0.05"/>
+                      <ComboBoxItem Tag="0.1" Content="$0.10"/>
+                      <ComboBoxItem Tag="0.25" Content="$0.25"/>
+                      <ComboBoxItem Tag="0.5" Content="$0.50"/>
+                      <ComboBoxItem Tag="1" Content="$1.00"/>
+                    </ComboBox>
+                  </StackPanel>
+                </Grid>
+
+                <CheckBox x:Name="FfEdAutoAudio" Style="{StaticResource FfEdSwitch}" Content="Auto-audio dla polecenia (opt-in — wymaga zgody audio w sesji)" ToolTip="Domyślnie wyłączone zgodnie z bramką FF-128; odtwarzanie działa wyłącznie po włączeniu audio opt-in na aktywnej sesji." Margin="0,2,0,4"/>
               </StackPanel>
             </Expander>
 
@@ -663,6 +741,13 @@ $modelBox = $wpfRoot.FindName('FfEdModel')
 $modelPh = $wpfRoot.FindName('FfEdModelPh')
 $reasoningBox = $wpfRoot.FindName('FfEdReasoning')
 $roleBox = $wpfRoot.FindName('FfEdRoleBox')
+$lengthBox = $wpfRoot.FindName('FfEdLength')
+$triggerBox = $wpfRoot.FindName('FfEdTriggerMode')
+$windowBox = $wpfRoot.FindName('FfEdWindowSeconds')
+$autoHideBox = $wpfRoot.FindName('FfEdAutoHide')
+$cooldownBox = $wpfRoot.FindName('FfEdCooldown')
+$maxCostBox = $wpfRoot.FindName('FfEdMaxCost')
+$autoAudioChk = $wpfRoot.FindName('FfEdAutoAudio')
 $autoCopyChk = $wpfRoot.FindName('FfEdAutoCopy')
 $useNotionChk = $wpfRoot.FindName('FfEdUseNotion')
 $notionModeBox = $wpfRoot.FindName('FfEdNotionMode')
@@ -787,6 +872,44 @@ $getComboVal = {
     return $fallback
 }.GetNewClosure()
 
+$getComboTag = {
+    param($combo, [string]$fallback = '')
+    if ($null -ne $combo -and $combo.SelectedIndex -ge 0 -and
+        $combo.SelectedItem -is [System.Windows.Controls.ComboBoxItem] -and
+        $null -ne $combo.SelectedItem.Tag) {
+        return [string]$combo.SelectedItem.Tag
+    }
+    return $fallback
+}.GetNewClosure()
+
+$setComboTag = {
+    param($combo, [string]$tagVal, [string]$customLabel = '')
+    if ($null -eq $combo) { return }
+    for ($rm = $combo.Items.Count - 1; $rm -ge 0; $rm--) {
+        $it = $combo.Items[$rm]
+        if ($it -is [System.Windows.Controls.ComboBoxItem] -and $it.Uid -ceq 'ff-custom-tag') {
+            $combo.Items.RemoveAt($rm)
+        }
+    }
+    for ($ci = 0; $ci -lt $combo.Items.Count; $ci++) {
+        $it = $combo.Items[$ci]
+        if ($it -is [System.Windows.Controls.ComboBoxItem] -and [string]$it.Tag -ceq $tagVal) {
+            $combo.SelectedIndex = $ci
+            return
+        }
+    }
+    if ($tagVal) {
+        $cItem = New-Object System.Windows.Controls.ComboBoxItem
+        $cItem.Uid = 'ff-custom-tag'
+        $cItem.Tag = $tagVal
+        $cItem.Content = $(if ($customLabel) { $customLabel } else { $tagVal })
+        [void]$combo.Items.Add($cItem)
+        $combo.SelectedIndex = $combo.Items.Count - 1
+    } else {
+        $combo.SelectedIndex = 0
+    }
+}.GetNewClosure()
+
 $getActionShortcutsDraft = {
     $x1Idx = [Math]::Max(0, [Math]::Min($mouseActionOrder.Count - 1, [int]$mouseX1Box.SelectedIndex))
     $x2Idx = [Math]::Max(0, [Math]::Min($mouseActionOrder.Count - 1, [int]$mouseX2Box.SelectedIndex))
@@ -908,7 +1031,21 @@ $saveFields = {
         $unVal = [bool]$useNotionChk.IsChecked
         $nmVal = & $getComboVal $notionModeBox 'auto'
         $nlVal = [int](& $getComboVal $notionLimitBox '5')
-        foreach ($kv in @{ Profile = $pVal; OutputMode = $oVal; Style = $sVal; Language = $lVal; Role = $rVal; Model = $mVal; ReasoningEffort = $eVal; AutoCopy = $acVal; UseNotion = $unVal; NotionMode = $nmVal; NotionLimit = $nlVal }.GetEnumerator()) {
+        $lenVal = & $getComboTag $lengthBox 'standard'
+        $trigVal = & $getComboTag $triggerBox 'manual'
+        $winStr = & $getComboTag $windowBox ''
+        $winVal = if ($winStr -match '^(30|60|120)$') { [int]$winStr } else { $null }
+        $hideStr = & $getComboTag $autoHideBox '14'
+        $hideInt = 14
+        [void][int]::TryParse($hideStr, [ref]$hideInt)
+        $coolStr = & $getComboTag $cooldownBox ''
+        $coolInt = 0
+        $coolVal = if ($coolStr -ne '' -and [int]::TryParse($coolStr, [ref]$coolInt)) { $coolInt } else { $null }
+        $costStr = & $getComboTag $maxCostBox ''
+        $costDouble = 0.0
+        $costVal = if ($costStr -ne '' -and [double]::TryParse($costStr, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$costDouble) -and $costDouble -gt 0) { [math]::Round($costDouble, 4) } else { $null }
+        $aaVal = [bool]$autoAudioChk.IsChecked
+        foreach ($kv in @{ Profile = $pVal; OutputMode = $oVal; Style = $sVal; Language = $lVal; Length = $lenVal; TriggerMode = $trigVal; WindowSeconds = $winVal; AutoHideSeconds = $hideInt; CooldownSeconds = $coolVal; MaxCostUsd = $costVal; AutoAudio = $aaVal; Role = $rVal; Model = $mVal; ReasoningEffort = $eVal; AutoCopy = $acVal; UseNotion = $unVal; NotionMode = $nmVal; NotionLimit = $nlVal }.GetEnumerator()) {
             if ($null -eq $c.PSObject.Properties[$kv.Key]) { $c | Add-Member -NotePropertyName $kv.Key -NotePropertyValue $kv.Value }
             else { $c.($kv.Key) = $kv.Value }
         }
@@ -943,6 +1080,17 @@ $loadSelected = {
             if ($roleIdx -ge 0) { $roleBox.SelectedIndex = $roleIdx }
             else { $roleBox.SelectedIndex = -1; $roleBox.Text = [string]$c.Role }
             $autoCopyChk.IsChecked = [bool]$c.AutoCopy
+            & $setComboTag $lengthBox ([string]$c.Length) ([string]$c.Length)
+            & $setComboTag $triggerBox ([string]$c.TriggerMode) ([string]$c.TriggerMode)
+            $winTag = if ($null -ne $c.WindowSeconds) { [string]$c.WindowSeconds } else { '' }
+            & $setComboTag $windowBox $winTag $(if ($winTag) { "$winTag s" } else { '' })
+            $hideTag = [string]$c.AutoHideSeconds
+            & $setComboTag $autoHideBox $hideTag ("$hideTag s")
+            $coolTag = if ($null -ne $c.CooldownSeconds) { [string]$c.CooldownSeconds } else { '' }
+            & $setComboTag $cooldownBox $coolTag $(if ($coolTag) { "$coolTag s" } else { '' })
+            $costTag = if ($null -ne $c.MaxCostUsd) { ([double]$c.MaxCostUsd).ToString([System.Globalization.CultureInfo]::InvariantCulture) } else { '' }
+            & $setComboTag $maxCostBox $costTag $(if ($costTag) { "`$$costTag" } else { '' })
+            $autoAudioChk.IsChecked = [bool]$c.AutoAudio
             $useNotionChk.IsChecked = [bool]$c.UseNotion
             $nmi = & $findComboIdx $notionModeBox ([string]$c.NotionMode)
             $notionModeBox.SelectedIndex = if ($nmi -ge 0) { $nmi } else { 0 }
@@ -996,8 +1144,9 @@ $prompt.Add_TextChanged($markDirty)
 $shortcut.Add_TextChanged($markDirty)
 $enabled.Add_Checked($markDirty); $enabled.Add_Unchecked($markDirty)
 $autoCopyChk.Add_Checked($markDirty); $autoCopyChk.Add_Unchecked($markDirty)
+$autoAudioChk.Add_Checked($markDirty); $autoAudioChk.Add_Unchecked($markDirty)
 $useNotionChk.Add_Checked($markDirty); $useNotionChk.Add_Unchecked($markDirty)
-foreach ($cb in @($profileBox, $outBox, $styleBox, $langBox, $modelBox, $reasoningBox, $roleBox, $notionModeBox, $notionLimitBox)) {
+foreach ($cb in @($profileBox, $outBox, $styleBox, $langBox, $modelBox, $reasoningBox, $roleBox, $lengthBox, $triggerBox, $windowBox, $autoHideBox, $cooldownBox, $maxCostBox, $notionModeBox, $notionLimitBox)) {
     $cb.Add_SelectionChanged($markDirty)
 }
 $syncModelPh = {
@@ -1223,6 +1372,10 @@ $duplicate.Add_Click({
         TriggerMode = [string]$src.TriggerMode
         AutoCopy = $false
         AutoHideSeconds = $src.AutoHideSeconds
+        WindowSeconds = $(if ($null -ne $src.PSObject.Properties['WindowSeconds']) { $src.WindowSeconds } else { $null })
+        CooldownSeconds = $(if ($null -ne $src.PSObject.Properties['CooldownSeconds']) { $src.CooldownSeconds } else { $null })
+        MaxCostUsd = $(if ($null -ne $src.PSObject.Properties['MaxCostUsd']) { $src.MaxCostUsd } else { $null })
+        AutoAudio = $false
         UseNotion = $(if ($null -ne $src.PSObject.Properties['UseNotion']) { [bool]$src.UseNotion } else { $false })
         NotionMode = $(if ($null -ne $src.PSObject.Properties['NotionMode'] -and [string]$src.NotionMode) { [string]$src.NotionMode } else { 'auto' })
         NotionLimit = $(if ($null -ne $src.PSObject.Properties['NotionLimit'] -and [int]$src.NotionLimit -gt 0) { [int]$src.NotionLimit } else { 5 })
@@ -1445,6 +1598,13 @@ if ($PassThru) {
         ModelBox = $modelBox
         ReasoningBox = $reasoningBox
         RoleBox = $roleBox
+        LengthBox = $lengthBox
+        TriggerModeBox = $triggerBox
+        WindowSecondsBox = $windowBox
+        AutoHideBox = $autoHideBox
+        CooldownBox = $cooldownBox
+        MaxCostBox = $maxCostBox
+        AutoAudioBox = $autoAudioChk
         AutoCopyBox = $autoCopyChk
         UseNotionBox = $useNotionChk
         NotionModeBox = $notionModeBox

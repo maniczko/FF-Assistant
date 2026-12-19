@@ -73,7 +73,8 @@ function freezeCommand(id, {
   outputMode = 'both', language = 'auto', style = 'plain', length = 'standard',
   triggerMode = 'manual', autoCopy = false, autoHideSeconds = 14, dualOutput = null,
   useNotion = false, notionMode = 'auto', notionLimit = 5, role = 'auto',
-  model = '', reasoningEffort = 'auto', windowSeconds = null
+  model = '', reasoningEffort = 'auto', windowSeconds = null,
+  cooldownSeconds = null, maxCostUsd = null, autoAudio = false
 }) {
   const isExtended = profile === 'extended';
   const normalizedOutputMode = OUTPUT_MODES.has(outputMode) ? outputMode : 'both';
@@ -90,6 +91,10 @@ function freezeCommand(id, {
   const normalizedRole = normalizeCommandRole(role);
   const normalizedModel = typeof model === 'string' ? model.trim() : '';
   const normalizedEffort = normalizeReasoningEffort(reasoningEffort);
+  const normalizedCooldown = Number.isInteger(cooldownSeconds) && cooldownSeconds >= 0 && cooldownSeconds <= 300
+    ? cooldownSeconds : null;
+  const normalizedMaxCost = typeof maxCostUsd === 'number' && Number.isFinite(maxCostUsd) && maxCostUsd > 0 && maxCostUsd <= 5
+    ? Math.round(maxCostUsd * 10000) / 10000 : null;
   return Object.freeze({
     id,
     title,
@@ -109,6 +114,9 @@ function freezeCommand(id, {
     model: normalizedModel,
     reasoningEffort: normalizedEffort,
     ...([30, 60, 120].includes(windowSeconds) ? { windowSeconds } : {}),
+    cooldownSeconds: normalizedCooldown,
+    maxCostUsd: normalizedMaxCost,
+    autoAudio: autoAudio === true,
     ...(typeof dualOutput === 'boolean' ? { dualOutput } : {}),
     maxOutputTokens: maxOutputTokens ?? (isExtended ? 900 : 240),
     maxAnswerChars: maxAnswerChars ?? (isExtended ? 4000 : 500),
@@ -212,6 +220,9 @@ export function createCommandRegistry(entries = []) {
     const rawModel = raw.Model ?? raw.model ?? '';
     const rawEffort = raw.ReasoningEffort ?? raw.reasoningEffort ?? 'auto';
     const rawWindow = raw.WindowSeconds ?? raw.windowSeconds ?? null;
+    const rawCooldown = raw.CooldownSeconds ?? raw.cooldownSeconds ?? null;
+    const rawMaxCost = raw.MaxCostUsd ?? raw.maxCostUsd ?? null;
+    const rawAutoAudio = raw.AutoAudio ?? raw.autoAudio ?? false;
     map[id] = freezeCommand(id, {
       title, instruction, profile,
       outputMode: OUTPUT_MODES.has(rawOutput) ? rawOutput : 'both',
@@ -228,6 +239,9 @@ export function createCommandRegistry(entries = []) {
       model: typeof rawModel === 'string' ? rawModel.trim() : '',
       reasoningEffort: typeof rawEffort === 'string' ? rawEffort : 'auto',
       windowSeconds: rawWindow,
+      cooldownSeconds: rawCooldown,
+      maxCostUsd: rawMaxCost,
+      autoAudio: rawAutoAudio === true,
       ...(typeof rawDual === 'boolean'
         ? { dualOutput: rawDual }
         : (typeof COMMANDS[id]?.dualOutput === 'boolean' ? { dualOutput: COMMANDS[id].dualOutput } : {}))
