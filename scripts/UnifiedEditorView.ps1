@@ -402,11 +402,33 @@ function global:New-FfUnifiedEditorView {
             $assistantBtn = New-Object Windows.Controls.Button
             $assistantBtn.Content = $caption
             $assistantBtn.Style = $Surface.Root.TryFindResource('FfMainNavBtn')
+            [Windows.Automation.AutomationProperties]::SetName($assistantBtn, 'Asystent')
+            $assistantBtn.ToolTip = 'Powrot do glownego widoku Asystent (Esc)'
             $assistantBtn.Add_Click({ [void](& $leave) }.GetNewClosure())
             $navItems.Children.RemoveAt(0)
             $navItems.Children.Insert(0, $assistantBtn)
         }
     }
+    $Surface.Root.Add_PreviewKeyDown({
+        param($sender, $e)
+        $null = $sender
+        if ($e.Key -ne [Windows.Input.Key]::Escape) { return }
+        $onEmbeddedPage = $state.IsOpen -or $state.IsKnowledge -or $state.IsTone -or $state.IsCalendar -or $state.IsCoach -or $state.IsProductivity -or $state.IsSettings
+        if (-not $onEmbeddedPage) { return }
+        $cur = [Windows.Input.Keyboard]::FocusedElement -as [Windows.DependencyObject]
+        while ($null -ne $cur) {
+            if ($cur -is [Windows.Controls.Primitives.Popup] -and $cur.IsOpen) { return }
+            if ($cur -is [Windows.Controls.ComboBox] -and $cur.IsDropDownOpen) { return }
+            if ($cur -is [Windows.Controls.ContextMenu] -and $cur.IsOpen) { return }
+            $cur = [Windows.Media.VisualTreeHelper]::GetParent($cur)
+        }
+        if (& $leave) {
+            if ($navItems -and $navItems.Children.Count -gt 0 -and $navItems.Children[0] -is [Windows.UIElement]) {
+                [void]$navItems.Children[0].Focus()
+            }
+            $e.Handled = $true
+        }
+    }.GetNewClosure())
     & $markNavigation 'assistant'
     return [pscustomobject]@{ Open = $open; Leave = $leave; ShowKnowledge = $showKnowledge; ShowTone = $showTone; ShowCalendar = $showCalendar; ShowCoach = $showCoach; ShowProductivity = $showProductivity; ShowSettings = $showSettings; Dispose = $dispose; Page = $page; State = $state }
 }
