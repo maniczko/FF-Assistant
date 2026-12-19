@@ -22,6 +22,16 @@ import { createCoachApiHandler } from '../coach/explorer-coach-routes.mjs';
 
 const SR = 16000;
 
+test('FF-258: short silent pauses are not reported as filled pauses', () => {
+  const result = analyzeJournalistProsody({ hasAudio: true, mode: 'audio_plus_transcript',
+    transcriptText: 'Iwo: yyy, eee, może jutro.',
+    acousticMetrics: { hesitationCount: 20, rhetoricalCount: 2, speechMs: 60000, phraseCount: 4 } });
+  assert.equal(result.pauses.shortPauses, 20);
+  assert.equal(result.pauses.filled, null);
+  assert.equal(result.pauses.transcriptFillers, 2);
+  assert.ok(!result.priorities.some(p => p.id === 'filled_pauses'));
+});
+
 // Phrases of steady voice whose last 450 ms glide up (rise) or down (fall), separated by silences.
 function synthPhrases(specs) {
   const parts = [];

@@ -8,6 +8,7 @@ import { buildArticulationCards } from './polish-orthophony.mjs';
 
 export const EXERCISE_CATEGORIES = Object.freeze([
   'diction',
+  'polish_language',
   'english_pronunciation',
   'english_grammar',
   'rhetoric',

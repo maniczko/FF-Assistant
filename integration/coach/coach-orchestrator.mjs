@@ -658,7 +658,7 @@ export class CoachOrchestrator {
             estimate: est
           };
         }
-        const rawVc = structuredClone(astraOut?.rawReport?.voiceCoach || { status: 'evaluated', subjectiveObservations: { dictionScore: 3.5, intonationScore: 3.5, sentenceEndingsQualityScore: 3.5, notes: [] } });
+        const rawVc = structuredClone(astraOut?.rawReport?.voiceCoach || { status: 'not_evaluated', subjectiveObservations: null });
         if (Array.isArray(spanMappings) && spanMappings.length && Array.isArray(rawVc?.subjectiveObservations?.notes)) {
           rawVc.subjectiveObservations.notes = remapSlicedNotesToOriginal(rawVc.subjectiveObservations.notes, spanMappings);
         }
@@ -784,10 +784,10 @@ export class CoachOrchestrator {
     const acousticWithPace = vad?.objectiveMetrics
       ? {
           ...vad.objectiveMetrics,
-          ...(computedPaceWpm ? { paceWpm: computedPaceWpm } : {}),
+          ...(computedPaceWpm ? { paceWpm: computedPaceWpm, paceSource: 'transcript' } : {}),
           ...(paceWpmStdDev !== null ? { paceWpmStdDev } : {})
         }
-      : (computedPaceWpm ? { paceWpm: computedPaceWpm, ...(paceWpmStdDev !== null ? { paceWpmStdDev } : {}) } : null);
+      : (computedPaceWpm ? { paceWpm: computedPaceWpm, paceSource: 'transcript', ...(paceWpmStdDev !== null ? { paceWpmStdDev } : {}) } : null);
 
     let azureAssessment = null;
     if (audioMeta?.format === 'wav' && process.env.AZURE_SPEECH_KEY && process.env.AZURE_SPEECH_REGION && cloudAiAuthorized) {
@@ -818,13 +818,17 @@ export class CoachOrchestrator {
       transcriptText,
       userSpeaker,
       durationMs,
-      acousticMetrics: acousticWithPace,
-      rawAiReport: aiResult?.rawReport || null,
+      acousticMetrics: activeProvider.providerName === 'mock_offline' && acousticWithPace
+        ? { ...acousticWithPace, paceWpm: null, pitchMeanHz: null }
+        : acousticWithPace,
+      rawAiReport: activeProvider.providerName === 'mock_offline' ? null : (aiResult?.rawReport || null),
       hasAudio: Boolean(audioMeta),
       pronunciationProfile,
       previousReport,
       aiProvider: aiResult?.provider || activeProvider?.providerName || null
     });
+
+    validatedReport.analysisProvider = activeProvider.providerName;
 
     if (reservationId) {
       this.budgetGuard.settle({

@@ -1091,6 +1091,7 @@ export function createCoachApiHandler({
         practiceWavPath: targetPath,
         practiceDurationSec: Number((practiceVad.durationMs / 1000).toFixed(1)),
         baselineRecordId: wantedId,
+        comparisonWarning: 'Warunki i źródła nagrania bazowego oraz próby nie są potwierdzone. Różnice mogą wynikać ze sprzętu lub otoczenia, a nie zmiany głosu.',
         baseline: baselineMetrics,
         practice: practiceMetrics,
         comparison
