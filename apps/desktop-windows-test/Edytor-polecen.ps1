@@ -519,7 +519,7 @@ $xaml = @'
                   </StackPanel>
                 </Grid>
 
-                <CheckBox x:Name="FfEdAutoAudio" Style="{StaticResource FfEdSwitch}" Content="Auto-audio dla polecenia (opt-in — wymaga zgody audio w sesji)" ToolTip="Domyślnie wyłączone zgodnie z bramką FF-128; odtwarzanie działa wyłącznie po włączeniu audio opt-in na aktywnej sesji." Margin="0,2,0,8"/>
+                <CheckBox x:Name="FfEdAutoAudio" Style="{StaticResource FfEdSwitch}" Content="Auto-audio (tylko zapis konfiguracji opt-in — odtwarzanie L3 niedostępne)" ToolTip="Zapisuje wyłącznie preferencję polecenia. Końcowe odtwarzanie audio L3 (FF-124) nie jest jeszcze aktywne w tym wydaniu." Margin="0,2,0,8"/>
 
                 <!-- Work Profile, Category & Favorite (FF-067) -->
                 <Grid Margin="0,0,0,6">

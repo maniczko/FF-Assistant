@@ -26,7 +26,7 @@ foreach ($needle in @(
 }
 
 . (Join-Path $repoRoot 'apps\desktop-windows-test\WpfNotification.ps1')
-$emoLow = New-FfWpfEmotionWindow -Tone @('niejednoznaczny') -Uncertainty 'wysoka' -InsufficientEvidence $true -Evidence @() -Rewrite ''
+$emoLow = New-FfWpfEmotionWindow -Tone @('niejednoznaczny') -Uncertainty 'wysoka' -InsufficientEvidence $true -Evidence @() -Rewrite 'Nieprawidlowa redakcja przy braku danych'
 try {
     & $emoLow.Show
     if ($emoLow.Controls.UncertaintyAlert.Visibility -ne [System.Windows.Visibility]::Visible) {
@@ -35,8 +35,11 @@ try {
     if ($emoLow.Controls.UncertaintyAlertText.Text -notlike 'Niewystarczaj*') {
         throw "Unexpected insufficient-evidence text: $($emoLow.Controls.UncertaintyAlertText.Text)"
     }
+    if ($emoLow.Controls.RewriteBox.Text -cne '' -or -not $emoLow.Controls.RewriteBox.IsReadOnly) {
+        throw 'Insufficient-evidence panel must fail-closed and clear/lock RewriteBox even if model supplied text.'
+    }
     if ($emoLow.Controls.CopyRewriteBtn.IsEnabled) {
-        throw 'Empty rewrite copy button should be disabled.'
+        throw 'Insufficient-evidence rewrite copy button must stay disabled.'
     }
 } finally {
     & $emoLow.Close

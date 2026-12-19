@@ -610,9 +610,19 @@ function global:Get-FirefliesExportJson {
     param([Parameter(Mandatory=$true)][object[]]$Commands)
     [void](Assert-FirefliesCommands $Commands)
     $normalized = @($Commands | ForEach-Object { ConvertTo-NormalizedFirefliesCommand $_ })
-    # Reject recognisable credentials before touching the destination file.
-    # This is not a detector for arbitrary private conversation text.
-    $credentialPattern = '(?i)\b(?:sk-(?:proj-)?[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[A-Z0-9]{16})\b'
+    # Reject recognisable credentials and pasted transcript excerpts in Prompt/Metadata before touching destination.
+    $credentialPattern = '(?i)(?:\b(?:sk-(?:proj-)?[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[A-Z0-9]{16}|ntn_[A-Za-z0-9]{20,}|secret_[A-Za-z0-9_-]{20,})\b|Bearer\s+[A-Za-z0-9._\-]{20,}|-----BEGIN\s+[A-Z ]*PRIVATE KEY-----)'
+    $transcriptTimestampPattern = '(?m)^\s*\[?\d{1,2}:\d{2}(?::\d{2})?\]?\s+\S+:'
+    $transcriptMultiSpeakerPattern = '(?ms)^\s*[A-Z\p{L}][\p{L}0-9 ._-]{1,30}:\s+\S+.*\r?\n\s*[A-Z\p{L}][\p{L}0-9 ._-]{1,30}:\s+\S+'
+    foreach ($cmdItem in $normalized) {
+        $promptText = [string]$cmdItem.Prompt
+        if ($promptText -match $credentialPattern -or [string]$cmdItem.Name -match $credentialPattern) {
+            throw 'Export blocked: a command appears to contain a credential or token.'
+        }
+        if ($promptText -match $transcriptTimestampPattern -or $promptText -match $transcriptMultiSpeakerPattern) {
+            throw 'Export blocked: command prompt appears to contain raw transcript dialogue.'
+        }
+    }
     $json=ConvertTo-Json -InputObject @($normalized) -Depth 5
     if ($json -match $credentialPattern) { throw 'Export blocked: a command appears to contain a credential.' }
     return $json

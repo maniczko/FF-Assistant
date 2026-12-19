@@ -17,6 +17,14 @@ $apiSecretStoreScript = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScr
 if ((-not (Get-Command Get-FfOpenAiApiKeyStatus -CommandType Function -ErrorAction SilentlyContinue)) -and (Test-Path -LiteralPath $apiSecretStoreScript -PathType Leaf)) {
     . $apiSecretStoreScript
 }
+$localHistoryScript = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'scripts\LocalHistoryStore.ps1'
+if ((-not (Get-Command Add-FfLocalHistoryEntry -CommandType Function -ErrorAction SilentlyContinue)) -and (Test-Path -LiteralPath $localHistoryScript -PathType Leaf)) {
+    . $localHistoryScript
+}
+$deltaReviewScript = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'scripts\FirefliesDeltaReview.ps1'
+if ((-not (Get-Command Get-FirefliesDeltaReview -CommandType Function -ErrorAction SilentlyContinue)) -and (Test-Path -LiteralPath $deltaReviewScript -PathType Leaf)) {
+    . $deltaReviewScript
+}
 $global:FfNotionWindowScriptPath = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'scripts\NotionKnowledgeWindow.ps1'
 function global:Import-FfNotionKnowledgeModule {
     if (Get-Command New-FfWpfKnowledgeWindow -CommandType Function -ErrorAction SilentlyContinue) { return $true }
@@ -200,6 +208,9 @@ function global:Register-FfLiveManualUi {
         SessionLocked = $false
         PowerSuspended = $false
         ResumeOnUnlock = $false
+        AwaitingExplicitResume = $false
+        LocalHistoryDir = (Join-Path $(if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { [IO.Path]::GetTempPath() }) $(if ($isDesktop) { 'FfAssistant-P0' } else { 'FfAssistant-Preview' }))
+        LastCommittedDeltaState = $null
         InvokeFixFn = $null
         MaybeAutoEnsureFirefliesFn = $null
         GetFirefliesDiagFn = $null
@@ -1280,6 +1291,12 @@ public static class FfStdoutWakeup {
         }
         [void]$state.AnswerHistory.Add($entry)
         $state.HistoryIndex = $state.AnswerHistory.Count - 1
+        if (Get-Command Add-FfLocalHistoryEntry -CommandType Function -ErrorAction SilentlyContinue) {
+            try {
+                $histPaths = Get-FfLocalHistoryPaths -BaseDir $state.LocalHistoryDir
+                [void](Add-FfLocalHistoryEntry -CommandId $CommandId -Title $Title -AnswerText $Answer -MarkdownText $Markdown -SourceLabel $Source -DataPath $histPaths.DataPath -SettingsPath $histPaths.SettingsPath)
+            } catch {}
+        }
     }.GetNewClosure()
 
     $navigateHistory = {
@@ -1356,6 +1373,7 @@ public static class FfStdoutWakeup {
         $state.LastWrapUpData = $null
         $state.LastMemoryStats = $null
         $state.LastMemoryLines = @()
+        $state.LastCommittedDeltaState = $null
         $state.AutoMemoryEnabled = $false
         $state.LastExternalWindowTitle = ''
         $state.ActiveMeetingWindowTitle = ''
@@ -1866,6 +1884,8 @@ public static class FfStdoutWakeup {
 
     $start = {
         if ($null -ne $state.Process) { return }
+        $state.AwaitingExplicitResume = $false
+        $state.ResumeOnUnlock = $false
         $resolvedOpenAiKey = if ($isLive -or $isOpenAITest -or $DesktopMode -eq 'Live') { & $resolveEffectiveKey } else { '' }
         if ($DesktopMode -eq 'Live' -and [string]::IsNullOrWhiteSpace($resolvedOpenAiKey)) {
             $Status.Text = 'Brak klucza OpenAI. Kliknij „Klucz API”, aby go bezpiecznie zapisać (DPAPI).'
@@ -2016,6 +2036,7 @@ public static class FfStdoutWakeup {
         $state.LastWrapUpData = $null
         $state.LastMemoryStats = $null
         $state.LastMemoryLines = @()
+        $state.LastCommittedDeltaState = $null
         $state.AutoMemoryEnabled = $false
         $state.LastExternalWindowTitle = ''
         $state.ActiveMeetingWindowTitle = ''
@@ -3036,6 +3057,11 @@ public static class FfStdoutWakeup {
             default { '' }
         }
         if (-not $cmd) { return $false }
+        $state.LastHeartbeatUtc = [DateTime]::UtcNow
+        if ($Which -eq 'pause' -and $state.LivePaused) {
+            $state.AwaitingExplicitResume = $false
+            $state.ResumeOnUnlock = $false
+        }
         return [bool](& $sendCommand $cmd)
     }.GetNewClosure()
     $state.OnLiveControlsMessage = {
@@ -3047,6 +3073,10 @@ public static class FfStdoutWakeup {
         if ($msg.action -eq 'blocked') { $Status.Text = $errorMessages['live_paused']; return }
         $state.LivePaused = [bool]$msg.paused
         $state.AudioMuted = [bool]$msg.muted
+        if (-not $state.LivePaused) {
+            $state.AwaitingExplicitResume = $false
+            $state.ResumeOnUnlock = $false
+        }
         $mainHost = $Form.Tag.WpfMainHost
         if ($null -ne $mainHost -and $null -ne $mainHost.SetLiveFlags) { & $mainHost.SetLiveFlags $state.LivePaused $state.AudioMuted }
         $confirmation = switch ([string]$msg.action) {
@@ -4511,6 +4541,13 @@ public static class FfStdoutWakeup {
             $state.ResumeOnUnlock = $true
         }
         $state.SessionLocked = $true
+        $state.AwaitingExplicitResume = $true
+        if ($state.Connected -and -not $state.LivePaused) {
+            $state.LivePaused = $true
+            [void](& $sendCommand 'live-pause')
+            $mainHostLock = $Form.Tag.WpfMainHost
+            if ($null -ne $mainHostLock -and $null -ne $mainHostLock.SetLiveFlags) { & $mainHostLock.SetLiveFlags $state.LivePaused $state.AudioMuted }
+        }
         $state.AutoQuestionsEnabled = $false
         $state.AutoQuestionsOperation = ''
         if ($state.AutoQuestionsTimer) { $state.AutoQuestionsTimer.Stop() }
@@ -4561,6 +4598,7 @@ public static class FfStdoutWakeup {
         $state.LastWrapUpData = $null
         $state.LastMemoryStats = $null
         $state.LastMemoryLines = @()
+        $state.LastCommittedDeltaState = $null
         $state.AutoMemoryEnabled = $false
         $state.LastExternalWindowTitle = ''
         $state.ActiveMeetingWindowTitle = ''
@@ -4590,41 +4628,26 @@ public static class FfStdoutWakeup {
         $state.SessionLocked = $false
         $state.PowerSuspended = $false
         if ($Form.IsDisposed -or $state.Closing -or $state.Stopping) { return }
+        $state.LastHeartbeatUtc = [DateTime]::UtcNow
+        # FF-132 (LC-Q31/Q33): unlock/wake never sends prewarm/notion-sync or restarts capture silently.
+        # Keep Live paused with real status and require explicit user resume.
         if ($state.Connected -and -not $state.Stopping) {
-            $state.LastHeartbeatUtc = [DateTime]::UtcNow
-            if ($isDesktop) {
-                try { [void](& $maybeAutoEnsureFireflies) } catch {}
-                try { [void](& $sendCommand 'prewarm') } catch {}
-                if (-not $technical -and $DesktopMode -eq 'Live' -and -not $state.NotionPreSyncSent) {
-                    $state.NotionPreSyncSent = $true
-                    try {
-                        if ((Get-Command Get-FfNotionApiTokenStatus -CommandType Function -ErrorAction SilentlyContinue)) {
-                            $tokSt = Get-FfNotionApiTokenStatus
-                            if ($tokSt.HasKey -and [IO.File]::Exists($notionConfigPath) -and (Import-FfNotionKnowledgeModule)) {
-                                $cfgObj = Read-FfNotionSourcesFile -Path $notionConfigPath
-                                $hasAnySrc = ($cfgObj.accessScope -ceq 'workspace') -or (@($cfgObj.sources | Where-Object { $_.enabled }).Count -gt 0)
-                                if ($hasAnySrc -and -not $technical) { [void](& $sendCommand 'notion-sync') }
-                            }
-                        }
-                    } catch {}
-                }
+            if (-not $state.LivePaused) {
+                $state.LivePaused = $true
+                [void](& $sendCommand 'live-pause')
             }
-            $Status.Text = 'LIVE: wznowiono gotowość sesji po odblokowaniu Windows.'
+            $state.AwaitingExplicitResume = $true
+            $mainHostUnl = $Form.Tag.WpfMainHost
+            if ($null -ne $mainHostUnl -and $null -ne $mainHostUnl.SetLiveFlags) { & $mainHostUnl.SetLiveFlags $state.LivePaused $state.AudioMuted }
+            $Status.Text = 'Odblokowano Windows — tryb Live wstrzymany. Kliknij „Wznów sesję”, aby świadomie kontynuować.'
             if ($null -ne $state.SyncWpfMainFn) { & $state.SyncWpfMainFn }
             return
         }
-        $shouldResume = $state.ResumeOnUnlock
-        $state.ResumeOnUnlock = $false
-        if (-not $shouldResume -or $null -ne $state.Process) { return }
-        if (-not ($isDesktop -and $DesktopMode -eq 'Live')) { return }
-        if ($chkFastMode.Checked -and -not $state.FastModeConsented) {
-            $Status.Text = 'Odblokowano Windows — kliknij Uruchom Desktop, aby wznowić sesję.'
-            return
-        }
-        try { [void](& $maybeAutoEnsureFireflies) } catch {}
-        & $start
-        if ($null -ne $state.Process) {
-            $Status.Text = 'LIVE: wznawiam sesję po odblokowaniu Windows…'
+        if ($state.ResumeOnUnlock) {
+            $state.AwaitingExplicitResume = $true
+            $Status.Text = 'Odblokowano Windows — kliknij „Uruchom Desktop”, aby świadomie wznowić sesję.'
+        } else {
+            $Status.Text = 'Gotowe do pracy.'
         }
         if ($null -ne $state.SyncWpfMainFn) { & $state.SyncWpfMainFn }
     }.GetNewClosure()
@@ -4668,6 +4691,43 @@ public static class FfStdoutWakeup {
     $Form.Tag.OpenNotionWritePreview = {
         param([string]$title = 'Podsumowanie spotkania', [string]$markdown = '', [string]$clientName = '')
         & $openNotionWritePreview $title $markdown $clientName
+    }.GetNewClosure()
+    $Form.Tag.ClearLocalHistory = {
+        if (Get-Command Clear-FfLocalHistory -CommandType Function -ErrorAction SilentlyContinue) {
+            $hp = Get-FfLocalHistoryPaths -BaseDir $state.LocalHistoryDir
+            return [bool](Clear-FfLocalHistory -DataPath $hp.DataPath)
+        }
+        return $false
+    }.GetNewClosure()
+    $Form.Tag.SetLocalHistorySettings = {
+        param([bool]$Enabled = $false, [int]$RetentionDays = 7)
+        if (Get-Command Save-FfLocalHistorySettings -CommandType Function -ErrorAction SilentlyContinue) {
+            $hp = Get-FfLocalHistoryPaths -BaseDir $state.LocalHistoryDir
+            return (Save-FfLocalHistorySettings -SettingsPath $hp.SettingsPath -DataPath $hp.DataPath -Enabled $Enabled -RetentionDays $RetentionDays)
+        }
+        return $null
+    }.GetNewClosure()
+    $Form.Tag.OpenDeltaReview = {
+        param([string]$CurrentText = '', [string]$MeetingId = 'desktop', [bool]$SourceVerified = $false)
+        if (-not (Get-Command Get-FirefliesDeltaReview -CommandType Function -ErrorAction SilentlyContinue)) { return $null }
+        $txt = if (-not [string]::IsNullOrEmpty($CurrentText)) { $CurrentText } else { [string]$state.FullCapturedPreview }
+        $rev = Get-FirefliesDeltaReview -CurrentText $txt -MeetingId $MeetingId -PreviousState $state.LastCommittedDeltaState -SourceVerified $SourceVerified
+        if ($rev.Status -in @('FIRST_REQUIRES_REVIEW','NEW_REQUIRES_REVIEW','NO_NEW_TEXT')) {
+            $state.LastCommittedDeltaState = [pscustomobject]@{ MeetingId = $MeetingId; Transcript = $txt }
+        }
+        return [pscustomobject]@{ Review = $rev; Window = (New-FirefliesDeltaReviewWindow -Review $rev) }
+    }.GetNewClosure()
+    $Form.Tag.OpenQualityDashboard = {
+        param([switch]$PassThru)
+        if (-not (Get-Command Import-FfWpfDialogsModule -CommandType Function -ErrorAction SilentlyContinue) -or -not (Import-FfWpfDialogsModule)) { return $null }
+        $histSet = if (Get-Command Get-FfLocalHistorySettings -CommandType Function -ErrorAction SilentlyContinue) {
+            $hp = Get-FfLocalHistoryPaths -BaseDir $state.LocalHistoryDir
+            Get-FfLocalHistorySettings -SettingsPath $hp.SettingsPath
+        } else { [pscustomobject]@{ Enabled = $false; RetentionDays = 7 } }
+        $spentVal = $null; $limVal = $null
+        if ($null -ne $state.LastBudgetDiag -and $null -ne $state.LastBudgetDiag.PSObject.Properties['SpentUsd']) { $spentVal = $state.LastBudgetDiag.SpentUsd }
+        if ($null -ne $state.LastBudgetDiag -and $null -ne $state.LastBudgetDiag.PSObject.Properties['LimitUsd']) { $limVal = $state.LastBudgetDiag.LimitUsd }
+        return (Show-FfWpfQualityDashboardDialog -OwnerForm $Form -Samples $LatencySamples -AcceptedTriggers $state.AcceptedTriggers -SuppressedTriggers $state.SuppressedTriggers -SpentUsd $spentVal -BudgetLimitUsd $limVal -LocalHistoryEnabled ([bool]$histSet.Enabled) -LocalHistoryRetentionDays ([int]$histSet.RetentionDays) -OnClearHistory $Form.Tag.ClearLocalHistory -PassThru:([bool]$PassThru))
     }.GetNewClosure()
 
     $syncTrayState = {
@@ -5510,9 +5570,28 @@ public static class FfStdoutWakeup {
                     if ($fForm.Width -gt $mWa.Width -or $fForm.Height -gt $mWa.Height) {
                         $fForm.Size = New-Object Drawing.Size([Math]::Min($fForm.Width, $mWa.Width), [Math]::Min($fForm.Height, $mWa.Height))
                     }
+                    $newLeft = [Math]::Max($mWa.Left, [Math]::Min($fForm.Left, $mWa.Right - $fForm.Width))
+                    $newTop = [Math]::Max($mWa.Top, [Math]::Min($fForm.Top, $mWa.Bottom - $fForm.Height))
+                    if ($newLeft -ne $fForm.Left -or $newTop -ne $fForm.Top) {
+                        $fForm.Location = New-Object Drawing.Point($newLeft, $newTop)
+                    }
                 } catch {}
             }.GetNewClosure()
             $fForm.Add_ResizeEnd($clampFormToMonitor)
+            if ($fForm.Tag -is [hashtable]) { $fForm.Tag['ClampMainFormFn'] = $clampFormToMonitor }
+            $fDisplayHandler = [System.EventHandler]{
+                param($sender, $e)
+                $null = $sender; $null = $e
+                try {
+                    if ($fForm.IsDisposed -or $fState.Closing) { return }
+                    if ($fForm.InvokeRequired) { [void]$fForm.BeginInvoke($clampFormToMonitor) }
+                    else { & $clampFormToMonitor }
+                } catch {}
+            }.GetNewClosure()
+            try { [Microsoft.Win32.SystemEvents]::add_DisplaySettingsChanged($fDisplayHandler) } catch {}
+            $fForm.Add_FormClosed({
+                try { [Microsoft.Win32.SystemEvents]::remove_DisplaySettingsChanged($fDisplayHandler) } catch {}
+            }.GetNewClosure())
 
             $badgeLbl = if ($fDesktopMode -eq 'Live') { 'Desktop Live' } elseif ($fDesktopMode -eq 'Demo') { 'Desktop Demo' } elseif ($fIsLive) { 'Live API' } elseif ($fIsOpenAI) { 'Test OpenAI' } else { 'Tryb Demo' }
             $guardedCalendar = { if ($fState.UnifiedEditor -and -not (& $fState.UnifiedEditor.Leave)) { return }; & $fOpenCalendar }.GetNewClosure()
@@ -5891,10 +5970,8 @@ public static class FfStdoutWakeup {
 
     $handlePowerSuspend = {
         $state.PowerSuspended = $true
-        if ($state.Connected -or $state.AwaitingConnection -or $null -ne $state.Process) {
-            $state.ResumeOnUnlock = $true
-        }
-        $state.LastHeartbeatUtc = [DateTime]::UtcNow
+        & $handleSessionLock
+        $Status.Text = 'Uspienie Windows — wyczyszczono tymczasowe dane i wstrzymano Live.'
     }.GetNewClosure()
     $handlePowerResume = {
         $state.LastHeartbeatUtc = [DateTime]::UtcNow
@@ -5950,6 +6027,7 @@ public static class FfStdoutWakeup {
         $state.LastWrapUpData = $null
         $state.LastMemoryStats = $null
         $state.LastMemoryLines = @()
+        $state.LastCommittedDeltaState = $null
         $state.AutoMemoryEnabled = $false
         $state.LastExternalWindowTitle = ''
         $state.ActiveMeetingWindowTitle = ''

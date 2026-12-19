@@ -115,6 +115,10 @@ try {
     # Check calendar.css responsive <= 520px rule
     $calCss = [IO.File]::ReadAllText((Join-Path $repoRoot 'integration\calendar\web\calendar.css'))
     Assert-True ($calCss -match '@media\(max-width:520px\)') 'calendar.css missing <=520px 200%-DPI breakpoint'
+
+    # Check LiveManualUi WinForms ResizeEnd + DisplaySettingsChanged location clamping contract
+    $liveUiText = [IO.File]::ReadAllText((Join-Path $repoRoot 'apps\desktop-windows-test\LiveManualUi.ps1'))
+    Assert-True ($liveUiText -match '\$newLeft\s*=\s*\[Math\]::Max\(\$mWa\.Left' -and $liveUiText -match 'DisplaySettingsChanged') 'LiveManualUi.ps1 missing WinForms ResizeEnd/DisplaySettingsChanged Location clamping'
 } finally {
     $form.Close(); $form.Dispose()
     Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue

@@ -75,6 +75,7 @@ if (modeDesktopDemo) {
       text: '• Testowe wdrożenie jest przygotowane do kolejnego etapu.\n• Otwarte pytanie dotyczy dokładnych następnych kroków i właścicieli.\n• Kolejny krok: potwierdzić harmonogram i listę ryzyk.',
       fullText: '## Podsumowanie fragmentu rozmowy\n\n- **Status:** Testowe wdrożenie jest przygotowane do kolejnego etapu.\n- **Otwarte pytanie:** Jakie są dokładne następne kroki oraz odpowiedzialni?\n\n| Obszar | Stan | Działanie |\n| --- | --- | --- |\n| Wdrożenie testowe | Gotowe | Potwierdzić harmonogram |\n| Ryzyka | Do przeglądu | Uzgodnić listę i właścicieli |\n\n> Kolejny krok: potwierdzić harmonogram oraz właściciela zadania.'
     },
+    'translate-last-fr': 'Quelles sont les prochaines étapes ?',
     'translate-fr': 'Le déploiement de test est prêt.\nQuelles sont les prochaines étapes ?',
     'assess-risk': {
       text: '• Brak wskazanego właściciela kolejnego kroku.\n• Brak potwierdzonego terminu i zależności przed produkcją.\n• Pytanie zabezpieczające: kto i do kiedy zatwierdzi gotowość?',
@@ -119,6 +120,7 @@ if (modeDesktopDemo) {
     'ask-risk': 'Dopytaj o wpływ zmiany terminu na koszty i dostępność zespołu.',
     'next-step': 'Ustal, kto potwierdzi nowy termin i kiedy przekaże odpowiedź.',
     'summarize': '• Rozmowa dotyczy możliwości przesunięcia terminu i jego wpływu na zakres.\n• Do potwierdzenia pozostają dostępność zespołu oraz koszty.',
+    'translate-last-fr': 'Confirmons d’abord l’impact sur le périmètre et le calendrier.',
     'translate-fr': 'Nous pouvons l’envisager, mais confirmons d’abord l’impact sur le périmètre et le calendrier.',
     'assess-risk': '• Ryzyko poślizgu przy niepotwierdzonym zakresie.\n• Brak deklaracji wpływu na koszty i zasoby.\n• Dopytaj: jaki jest twardy termin i kto akceptuje zmianę?'
   });
