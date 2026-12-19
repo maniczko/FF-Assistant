@@ -5,6 +5,7 @@
 import crypto from 'node:crypto';
 import { HOURLY_RATE_PLN } from './coach-report-engine.mjs';
 import { buildArticulationCards } from './polish-orthophony.mjs';
+import { evaluateTrainingCriteria } from './training-criteria.mjs';
 
 export const EXERCISE_CATEGORIES = Object.freeze([
   'diction',
@@ -334,6 +335,12 @@ export class TrainingPlanner {
       selectedMinutes: accumulatedMinutes,
       exercises: selected
     };
+  }
+
+  evaluateCard({ profileId, cardId, measurements }) {
+    const card = this._loadDeck(profileId).cards.find(c => c.cardId === cardId);
+    if (!card) throw Error('training_card_not_found');
+    return evaluateTrainingCriteria(card.validationRules, measurements);
   }
 
   recordReview({ profileId, cardId, quality }) {

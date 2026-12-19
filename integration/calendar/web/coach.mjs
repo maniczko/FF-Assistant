@@ -160,6 +160,7 @@ function launchAbTrainingFromReport(spec = {}) {
     referenceExcerpt: spec.referenceExcerpt || '',
     passCriteria: spec.passCriteria || 'Czas <= 35 s · tempo 130–155 WPM · min. 2 pauzy >= 600 ms',
     targetDurationSec: Number(spec.targetDurationSec || 35),
+    cardId: spec.cardId || null,
     recordId: spec.recordId || selectedRecordId || undefined
   };
   void loadView('training_center');
@@ -1867,11 +1868,20 @@ function renderTrainingCenter(data, body) {
     const stopBtn = el('button', '■ Stop i porównaj ($0.00)');
     stopBtn.disabled = !recSt.recording;
     stopBtn.onclick = async () => {
-      await coachApi({ action: 'stream_deck', streamDeckAction: 'stop_recording', profileId: $('profileSelect').value });
+      const stopped = await coachApi({ action: 'stream_deck', streamDeckAction: 'stop_recording', profileId: $('profileSelect').value });
+      if (!stopped.ok || !stopped.exists) {
+        showToast('Nie udało się zapisać nagrania. Spróbuj ponownie.');
+        return;
+      }
       const cmp = await coachApi({ action: 'analyze_ab_practice', profileId: $('profileSelect').value, recordId: sc.recordId });
       if (cmp.ok) {
         abPracticeByRecord.set(sc.recordId || 'latest', cmp);
-        showToast('Próba A/B zmierzona! Zobacz szczegóły w Voice Coach lub zapisz postęp.');
+        if (sc.cardId) {
+          const checked = await coachApi({ action: 'evaluate_training_card', profileId: $('profileSelect').value, cardId: sc.cardId });
+          const status = checked.evaluation?.status;
+          showToast(status === 'failed' ? 'Nie spełniono sprawdzonego kryterium. Część pomiarów może być niedostępna.' :
+            status === 'passed' ? 'Sprawdzone kryteria spełnione.' : 'Nie oceniono całości: brakuje wiarygodnych danych lub obsługiwanych kryteriów.');
+        } else showToast('Próba A/B zmierzona! Zobacz szczegóły w Voice Coach lub zapisz postęp.');
       }
       void loadView('voice_coach');
     };
@@ -1905,6 +1915,7 @@ function renderTrainingCenter(data, body) {
       referenceExcerpt: ex.referenceExcerpt || ex.referenceAnswer || '',
       passCriteria: ex.passCriteria || '',
       targetDurationSec: ex.targetDurationSec || 35,
+      cardId: ex.cardId,
       recordId: data.activeRecordId
     });
     btnRow.append(drillBtn);

@@ -650,6 +650,17 @@ test('FF-214 / FF-221 / FF-225: Hybrid Terra+Astra orchestrator, Notion preview/
   assert.equal(stoppedRec.status, 'recording_stopped');
   assert.equal(stoppedRec.exists, true);
 
+  const validationCard = planner.ingestReport({ profileId: 'prywatne', report: {
+    reportId: 'ff276-eval', postMeetingSummary: { nextDayDrill: 'Sprawdź nagranie FF-276' }
+  } }).added[0];
+  const evaluated = await coachHandler({ action: 'evaluate_training_card', profileId: 'prywatne', cardId: validationCard.cardId });
+  assert.equal(evaluated.ok, true);
+  assert.equal(evaluated.evaluation.status, 'not_evaluated');
+  assert.ok(evaluated.evaluation.checks.some(c => c.metric === 'durationSec' && c.status === 'passed'));
+  assert.ok(evaluated.evaluation.checks.some(c => c.metric === 'paceWpm' && c.status === 'not_evaluated'));
+  const otherProfile = await coachHandler({ action: 'evaluate_training_card', profileId: 'onedynamics', cardId: validationCard.cardId });
+  assert.equal(otherProfile.evaluation.reason, 'profile_recording_missing');
+
   const uttRes = await coachHandler({
     action: 'stream_deck',
     streamDeckAction: 'analyze_last_utterance',
