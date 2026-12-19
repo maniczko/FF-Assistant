@@ -4,6 +4,9 @@
 param([switch]$AllowLive,[switch]$OpenAITest,[ValidateSet('','Demo','Live')][string]$DesktopMode='')
 $ErrorActionPreference='Stop'
 if ([Threading.Thread]::CurrentThread.ApartmentState -ne 'STA') { throw 'Uruchom program z parametrem -STA.' }
+# R1-10: system DPI awareness before the first window, or Windows stretches the UI (blurry text).
+. (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'scripts\DpiAwareness.ps1')
+[void](Enable-FfProcessDpiAwareness)
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 Add-Type @'

@@ -5609,6 +5609,8 @@ public static class FfStdoutWakeup {
             $eh.Dock = [Windows.Forms.DockStyle]::Fill
             $eh.BackColor = [Drawing.Color]::FromArgb(247, 247, 250)
             $eh.Child = $surface.Root
+            # The legacy form is dark; while controls move below, the bare form would flash dark.
+            $fForm.BackColor = [Drawing.Color]::FromArgb(247, 247, 250)
             $legacyHost = New-Object Windows.Forms.Panel
             $legacyHost.Name = 'FfLegacyControlHost'
             $legacyHost.Location = New-Object Drawing.Point(0, 0)
@@ -5713,6 +5715,36 @@ public static class FfStdoutWakeup {
     if ($Form.Visible) { & $mountWpfMainHost }
     else {
         $state | Add-Member -NotePropertyName MountWpfMainFn -NotePropertyValue $mountWpfMainHost -Force
+        # The window is shown before the WPF surface mounts (320 ms timer plus XAML load), so the
+        # legacy WinForms controls used to flash first. A plain panel in the surface background colour
+        # covers them until then: the mount moves it into the hidden legacy host with the other controls.
+        # If nothing mounts (compact width, synthetic typing target, error) it is removed after the attempt.
+        $startupCover = New-Object Windows.Forms.Panel
+        $startupCover.Name = 'FfStartupCover'
+        # Absolute bounds, not Dock = Fill: a Fill panel would leave room for the legacy Top/Bottom bars.
+        $startupCover.Location = New-Object Drawing.Point(0, 0)
+        $startupCover.Size = $Form.ClientSize
+        $Form.Add_ClientSizeChanged({
+            if (-not $startupCover.IsDisposed -and $startupCover.Parent -eq $Form) { $startupCover.Size = $Form.ClientSize }
+        }.GetNewClosure())
+        $startupCover.BackColor = [Drawing.Color]::FromArgb(247, 247, 250)
+        $startupCover.TabStop = $false
+        $Form.Controls.Add($startupCover)
+        $startupCover.BringToFront()
+        $removeCover = {
+            if ($startupCover.IsDisposed) { return }
+            if ($null -ne $startupCover.Parent -and $startupCover.Parent -eq $Form) { $Form.Controls.Remove($startupCover) }
+            $startupCover.Dispose()
+            if ($null -eq $state.UiRevealedMs) { $state | Add-Member -NotePropertyName UiRevealedMs -NotePropertyValue ([Math]::Max(0, [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - $state.StartupT0Ms)) -Force }
+        }.GetNewClosure()
+        $state | Add-Member -NotePropertyName RemoveStartupCoverFn -NotePropertyValue $removeCover -Force
+        $Form.Add_Shown({
+            $rt = New-Object Windows.Forms.Timer
+            $rt.Interval = 3000
+            $rt.Tag = $state
+            $rt.Add_Tick({ param($s, $e) $null = $e; try { $s.Stop(); $s.Dispose() } catch {}; if ($s.Tag.RemoveStartupCoverFn) { & $s.Tag.RemoveStartupCoverFn } })
+            $rt.Start()
+        }.GetNewClosure())
         $Form.Add_Shown({
             $mt = New-Object Windows.Forms.Timer
             $mt.Interval = 320
@@ -5722,8 +5754,13 @@ public static class FfStdoutWakeup {
                 $null = $e
                 $ctx = $s.Tag
                 try { $s.Stop(); $s.Dispose() } catch {}
-                if ($null -ne $ctx -and -not $ctx.Form.IsDisposed -and -not $ctx.State.Closing -and -not $ctx.State.ShutdownRequested -and $null -ne $ctx.State.MountWpfMainFn) {
-                    & $ctx.State.MountWpfMainFn
+                try {
+                    if ($null -ne $ctx -and -not $ctx.Form.IsDisposed -and -not $ctx.State.Closing -and -not $ctx.State.ShutdownRequested -and $null -ne $ctx.State.MountWpfMainFn) {
+                        & $ctx.State.MountWpfMainFn
+                    }
+                } finally {
+                    # The mount moved the cover into the hidden legacy host; drop it in every case.
+                    if ($null -ne $ctx -and $null -ne $ctx.State.RemoveStartupCoverFn) { & $ctx.State.RemoveStartupCoverFn }
                 }
             })
             $mt.Start()

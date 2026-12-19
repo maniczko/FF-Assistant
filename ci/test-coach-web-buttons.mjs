@@ -131,6 +131,14 @@ try {
     if (cnt >= 11) break;
     await new Promise((r) => setTimeout(r, 120));
   }
+  // The target can be attached while Edge's first load is still committing, and the emulation set
+  // above is then sometimes lost; make sure the page sees motion allowed before checking fades.
+  const motionDeadline = Date.now() + 3000;
+  while (await evalJs(`matchMedia('(prefers-reduced-motion: reduce)').matches`)) {
+    assert.ok(Date.now() < motionDeadline, 'Could not emulate prefers-reduced-motion: no-preference');
+    await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+    await new Promise((r) => setTimeout(r, 100));
+  }
 
   const report = await evalJs(`(async () => {
     const clicked = [];
