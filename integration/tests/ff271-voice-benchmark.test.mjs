@@ -28,9 +28,12 @@ function makeCorpusVoiceSample(overrides = {}) {
     transcriptText: 'Rekomenduje wdrozenie w piatek przy zachowaniu budzetu.',
     textTokens: 200,
     audioMinutes: 1.2,
+    audioPath: 'corpus/K1.wav',
+    audioVerified: true,
     hasAudio: true,
     isSyntheticTone: false,
     referenceSource: 'external_human_reference',
+    referenceId: 'T06-K1',
     ...overrides
   };
 }
@@ -173,4 +176,26 @@ test('FF-271: voiceReady=true ONLY on real non-synthetic voice corpus with exter
   const passGate = evaluateVoiceReadinessGate(bench, realAuditSuite);
   assert.equal(passGate.voiceReady, true);
   assert.ok(VOICE_BENCHMARK_VARIANTS.includes('hybrid'));
+});
+
+test('FF-271 negative: unverified audioPath/hasAudio or missing independent reference fails closed', async () => {
+  const unverifiedAudio = await runVoiceRegressionBenchmark({
+    corpus: [{ id: 'bad-audio', transcriptText: 'Rekomenduje wdrozenie.', textTokens: 100, audioMinutes: 1.0, hasAudio: true, audioPath: 'unverified.wav', audioVerified: false, referenceSource: 'external_human_reference', referenceId: 'T06-1' }],
+    variants: ['hybrid'],
+    repeatRuns: 2,
+    evaluator: async () => ({ expertAgreementScore: 4.5, citedQuotes: ['Rekomenduje wdrozenie.'], containsMedicalDiagnosis: false })
+  });
+  assert.equal(unverifiedAudio.voiceReady, false);
+  assert.equal(unverifiedAudio.goNoGo, 'NO_GO');
+  assert.equal(unverifiedAudio.voiceReadyReason, 'real_voice_corpus_required');
+
+  const missingRef = await runVoiceRegressionBenchmark({
+    corpus: [makeCorpusVoiceSample({ referenceSource: '', referenceId: '' })],
+    variants: ['hybrid'],
+    repeatRuns: 2,
+    evaluator: async () => ({ expertAgreementScore: 4.5, citedQuotes: ['Rekomenduje wdrozenie w piatek'], containsMedicalDiagnosis: false })
+  });
+  assert.equal(missingRef.voiceReady, false);
+  assert.equal(missingRef.goNoGo, 'NO_GO');
+  assert.equal(missingRef.voiceReadyReason, 'self_evaluation_or_hardcoded_scores_disallowed');
 });

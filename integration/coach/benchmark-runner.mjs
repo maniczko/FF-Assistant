@@ -69,7 +69,24 @@ function isVerifiedRealAudioSample(sample = {}) {
   if (!sample || typeof sample !== 'object') return false;
   if (sample.isSyntheticTone === true) return false;
   if (sample.audioKind === 'synthetic_sine' || sample.audioSource === 'synthetic') return false;
-  return Boolean(sample.hasAudio === true || sample.audioPath || Number(sample.audioMinutes ?? 0) > 0 && sample.audioVerified === true);
+  if (sample.hasAudio === false) return false;
+  const hasAudioProof = Boolean(sample.audioVerified === true && (sample.audioPath || sample.audioSha256));
+  const positiveDuration = Number(sample.audioMinutes ?? 0) > 0;
+  return hasAudioProof && positiveDuration;
+}
+
+function hasVerifiedExternalReference(sample = {}, output = {}) {
+  if (!sample || typeof sample !== 'object') return false;
+  const refSrc = String(sample.referenceSource || '').trim();
+  if (!refSrc || refSrc === 'model_self_evaluation' || refSrc === 'hardcoded_fallback') return false;
+  const hasRefData = Boolean(sample.referenceId || sample.referenceScores || sample.praatBaseline || Number.isFinite(sample.trainerRating));
+  if (!hasRefData) return false;
+  return !(
+    output?.selfEvaluated === true ||
+    output?.isHardcodedFallback === true ||
+    output?.scoreSource === 'hardcoded_fallback' ||
+    output?.scoreSource === 'model_self_evaluation'
+  );
 }
 
 function isSyntheticSampleOrOutput(sample = {}, output = {}) {
@@ -209,7 +226,7 @@ export async function runCoachBenchmark({
           variantSyntheticSamples += 1;
           totalSyntheticDetections += 1;
         }
-        if (isSelfEvaluatedOrHardcoded(sample, output)) {
+        if (isSelfEvaluatedOrHardcoded(sample, output) || (normalizedTrack === BENCHMARK_TRACKS.VOICE && !hasVerifiedExternalReference(sample, output))) {
           variantUnverifiedScores += 1;
           totalUnverifiedScoreDetections += 1;
         }
