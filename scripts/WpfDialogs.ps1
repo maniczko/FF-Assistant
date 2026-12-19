@@ -496,7 +496,11 @@ function global:New-FfWpfEmotionWindow {
     $showLowDataAlert = ($Uncertainty -eq 'wysoka') -or $InsufficientEvidence -or (@($Evidence).Count -eq 0)
     if ($showLowDataAlert) {
         $uncAlert.Visibility = [System.Windows.Visibility]::Visible
-        $uncAlertTb.Text = 'Wysoka niepewno' + [char]0x015B + [char]0x0107 + ' lub brak dostatecznych danych ' + [char]0x2014 + ' interpretuj wynik ostro' + [char]0x017C + 'nie i opieraj si' + [char]0x0119 + ' na kontek' + [char]0x015B + 'cie ca' + [char]0x0142 + 'ej rozmowy.'
+        $uncAlertTb.Text = if ($InsufficientEvidence -or (@($Evidence).Count -eq 0)) {
+            'Niewystarczaj' + [char]0x0105 + 'ce dane ' + [char]0x2014 + ' zbyt ma' + [char]0x0142 + 'o cytat' + [char]0x00F3 + 'w dowodowych, aby oceni' + [char]0x0107 + ' ton. Opieraj si' + [char]0x0119 + ' na kontek' + [char]0x015B + 'cie ca' + [char]0x0142 + 'ej rozmowy.'
+        } else {
+            'Wysoka niepewno' + [char]0x015B + [char]0x0107 + ' ' + [char]0x2014 + ' interpretuj wynik ostro' + [char]0x017C + 'nie i opieraj si' + [char]0x0119 + ' na kontek' + [char]0x015B + 'cie ca' + [char]0x0142 + 'ej rozmowy.'
+        }
     }
 
     $addSectionHeading = {
@@ -590,6 +594,7 @@ function global:New-FfWpfEmotionWindow {
         Controls = @{
             DisclaimerText = $disclaimerTb
             UncertaintyAlert = $uncAlert
+            UncertaintyAlertText = $uncAlertTb
             ToneValue = $toneTb
             ValenceValue = $valenceTb
             IntensityValue = $intensityTb
