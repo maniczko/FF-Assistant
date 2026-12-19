@@ -466,6 +466,16 @@ export class CoachOrchestrator {
 
     checkCancel();
 
+    // A meeting recording with several identified speakers must not be attributed
+    // to the selected person unless a speaker-specific slice was supplied.
+    const speakerTurns = extractSpeakerTurnSpans(transcriptText);
+    const identifiedSpeakers = new Set(speakerTurns.map(t => String(t.speaker || '').trim().toLowerCase()).filter(Boolean));
+    if (audioFilePath && mode !== 'text_only' && mode !== 'pdf_only'
+      && identifiedSpeakers.size > 1 && !(Array.isArray(spanMappings) && spanMappings.length > 0)) {
+      this._saveJobState(jobId, { status: 'blocked_speaker_isolation', profileId });
+      return { status: 'blocked_speaker_isolation', jobId, meetingId, profileId, reason: 'speaker_specific_audio_required' };
+    }
+
     // Stage 4-9: Audio Acquisition + Transcript + VAD + Clips + Quality Check
     let audioMeta = null;
     let vad = null;

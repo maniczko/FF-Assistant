@@ -317,7 +317,7 @@ export function proposeScore(text, { intent = null } = {}) {
 
 // ---------- Reading evaluation (score vs recorded take) ----------
 
-const contourWord = c => (c === 'rise' ? '↑ antykadencja' : c === 'fall' ? '↓ kadencja' : c === 'level' ? 'płasko' : 'brak pomiaru');
+const contourWord = c => (c === 'rise' ? '↑ kontur wznoszący' : c === 'fall' ? '↓ kontur opadający' : c === 'level' ? 'płasko' : 'brak pomiaru');
 
 export function evaluateScoreReading({ markup, analysis }) {
   const parsed = parseScore(markup);
@@ -450,8 +450,14 @@ export function analyzeJournalistProsody({
   if (audio) {
     const m = acousticMetrics;
     const phrases = Number(m.phraseCount || 0);
-    const uptalk = Number(m.endingUptalkCount || 0);
-    out.cadence = { status: 'measured', phrases, anticadenceCount: uptalk, anticadencePct: phrases ? Math.round((uptalk / phrases) * 100) : null };
+    out.cadence = {
+      status: 'not_measured',
+      reason: 'sentence_timing_unavailable',
+      note: 'Brak wiarygodnego dopasowania końców zdań do nagrania; kontur końca frazy nie jest oceną antykadencji.',
+      phrases,
+      anticadenceCount: null,
+      anticadencePct: null
+    };
     out.pauses = {
       status: 'measured',
       logicalOrPsychological: Number(m.rhetoricalCount || 0),
@@ -464,13 +470,6 @@ export function analyzeJournalistProsody({
     out.tempo = { status: m.paceWpm ? 'measured' : 'not_measured', wpm: m.paceWpm ?? null, variabilityPct: m.paceVariabilityPct ?? null, reference };
     out.endings = { status: 'measured', fadeCount: Number(m.endingFadeCount || 0), cadenceDropPct: m.endingCadenceDropPct ?? 0, fadeDbAvg: m.endingFadeDbAvg ?? null };
 
-    if (phrases >= 3 && uptalk / phrases >= 0.3) {
-      candidates.push({ id: 'anticadence', severity: 5, source: 'measured',
-        title: 'Antykadencja na końcach tez',
-        evidence: `Intonacja wznosi się (↑) na końcu ${uptalk} z ${phrases} fraz.`,
-        cause: 'Brak domknięcia kadencji — zdania oznajmujące brzmią jak pytanie i osłabiają rekomendację.',
-        drill: 'Edytor Partytury: postaw ↓ przed każdym // i przeczytaj „Serwis informacyjny”, nagrywając Przed/Po.' });
-    }
     if (Number(m.endingCadenceDropPct || 0) >= 40) {
       candidates.push({ id: 'ending_fade', severity: 4, source: 'measured',
         title: 'Gaśnięcie końcówek',

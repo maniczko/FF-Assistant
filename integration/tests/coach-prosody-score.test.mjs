@@ -166,11 +166,13 @@ test('FF-255 AC: report prosody — measured vs AI observation, max 3 causal pri
   const metrics = { phraseCount: 10, endingUptalkCount: 5, endingCadenceDropPct: 50, endingFadeCount: 5, hesitationCount: 20, rhetoricalCount: 0, paceWpm: 190, avgPauseMs: 400, speechMs: 120000 };
   const audio = analyzeJournalistProsody({ mode: 'audio_plus_transcript', hasAudio: true, acousticMetrics: metrics, transcriptText: transcript, aiProsody: ai });
   assert.equal(audio.status, 'measured');
-  assert.equal(audio.cadence.anticadencePct, 50);
+  assert.equal(audio.cadence.status, 'not_measured');
+  assert.equal(audio.cadence.reason, 'sentence_timing_unavailable');
+  assert.equal(audio.cadence.anticadencePct, null);
   assert.equal(audio.logicalStress.observations.length, 1, 'unanchored or inconsistent AI claims are dropped');
   assert.equal(audio.logicalStress.observations[0].text, 'W 3. zdaniu akcentujesz „jest” zamiast „wyższa”, przez co gubi się sens.');
   assert.ok(audio.priorities.length <= 3 && audio.priorities.length >= 2);
-  assert.equal(audio.priorities[0].id, 'anticadence');
+  assert.ok(!audio.priorities.some(p => p.id === 'anticadence'));
   for (const p of audio.priorities) {
     assert.ok(p.cause && p.drill && p.evidence, p.id);
     assert.ok(['measured', 'ai_observation'].includes(p.source));

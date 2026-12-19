@@ -373,8 +373,23 @@ export function sliceWavBySpeakerIntervals({
   const pcmFull = fullWav.subarray(pcmStart);
 
   const wanted = String(userSpeaker || '').trim().toLowerCase();
-  const rawSpans = (Array.isArray(sentences) ? sentences : [])
+  const entries = Array.isArray(sentences) ? sentences : [];
+  if (!wanted || entries.some(s => !String(s.speaker_name || s.speaker || '').trim()
+    || s.start_time == null || s.end_time == null || !Number.isFinite(Number(s.start_time))
+    || !Number.isFinite(Number(s.end_time)) || Number(s.start_time) < 0 || Number(s.end_time) <= Number(s.start_time))) {
+    throw Error('speaker_specific_audio_required');
+  }
+  const foreignSpans = entries
+    .filter(s => String(s.speaker_name || s.speaker || '').trim().toLowerCase() !== wanted)
+    .map(s => ({ startMs: Math.round(Number(s.start_time) * 1000), endMs: Math.round(Number(s.end_time) * 1000) }));
+  const ownSpans = entries.filter(s => String(s.speaker_name || s.speaker || '').trim().toLowerCase() === wanted);
+  if (ownSpans.some(s => foreignSpans.some(f => Number(s.start_time) * 1000 < f.endMs && Number(s.end_time) * 1000 > f.startMs))) {
+    throw Error('speaker_overlap_requires_manual_review');
+  }
+  const rawSpans = ownSpans
     .filter(s => !wanted || String(s.speaker_name || s.speaker || '').trim().toLowerCase() === wanted)
+    .filter(s => s.start_time != null && s.end_time != null && Number.isFinite(Number(s.start_time))
+      && Number.isFinite(Number(s.end_time)) && Number(s.start_time) >= 0 && Number(s.end_time) > Number(s.start_time))
     .map(s => ({
       startMs: Math.max(0, Math.round(Number(s.start_time || 0) * 1000) - 150),
       endMs: Math.round(Number(s.end_time || 0) * 1000) + 150
@@ -396,7 +411,15 @@ export function sliceWavBySpeakerIntervals({
   const chunks = [];
   const spanMappings = [];
   let slicedCursorMs = 0;
-  for (const sp of merged) {
+  // Never reintroduce another speaker through padding or short-gap merging.
+  const safeSpans = merged.flatMap(sp => foreignSpans.reduce((parts, other) => parts.flatMap(part => {
+    if (other.endMs <= part.startMs || other.startMs >= part.endMs) return [part];
+    return [
+      ...(other.startMs > part.startMs ? [{ startMs: part.startMs, endMs: other.startMs }] : []),
+      ...(other.endMs < part.endMs ? [{ startMs: other.endMs, endMs: part.endMs }] : [])
+    ];
+  }), [sp]));
+  for (const sp of safeSpans) {
     const bStart = Math.max(0, Math.floor(sp.startMs * bytesPerMs) & ~1);
     const bEnd = Math.min(pcmFull.length, Math.floor(sp.endMs * bytesPerMs) & ~1);
     if (bEnd > bStart) {
@@ -412,11 +435,8 @@ export function sliceWavBySpeakerIntervals({
       slicedCursorMs += chunkMs;
     }
   }
-  const slicedPcm = chunks.length ? Buffer.concat(chunks) : pcmFull;
-  if (!spanMappings.length) {
-    const totalMs = Math.round(pcmFull.length / bytesPerMs);
-    spanMappings.push({ slicedStartMs: 0, slicedEndMs: totalMs, originalStartMs: 0, originalEndMs: totalMs });
-  }
+  if (!chunks.length) throw Error('speaker_specific_audio_required');
+  const slicedPcm = Buffer.concat(chunks);
 
   const hdr = Buffer.alloc(44);
   hdr.write('RIFF', 0, 'ascii');
@@ -437,7 +457,7 @@ export function sliceWavBySpeakerIntervals({
   fs.writeFileSync(outWavPath, Buffer.concat([hdr, slicedPcm]));
   return {
     outWavPath: path.resolve(outWavPath),
-    spanCount: merged.length,
+    spanCount: safeSpans.length,
     slicedDurationMs: Math.round(slicedPcm.length / bytesPerMs),
     spanMappings
   };

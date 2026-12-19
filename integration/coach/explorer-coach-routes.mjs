@@ -397,6 +397,7 @@ export function createCoachApiHandler({
 } = {}) {
   let activeCapture = null;
   let lastTrainingWavPath = null;
+  const trainingRecordingByProfile = new Map();
   const pendingVoiceTrials = new Map();
   const readVoiceBaselineState = (profileId) => {
     const ids = vault.listProfileRecordIds({ profileId, kind: VOICE_BASELINE_KIND }).sort();
@@ -1058,7 +1059,7 @@ export function createCoachApiHandler({
     }
 
     if (action === 'analyze_ab_practice') {
-      const targetPath = args.wavPath ? String(args.wavPath) : lastTrainingWavPath;
+      const targetPath = args.wavPath ? String(args.wavPath) : trainingRecordingByProfile.get(profileId);
       if (!targetPath || !fs.existsSync(targetPath)) {
         return { ok: false, reason: 'no_practice_wav_recorded' };
       }
@@ -1280,6 +1281,28 @@ export function createCoachApiHandler({
       };
     }
 
+    if (action === 'evaluate_training_card') {
+      const cardId = String(args.cardId || '').trim();
+      if (!cardId) return { ok: false, reason: 'training_card_required' };
+      const recordingPath = trainingRecordingByProfile.get(profileId);
+      if (!recordingPath || !fs.existsSync(recordingPath)) {
+        return { ok: true, evaluation: { status: 'not_evaluated', checks: [], reason: 'profile_recording_missing' } };
+      }
+      const media = ingestManualMediaFile({ filePath: recordingPath });
+      if (media.format !== 'wav') {
+        return { ok: true, evaluation: { status: 'not_evaluated', checks: [], reason: 'recording_format_unsupported' } };
+      }
+      const pcm = readWavPcm16FromFile(media.filePath, media.sampleRateHz);
+      if (!pcm?.samples?.length || !pcm.sampleRateHz) {
+        return { ok: true, evaluation: { status: 'not_evaluated', checks: [], reason: 'recording_data_missing' } };
+      }
+      const durationSec = pcm.samples.length / pcm.sampleRateHz;
+      // Pace and qualifying pauses need a trusted transcript/alignment and validated VAD.
+      // Do not infer either from a reference text or from unvalidated silence.
+      const evaluation = trainingPlanner.evaluateCard({ profileId, cardId, measurements: { durationSec } });
+      return { ok: true, evaluation };
+    }
+
     if (action === 'review_training_card') {
       const updated = trainingPlanner.recordReview({
         profileId,
@@ -1338,6 +1361,7 @@ export function createCoachApiHandler({
         const wavPath = path.join(recDir, `training-${profileId}-${stamp}.wav`);
         const stopFlagPath = path.join(os.tmpdir(), `ff-coach-stop-${crypto.randomUUID()}.flag`);
         const spoolDir = path.join(effectiveSpoolRoot, path.basename(wavPath, '.wav'));
+        trainingRecordingByProfile.delete(profileId);
         const cap = captureStartFn({
           profileId,
           wavPath,
@@ -1366,7 +1390,9 @@ export function createCoachApiHandler({
         }
         const stopped = await activeCapture.stop();
         const savedWav = stopped?.wavPath || activeCapture.wavPath;
+        const recordingProfile = activeCapture.profileId;
         lastTrainingWavPath = savedWav;
+        if (savedWav && fs.existsSync(savedWav)) trainingRecordingByProfile.set(recordingProfile, savedWav);
         activeCapture = null;
         return {
           ok: true,

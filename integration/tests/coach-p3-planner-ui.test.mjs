@@ -283,6 +283,16 @@ test('FF-220 / FF-236 / FF-213: pairs Fireflies + Drive timestamps, slices Speak
   });
   assert.equal(sliced.spanCount, 1);
   assert.ok(sliced.slicedDurationMs >= 1000 && sliced.slicedDurationMs <= 1300);
+  assert.ok(sliced.spanMappings.every(s => s.originalEndMs <= 1100), 'padding cannot include the other speaker');
+  assert.throws(() => sliceWavBySpeakerIntervals({ wavPath: rawWav, outWavPath: path.join(dir, 'overlap.wav'),
+    userSpeaker: 'Iwo', sentences: [{ speaker_name: 'Iwo', start_time: 0.2, end_time: 1 },
+      { speaker_name: 'Anna', start_time: 0.9, end_time: 1.4 }] }), /speaker_overlap_requires_manual_review/);
+  const missingOut = path.join(dir, 'missing-speaker.wav');
+  assert.throws(() => sliceWavBySpeakerIntervals({ wavPath: rawWav, outWavPath: missingOut,
+    userSpeaker: 'Iwo', sentences: [{ speaker_name: 'Anna', start_time: 0.2, end_time: 1 }] }), /speaker_specific_audio_required/);
+  assert.equal(fs.existsSync(missingOut), false);
+  assert.throws(() => sliceWavBySpeakerIntervals({ wavPath: rawWav, outWavPath: missingOut,
+    userSpeaker: 'Iwo', sentences: [{ speaker_name: 'Iwo', start_time: null, end_time: 1 }] }), /speaker_specific_audio_required/);
 
   // Test HTTP /coach endpoints for list_fireflies_and_drive + analyze_fireflies_session
   const vault = new CoachProfileVault({ rootDir: path.join(dir, 'vault'), masterSecret: 'secret-ui-e2e-0123456789' });
@@ -639,6 +649,22 @@ test('FF-214 / FF-221 / FF-225: Hybrid Terra+Astra orchestrator, Notion preview/
   assert.equal(stoppedRec.ok, true);
   assert.equal(stoppedRec.status, 'recording_stopped');
   assert.equal(stoppedRec.exists, true);
+
+  const validationCard = planner.ingestReport({ profileId: 'prywatne', report: {
+    reportId: 'ff276-eval', postMeetingSummary: { nextDayDrill: 'Sprawdź nagranie FF-276' }
+  } }).added[0];
+  const evaluated = await coachHandler({ action: 'evaluate_training_card', profileId: 'prywatne', cardId: validationCard.cardId });
+  assert.equal(evaluated.ok, true);
+  assert.equal(evaluated.evaluation.status, 'not_evaluated');
+  assert.ok(evaluated.evaluation.checks.some(c => c.metric === 'durationSec' && c.status === 'passed'));
+  assert.ok(evaluated.evaluation.checks.some(c => c.metric === 'paceWpm' && c.status === 'not_evaluated'));
+  const ownComparison = await coachHandler({ action: 'analyze_ab_practice', profileId: 'prywatne' });
+  assert.equal(ownComparison.ok, true);
+  const otherProfile = await coachHandler({ action: 'evaluate_training_card', profileId: 'onedynamics', cardId: validationCard.cardId });
+  assert.equal(otherProfile.evaluation.reason, 'profile_recording_missing');
+  const otherComparison = await coachHandler({ action: 'analyze_ab_practice', profileId: 'onedynamics' });
+  assert.equal(otherComparison.ok, false);
+  assert.equal(otherComparison.reason, 'no_practice_wav_recorded');
 
   const uttRes = await coachHandler({
     action: 'stream_deck',
