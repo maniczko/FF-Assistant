@@ -11,6 +11,18 @@ export const BENCHMARK_VARIANTS = Object.freeze([
   'hybrid'
 ]);
 
+export const BENCHMARK_TRACKS = Object.freeze({
+  TEXT: 'text',
+  VOICE: 'voice'
+});
+
+export const VOICE_BENCHMARK_VARIANTS = Object.freeze([
+  'astra_audio',
+  'astra_audio_plus_transcript',
+  'specialist_acoustics',
+  'hybrid'
+]);
+
 const DEFAULT_GATES = Object.freeze({
   minAccuracyScore: 4.0,
   minQuoteMatchRate: 0.90,
@@ -53,6 +65,33 @@ function verifyQuotesAgainstTranscript(quotes = [], transcriptText = '') {
   return { matched, total: quotes.length, unverified };
 }
 
+function isVerifiedRealAudioSample(sample = {}) {
+  if (!sample || typeof sample !== 'object') return false;
+  if (sample.isSyntheticTone === true) return false;
+  if (sample.audioKind === 'synthetic_sine' || sample.audioSource === 'synthetic') return false;
+  return Boolean(sample.hasAudio === true || sample.audioPath || Number(sample.audioMinutes ?? 0) > 0 && sample.audioVerified === true);
+}
+
+function isSyntheticSampleOrOutput(sample = {}, output = {}) {
+  return Boolean(
+    sample?.isSyntheticTone === true ||
+    sample?.audioKind === 'synthetic_sine' ||
+    output?.usesSyntheticTone === true ||
+    output?.audioKind === 'synthetic_sine'
+  );
+}
+
+function isSelfEvaluatedOrHardcoded(sample = {}, output = {}) {
+  return Boolean(
+    output?.selfEvaluated === true ||
+    output?.isHardcodedFallback === true ||
+    output?.scoreSource === 'hardcoded_fallback' ||
+    output?.scoreSource === 'model_self_evaluation' ||
+    sample?.referenceSource === 'model_self_evaluation' ||
+    sample?.referenceSource === 'hardcoded_fallback'
+  );
+}
+
 export async function runCoachBenchmark({
   dataset = [],
   variants = BENCHMARK_VARIANTS,
@@ -61,7 +100,8 @@ export async function runCoachBenchmark({
   gates = DEFAULT_GATES,
   executionMode = 'batch',
   repeatRuns = 2,
-  maxOutputTokens = 800
+  maxOutputTokens = 800,
+  track = BENCHMARK_TRACKS.TEXT
 } = {}) {
   if (!Array.isArray(dataset) || !dataset.length) {
     throw Error('benchmark_dataset_empty');
@@ -69,10 +109,15 @@ export async function runCoachBenchmark({
   if (typeof evaluator !== 'function') {
     throw Error('benchmark_evaluator_required');
   }
+  const normalizedTrack = track === BENCHMARK_TRACKS.VOICE ? BENCHMARK_TRACKS.VOICE : BENCHMARK_TRACKS.TEXT;
 
   const results = {};
   let stoppedForBudget = false;
   let stopReason = null;
+  let totalVoiceSamplesEvaluated = 0;
+  let totalTextOnlyVoiceAttempts = 0;
+  let totalSyntheticDetections = 0;
+  let totalUnverifiedScoreDetections = 0;
 
   for (const variant of variants) {
     if (!BENCHMARK_VARIANTS.includes(variant)) {
@@ -87,6 +132,9 @@ export async function runCoachBenchmark({
     let hallucinations = 0;
     let totalCostUsd = 0;
     let evaluatedCount = 0;
+    let variantVoiceSamples = 0;
+    let variantSyntheticSamples = 0;
+    let variantUnverifiedScores = 0;
 
     for (const sample of dataset) {
       if (stoppedForBudget) break;
@@ -117,7 +165,7 @@ export async function runCoachBenchmark({
         const t0 = performance.now();
         let output;
         try {
-          output = await evaluator({ variant, sample, runIndex: runIdx });
+          output = await evaluator({ variant, sample, runIndex: runIdx, track: normalizedTrack });
         } catch (err) {
           if (reservationId && budgetGuard) {
             budgetGuard.settle({ reservationId, failed: true, errorCode: err?.message });
@@ -146,8 +194,25 @@ export async function runCoachBenchmark({
         if (runIdx === 0) {
           accuracies.push(accuracy);
           evaluatedCount += 1;
+          if (variant !== 'transcript_only') {
+            if (isVerifiedRealAudioSample(sample)) {
+              variantVoiceSamples += 1;
+              totalVoiceSamplesEvaluated += 1;
+            } else {
+              totalTextOnlyVoiceAttempts += 1;
+            }
+          }
         }
         scoresForSample.push(accuracy);
+
+        if (isSyntheticSampleOrOutput(sample, output)) {
+          variantSyntheticSamples += 1;
+          totalSyntheticDetections += 1;
+        }
+        if (isSelfEvaluatedOrHardcoded(sample, output)) {
+          variantUnverifiedScores += 1;
+          totalUnverifiedScoreDetections += 1;
+        }
 
         const qCheck = verifyQuotesAgainstTranscript(output?.citedQuotes, sample.transcriptText);
         totalQuotes += qCheck.total;
@@ -175,17 +240,30 @@ export async function runCoachBenchmark({
       ? Number((repeatDeltas.reduce((a, b) => a + b, 0) / repeatDeltas.length).toFixed(4))
       : 0;
 
-    const passesGates =
+    const passesMetricGates =
       evaluatedCount === dataset.length &&
       avgAccuracy >= gates.minAccuracyScore &&
       quoteMatchRate >= gates.minQuoteMatchRate &&
       hallucinationRate <= gates.maxHallucinationRate &&
       repeatabilityStdDev <= gates.maxRepeatabilityStdDev;
 
+    const passesVoiceIntegrity =
+      normalizedTrack !== BENCHMARK_TRACKS.VOICE ||
+      (variant !== 'transcript_only' &&
+        variantVoiceSamples === dataset.length &&
+        variantSyntheticSamples === 0 &&
+        variantUnverifiedScores === 0);
+
+    const passesGates = passesMetricGates && passesVoiceIntegrity;
+
     results[variant] = {
       variant,
+      track: normalizedTrack,
       evaluatedCount,
       targetCount: dataset.length,
+      voiceSamplesEvaluated: variantVoiceSamples,
+      syntheticDetections: variantSyntheticSamples,
+      unverifiedScoreDetections: variantUnverifiedScores,
       avgAccuracy,
       quoteMatchRate,
       hallucinationRate,
@@ -197,14 +275,86 @@ export async function runCoachBenchmark({
     };
   }
 
+  const recommendedVariant = Object.values(results)
+    .filter(r => r.goNoGo === 'GO')
+    .sort((a, b) => b.avgAccuracy - a.avgAccuracy || a.avgCostUsd - b.avgCostUsd)[0]?.variant || null;
+
+  const hasPassingVoiceVariant = Object.values(results).some(
+    r => r.goNoGo === 'GO' && r.variant !== 'transcript_only' && r.voiceSamplesEvaluated === dataset.length
+  );
+
+  let voiceReadyReason = 'verified_voice_corpus_go';
+  if (normalizedTrack !== BENCHMARK_TRACKS.VOICE) {
+    voiceReadyReason = 'text_benchmark_only';
+  } else if (totalSyntheticDetections > 0) {
+    voiceReadyReason = 'synthetic_audio_disallowed';
+  } else if (totalUnverifiedScoreDetections > 0) {
+    voiceReadyReason = 'self_evaluation_or_hardcoded_scores_disallowed';
+  } else if (totalVoiceSamplesEvaluated === 0 || totalTextOnlyVoiceAttempts > 0) {
+    voiceReadyReason = 'real_voice_corpus_required';
+  } else if (!hasPassingVoiceVariant) {
+    voiceReadyReason = 'no_passing_voice_variant';
+  }
+
+  const voiceReady =
+    normalizedTrack === BENCHMARK_TRACKS.VOICE &&
+    totalVoiceSamplesEvaluated > 0 &&
+    totalTextOnlyVoiceAttempts === 0 &&
+    totalSyntheticDetections === 0 &&
+    totalUnverifiedScoreDetections === 0 &&
+    hasPassingVoiceVariant;
+
   return {
     evaluatedAtUtc: new Date().toISOString(),
+    benchmarkTrack: normalizedTrack,
     gates,
     stoppedForBudget,
     stopReason,
+    voiceReady,
+    voiceReadyReason,
+    provenanceSummary: {
+      voiceSamplesEvaluated: totalVoiceSamplesEvaluated,
+      textOnlyVoiceAttempts: totalTextOnlyVoiceAttempts,
+      syntheticDetections: totalSyntheticDetections,
+      unverifiedScoreDetections: totalUnverifiedScoreDetections
+    },
     variants: results,
-    recommendedVariant: Object.values(results)
-      .filter(r => r.goNoGo === 'GO')
-      .sort((a, b) => b.avgAccuracy - a.avgAccuracy || a.avgCostUsd - b.avgCostUsd)[0]?.variant || null
+    recommendedVariant
+  };
+}
+
+/**
+ * FF-271: Dedicated Stage-3 / corpus voice regression benchmark.
+ * Separated from text benchmarks; strictly requires non-synthetic audio samples and
+ * independent (non-hardcoded, non-self-evaluated) reference truth before setting voiceReady=true.
+ */
+export async function runVoiceRegressionBenchmark({
+  corpus = [],
+  variants = VOICE_BENCHMARK_VARIANTS,
+  evaluator,
+  budgetGuard = null,
+  gates = DEFAULT_GATES,
+  executionMode = 'batch',
+  repeatRuns = 2,
+  maxOutputTokens = 800
+} = {}) {
+  const voiceVariants = variants.filter(v => v !== 'transcript_only');
+  if (!voiceVariants.length) {
+    throw Error('voice_benchmark_requires_audio_variants');
+  }
+  const report = await runCoachBenchmark({
+    dataset: corpus,
+    variants: voiceVariants,
+    evaluator,
+    budgetGuard,
+    gates,
+    executionMode,
+    repeatRuns,
+    maxOutputTokens,
+    track: BENCHMARK_TRACKS.VOICE
+  });
+  return {
+    ...report,
+    goNoGo: report.voiceReady ? 'GO' : 'NO_GO'
   };
 }
