@@ -2,6 +2,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {createPrivacyGate} from './privacy-gate.mjs';
 import {getCommand, createAdHocCommand, normalizeCommandRole} from '../live/commands.mjs';
 import {createDeltaEmitter} from '../live/manual-hint-service.mjs';
+import { buildWorkerLatency } from '../live/latency-metrics.mjs';
 import {selectTranscriptContext} from '../live/transcript-context.mjs';
 import {isNearlyIdenticalAutoContext} from '../live/auto-context-similarity.mjs';
 import {extractSpeakersFromText, mergeSpeakerLists} from '../live/meeting-memory.mjs';
@@ -319,7 +320,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     const latency = {started,api_attempts:0};
     const error = (code, jobId, diag) => {
       const cleanDiag = safeDiag(diag);
-      emit({type:'desktop.error',operationId,code,jobId,...(cleanDiag ? {diag:cleanDiag} : {}),latency:{...latency,operationId,worker_ms:performance.now()-started}});
+      emit({type:'desktop.error',operationId,code,jobId,...(cleanDiag ? {diag:cleanDiag} : {}),latency:buildWorkerLatency(latency,{operationId,started})});
     };
     const openPreviewGate = (previewText, notices, notionMeta = null) =>
       requestPrivacyApproval({ job, signal, operationId, commandId, previewText, notices, notionMeta });
@@ -586,7 +587,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         recordExchange({ commandId, instruction: adHocInstruction || cmd.title, hint: result.hint, sourceKind: 'fireflies', meetingId: idInfo.meetingId });
       }
       const notice = (captured.notices ?? []).find(code => NOTICES.has(code));
-      emit({...result.hint,operationId,capturedAt:capTimestamp,meeting:meetingSummary,...(memStats ? { memoryStats: memStats } : {}),...(memoryContext ? { usedMeetingMemory: true } : {}),...(notice ? {notice} : {}),latency:{...latency,operationId,worker_ms:performance.now()-started,...(safeDiag(captured.diag) ? {diag:safeDiag(captured.diag)} : {})}});
+      emit({...result.hint,operationId,capturedAt:capTimestamp,meeting:meetingSummary,...(memStats ? { memoryStats: memStats } : {}),...(memoryContext ? { usedMeetingMemory: true } : {}),...(notice ? {notice} : {}),latency:buildWorkerLatency(latency,{operationId,started,extra:safeDiag(captured.diag)?{diag:safeDiag(captured.diag)}:null})});
     } catch {
       error(signal.aborted ? 'cancelled' : 'command_failed');
     } finally {
@@ -603,7 +604,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     const latency = {started,api_attempts:0,capture_ms:0};
     const error = (code, jobId, diag) => {
       const cleanDiag = safeDiag(diag);
-      emit({type:'desktop.error',operationId,code,jobId,reusableContext:Boolean(lastCaptured),...(cleanDiag ? {diag:cleanDiag} : {}),latency:{...latency,operationId,worker_ms:performance.now()-started}});
+      emit({type:'desktop.error',operationId,code,jobId,reusableContext:Boolean(lastCaptured),...(cleanDiag ? {diag:cleanDiag} : {}),latency:buildWorkerLatency(latency,{operationId,started})});
     };
     try {
       const cmd = resolveDesktopCommand(commandId, commandRegistry, { adHocInstruction, roleOverride, useNotion });
@@ -664,7 +665,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         return error(result.code,result.jobId);
       }
       recordExchange({ commandId, instruction: adHocInstruction || cmd.title, hint: result.hint, sourceKind: isClipboardSource ? 'clipboard' : 'fireflies', meetingId: rerunMeta?.meetingId || 'desktop' });
-      emit({...result.hint,operationId,capturedAt:lastCaptured.capturedAt,reusedContext:true,...(isClipboardSource ? { externalSource: true, sourceKind: 'clipboard' } : {}),...(memoryContext ? { usedMeetingMemory: true } : {}),latency:{...latency,operationId,worker_ms:performance.now()-started}});
+      emit({...result.hint,operationId,capturedAt:lastCaptured.capturedAt,reusedContext:true,...(isClipboardSource ? { externalSource: true, sourceKind: 'clipboard' } : {}),...(memoryContext ? { usedMeetingMemory: true } : {}),latency:buildWorkerLatency(latency,{operationId,started})});
     } catch {
       error(signal.aborted ? 'cancelled' : 'command_failed');
     } finally {
@@ -681,7 +682,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     const latency = {started,api_attempts:0,capture_ms:0};
     const error = (code, jobId, diag) => {
       const cleanDiag = safeDiag(diag);
-      emit({type:'desktop.error',operationId,code,jobId,reusableContext:Boolean(lastCaptured),...(cleanDiag ? {diag:cleanDiag} : {}),latency:{...latency,operationId,worker_ms:performance.now()-started}});
+      emit({type:'desktop.error',operationId,code,jobId,reusableContext:Boolean(lastCaptured),...(cleanDiag ? {diag:cleanDiag} : {}),latency:buildWorkerLatency(latency,{operationId,started})});
     };
     try {
       const cmd = resolveDesktopCommand(commandId, commandRegistry, { adHocInstruction, roleOverride, useNotion: true });
@@ -733,7 +734,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         return error(result.code,result.jobId);
       }
       recordExchange({ commandId, instruction: adHocInstruction || cmd.title, hint: result.hint, sourceKind: 'notion', meetingId: 'notion-only' });
-      emit({...result.hint,operationId,notionOnly:true,reusableContext:Boolean(lastCaptured),latency:{...latency,operationId,worker_ms:performance.now()-started}});
+      emit({...result.hint,operationId,notionOnly:true,reusableContext:Boolean(lastCaptured),latency:buildWorkerLatency(latency,{operationId,started})});
     } catch {
       error(signal.aborted ? 'cancelled' : 'command_failed');
     } finally {
@@ -750,7 +751,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     const latency = {started,api_attempts:0,capture_ms:0};
     const error = (code, jobId, diag) => {
       const cleanDiag = safeDiag(diag);
-      emit({type:'desktop.error',operationId,code,jobId,reusableContext:Boolean(lastCaptured),...(cleanDiag ? {diag:cleanDiag} : {}),latency:{...latency,operationId,worker_ms:performance.now()-started}});
+      emit({type:'desktop.error',operationId,code,jobId,reusableContext:Boolean(lastCaptured),...(cleanDiag ? {diag:cleanDiag} : {}),latency:buildWorkerLatency(latency,{operationId,started})});
     };
     try {
       if (!lastExchange || !lastExchange.fullText) return error('empty_context');
@@ -816,7 +817,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         reusedContext: true,
         ...(hasSnippet ? { capturedAt: lastCaptured.capturedAt } : {}),
         ...(lastCaptured?.sourceKind === 'clipboard' ? { externalSource: true, sourceKind: 'clipboard' } : {}),
-        latency:{...latency,operationId,worker_ms:performance.now()-started}
+        latency:buildWorkerLatency(latency,{operationId,started})
       });
     } catch {
       error(signal.aborted ? 'cancelled' : 'command_failed');
@@ -834,7 +835,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     const latency = {started,api_attempts:0,capture_ms:0};
     const error = (code, jobId, diag) => {
       const cleanDiag = safeDiag(diag);
-      emit({type:'desktop.error',operationId,code,jobId,reusableContext:Boolean(lastCaptured),...(cleanDiag ? {diag:cleanDiag} : {}),latency:{...latency,operationId,worker_ms:performance.now()-started}});
+      emit({type:'desktop.error',operationId,code,jobId,reusableContext:Boolean(lastCaptured),...(cleanDiag ? {diag:cleanDiag} : {}),latency:buildWorkerLatency(latency,{operationId,started})});
     };
     try {
       const rawText = typeof text === 'string' ? text.replace(/\0/g, '').trim() : '';
@@ -908,7 +909,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
       const capAt = now();
       lastCaptured = { text: fast ? boundedFull : contextToSend, sourceKind: 'clipboard', sourceId: `clipboard:${hashId}`, ...(cleanWindowTitle ? { windowTitle: cleanWindowTitle } : {}), meetingMeta: { meetingId: extMeetingMeta.id, epoch: 0, stability: 'clipboard', changed: false }, capturedAt: capAt };
       recordExchange({ commandId, instruction: adHocInstruction || cmd.title, hint: result.hint, sourceKind: 'clipboard', meetingId: extMeetingMeta.id });
-      emit({...result.hint,operationId,capturedAt:capAt,externalSource:true,sourceKind,...(cleanWindowTitle ? { windowTitle: cleanWindowTitle } : {}),reusableContext:true,latency:{...latency,operationId,worker_ms:performance.now()-started}});
+      emit({...result.hint,operationId,capturedAt:capAt,externalSource:true,sourceKind,...(cleanWindowTitle ? { windowTitle: cleanWindowTitle } : {}),reusableContext:true,latency:buildWorkerLatency(latency,{operationId,started})});
     } catch {
       error(signal.aborted ? 'cancelled' : 'command_failed');
     } finally {
@@ -925,7 +926,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     const latency = {started,api_attempts:0,capture_ms:0};
     const error = (code, jobId, diag) => {
       const cleanDiag = safeDiag(diag);
-      emit({type:'desktop.error',operationId,code,jobId,reusableContext:Boolean(lastCaptured),...(cleanDiag ? {diag:cleanDiag} : {}),latency:{...latency,operationId,worker_ms:performance.now()-started}});
+      emit({type:'desktop.error',operationId,code,jobId,reusableContext:Boolean(lastCaptured),...(cleanDiag ? {diag:cleanDiag} : {}),latency:buildWorkerLatency(latency,{operationId,started})});
     };
     try {
       const cleanModel = typeof modelOverride === 'string' && /^[a-zA-Z0-9._-]{3,60}$/.test(modelOverride.trim())
@@ -1048,7 +1049,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         modelId: cleanModel || null,
         refined: Boolean(cleanRefine),
         stats: meetingMemory ? meetingMemory.getStats() : null,
-        latency:{...latency,operationId,worker_ms:performance.now()-started}
+        latency:buildWorkerLatency(latency,{operationId,started})
       });
     } catch {
       error(signal.aborted ? 'cancelled' : 'command_failed');

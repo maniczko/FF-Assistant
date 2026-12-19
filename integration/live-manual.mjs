@@ -17,6 +17,7 @@ import { DesktopSession } from './live/desktop-session.mjs';
 import { getCommand, loadCommandsFromFile } from './live/commands.mjs';
 import { createOpenAIHintGenerator } from './live/openai-hint-client.mjs';
 import { createDeltaEmitter, ManualHintService } from './live/manual-hint-service.mjs';
+import { buildWorkerLatency } from './live/latency-metrics.mjs';
 import { createHeartbeatReporter } from './live/heartbeat.mjs';
 import {readLiveBudgetConfig,LiveBudgetGuard} from './live/budget-guard.mjs';
 import {HintFreshnessTracker} from './live/hint-freshness.mjs';
@@ -1018,12 +1019,10 @@ rl.on('line',async line=>{
   const latency = operationId ? {started:performance.now()} : undefined;
   function withLatency(message) {
     if (!latency) return message;
-    const {snapshot_ms,worker_to_snapshot_ms,retrieval_ms,generation_ms,headers_ms,socket_reused,budget_reserve_ms,budget_settle_ms,ttft_ms,input_tokens,output_tokens,reasoning_tokens}=latency;
-    return {...message,latency:{
-      operationId,snapshot_ms,worker_to_snapshot_ms,generation_ms,
-      ...(extendLatency ? {retrieval_ms,headers_ms,socket_reused,budget_reserve_ms,budget_settle_ms,ttft_ms,input_tokens,output_tokens,reasoning_tokens} : {}),
-      worker_ms:performance.now()-latency.started
-    }};
+    return {
+      ...message,
+      latency: buildWorkerLatency(latency, { operationId, includeExtended: extendLatency })
+    };
   }
   try {
     if(action==='hint') {

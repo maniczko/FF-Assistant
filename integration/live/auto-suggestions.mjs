@@ -214,6 +214,7 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
     while(overlap&&!r.previous.slice(-overlap).every((x,i)=>x===signatures[i]))overlap--;
     r.previous=signatures;
     if(!overlap){stop('continuity_lost');return;}
+    if(r.offer&&!current.includes(r.offer.line))withdrawOffer(r,'source_corrected');
     const fresh=current.slice(overlap);
     const at=now();
     if(r.offer&&at>=r.offer.expiresAt)withdrawOffer(r,'expired');

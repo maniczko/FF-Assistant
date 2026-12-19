@@ -96,7 +96,7 @@ export class ManualHintService {
     this.#closed = true;
     this.cancel();
   }
-  async request({ commandId = 'answer-short', commandOverride = null, onAccepted, onDelta, latency, signal, isRerun = false, precomputedNotionContext = null, allowEmptyTranscript = false, memoryContext = null, followUpContext = null, wrapUpMode = false, meetingTitle = '', attendees = null } = {}) {
+  async request({ commandId = 'answer-short', commandOverride = null, onAccepted, onDelta, latency, signal, isRerun = false, precomputedNotionContext = null, allowEmptyTranscript = false, memoryContext = null, followUpContext = null, wrapUpMode = false, meetingTitle = '', attendees = null, selectedChunkIds = null } = {}) {
     const command = commandOverride ?? getCommand(commandId, this.#commandRegistry);
     const effectiveWindowSeconds = [30, 60, 120].includes(command.windowSeconds) ? command.windowSeconds : this.#windowSeconds;
     if (onAccepted !== undefined && typeof onAccepted !== 'function') throw TypeError('invalid_acceptance_callback');
@@ -115,13 +115,26 @@ export class ManualHintService {
     const effectiveMaxChars = Math.min(12000, Math.max(this.#maxChars, command.maxContextChars ?? this.#maxChars));
     const maxAnswerChars = command.maxAnswerChars ?? (command.profile === 'extended' ? 4000 : 500);
     const snapshotStarted = latency ? performance.now() : null;
-    const rawSource = this.#session.safeSnapshot({ windowSeconds: effectiveWindowSeconds, maxChars: effectiveMaxChars });
-    const source = rawSource.ok ? { ...rawSource, snapshot: boundLiveContext(rawSource.snapshot, effectiveWindowSeconds) } : rawSource;
+    const hasSelectedChunks = selectedChunkIds !== null && selectedChunkIds !== undefined;
+    const snapOpts = {
+      windowSeconds: hasSelectedChunks ? 24 * 3600 : effectiveWindowSeconds,
+      maxChars: hasSelectedChunks ? Math.max(effectiveMaxChars, 100_000) : effectiveMaxChars
+    };
+    const rawSource = this.#session.safeSnapshot(snapOpts);
+    const source = rawSource.ok ? { ...rawSource, snapshot: boundLiveContext(rawSource.snapshot, effectiveWindowSeconds, hasSelectedChunks ? selectedChunkIds : null) } : rawSource;
     if (latency) {
       latency.worker_to_snapshot_ms = snapshotStarted - latency.started;
       latency.snapshot_ms = performance.now() - snapshotStarted;
     }
     const hasTranscript = Boolean(source.ok && source.snapshot?.chunks?.length && source.snapshot?.text?.trim());
+    const reliableEndUnixMs = hasTranscript && typeof source.snapshot?.latestEndUnixMs === 'number' &&
+      Number.isFinite(source.snapshot.latestEndUnixMs) && source.snapshot.latestEndUnixMs > 0
+      ? source.snapshot.latestEndUnixMs
+      : null;
+    if (latency) {
+      latency.transcript_age_known = reliableEndUnixMs !== null;
+      latency.transcript_age_ms = reliableEndUnixMs !== null ? Math.max(0, this.#clock() - reliableEndUnixMs) : null;
+    }
     const isNotionOnly = Boolean(allowEmptyTranscript && command.useNotion && this.#notionService && !hasTranscript);
     const isFollowUpEmpty = Boolean(allowEmptyTranscript && followUpContext && !hasTranscript && !isNotionOnly);
     if (!hasTranscript && !isNotionOnly && !isFollowUpEmpty) {
@@ -152,7 +165,10 @@ export class ManualHintService {
     const sourceStillCurrent = () => {
       if (isNotionOnly || isFollowUpEmpty) return true;
       try {
-        const current = this.#session.safeSnapshot({ windowSeconds: effectiveWindowSeconds, maxChars: effectiveMaxChars });
+        const rawCurrent = this.#session.safeSnapshot(snapOpts);
+        const current = rawCurrent.ok
+          ? { ...rawCurrent, snapshot: boundLiveContext(rawCurrent.snapshot, effectiveWindowSeconds, hasSelectedChunks ? selectedChunkIds : null) }
+          : rawCurrent;
         return Boolean(current.ok && current.snapshot?.chunks?.length &&
           current.snapshot.meetingId === snapshot.meetingId && current.snapshot.epoch === snapshot.epoch &&
           current.snapshot.changeSequence === snapshot.changeSequence);

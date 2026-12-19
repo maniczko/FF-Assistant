@@ -70,6 +70,33 @@ function global:ConvertTo-NormalizedFirefliesReasoningEffort {
         default { return $clean }
     }
 }
+function global:ConvertTo-NormalizedFirefliesTag {
+    param([string]$Value, [string]$DefaultValue = 'all')
+    if ([string]::IsNullOrWhiteSpace($Value)) { return $DefaultValue }
+    $clean = ([regex]::Replace($Value, '[\x00-\x1F\x7F<>]', ' ') -replace '\s+', ' ').Trim()
+    if ($clean.Length -gt 40) { $clean = $clean.Substring(0, 40).Trim() }
+    if ([string]::IsNullOrWhiteSpace($clean)) { return $DefaultValue }
+    switch ($clean.ToLowerInvariant()) {
+        'all' { return 'all' }
+        'wszystkie' { return 'all' }
+        'wszystkie profile' { return 'all' }
+        'wszystkie (all)' { return 'all' }
+        'spotkanie (meeting)' { return 'meeting' }
+        'sprzedaż (sales)' { return 'sales' }
+        'sprzedaz (sales)' { return 'sales' }
+        'delivery (delivery)' { return 'delivery' }
+        'executive (executive)' { return 'executive' }
+        'ogólne (ogólne)' { return 'ogólne' }
+        'ogolne' { return 'ogólne' }
+        'podsumowanie' { return 'podsumowanie' }
+        'ryzyko' { return 'ryzyko' }
+        'język' { return 'język' }
+        'jezyk' { return 'język' }
+        'notion' { return 'notion' }
+        'ton' { return 'ton' }
+        default { return $clean }
+    }
+}
 function global:ConvertTo-NormalizedFirefliesCommand {
     param([Parameter(Mandatory=$true)]$Command)
     $id = [string]$Command.Id
@@ -154,6 +181,15 @@ function global:ConvertTo-NormalizedFirefliesCommand {
     }
     $autoAudioProp = $Command.PSObject.Properties['AutoAudio']
     $autoAudio = if ($null -ne $autoAudioProp -and $autoAudioProp.Value -is [bool]) { [bool]$autoAudioProp.Value } else { $false }
+    $wpProp = $Command.PSObject.Properties['WorkProfile']
+    if ($null -eq $wpProp) { $wpProp = $Command.PSObject.Properties['workProfile'] }
+    $workProfile = ConvertTo-NormalizedFirefliesTag ([string]$(if ($null -ne $wpProp) { $wpProp.Value } else { '' })) 'all'
+    $catProp = $Command.PSObject.Properties['Category']
+    if ($null -eq $catProp) { $catProp = $Command.PSObject.Properties['category'] }
+    $category = ConvertTo-NormalizedFirefliesTag ([string]$(if ($null -ne $catProp) { $catProp.Value } else { '' })) 'ogólne'
+    $favProp = $Command.PSObject.Properties['Favorite']
+    if ($null -eq $favProp) { $favProp = $Command.PSObject.Properties['favorite'] }
+    $favorite = if ($null -ne $favProp -and $favProp.Value -is [bool]) { [bool]$favProp.Value } else { $false }
     return [pscustomobject]@{
         Id = $id.Trim()
         Name = ([string]$Command.Name).Trim()
@@ -178,6 +214,9 @@ function global:ConvertTo-NormalizedFirefliesCommand {
         CooldownSeconds = $cooldownSeconds
         MaxCostUsd = $maxCostUsd
         AutoAudio = $autoAudio
+        WorkProfile = $workProfile
+        Category = $category
+        Favorite = $favorite
     }
 }
 function global:Get-FirefliesCommandTemplates {
@@ -276,6 +315,19 @@ function global:Assert-FirefliesCommands {
         $autoAudioProp = $c.PSObject.Properties['AutoAudio']
         if ($null -ne $autoAudioProp -and $null -ne $autoAudioProp.Value -and $autoAudioProp.Value -isnot [bool]) {
             throw 'Nieprawidłowa wartość AutoAudio.'
+        }
+        foreach ($tagKey in @('WorkProfile', 'Category')) {
+            $tp = $c.PSObject.Properties[$tagKey]
+            if ($null -ne $tp -and $null -ne $tp.Value) {
+                $tStr = [string]$tp.Value
+                if ($tStr.Length -gt 40 -or $tStr -match '[\x00-\x1F\x7F<>]') {
+                    throw ('Nieprawidłowa wartość pola ' + $tagKey + ' (maks. 40 znaków).')
+                }
+            }
+        }
+        $favProp = $c.PSObject.Properties['Favorite']
+        if ($null -ne $favProp -and $null -ne $favProp.Value -and $favProp.Value -isnot [bool]) {
+            throw 'Nieprawidłowa wartość Favorite.'
         }
         if ([string]$c.Id -notmatch '^[a-zA-Z0-9_-]{1,40}$' -or $ids.ContainsKey(([string]$c.Id).ToLowerInvariant())) { throw 'Identyfikatory poleceń muszą być unikalne.' }
         $ids[([string]$c.Id).ToLowerInvariant()]=$true
@@ -599,6 +651,57 @@ function global:New-FirefliesExportPreviewWindow {
     [void]$panel.Children.Add($text); $window.Content = $panel
     $window.Tag = [pscustomobject]@{ TextBox = $text; AcceptButton = $accept; CancelButton = $cancel }
     return $window
+}
+function global:Get-FirefliesWorkProfiles {
+    param([object[]]$Commands = @())
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    $list = New-Object 'System.Collections.ArrayList'
+    foreach ($seed in @('all', 'meeting', 'sales', 'delivery', 'executive')) {
+        if ($seen.Add($seed)) { [void]$list.Add($seed) }
+    }
+    foreach ($c in @($Commands)) {
+        if ($null -eq $c) { continue }
+        $wp = ConvertTo-NormalizedFirefliesTag ([string]$c.WorkProfile) 'all'
+        if ($seen.Add($wp)) { [void]$list.Add($wp) }
+    }
+    return @($list.ToArray())
+}
+function global:Get-FirefliesCommandCategories {
+    param([object[]]$Commands = @())
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    $list = New-Object 'System.Collections.ArrayList'
+    foreach ($seed in @('all', 'ogólne', 'podsumowanie', 'ryzyko', 'język', 'notion', 'ton')) {
+        if ($seen.Add($seed)) { [void]$list.Add($seed) }
+    }
+    foreach ($c in @($Commands)) {
+        if ($null -eq $c) { continue }
+        $cat = ConvertTo-NormalizedFirefliesTag ([string]$c.Category) 'ogólne'
+        if ($seen.Add($cat)) { [void]$list.Add($cat) }
+    }
+    return @($list.ToArray())
+}
+function global:Get-FirefliesFilteredCommands {
+    param(
+        [object[]]$Commands = @(),
+        [string]$WorkProfile = 'all',
+        [string]$Category = 'all',
+        [bool]$FavoritesOnly = $false
+    )
+    $wp = (ConvertTo-NormalizedFirefliesTag $WorkProfile 'all').ToLowerInvariant()
+    $cat = (ConvertTo-NormalizedFirefliesTag $Category 'all').ToLowerInvariant()
+    $favs = New-Object System.Collections.ArrayList
+    $rest = New-Object System.Collections.ArrayList
+    foreach ($c in @($Commands)) {
+        if ($null -eq $c) { continue }
+        $norm = ConvertTo-NormalizedFirefliesCommand $c
+        $cWp = $norm.WorkProfile.ToLowerInvariant()
+        $cCat = $norm.Category.ToLowerInvariant()
+        if ($wp -ne 'all' -and $cWp -ne 'all' -and $cWp -ne $wp) { continue }
+        if ($cat -ne 'all' -and $cCat -ne $cat) { continue }
+        if ($FavoritesOnly -and -not $norm.Favorite) { continue }
+        if ($norm.Favorite) { [void]$favs.Add($norm) } else { [void]$rest.Add($norm) }
+    }
+    return @($favs.ToArray() + $rest.ToArray())
 }
 function global:Import-FirefliesCommands {
     param([Parameter(Mandatory=$true)][string]$SourcePath,[Parameter(Mandatory=$true)][string]$TargetPath)

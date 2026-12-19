@@ -68,13 +68,23 @@ export function normalizeReasoningEffort(rawEffort) {
   return REASONING_EFFORTS.has(clean) ? clean : 'auto';
 }
 
+function normalizeCommandTag(raw, fallback) {
+  if (typeof raw !== 'string') return fallback;
+  const clean = raw.replace(/[\x00-\x1f\x7f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40);
+  if (!clean) return fallback;
+  const low = clean.toLowerCase();
+  if (low === 'all' || low === 'wszystkie' || low === 'wszystkie profile') return 'all';
+  return clean;
+}
+
 function freezeCommand(id, {
   title, instruction, profile, maxOutputTokens, maxAnswerChars, maxContextChars,
   outputMode = 'both', language = 'auto', style = 'plain', length = 'standard',
   triggerMode = 'manual', autoCopy = false, autoHideSeconds = 14, dualOutput = null,
   useNotion = false, notionMode = 'auto', notionLimit = 5, role = 'auto',
   model = '', reasoningEffort = 'auto', windowSeconds = null,
-  cooldownSeconds = null, maxCostUsd = null, autoAudio = false
+  cooldownSeconds = null, maxCostUsd = null, autoAudio = false,
+  workProfile = 'all', category = 'ogólne', favorite = false
 }) {
   const isExtended = profile === 'extended';
   const normalizedOutputMode = OUTPUT_MODES.has(outputMode) ? outputMode : 'both';
@@ -117,6 +127,9 @@ function freezeCommand(id, {
     cooldownSeconds: normalizedCooldown,
     maxCostUsd: normalizedMaxCost,
     autoAudio: autoAudio === true,
+    workProfile: normalizeCommandTag(workProfile, 'all'),
+    category: normalizeCommandTag(category, 'ogólne'),
+    favorite: favorite === true,
     ...(typeof dualOutput === 'boolean' ? { dualOutput } : {}),
     maxOutputTokens: maxOutputTokens ?? (isExtended ? 900 : 240),
     maxAnswerChars: maxAnswerChars ?? (isExtended ? 4000 : 500),
@@ -223,6 +236,9 @@ export function createCommandRegistry(entries = []) {
     const rawCooldown = raw.CooldownSeconds ?? raw.cooldownSeconds ?? null;
     const rawMaxCost = raw.MaxCostUsd ?? raw.maxCostUsd ?? null;
     const rawAutoAudio = raw.AutoAudio ?? raw.autoAudio ?? false;
+    const rawWorkProfile = raw.WorkProfile ?? raw.workProfile ?? 'all';
+    const rawCategory = raw.Category ?? raw.category ?? 'ogólne';
+    const rawFavorite = raw.Favorite ?? raw.favorite ?? false;
     map[id] = freezeCommand(id, {
       title, instruction, profile,
       outputMode: OUTPUT_MODES.has(rawOutput) ? rawOutput : 'both',
@@ -242,6 +258,9 @@ export function createCommandRegistry(entries = []) {
       cooldownSeconds: rawCooldown,
       maxCostUsd: rawMaxCost,
       autoAudio: rawAutoAudio === true,
+      workProfile: typeof rawWorkProfile === 'string' ? rawWorkProfile : 'all',
+      category: typeof rawCategory === 'string' ? rawCategory : 'ogólne',
+      favorite: rawFavorite === true,
       ...(typeof rawDual === 'boolean'
         ? { dualOutput: rawDual }
         : (typeof COMMANDS[id]?.dualOutput === 'boolean' ? { dualOutput: COMMANDS[id].dualOutput } : {}))
@@ -290,4 +309,20 @@ export function getCommand(id, registry = COMMANDS) {
   const source = registry && typeof registry === 'object' ? registry : COMMANDS;
   if (typeof id !== 'string' || !Object.hasOwn(source, id)) throw Error('unknown_command');
   return source[id];
+}
+
+export function filterCommands(registry = COMMANDS, { workProfile = 'all', category = 'all', favoritesOnly = false } = {}) {
+  const source = registry && typeof registry === 'object' ? registry : COMMANDS;
+  const wp = normalizeCommandTag(workProfile, 'all').toLowerCase();
+  const cat = normalizeCommandTag(category, 'all').toLowerCase();
+  const list = Object.values(source).filter(cmd => {
+    if (!cmd) return false;
+    const cWp = String(cmd.workProfile || 'all').toLowerCase();
+    const cCat = String(cmd.category || 'ogólne').toLowerCase();
+    if (wp !== 'all' && cWp !== 'all' && cWp !== wp) return false;
+    if (cat !== 'all' && cCat !== cat) return false;
+    if (favoritesOnly && !cmd.favorite) return false;
+    return true;
+  });
+  return Object.freeze(list.sort((a, b) => Number(Boolean(b.favorite)) - Number(Boolean(a.favorite))));
 }

@@ -53,3 +53,44 @@ test('source change in acceptance callback blocks the provider call', async () =
   assert.equal(result.code, 'stale_context');
   assert.equal(called, false);
 });
+
+import { createAutoSuggestions } from '../live/auto-suggestions.mjs';
+
+test('FF-118: auto-suggestions immediately withdraws active offer when its source line is corrected', async () => {
+  const events = [];
+  let step = 0;
+  let scheduled = null;
+  let clockMs = 1000;
+  const reader = {
+    async capture() {
+      step++;
+      if (step === 1) {
+        return { ok: true, sourceId: 's1', capturedAt: clockMs, restore: { panel: 'not_needed' }, effects: { clipboard: 'untouched' }, notices: [], text: 'Klient: Dzień dobry.\nKlient: Jakie jest SLA?' };
+      }
+      if (step === 2) {
+        return { ok: true, sourceId: 's1', capturedAt: clockMs, restore: { panel: 'not_needed' }, effects: { clipboard: 'untouched' }, notices: [], text: 'Klient: Dzień dobry.\nKlient: Jakie jest SLA?\nKlient: Czy możemy zmienić termin wdrożenia?' };
+      }
+      return { ok: true, sourceId: 's1', capturedAt: clockMs, restore: { panel: 'not_needed' }, effects: { clipboard: 'untouched' }, notices: [], text: 'Klient: Dzień dobry.\nKlient: Jakie jest SLA?\nKlient: Zostańmy przy starym terminie.' };
+    }
+  };
+  const auto = createAutoSuggestions({
+    reader,
+    generate: async () => ({ text: 'ok' }),
+    canRead: () => true,
+    emit: ev => events.push(ev),
+    now: () => clockMs,
+    setTimer: fn => { scheduled = fn; return 1; },
+    clearTimer: () => { scheduled = null; },
+    meetingIdentity: { current: () => null, resolve: () => ({ meetingId: 'ff-m1', epoch: 1 }) }
+  });
+  assert.equal(auto.start({ token: '0123456789abcdef0123456789abcdef', seconds: 30, paid: true, confirm: true }), true);
+  for (let i = 0; i < 3; i++) {
+    clockMs += 30000;
+    const fn = scheduled;
+    scheduled = null;
+    if (fn) await fn();
+  }
+  auto.stop('done');
+  assert.ok(events.some(e => e.type === 'auto.offer'), 'expected an initial offer');
+  assert.ok(events.some(e => e.type === 'auto.offer.withdraw' && (e.reason === 'source_corrected' || e.reason === 'continuity_lost')));
+});

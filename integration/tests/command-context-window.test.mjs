@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { loadCommandsFromFile, createCommandRegistry } from '../live/commands.mjs';
+import { loadCommandsFromFile, createCommandRegistry, filterCommands } from '../live/commands.mjs';
 import { ManualHintService } from '../live/manual-hint-service.mjs';
 import { LiveBudgetGuard } from '../live/budget-guard.mjs';
 import { TranscriptBuffer } from '../../modules/live-copilot/src/transcript-buffer.js';
@@ -104,4 +104,40 @@ test('Windows Commands.ps1 persists and validates CooldownSeconds, MaxCostUsd an
     writeFileSync(script, `\uFEFF$ErrorActionPreference='Stop'\n. '${source}'\n$c = [pscustomobject]@{Id='test'; Name='test'; Prompt='test'; Shortcut=''; Enabled=$true; WindowSeconds=60; CooldownSeconds=25; MaxCostUsd=0.05; AutoAudio=$true; TriggerMode='oneClick'; Length='brief'; AutoHideSeconds=30}\nExport-FirefliesCommands -Path '${target}' -Commands @($c)\n$r = @(Read-FirefliesCommands -Path '${target}')\nif ($r[0].CooldownSeconds -ne 25 -or [math]::Abs([double]$r[0].MaxCostUsd - 0.05) -gt 0.0001 -or -not $r[0].AutoAudio -or $r[0].TriggerMode -ne 'oneClick' -or $r[0].Length -ne 'brief' -or $r[0].AutoHideSeconds -ne 30) { throw 'live settings lost' }\nforeach ($bad in @(@{CooldownSeconds=999}, @{MaxCostUsd=-1}, @{AutoAudio='yes'})) {\n  $inv = [pscustomobject]@{Id='bad'; Name='bad'; Prompt='bad'; Shortcut=''; Enabled=$true}\n  foreach ($k in $bad.Keys) { $inv | Add-Member -NotePropertyName $k -NotePropertyValue $bad[$k] -Force }\n  try { [void](Assert-FirefliesCommands @($inv)); throw 'invalid accepted' } catch { if ($_.Exception.Message -eq 'invalid accepted') { throw } }\n}\n`);
     execFileSync('powershell.exe', ['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',script], { stdio:'pipe' });
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('FF-103: explicit selectedChunkIds selects strictly requested chunks and fails closed on empty/unknown selection', async () => {
+  const { boundLiveContext } = await import('../live/bounded-live-context.mjs');
+  const buffer = new TranscriptBuffer({ meetingId: 'm-chunks' });
+  for (const [id, start, end, text] of [['c1', 0, 5, 'pierwszy'], ['c2', 10, 15, 'drugi'], ['c3', 20, 25, 'trzeci']]) {
+    buffer.ingest({ transcript_id: 'm-chunks', chunk_id: id, text, start_time: start, end_time: end });
+  }
+  const snap = boundLiveContext(buffer.snapshot({ windowSeconds: 60, maxChars: 5000 }), 30, ['c1', 'c3']);
+  assert.deepEqual(snap.chunks.map(c => c.chunkId), ['c1', 'c3']);
+  assert.match(snap.text, /pierwszy/); assert.match(snap.text, /trzeci/); assert.doesNotMatch(snap.text, /drugi/);
+
+  let seenContext = '';
+  const service = new ManualHintService({
+    session: { safeSnapshot: opts => ({ ok: true, snapshot: buffer.snapshot(opts) }) },
+    enabled: true, cooldownMs: 0,
+    generate: async req => { seenContext = req.context; return 'ok'; }
+  });
+  assert.equal((await service.request({ selectedChunkIds: ['c2'] })).ok, true);
+  assert.match(seenContext, /drugi/); assert.doesNotMatch(seenContext, /pierwszy|trzeci/);
+  assert.equal((await service.request({ selectedChunkIds: ['does-not-exist'] })).code, 'empty_context');
+  assert.equal((await service.request({ selectedChunkIds: [] })).code, 'empty_context');
+});
+
+test('FF-067: filterCommands filters by workProfile, category, and favorites while sorting favorites first', () => {
+  const reg = createCommandRegistry([
+    cmd(60, { Id: 'p-sales', Name: 'Oferta', WorkProfile: 'sales', Category: 'podsumowanie', Favorite: false }),
+    cmd(60, { Id: 'p-sales-fav', Name: 'Ryzyko', WorkProfile: 'sales', Category: 'ryzyko', Favorite: true }),
+    cmd(60, { Id: 'p-exec', Name: 'Zarząd', WorkProfile: 'executive', Category: 'podsumowanie', Favorite: true })
+  ]);
+  const sales = filterCommands(reg, { workProfile: 'sales' }).filter(c => c.id.startsWith('p-'));
+  assert.deepEqual(sales.map(c => c.id), ['p-sales-fav', 'p-sales']);
+  const favExec = filterCommands(reg, { workProfile: 'executive', favoritesOnly: true }).filter(c => c.id.startsWith('p-'));
+  assert.deepEqual(favExec.map(c => c.id), ['p-exec']);
+  const risk = filterCommands(reg, { category: 'ryzyko' }).filter(c => c.id.startsWith('p-'));
+  assert.deepEqual(risk.map(c => c.id), ['p-sales-fav']);
 });
