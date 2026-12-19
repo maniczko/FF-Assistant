@@ -27,7 +27,7 @@ export const PROGRAM_STAGES = Object.freeze([
         levels: ['Stopy na szerokość bioder, kolana luźne, „nitka” ciągnie czubek głowy w górę. Krążenia barków i żuchwy po 30 s.',
           'To samo w pozycji siedzącej przy biurku: dwie stopy na podłodze, przepona nieściśnięta.',
           'Wypowiedz 3 zdania stojąc, potem siedząc — porównaj, czy głos nie traci nośności.'] },
-      { id: 'soft_onset', title: 'Atak miękki', minutes: 3, targets: ['hesitations', 'natural_range'],
+      { id: 'soft_onset', title: 'Atak miękki', minutes: 3, targets: ['natural_range'],
         levels: ['Westchnienie na „ha”, potem słowa na samogłoskę: „ale, oto, imię” — bez twardego uderzenia krtani.',
           'Zdania zaczynające się samogłoską, płynnie, bez „kliknięcia” na starcie.',
           'Odpowiedź na pytanie z 1 s pauzą i miękkim startem — bez „yyy”.'] }

@@ -38,7 +38,7 @@ test('FF-276: only the known default card receives numerical rules', () => {
   assert.equal(custom.added[0].validationRules, null);
   const diction = planner.ingestReport({ profileId: 'prywatne', report: { reportId: 'r3',
     voiceCoach: { status: 'evaluated' } } }).added.find(c => c.category === 'diction');
-  assert.match(diction.prompt, /600ms/);
+  assert.match(diction.prompt, /pauzę co najmniej 600 ms przed liczbami/);
   assert.match(diction.passCriteria, /600 ms/);
   assert.equal(diction.validationRules, null, 'pause location before a number is not inferred from a raw count');
 });

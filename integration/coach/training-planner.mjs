@@ -217,7 +217,7 @@ export class TrainingPlanner {
       candidateCards.push({
         category: 'diction',
         estimatedMinutes: 4,
-        prompt: 'Speak a 30-second executive status update keeping pauses >= 600ms before numbers.',
+        prompt: 'Przedstaw 30-sekundową informację o stanie projektu, robiąc pauzę co najmniej 600 ms przed liczbami.',
         passCriteria: 'Zero zaników końcówek dB, tempo 130–155 WPM, pauzy >= 600 ms.',
         targetDurationSec: 30,
         referenceExcerpt: null,

@@ -69,8 +69,11 @@ test('FF-256 AC: daily session has exactly 3 elements, 10–15 min, follows the 
   }
   assert.equal(a.elements[1].exerciseId, 'breath_costal', 'fade → breath support');
   assert.equal(a.elements[0].priorityId, 'ending_fade');
-  assert.equal(b.elements[1].exerciseId, 'soft_onset', 'hesitations → soft onset');
+  assert.equal(b.elements[1].exerciseId, 'soft_onset', 'natural range → soft onset');
   assert.equal(b.personalised, true);
+  const hesitationOnly = buildDailySession({ state: st, baseline: baseline({ days: 0, priorities: ['hesitations'] }), now: at(1) });
+  assert.notEqual(hesitationOnly.elements[1].exerciseId, 'soft_onset', 'soft onset must not claim to target hesitations');
+  assert.equal(hesitationOnly.personalised, false);
   const none = buildDailySession({ state: st, baseline: null, now: at(1) });
   assert.match(none.elements[0].text, /Mapy głosu/);
   assert.equal(none.personalised, false);
