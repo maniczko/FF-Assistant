@@ -2403,7 +2403,7 @@ function renderAudioLibrary(data, body) {
         if (res.audioFallbackReason === 'gdrive_auth_required') {
           showToast('Raport wygenerowany z tekstu (brak autoryzacji Google Drive OAuth dla MP3 — połącz w Settings).');
         } else if (res.audioFallbackReason) {
-          showToast(`Raport wygenerowany z tekstu (pominięto MP3: ${res.audioFallbackReason}).`);
+          showToast(`Raport wygenerowany z tekstu. Pominięto audio: ${formatCoachError(res.audioFallbackReason)}`);
         } else {
           showToast('Raport spotkania wygenerowany i zapisany w Vault!');
         }
