@@ -77,7 +77,7 @@ test('FF-105: 20-case golden set runs cleanly across all 4 default commands with
   }
 });
 
-test('FF-105: Windows Commands.ps1 Get-DefaultFirefliesCommands exposes all 4 enabled default Live commands', () => {
+test('FF-105: Windows Commands.ps1 Get-DefaultFirefliesCommands exposes all 4 enabled default Live commands', { skip: process.platform !== 'win32' }, () => {
   const out = execFileSync('powershell.exe', [
     '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command',
     ". 'apps/desktop-windows-test/Commands.ps1'; (Get-DefaultFirefliesCommands | Where-Object { $_.Enabled } | ForEach-Object { $_.Id }) -join ','"
