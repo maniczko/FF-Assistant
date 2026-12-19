@@ -116,7 +116,7 @@ function global:ConvertTo-NormalizedFirefliesCommand {
     $autoCopyProp = $Command.PSObject.Properties['AutoCopy']
     $autoCopy = if ($null -ne $autoCopyProp -and $autoCopyProp.Value -is [bool]) { [bool]$autoCopyProp.Value } else { $false }
     $hideProp = $Command.PSObject.Properties['AutoHideSeconds']
-    $autoHideSeconds = if ($null -ne $hideProp -and ($hideProp.Value -is [int] -or $hideProp.Value -is [long])) { [int]$hideProp.Value } else { 14 }
+    $autoHideSeconds = if ($null -ne $hideProp -and ($hideProp.Value -is [int] -or $hideProp.Value -is [long]) -and [int]$hideProp.Value -ge 0 -and [int]$hideProp.Value -le 120) { [int]$hideProp.Value } else { 14 }
     $useNotionProp = $Command.PSObject.Properties['UseNotion']
     $useNotion = if ($null -ne $useNotionProp -and $useNotionProp.Value -is [bool]) { [bool]$useNotionProp.Value } else { $false }
     $notionModeProp = $Command.PSObject.Properties['NotionMode']
@@ -139,6 +139,21 @@ function global:ConvertTo-NormalizedFirefliesCommand {
     $windowSeconds = if ($null -ne $windowProp -and $null -ne $windowProp.Value -and
         ($windowProp.Value -is [int] -or $windowProp.Value -is [long]) -and
         [int]$windowProp.Value -in @(30,60,120)) { [int]$windowProp.Value } else { $null }
+    $coolProp = $Command.PSObject.Properties['CooldownSeconds']
+    $cooldownSeconds = if ($null -ne $coolProp -and $null -ne $coolProp.Value -and
+        ($coolProp.Value -is [int] -or $coolProp.Value -is [long]) -and
+        [int]$coolProp.Value -ge 0 -and [int]$coolProp.Value -le 300) { [int]$coolProp.Value } else { $null }
+    $costProp = $Command.PSObject.Properties['MaxCostUsd']
+    $maxCostUsd = $null
+    if ($null -ne $costProp -and $null -ne $costProp.Value -and
+        ($costProp.Value -is [int] -or $costProp.Value -is [long] -or $costProp.Value -is [double] -or $costProp.Value -is [decimal])) {
+        $costVal = [double]$costProp.Value
+        if (-not [double]::IsNaN($costVal) -and -not [double]::IsInfinity($costVal) -and $costVal -gt 0 -and $costVal -le 5.0) {
+            $maxCostUsd = [math]::Round($costVal, 4)
+        }
+    }
+    $autoAudioProp = $Command.PSObject.Properties['AutoAudio']
+    $autoAudio = if ($null -ne $autoAudioProp -and $autoAudioProp.Value -is [bool]) { [bool]$autoAudioProp.Value } else { $false }
     return [pscustomobject]@{
         Id = $id.Trim()
         Name = ([string]$Command.Name).Trim()
@@ -160,6 +175,9 @@ function global:ConvertTo-NormalizedFirefliesCommand {
         NotionMode = $notionMode
         NotionLimit = $notionLimit
         WindowSeconds = $windowSeconds
+        CooldownSeconds = $cooldownSeconds
+        MaxCostUsd = $maxCostUsd
+        AutoAudio = $autoAudio
     }
 }
 function global:Get-FirefliesCommandTemplates {
@@ -243,6 +261,22 @@ function global:Assert-FirefliesCommands {
         if ($null -ne $windowProp -and $null -ne $windowProp.Value -and
             (($windowProp.Value -isnot [int] -and $windowProp.Value -isnot [long]) -or
              [int]$windowProp.Value -notin @(30,60,120))) { throw 'Invalid WindowSeconds (30, 60 or 120).' }
+        $coolProp = $c.PSObject.Properties['CooldownSeconds']
+        if ($null -ne $coolProp -and $null -ne $coolProp.Value -and
+            (($coolProp.Value -isnot [int] -and $coolProp.Value -isnot [long]) -or
+             [int]$coolProp.Value -lt 0 -or [int]$coolProp.Value -gt 300)) { throw 'Nieprawidłowy cooldown polecenia (0–300 s).' }
+        $costProp = $c.PSObject.Properties['MaxCostUsd']
+        if ($null -ne $costProp -and $null -ne $costProp.Value) {
+            if (($costProp.Value -isnot [int] -and $costProp.Value -isnot [long] -and $costProp.Value -isnot [double] -and $costProp.Value -isnot [decimal]) -or
+                [double]::IsNaN([double]$costProp.Value) -or [double]::IsInfinity([double]$costProp.Value) -or
+                [double]$costProp.Value -le 0 -or [double]$costProp.Value -gt 5.0) {
+                throw 'Nieprawidłowy limit kosztu polecenia (0.001–5.00 USD).'
+            }
+        }
+        $autoAudioProp = $c.PSObject.Properties['AutoAudio']
+        if ($null -ne $autoAudioProp -and $null -ne $autoAudioProp.Value -and $autoAudioProp.Value -isnot [bool]) {
+            throw 'Nieprawidłowa wartość AutoAudio.'
+        }
         if ([string]$c.Id -notmatch '^[a-zA-Z0-9_-]{1,40}$' -or $ids.ContainsKey(([string]$c.Id).ToLowerInvariant())) { throw 'Identyfikatory poleceń muszą być unikalne.' }
         $ids[([string]$c.Id).ToLowerInvariant()]=$true
         if ([string]::IsNullOrWhiteSpace([string]$c.Name) -or ([string]$c.Name).Length -gt 80) { throw 'Nazwa polecenia jest pusta lub zbyt długa (maks. 80 znaków).' }

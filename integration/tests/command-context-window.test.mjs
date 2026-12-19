@@ -6,19 +6,34 @@ import { join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { loadCommandsFromFile, createCommandRegistry } from '../live/commands.mjs';
 import { ManualHintService } from '../live/manual-hint-service.mjs';
+import { LiveBudgetGuard } from '../live/budget-guard.mjs';
 import { TranscriptBuffer } from '../../modules/live-copilot/src/transcript-buffer.js';
 
-const cmd = window => ({ Id: 'custom-window', Name: 'Test', Prompt: 'Test', Enabled: true, ...(window === undefined ? {} : { WindowSeconds: window }) });
+const cmd = (window, extra = {}) => ({ Id: 'custom-window', Name: 'Test', Prompt: 'Test', Enabled: true, ...(window === undefined ? {} : { WindowSeconds: window }), ...extra });
 test('window settings reload from legacy JSON without changing old defaults', () => {
   const dir = mkdtempSync(join(tmpdir(), 'ff-window-'));
   try {
     const file = join(dir, 'commands.json');
     for (const window of [30, 60, 120]) {
-      writeFileSync(file, JSON.stringify([cmd(window)]));
-      assert.equal(loadCommandsFromFile(file)['custom-window'].windowSeconds, window);
+      writeFileSync(file, JSON.stringify([cmd(window, { CooldownSeconds: 15, MaxCostUsd: 0.05, AutoAudio: true, TriggerMode: 'oneClick', Length: 'brief', AutoHideSeconds: 30 })]));
+      const loaded = loadCommandsFromFile(file)['custom-window'];
+      assert.equal(loaded.windowSeconds, window);
+      assert.equal(loaded.cooldownSeconds, 15);
+      assert.equal(loaded.maxCostUsd, 0.05);
+      assert.equal(loaded.autoAudio, true);
+      assert.equal(loaded.triggerMode, 'oneClick');
+      assert.equal(loaded.length, 'brief');
+      assert.equal(loaded.autoHideSeconds, 30);
     }
-    assert.equal(createCommandRegistry([cmd()])['custom-window'].windowSeconds, undefined);
-    assert.equal(createCommandRegistry([cmd('120')])['custom-window'].windowSeconds, undefined);
+    const legacy = createCommandRegistry([cmd()]);
+    assert.equal(legacy['custom-window'].windowSeconds, undefined);
+    assert.equal(legacy['custom-window'].cooldownSeconds, null);
+    assert.equal(legacy['custom-window'].maxCostUsd, null);
+    assert.equal(legacy['custom-window'].autoAudio, false);
+    assert.equal(createCommandRegistry([cmd('120', { CooldownSeconds: 999, MaxCostUsd: -1, AutoAudio: 'yes' })])['custom-window'].windowSeconds, undefined);
+    assert.equal(createCommandRegistry([cmd(null, { CooldownSeconds: 999, MaxCostUsd: -1, AutoAudio: 'yes' })])['custom-window'].cooldownSeconds, null);
+    assert.equal(createCommandRegistry([cmd(null, { CooldownSeconds: 999, MaxCostUsd: -1, AutoAudio: 'yes' })])['custom-window'].maxCostUsd, null);
+    assert.equal(createCommandRegistry([cmd(null, { CooldownSeconds: 999, MaxCostUsd: -1, AutoAudio: 'yes' })])['custom-window'].autoAudio, false);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -44,4 +59,49 @@ test('Windows command save and reload preserves valid settings and rejects inval
     writeFileSync(script, `\uFEFF$ErrorActionPreference='Stop'\n. '${source}'\n$c = [pscustomobject]@{Id='test'; Name='test'; Prompt='test'; Shortcut=''; Enabled=$true; WindowSeconds=120}\nExport-FirefliesCommands -Path '${target}' -Commands @($c)\n$r = @(Read-FirefliesCommands -Path '${target}')\nif ($r[0].WindowSeconds -ne 120) { throw 'window lost' }\n$c.WindowSeconds = 600\ntry { [void](Assert-FirefliesCommands @($c)); throw 'invalid accepted' } catch { if ($_.Exception.Message -eq 'invalid accepted') { throw } }\n`);
     execFileSync('powershell.exe', ['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',script], { stdio:'pipe' });
   } finally { rmSync(dir, { recursive:true, force:true }); }
+});
+
+test('per-command cooldownSeconds and maxCostUsd enforce safe request limits in ManualHintService', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ff-live-opts-'));
+  try {
+    const buffer = new TranscriptBuffer({ meetingId:'m' });
+    buffer.ingest({ transcript_id:'m', chunk_id:'c1', text:'recent context', start_time:60, end_time:62 });
+    let now = Date.parse('2026-12-19T10:00:00.000Z');
+    const budget = new LiveBudgetGuard({
+      ledgerPath: join(dir, 'ledger.json'),
+      clock: () => now,
+      config: {
+        version: 1,
+        limits: { maxRequestsPerMinute: 10, maxRequestsPerSession: 10, maxRequestsPerDay: 20, maxInputTokens: 16384, maxOutputTokens: 240, maxEstimatedCostPerMeetingUsd: 0.50, maxEstimatedCostPerDayUsd: 1.00, currency: 'USD' },
+        pricing: { modelId: 'gpt-test-only', inputUsdPerMillionTokens: 1, outputUsdPerMillionTokens: 4, updatedAt: '2026-12-19', validUntil: '2027-01-10', source: 'https://openai.com/api/pricing/' }
+      }
+    });
+    const registry = createCommandRegistry([
+      cmd(30, { Id: 'cmd-cool', CooldownSeconds: 15, MaxCostUsd: 0.05 }),
+      cmd(30, { Id: 'cmd-tight-cost', MaxCostUsd: 0.01 })
+    ]);
+    const service = new ManualHintService({
+      session: { safeSnapshot: o => ({ ok:true, snapshot:buffer.snapshot(o) }) },
+      enabled: true, cooldownMs: 2000, clock: () => now, budgetGuard: budget, commandRegistry: registry,
+      generate: async () => ({ text: 'ok', usage: { input_tokens: 100, output_tokens: 20 } })
+    });
+    assert.equal((await service.request({ commandId: 'cmd-cool' })).ok, true);
+    now += 5000;
+    assert.equal((await service.request({ commandId: 'cmd-cool' })).code, 'cooldown');
+    now += 10500;
+    assert.equal((await service.request({ commandId: 'cmd-tight-cost' })).code, 'budget_cost_limit');
+    assert.equal((await service.request({ commandId: 'cmd-cool' })).ok, true);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('Windows Commands.ps1 persists and validates CooldownSeconds, MaxCostUsd and AutoAudio', () => {
+  if (process.platform !== 'win32') return;
+  const dir = mkdtempSync(join(tmpdir(), 'ff-live-ps-'));
+  try {
+    const script = join(dir, 'test.ps1');
+    const source = resolve('apps/desktop-windows-test/Commands.ps1').replaceAll("'", "''");
+    const target = join(dir, 'commands.json').replaceAll("'", "''");
+    writeFileSync(script, `\uFEFF$ErrorActionPreference='Stop'\n. '${source}'\n$c = [pscustomobject]@{Id='test'; Name='test'; Prompt='test'; Shortcut=''; Enabled=$true; WindowSeconds=60; CooldownSeconds=25; MaxCostUsd=0.05; AutoAudio=$true; TriggerMode='oneClick'; Length='brief'; AutoHideSeconds=30}\nExport-FirefliesCommands -Path '${target}' -Commands @($c)\n$r = @(Read-FirefliesCommands -Path '${target}')\nif ($r[0].CooldownSeconds -ne 25 -or [math]::Abs([double]$r[0].MaxCostUsd - 0.05) -gt 0.0001 -or -not $r[0].AutoAudio -or $r[0].TriggerMode -ne 'oneClick' -or $r[0].Length -ne 'brief' -or $r[0].AutoHideSeconds -ne 30) { throw 'live settings lost' }\nforeach ($bad in @(@{CooldownSeconds=999}, @{MaxCostUsd=-1}, @{AutoAudio='yes'})) {\n  $inv = [pscustomobject]@{Id='bad'; Name='bad'; Prompt='bad'; Shortcut=''; Enabled=$true}\n  foreach ($k in $bad.Keys) { $inv | Add-Member -NotePropertyName $k -NotePropertyValue $bad[$k] -Force }\n  try { [void](Assert-FirefliesCommands @($inv)); throw 'invalid accepted' } catch { if ($_.Exception.Message -eq 'invalid accepted') { throw } }\n}\n`);
+    execFileSync('powershell.exe', ['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',script], { stdio:'pipe' });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

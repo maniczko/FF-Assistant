@@ -106,7 +106,11 @@ export class ManualHintService {
     if (this.#active) return error('busy');
     const now = this.#clock();
     const effectiveCooldown = isRerun ? this.#rerunCooldown : this.#cooldown;
-    if (now - this.#lastAttemptMs < effectiveCooldown) return error('cooldown');
+    const cmdCooldownMs = Number.isInteger(command.cooldownSeconds) && command.cooldownSeconds >= 0 && command.cooldownSeconds <= 300
+      ? command.cooldownSeconds * 1000
+      : null;
+    const appliedCooldown = cmdCooldownMs === null ? effectiveCooldown : Math.max(effectiveCooldown, cmdCooldownMs);
+    if (now - this.#lastAttemptMs < appliedCooldown) return error('cooldown');
     if (this.#requests >= this.#limit) return error('quota_exceeded');
     const effectiveMaxChars = Math.min(12000, Math.max(this.#maxChars, command.maxContextChars ?? this.#maxChars));
     const maxAnswerChars = command.maxAnswerChars ?? (command.profile === 'extended' ? 4000 : 500);
@@ -235,7 +239,8 @@ export class ManualHintService {
       meetingId: snapshot.meetingId,
       context: budgetContextText,
       modelId: command.model || undefined,
-      maxOutputTokens: Number.isInteger(command.maxOutputTokens) ? command.maxOutputTokens : undefined
+      maxOutputTokens: Number.isInteger(command.maxOutputTokens) ? command.maxOutputTokens : undefined,
+      maxCostUsd: typeof command.maxCostUsd === 'number' ? command.maxCostUsd : undefined
     }) : null;
     if (latency && this.#budgetGuard) latency.budget_reserve_ms = performance.now() - reserveStarted;
     if (allowance && !allowance.ok) return error(allowance.code);
