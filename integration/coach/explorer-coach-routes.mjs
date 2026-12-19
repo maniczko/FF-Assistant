@@ -362,6 +362,15 @@ function buildDefault20BenchmarkDataset() {
   return dataset;
 }
 
+function localContentMeetingId(filePath, transcriptText) {
+  const hash = crypto.createHash('sha256');
+  if (filePath) {
+    try { hash.update(fs.readFileSync(String(filePath))); } catch { hash.update(String(filePath)); }
+  }
+  hash.update('\0').update(String(transcriptText || ''));
+  return `local-${hash.digest('hex').slice(0, 16)}`;
+}
+
 export function createCoachApiHandler({
   vault,
   budgetGuard,
@@ -1100,7 +1109,9 @@ export function createCoachApiHandler({
     if (action === 'analyze_local_file') {
       if (!orchestrator) throw Error('orchestrator_not_attached');
       const result = await orchestrator.runPipeline({
-        meetingId: args.meetingId || `local-${Date.now()}`,
+        // Derived from the content, so a retry of the same recording is the same meeting: it does not
+        // add a second report or pay for the analysis again.
+        meetingId: args.meetingId || localContentMeetingId(args.filePath, args.transcriptText),
         title: args.title || (args.filePath ? String(args.filePath).split(/[\\/]/).pop() : 'Lokalne nagranie'),
         explicitProfile: profileId,
         recordingConsent: Boolean(args.recordingConsent),
