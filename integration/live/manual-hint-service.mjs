@@ -8,7 +8,7 @@ import {createHash,randomUUID} from 'node:crypto';
 
 const ERROR_CODES = new Set([
   'ai_disabled', 'not_ready', 'busy', 'cooldown', 'quota_exceeded',
-  'empty_context', 'stale_context', 'cancelled', 'ai_unavailable',
+  'empty_context', 'stale_context', 'cancelled', 'ai_unavailable', 'ai_unauthorized', 'ai_timeout',
   'budget_unavailable','budget_rate_limit','budget_cost_limit','budget_input_too_large','pricing_unavailable'
 ]);
 const error = (code, jobId = null) => Object.freeze(jobId ? { ok: false, code, jobId } : { ok: false, code });
@@ -67,7 +67,7 @@ export class ManualHintService {
     this.#closed = true;
     this.cancel();
   }
-  async request({ commandId = 'answer-short', onAccepted } = {}) {
+  async request({ commandId = 'answer-short', onAccepted, latency } = {}) {
     getCommand(commandId);
     if (onAccepted !== undefined && typeof onAccepted !== 'function') throw TypeError('invalid_acceptance_callback');
     if (!this.#enabled || this.#closed) return error('ai_disabled');
@@ -75,7 +75,12 @@ export class ManualHintService {
     const now = this.#clock();
     if (now - this.#lastAttemptMs < this.#cooldown) return error('cooldown');
     if (this.#requests >= this.#limit) return error('quota_exceeded');
+    const snapshotStarted = latency ? performance.now() : null;
     const source = this.#session.safeSnapshot({ windowSeconds: this.#windowSeconds, maxChars: this.#maxChars });
+    if (latency) {
+      latency.worker_to_snapshot_ms = snapshotStarted - latency.started;
+      latency.snapshot_ms = performance.now() - snapshotStarted;
+    }
     if (!source.ok) return error('not_ready');
     const { snapshot } = source;
     if (!snapshot.chunks?.length || !snapshot.text?.trim()) return error('empty_context');
@@ -93,9 +98,15 @@ export class ManualHintService {
     try {
       // Acknowledge only an accepted, chargeable request. No transcript is exposed.
       if (onAccepted) onAccepted(Object.freeze({commandId, requestNumber: this.#requests, jobId}));
-      const response = await this.#generate({
-        context: snapshot.text, commandId, command: getCommand(commandId), signal: controller.signal
-      });
+      const modelStarted = latency ? performance.now() : null;
+      let response;
+      try {
+        response = await this.#generate({
+          context: snapshot.text, commandId, command: getCommand(commandId), signal: controller.signal
+        });
+      } finally {
+        if (latency) latency.generation_ms = performance.now() - modelStarted;
+      }
       // Usage is optional; when unavailable the full pre-reserved amount remains
       // charged, even if the request was cancelled or its response was stale.
       const providerUsage = response && typeof response === 'object' ? response.usage : null;
@@ -119,8 +130,11 @@ export class ManualHintService {
         sourceChunkIds: Object.freeze(snapshot.chunks.map(c => c.chunkId)),
         shortAnswer: value, stale: false, origin: this.#origin, commandId
       }) });
-    } catch {
-      return error(job.cancelled || this.#closed ? 'cancelled' : 'ai_unavailable', jobId);
+    } catch (cause) {
+      const code = job.cancelled || this.#closed ? 'cancelled'
+        : cause?.message === 'openai_unauthorized' ? 'ai_unauthorized'
+        : cause?.message === 'openai_timeout' ? 'ai_timeout' : 'ai_unavailable';
+      return error(code, jobId);
     } finally {
       // Network failures (or an unverified response) must not refund reserved cost.
       if (allowance && !settled) this.#budgetGuard.settle({reservationId:allowance.reservationId});

@@ -1,7 +1,7 @@
 ﻿#requires -version 5.1
 # Derived TEST host: Live sessions are manual and require explicit opt-in for real API.
 [CmdletBinding()]
-param([switch]$AllowLive)
+param([switch]$AllowLive,[switch]$OpenAITest)
 $ErrorActionPreference='Stop'
 if ([Threading.Thread]::CurrentThread.ApartmentState -ne 'STA') { throw 'Uruchom program z parametrem -STA.' }
 Add-Type -AssemblyName System.Windows.Forms
@@ -34,15 +34,20 @@ try {
  Set-FirefliesPanelStyle -Form $form -Title $title -Mode $mode -Capture $capture -Instruction $instruction -Editor $editor -Status $status -Submit $submit -CopyAgain $copyAgain -Settings $settings
  # FF-102/108: persistent, manually-triggered session; default mode is synthetic.
  . (Join-Path $PSScriptRoot 'LiveManualUi.ps1')
- Register-FfLiveManualUi -Form $form -Status $status -Root (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) -AllowLive:$AllowLive
+ Register-FfLiveManualUi -Form $form -Status $status -Root (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) -AllowLive:$AllowLive -OpenAITest:$OpenAITest
  # Test-only derived app: disable all legacy actions that touch Fireflies, the clipboard or OpenAI.
  $capture.Enabled=$false;$submit.Enabled=$false;$copyAgain.Enabled=$false;$settings.Enabled=$false;$mode.Enabled=$false
  $capture.Visible=$false;$mode.Visible=$false
  $submit.Visible=$false;$copyAgain.Visible=$false;$settings.Visible=$false
  $editor.ReadOnly=$true;$editor.Text='TRYB DEMONSTRACYJNY (bez API)' + [Environment]::NewLine + [Environment]::NewLine + '1. Wybierz rodzaj podpowiedzi z listy.' + [Environment]::NewLine + '2. Kliknij Uruchom demo.' + [Environment]::NewLine + '3. Kliknij Podpowiedź lub naciśnij Ctrl+Alt+7.' + [Environment]::NewLine + '4. Skopiuj wynik z okna podpowiedzi.' + [Environment]::NewLine + [Environment]::NewLine + 'Aby zakończyć sesję, kliknij Zatrzymaj.'
  $instruction.Text='Podpowiedzi testowe. Nie wysyłamy danych do Fireflies ani OpenAI.'
+ if ($OpenAITest) {
+  $editor.Text='TEST OPENAI: używany jest wyłącznie przykładowy tekst spotkania. Naciśnij Test OpenAI, a następnie Podpowiedz. Każda podpowiedź może być płatna.'
+  $instruction.Text='Test OpenAI: przykładowy tekst zostanie wysłany do OpenAI po kliknięciu Podpowiedz.'
+ }
  $title.Text='Ff Assistant'
  $status.Text='Tryb demonstracyjny. Gotowy do uruchomienia sesji.'
+ if ($OpenAITest) { $status.Text='Test OpenAI: gotowy do uruchomienia sesji.' }
  $timer=New-Object Windows.Forms.Timer;$timer.Interval=200
  $timer.Add_Tick({
   if($script:copyProcess -and $script:copyProcess.HasExited){

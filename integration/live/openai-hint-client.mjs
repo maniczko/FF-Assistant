@@ -33,14 +33,28 @@ export function createOpenAIHintGenerator({apiKey, model='gpt-5.4-mini', fetchIm
       ]
     };
     // No logging of endpoint response, keys or text. One HTTP request per manual trigger.
-    const response = await fetchImpl(ENDPOINT, {
-      method: 'POST', signal: effectiveSignal,
-      headers: { Authorization:`Bearer ${apiKey}`, 'Content-Type':'application/json' },
-      body: JSON.stringify(body)
-    });
-    if (!response?.ok) throw Error('openai_request_failed');
+    let response;
+    try {
+      response = await fetchImpl(ENDPOINT, {
+        method: 'POST', signal: effectiveSignal,
+        headers: { Authorization:`Bearer ${apiKey}`, 'Content-Type':'application/json' },
+        body: JSON.stringify(body)
+      });
+    } catch (error) {
+      if (timeoutSignal.aborted && !signal?.aborted) throw Error('openai_timeout');
+      throw error;
+    }
+    if (!response?.ok) {
+      if (response?.status === 401 || response?.status === 403) throw Error('openai_unauthorized');
+      throw Error('openai_request_failed');
+    }
     // Bound the content even if a proxy misbehaves.
-    const payload = await response.text();
+    let payload;
+    try { payload = await response.text(); }
+    catch (error) {
+      if (timeoutSignal.aborted && !signal?.aborted) throw Error('openai_timeout');
+      throw error;
+    }
     if (payload.length > 65536) throw Error('oversized_response');
     const decoded = JSON.parse(payload);
     if (decoded.status !== 'completed') throw Error('incomplete_response');

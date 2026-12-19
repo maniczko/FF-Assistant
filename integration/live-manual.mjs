@@ -10,6 +10,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { TranscriptBuffer } from '../modules/live-copilot/src/transcript-buffer.js';
 import { RealtimeSession } from '../modules/live-copilot/src/realtime-session.js';
+import { DesktopSession } from './live/desktop-session.mjs';
 import { createOpenAIHintGenerator } from './live/openai-hint-client.mjs';
 import { ManualHintService } from './live/manual-hint-service.mjs';
 import { createHeartbeatReporter } from './live/heartbeat.mjs';
@@ -18,15 +19,17 @@ import {HintFreshnessTracker} from './live/hint-freshness.mjs';
 import {join} from 'node:path';
 
 const argv = new Set(process.argv.slice(2));
-const valid = new Set(['--demo', '--live', '--consent', '--send-to-openai']);
+const valid = new Set(['--demo', '--demo-openai', '--live', '--desktop', '--consent', '--send-to-openai']);
 const modeDemo = argv.has('--demo');
 const modeLive = argv.has('--live');
+const modeDemoOpenAI = argv.has('--demo-openai');
+const modeDesktop = argv.has('--desktop');
 function fail(message) { process.stderr.write(message+'\n'); process.exit(2); }
-if ([...argv].some(x => !valid.has(x)) || modeDemo === modeLive ||
+if ([...argv].some(x => !valid.has(x)) || [modeDemo,modeLive,modeDemoOpenAI,modeDesktop].filter(Boolean).length !== 1 ||
    (modeDemo && (argv.has('--consent') || argv.has('--send-to-openai')))) {
   fail('Use --demo OR --live --consent --send-to-openai. No automatic recording.');
 }
-if (modeLive && (!argv.has('--consent') || !argv.has('--send-to-openai'))) {
+if ((modeLive || modeDemoOpenAI || modeDesktop) && (!argv.has('--consent') || !argv.has('--send-to-openai'))) {
   fail('Live requires BOTH --consent and --send-to-openai.');
 }
 
@@ -36,7 +39,18 @@ let generate;
 let socket;
 let budgetGuard=null;
 const freshness=new HintFreshnessTracker();
-if (modeDemo) {
+if (modeDesktop) {
+  const openaiKey = process.env.OPENAI_API_KEY?.trim();
+  if (!openaiKey) fail('Missing OPENAI_API_KEY (not printed).');
+  try {
+    const config = readLiveBudgetConfig(process.env.FF_LIVE_BUDGET_FILE?.trim());
+    if (config.pricing.modelId !== (process.env.FF_OPENAI_MODEL || 'gpt-5.4-mini')) fail('Budget model differs from configured OpenAI model.');
+    const ledgerPath = process.env.FF_LIVE_LEDGER_PATH || join(process.env.LOCALAPPDATA || process.env.HOME || '.', 'FfAssistant-Preview', 'Budzet', 'live-ledger.json');
+    budgetGuard = new LiveBudgetGuard({ config, ledgerPath });
+  } catch { fail('Live cost guard requires a fresh local FF_LIVE_BUDGET_FILE with official USD pricing. No API call performed.'); }
+  session = new DesktopSession();
+  generate = createOpenAIHintGenerator({apiKey:openaiKey, model:process.env.FF_OPENAI_MODEL || 'gpt-5.4-mini', returnUsage:true});
+} else if (modeDemo || modeDemoOpenAI) {
   const root=dirname(fileURLToPath(import.meta.url));
   const fixture=JSON.parse(readFileSync(resolve(root,'../modules/live-copilot/fixtures/demo-events.json'),'utf8'));
   const buffer=new TranscriptBuffer({meetingId:fixture[0].transcript_id});
@@ -53,7 +67,18 @@ if (modeDemo) {
     'ask-risk': 'Dopytaj o wpływ zmiany terminu na koszty i dostępność zespołu.',
     'next-step': 'Ustal, kto potwierdzi nowy termin i kiedy przekaże odpowiedź.'
   });
-  generate=async ({commandId}) => responses[commandId];
+  if (modeDemo) generate=async ({commandId}) => responses[commandId];
+  else {
+    const openaiKey=process.env.OPENAI_API_KEY?.trim();
+    if (!openaiKey) fail('Missing OPENAI_API_KEY (not printed).');
+    try {
+      const budgetConfig=readLiveBudgetConfig(process.env.FF_LIVE_BUDGET_FILE?.trim());
+      if (budgetConfig.pricing.modelId !== (process.env.FF_OPENAI_MODEL || 'gpt-5.4-mini')) fail('Budget model differs from configured OpenAI model.');
+      const ledgerPath=process.env.FF_LIVE_LEDGER_PATH || join(process.env.LOCALAPPDATA || process.env.HOME || '.', 'FfAssistant-Preview', 'Budzet', 'live-ledger.json');
+      budgetGuard=new LiveBudgetGuard({config:budgetConfig,ledgerPath});
+    } catch {fail('Live cost guard requires a fresh local FF_LIVE_BUDGET_FILE with official USD pricing. No API call performed.');}
+    generate=createOpenAIHintGenerator({apiKey:openaiKey,model:process.env.FF_OPENAI_MODEL || 'gpt-5.4-mini',returnUsage:true});
+  }
 } else {
   const key=process.env.FIREFLIES_API_KEY?.trim();
   const meetingId=process.env.FIREFLIES_TRANSCRIPT_ID?.trim();
@@ -91,7 +116,7 @@ if (modeDemo) {
   });
   generate=createOpenAIHintGenerator({apiKey:openaiKey,model:process.env.FF_OPENAI_MODEL || 'gpt-5.4-mini',returnUsage:true});
 }
-const service=new ManualHintService({session,generate,enabled:true,maxRequests:20,cooldownMs:8000,origin:modeDemo?'synthetic-fixture-only':'openai-manual',budgetGuard});
+const service=new ManualHintService({session,generate,enabled:true,maxRequests:modeDemoOpenAI?1:20,cooldownMs:8000,origin:modeDemo?'synthetic-fixture-only':'openai-manual',budgetGuard});
 const heartbeat=createHeartbeatReporter({emit,getStatus:()=>session.status});
 let ended=false;
 function stop(){
@@ -109,24 +134,51 @@ function stop(){
 process.once('SIGINT',stop);
 process.once('SIGTERM',stop);
 if (modeLive) session.start({consent:true});
-emit({type:'session.status',status:modeDemo?'connected':'connecting',reasonCode:modeDemo?'synthetic_demo':'live_start',gapDetected:false});
+emit({type:'session.status',status:modeLive?'connecting':'connected',reasonCode:modeDemoOpenAI?'synthetic_openai':modeDemo?'synthetic_demo':'live_start',gapDetected:false});
 heartbeat.start();
 const rl=createInterface({input:process.stdin,crlfDelay:Infinity});
 rl.on('line',async line=>{
   if(ended) return;
-  // No transcript contents allowed in command; only a short command id.
+  if (modeDesktop && line.startsWith('{')) {
+    if (line.length > 20000) { emit({type:'command.error',code:'oversized_command'}); return; }
+    let captured = false;
+    try {
+      const message = JSON.parse(line);
+      if (service.stats.active) { emit({type:'hint.error',code:'busy',jobId:null}); return; }
+      if (message.type !== 'desktop.hint' || !['answer-short','ask-risk','next-step'].includes(message.commandId) ||
+          !session.update(message.text)) { emit({type:'hint.error',code:'empty_context',jobId:null}); return; }
+      captured = true;
+      const result = await service.request({commandId:message.commandId,
+        onAccepted: ({commandId,requestNumber,jobId})=>emit({type:'hint.started',commandId,requestNumber,jobId})});
+      if (ended) return;
+      if (result.ok) { freshness.accept(result.hint); emit(result.hint); }
+      else emit({type:'hint.error',code:result.code,jobId:result.jobId??null});
+    } catch { emit({type:'command.error',code:'invalid_command'}); }
+    finally { if (captured) session.clear(); }
+    return;
+  }
+  // Only a command ID and an optional random diagnostic ID are accepted.
   if(line.length > 200){emit({type:'command.error',code:'oversized_command'});return;}
-  const [action,argument,...rest]=line.trim().split(/\s+/);
-  if(rest.length){emit({type:'command.error',code:'invalid_command'});return;}
+  const [action,argument,operationId,...rest]=line.trim().split(/\s+/);
+  if(rest.length || (operationId && (action!=='hint' || !/^[a-f0-9]{32}$/.test(operationId)))){
+    emit({type:'command.error',code:'invalid_command'});return;
+  }
+  const latency = operationId ? {started:performance.now()} : undefined;
+  function withLatency(message) {
+    if (!latency) return message;
+    const {snapshot_ms,worker_to_snapshot_ms,generation_ms}=latency;
+    return {...message,latency:{operationId,snapshot_ms,worker_to_snapshot_ms,generation_ms,worker_ms:performance.now()-latency.started}};
+  }
   try {
     if(action==='hint') {
+      if (modeDesktop) { emit({type:'command.error',code:'invalid_command'}); return; }
       const result=await service.request({
-        commandId:argument||'answer-short',
+        commandId:argument||'answer-short',latency,
         onAccepted: ({commandId,requestNumber,jobId})=>emit({type:'hint.started',commandId,requestNumber,jobId})
       });
       if(ended) return;
-      if(result.ok) {freshness.accept(result.hint);emit(result.hint);}
-      else emit({type:'hint.error',code:result.code,jobId:result.jobId??null});
+      if(result.ok) {freshness.accept(result.hint);emit(withLatency(result.hint));}
+      else emit(withLatency({type:'hint.error',code:result.code,jobId:result.jobId??null}));
     } else if (action==='status') {
       emit({type:'session.status',status:session.status,gapDetected:session.gapDetected,requests:service.stats.requests});
     } else if(action==='ack-gap') {
@@ -137,7 +189,7 @@ rl.on('line',async line=>{
     else emit({type:'command.error',code:'unknown_command'});
   } catch {
     // Do not print errors from dependencies: they can contain details of a meeting or provider.
-    emit({type:'command.error',code:'command_failed'});
+    emit(withLatency({type:'command.error',code:'command_failed'}));
   }
 });
 rl.once('close',stop);

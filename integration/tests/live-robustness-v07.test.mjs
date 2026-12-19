@@ -126,5 +126,6 @@ test('Windows launcher fails closed through read-only preflight before creating 
  assert.match(startup,/Preflight-Windows\.ps1/);
  assert.match(startup,/LASTEXITCODE -ne 0/);
  assert.match(preflight,/Get-FileHash -LiteralPath/);
- assert.doesNotMatch(startup,/\[Environment\]::SetEnvironmentVariable/);
+ assert.doesNotMatch(startup,/SetEnvironmentVariable\([^\n]*(?:'User'|'Machine')\)/);
+ assert.match(startup,/SetEnvironmentVariable\(\$name,\$value,'Process'\)/);
 });

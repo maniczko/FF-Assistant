@@ -4,15 +4,23 @@
 #>
 [CmdletBinding(DefaultParameterSetName='Demo')]
 param(
- [Parameter(ParameterSetName='Live')][switch]$Live
+ [Parameter(ParameterSetName='Live')][switch]$Live,
+ [Parameter(ParameterSetName='OpenAITest')][switch]$OpenAITest
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 # Always check local dependencies and PowerShell syntax before creating the UI.
 # The preflight is read-only and makes no Fireflies/OpenAI requests.
 $preflight = Join-Path $root 'scripts\Preflight-Windows.ps1'
-& powershell.exe -NoLogo -NoProfile -NonInteractive -File $preflight | Out-Null
-if ($LASTEXITCODE -ne 0) { throw 'Nie uruchomiono Ff Assistant: preflight niezaliczony. Uruchom RUN-WINDOWS-PREFLIGHT.cmd aby zobaczyć przyczynę.' }
+try {
+ $global:LASTEXITCODE = 0
+ $preflightJson = & $preflight
+ if ($LASTEXITCODE -ne 0) { throw 'Preflight returned a failure.' }
+ $preflightReport = $preflightJson | ConvertFrom-Json -ErrorAction Stop
+ if ($preflightReport.check -ne 'ff_windows_offline_preflight' -or $preflightReport.ready -ne $true) { throw 'Preflight is not ready.' }
+} catch {
+ throw 'Nie uruchomiono Ff Assistant: preflight niezaliczony. Uruchom RUN-WINDOWS-PREFLIGHT.cmd aby zobaczyć przyczynę.'
+}
 $entry = Join-Path $root 'apps\desktop-windows-test\FirefliesGPT.ps1'
 if (-not (Test-Path -LiteralPath $entry -PathType Leaf)) { throw 'Brak wersji testowej Ff Assistant' }
 $args = @('-NoLogo','-NoProfile','-STA','-File',$entry)
@@ -23,6 +31,23 @@ if ($Live) {
   }
  }
  $args += '-AllowLive'
+}
+if ($OpenAITest) {
+ foreach ($name in @('OPENAI_API_KEY','FF_LIVE_BUDGET_FILE','FF_OPENAI_MODEL')) {
+  if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name,'Process'))) {
+   $value=[Environment]::GetEnvironmentVariable($name,'User')
+   if (-not [string]::IsNullOrWhiteSpace($value)) { [Environment]::SetEnvironmentVariable($name,$value,'Process') }
+  }
+ }
+ if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable('FF_LIVE_BUDGET_FILE','Process'))) {
+  [Environment]::SetEnvironmentVariable('FF_LIVE_BUDGET_FILE',(Join-Path $root 'config\openai-test-budget-2026-11-23.json'),'Process')
+ }
+ foreach ($name in @('OPENAI_API_KEY','FF_LIVE_BUDGET_FILE')) {
+  if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name,'Process'))) {
+   throw ('Brak ' + $name + '. Nie uruchomiono testu OpenAI.')
+  }
+ }
+ $args += '-OpenAITest'
 }
 & powershell.exe @args
 if ($LASTEXITCODE -ne 0) { throw ('Host Windows zakończył działanie: '+$LASTEXITCODE) }

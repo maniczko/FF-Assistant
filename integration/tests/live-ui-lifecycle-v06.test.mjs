@@ -93,7 +93,7 @@ test('Windows UI exposes Cancel as a separate control and preserves active job o
 test('disconnected UI clears any old popup and prevents copying stale hint',()=>{
  const ui=file('apps/desktop-windows-test/LiveManualUi.ps1');
  assert.match(ui,/A disconnected session must never leave an old hint visible\/copyable/);
- assert.match(ui,/\$resultLabel\.Text = ''\s+\$popup\.Hide\(\)\s+\$state\.AwaitingConnection/);
+ assert.match(ui,/\$resultLabel\.Text = ''\s+\$popup\.Dismiss\(\)\s+\$state\.AwaitingConnection/);
 });
 test('preflight has no OpenAI/Fireflies calls, and installed comparison reads known ps1 only',()=>{
  const pre=file('scripts/Preflight-Windows.ps1');

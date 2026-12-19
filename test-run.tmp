@@ -1,0 +1,174 @@
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> ff-assistant-delivery-candidate@0.8.2-premium.1 test
+> node ci/verify-ps-encodings.mjs && node ci/verify-sources.mjs && node ci/verify-artifacts.mjs && npm --prefix modules/live-copilot test && node --test integration/tests/*.test.mjs
+
+Windows PowerShell 5.1 source encodings PASS: 44 scripts
+Source integrity PASS: 11 recovered legacy files; no modification detected
+Source provenance PASS: 18 Live files SHA256 locked; 9 inherited PowerShell scripts byte-identical; only app entry extended
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> ff-livecopilot-spike@0.2.0 test
+> node --test tests/*.test.js
+
+Ôťö inserts one chunk and snapshots text (3.3388ms)
+Ôťö deduplicates exact retransmission (0.4859ms)
+Ôťö updates existing chunk; never concatenates earlier version (0.5645ms)
+Ôťö identical text from distinct chunk id is retained (0.5413ms)
+Ôťö out-of-order received chunks sorted by event timestamps (1.6483ms)
+Ôťö windowSeconds limits older context by relative speech time (0.4736ms)
+Ôťö explicit maxChars drops oversized sections instead of cutting words (0.4078ms)
+Ôťö bounded memory evicts oldest updated chunk (0.7178ms)
+Ôťö reset clears sensitive context and invalidates prior snapshots (0.7171ms)
+Ôťö foreign meeting event is rejected but buffer stays intact (1.8783ms)
+Ôťö immutable snapshots are not changed by newer chunks (0.9067ms)
+Ôťö same chunk id with changed speaker/time is a correction (0.4185ms)
+Ôťö maxChunks and snapshot limits are validated (0.5311ms)
+Ôťö new speech chunk invalidates older hint context (0.3667ms)
+Ôťö live client refuses to start without explicit consent (225.8993ms)
+Ôťö live client refuses missing credentials and never displays token (175.4533ms)
+Ôťö normalizes documented Fireflies event fields (3.7825ms)
+Ôťö missing speaker is permitted (0.5543ms)
+Ôťö rejects other meeting, no mixing transcripts (1.2001ms)
+Ôťö rejects invalid timestamp and backwards range (0.9555ms)
+Ôťö rejects too long text and empty chunk id (0.8223ms)
+Ôťö event validation errors never include user text or API tokens (0.5105ms)
+Ôťö session starts idle (0.5839ms)
+Ôťö requires explicit consent and never starts a socket otherwise (4.9758ms)
+Ôťö requires both auth.success and connection.established before ingest (2.1239ms)
+Ôťö handles event ordering: established before auth (0.5115ms)
+Ôťö disconnect clears prior context and requires explicit gap acknowledgement (2.5482ms)
+Ôťö duplicate and corrected chunks still work in the new controller (1.048ms)
+Ôťö maxRetries=2 gives initial plus two retries then fails closed (0.5448ms)
+Ôťö handshake timeout triggers reconnect; no false connected state (0.5775ms)
+Ôťö handshake timeout cleared when both auth and established arrive (0.2872ms)
+Ôťö auth.failed is terminal and never retried (0.5631ms)
+Ôťö server connection.error triggers a single retry despite duplicate disconnect events (1.0335ms)
+Ôťö stop cancels reconnect timers and purges in-memory transcript (3.3279ms)
+Ôťö connection.error while disconnected does not send any data to listeners (1.065ms)
+Ôťö invalid payload is rejected without raw transcript in observers (0.6789ms)
+Ôťö zero retry budget fails on first transient error (0.3965ms)
+Ôťö cannot start session twice even with consent (0.3841ms)
+Ôťö invalid configuration values rejected without any network call (0.5048ms)
+Ôťö jitter avoids synchronized retries and respects cap (0.6279ms)
+Ôťö 20 simulated disconnects: bounded state, no stale transcript and controlled resume (1.3336ms)
+Ôä╣ tests 41
+Ôä╣ suites 0
+Ôä╣ pass 41
+Ôä╣ fail 0
+Ôä╣ cancelled 0
+Ôä╣ skipped 0
+Ôä╣ todo 0
+Ôä╣ duration_ms 674.1707
+Ôťö required explicit price list, date, model, USD and budget amount; no prices embedded (4.0896ms)
+Ôťö missing or invalid pricing file fails closed (12.9429ms)
+Ôťö reserve before provider; #21 equivalent blocked without any network call (72.9062ms)
+Ôťö day request count persists between independent guard instances (120.1098ms)
+Ôťö meeting budget across restarts and different days cannot reset meeting charges (93.7968ms)
+Ôťö cost limit conservatively pre-reserved before request (21.6369ms)
+Ôťö source usage settles reserved hold; no usage keeps whole conservative charge (74.8623ms)
+Ôťö crash before settlement leaves reservation held, no unjustified refund (39.6785ms)
+Ôťö lock already held or damaged ledger fails closed (15.4127ms)
+Ôťö overlong UTF8 context blocked before accounting (4.9721ms)
+Ôťö expired live pricing prevents another reservation (34.9326ms)
+Ôťö manual service budget block never calls OpenAI generator (25.4531ms)
+Ôťö live generator usage object passes into budget settlement without exporting raw meeting ID (85.0644ms)
+Ôťö source change invalidates last result, duplicates not, reconnect invalidates it (1.8999ms)
+Ôťö UI implements provenance, stale invalidation and budget failures with blocked clipboard (1.8601ms)
+Ôťö synthetic OpenAI mode requires consent and a configured budget before network (1053.9139ms)
+Ôťö synthetic OpenAI mode sends only after hint and uses cost guard (393.9118ms)
+Ôťö derived WinForms host has exactly one persistent manual UI integration (2.9836ms)
+Ôťö derived app retains single-instance protection and keeps legacy action buttons disabled (0.6646ms)
+Ôťö safe startup defaults to local synthetic demo, real mode requires explicit flag (0.4655ms)
+Ôťö manual UI requires all three external environment credentials in live mode (0.776ms)
+Ôťö ctrl-alt-7 registration uses native Windows RegisterHotKey and unregisters on stop (0.9646ms)
+Ôťö worker keeps one session alive instead of spawning one process per hint (0.5463ms)
+Ôťö no blocking stdout read or WaitForExit in UI thread; timer handles async JSONL (0.7119ms)
+Ôťö untrusted child responses are bounded and origin-scoped (0.5352ms)
+Ôťö source declares no-activation styles and has one clipboard write in Copy handler (0.6101ms)
+Ôťö closing app terminates worker, hides popup and clears transient answer (0.808ms)
+Ôťö CI on Windows includes explicit launcher smoke alongside parser and worker tests (0.3939ms)
+Ôťö launcher runs host only for a successful, valid preflight (7113.9827ms)
+Ôťö metadata-only heartbeats have increasing counters and no transcript/secrets (5.9489ms)
+Ôťö heartbeat never treats a provider fault as connected (0.6025ms)
+Ôťö heartbeat callbacks do not run twice when started twice and stop is idempotent (0.5209ms)
+Ôťö heartbeat validates timer settings and observer contracts (1.504ms)
+Ôťö jobId matches between accepted event and successful response (13.4439ms)
+Ôťö cancelled request returns matching jobId, no text or stale result (1.3349ms)
+Ôťö stale corrected transcript carries rejected job id, never returns previous hint (0.8773ms)
+Ôťö immediate busy has no jobId and never consumes another accepted request (1.419ms)
+Ôťö generation failure carries job id for correlation and redacts provider exception (2.0355ms)
+Ôťö Windows UI validates job identity and watchdog without changing connected on heartbeat (1.6462ms)
+Ôťö real Windows smoke expects hint.started before hint.ready (1.5614ms)
+Ôťö real demo worker sends process heartbeat without connecting to network (5481.0963ms)
+Ôťö Windows launcher fails closed through read-only preflight before creating WinForms host (2.4462ms)
+Ôťö one demo session responds to each supported command with its own text (439.8928ms)
+Ôťö synthetic session can be stopped without an API call or leaked transcript (296.151ms)
+Ôťö acceptance callback contains only commandId and request number; no transcript (105.4586ms)
+Ôťö busy requests never emit hint.started acceptance or a second paid operation (2.5567ms)
+Ôťö cooldown, quota and empty-context rejections never acknowledge accepted calls (1.9037ms)
+Ôťö non-callable acceptance callback is rejected before spending (2.33ms)
+Ôťö if UI acknowledgement throws, model generator is not called and error is sanitized (0.8035ms)
+Ôťö command worker reports hint.started before hint.ready and only bounded metadata (419.2037ms)
+Ôťö Windows UI exposes Cancel as a separate control and preserves active job on busy (1.6723ms)
+Ôťö disconnected UI clears any old popup and prevents copying stale hint (2.2293ms)
+Ôťö preflight has no OpenAI/Fireflies calls, and installed comparison reads known ps1 only (2.28ms)
+Ôťö GitHub Actions will run offline Windows preflight after parser and bridge tests (1.3005ms)
+Ôťö opt in required even when source has text (6.8266ms)
+Ôťö manual hint success yields bounded text and provenance (8.9753ms)
+Ôťö never generates on unready or empty session (0.9809ms)
+Ôťö single flight prevents overlapping API spending (1.0533ms)
+Ôťö cooldown blocks rapid repeat without spending (1.339ms)
+Ôťö bounded quota rejects request #21 (1.1791ms)
+Ôťö transcription correction invalidates in-flight hint (2.3641ms)
+Ôťö loss of session during API prevents stale result (0.693ms)
+Ôťö cancel aborts active generator and suppresses delayed output (0.9726ms)
+Ôťö stop prevents further spending and cancels existing job (0.9269ms)
+Ôťö unknown command is rejected before model call (2.2817ms)
+Ôťö generator error is redacted and counted (1.3064ms)
+Ôťö only known authorization and timeout failures become actionable codes (0.88ms)
+Ôťö too long output is rejected without echo (0.5341ms)
+Ôťö demo streams one synthetic hint; no keys and no transcript disclosure (517.6783ms)
+Ôťö live cannot run without both consent switches (361.8628ms)
+Ôťö unknown stdin commands cannot be prompts (365.6751ms)
+Ôťö bridge uses Live v0.2 buffer and emits schema v1 with provenance (6.6141ms)
+Ôťö CLI prints exactly one JSON line and never echoes fixture transcript (434.0399ms)
+Ôťö rejects invalid fixture events and does not output user text (1.4103ms)
+Ôťö rejects mixed meeting source chunks (0.7168ms)
+Ôťö unsupported CLI option is safely rejected (342.7357ms)
+Ôťö Responses API: store false, no tools, capped output, untrusted data isolated (5.0281ms)
+Ôťö provider HTTP error never gets printed by client (2.3104ms)
+Ôťö provider timeout is sanitized (518.3584ms)
+Ôťö incomplete response rejected (1.2007ms)
+Ôťö overlong output rejected (0.8425ms)
+Ôťö invalid API model and missing key rejected locally (0.7142ms)
+Ôťö abort signal is propagated to HTTP fetch (1.4809ms)
+Ôťö Responses API optionally returns metered usage for persistent cost settlement (2.4276ms)
+Ôťö live opt-in without a valid price file fails before any Fireflies connection (317.0762ms)
+Ôťö live preflight rejects missing or invalid prices, missing consent and missing key without network (892.4236ms)
+Ôťö PowerShell 5.1 subprocess reads Node stdout explicitly as UTF-8 (3.1956ms)
+Ôťö derived UI uses clear Polish actions and does not show disabled legacy controls (2.359ms)
+Ôťö controls are below header badge, not on top of each other (0.4768ms)
+Ôťö user-visible error codes are translated; clipboard copy confirms success (0.6727ms)
+Ôťö Node mock output preserves Polish Unicode text on utf8 decoder (447.7336ms)
+Ôťö QA subprocesses do not receive Fireflies or OpenAI credentials (3.4192ms)
+Ôťö Windows QA does not inherit an incompatible PowerShell module path (0.4967ms)
+Ôťö diagnostic output removes a username path and secret values (1.473ms)
+Ôťö successful checks never include command stdout or stderr in the report (0.8949ms)
+Ôťö failed Node test report retains name and sanitized reason even with long stack (1.2033ms)
+Ôťö QA plan uses only local Node and PowerShell commands (1.0844ms)
+Ôťö command launcher always calls offline QA without PowerShell live opt-in (2.6846ms)
+Ôťö diagnostics script can execute all non-Windows checks and export a user-owned report (7308.6018ms)
+Ôä╣ tests 99
+Ôä╣ suites 0
+Ôä╣ pass 99
+Ôä╣ fail 0
+Ôä╣ cancelled 0
+Ôä╣ skipped 0
+Ôä╣ todo 0
+Ôä╣ duration_ms 8349.8747
+npm notice
+npm notice New major version of npm available! 11.19.0 -> 12.2.3
+npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3
+npm notice To update run: npm install -g npm@12.2.3
+npm notice

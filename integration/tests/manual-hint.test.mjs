@@ -83,6 +83,12 @@ test('generator error is redacted and counted',async()=>{
  const s=new ManualHintService({session:makeSession(),enabled:true,generate:()=>{throw Error('PRIVATE SECRET API KEY');}});
  assert.deepEqual(await s.request(),{ok:false,code:'ai_unavailable',jobId:'manual-1'});assert.equal(s.stats.requests,1);
 });
+test('only known authorization and timeout failures become actionable codes',async()=>{
+ for (const [message,expected] of [['openai_unauthorized','ai_unauthorized'],['openai_timeout','ai_timeout'],['PRIVATE SECRET API KEY','ai_unavailable']]) {
+  const s=new ManualHintService({session:makeSession(),enabled:true,generate:()=>{throw Error(message);}});
+  assert.equal((await s.request()).code,expected);
+ }
+});
 test('too long output is rejected without echo',async()=>{
  const s=new ManualHintService({session:makeSession(),enabled:true,generate:async()=> 'x'.repeat(501)});
  assert.equal((await s.request()).code,'ai_unavailable');
