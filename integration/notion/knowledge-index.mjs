@@ -237,6 +237,11 @@ export function createNotionKnowledgeIndex({ now = () => Date.now() } = {}) {
     return [...projects].sort((a, b) => a.localeCompare(b));
   }
 
+  function containsWords(haystack, phrase) {
+    const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, 'u').test(haystack);
+  }
+
   function resolveMeetingContext({
     sessionId = '',
     meetingTitle = '',
@@ -283,11 +288,13 @@ export function createNotionKnowledgeIndex({ now = () => Date.now() } = {}) {
     const haystack = foldDiacritics(`${meetingTitle} ${(attendees || []).join(' ')} ${recentText}`);
     const hayTokens = new Set(tokenizeText(haystack).filter(t => !t.startsWith('_c')));
     const scored = [];
+    const namedClients = [];
 
     for (const cName of knownClients) {
       let score = 0;
       const cFold = foldDiacritics(cName);
       if (cFold && haystack.includes(cFold)) score += 6.0;
+      if (cFold && containsWords(haystack, cFold)) namedClients.push(cName);
 
       const cTokens = tokenizeText(cName).filter(t => !t.startsWith('_c'));
       let matchedClientTokens = 0;
@@ -299,17 +306,21 @@ export function createNotionKnowledgeIndex({ now = () => Date.now() } = {}) {
       // Aggregate project, attendee & keyword evidence belonging strictly to this client.
       const projTerms = new Set();
       const attTerms = new Set();
+      const projects = new Set();
       for (const note of notesById.values()) {
         if (note.client !== cName) continue;
         if (note.project) {
-          const pFold = foldDiacritics(note.project);
-          if (pFold && haystack.includes(pFold)) score += 3.5;
+          projects.add(foldDiacritics(note.project));
           for (const pt of tokenizeText(note.project)) if (!pt.startsWith('_c')) projTerms.add(pt);
         }
         for (const att of note.attendees || []) {
           const aFold = foldDiacritics(att);
           if (aFold && aFold.length >= 3 && haystack.includes(aFold)) attTerms.add(aFold);
         }
+      }
+      // Each project counts once: a client must not win just because it has more notes.
+      for (const pFold of projects) {
+        if (pFold && containsWords(haystack, pFold)) score += 3.5;
       }
       for (const pt of projTerms) {
         if (hayTokens.has(pt)) score += 1.2;
@@ -320,6 +331,10 @@ export function createNotionKnowledgeIndex({ now = () => Date.now() } = {}) {
     }
 
     scored.sort((a, b) => b.score - a.score);
+    // Two clients called by name is always a question for the user, whatever else scores.
+    if (namedClients.length > 1) {
+      return { status: 'ambiguous', client: null, confidence: 0.45, method: 'ambiguous_candidates', candidates: namedClients };
+    }
     if (scored.length === 0) {
       return {
         status: 'unmatched',
