@@ -299,6 +299,11 @@ Return STRICT JSON with key:
 Rules: NEVER recommend speaking lower, lowering the pitch or register, a "deeper" voice to sound more serious or authoritative, or pressing/forcing the larynx; work within the speaker's natural range. Zero medical diagnoses.`;
 }
 
+function wholeWord(keyword) {
+  const escaped = keyword.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, 'u');
+}
+
 export function inferProfileFromMetadata({
   explicitProfile = null,
   title = '',
@@ -320,7 +325,9 @@ export function inferProfileFromMetadata({
 
   const matches = [];
   for (const [prof, keywords] of Object.entries(rules)) {
-    if (keywords.some(k => haystack.includes(k.toLowerCase()))) {
+    // Whole words only: a short keyword such as "1d" must not match inside a file id ("7f1de2"),
+    // which would file the recording into a work profile without asking.
+    if (keywords.some(k => wholeWord(k).test(haystack))) {
       matches.push(prof);
     }
   }

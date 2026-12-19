@@ -80,6 +80,7 @@ try {
  . (Join-Path $PSScriptRoot 'LiveManualUi.ps1')
  # Own taskbar identity (brand icon) instead of powershell.exe; must precede the first shown window.
  if (Get-Command Set-FfProcessAppIdentity -ErrorAction SilentlyContinue) { [void](Set-FfProcessAppIdentity) }
+ if (Get-Command Set-FfFormBrandIcon -ErrorAction SilentlyContinue) { Set-FfFormBrandIcon -Form $form }
  Register-FfLiveManualUi -Form $form -Status $status -Root (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) -AllowLive:$AllowLive -OpenAITest:$OpenAITest -DesktopMode $DesktopMode -DesktopPreview $editor
  # Test-only derived app: disable all legacy actions that touch Fireflies, the clipboard or OpenAI.
  $capture.Enabled=$false;$submit.Enabled=$false;$copyAgain.Enabled=$false;$settings.Enabled=$false;$mode.Enabled=$false
