@@ -18,4 +18,25 @@ if ($setAt -lt 0 -or $runAt -lt 0 -or $setAt -gt $runAt) { throw 'FirefliesGPT.p
 $editor = [IO.File]::ReadAllText((Join-Path $app 'Edytor-polecen.ps1'))
 if (-not $editor.Contains('Set-FfProcessAppIdentity')) { throw 'Edytor-polecen.ps1 (separate process) must set the taskbar identity' }
 
-'PASS: explicit AppUserModelID ' + $actual + ' set before the main window; editor process covered'
+$liveUi = [IO.File]::ReadAllText((Join-Path $app 'LiveManualUi.ps1'))
+if (-not $liveUi.Contains('Set-FfFormBrandIcon')) { throw 'LiveManualUi.ps1 must apply the brand form icon before showing the main window' }
+
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+$testForm = New-Object Windows.Forms.Form
+try {
+    Set-FfFormBrandIcon -Form $testForm
+    if ($null -eq $testForm.Icon) { throw 'Set-FfFormBrandIcon did not assign Form.Icon' }
+    $null = $testForm.Handle
+    $icoFile = Get-FfBrandIconFilePath
+    if (-not $icoFile -or -not [IO.File]::Exists($icoFile)) { throw 'Brand .ico file was not materialized on disk' }
+} finally {
+    $testForm.Dispose()
+}
+
+$accCmd = [IO.File]::ReadAllText((Join-Path $root 'RUN-DESKTOP-ACCEPTANCE.cmd'))
+if ($accCmd -match 'FF_P0_TECHNICAL=1') { throw 'RUN-DESKTOP-ACCEPTANCE.cmd must not force FF_P0_TECHNICAL=1 (blocks Kalendarz and Wiedza tabs)' }
+$vbs = [IO.File]::ReadAllText((Join-Path $root 'scripts\Launch-DesktopHidden.vbs'))
+if ($vbs -match 'FF_P0_TECHNICAL"\)\s*=\s*"1"') { throw 'Launch-DesktopHidden.vbs must not force FF_P0_TECHNICAL=1' }
+
+'PASS: explicit AppUserModelID ' + $actual + ' + Form.Icon + relaunch icon before show; Kalendarz/Wiedza unlocked; editor process covered'

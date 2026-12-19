@@ -70,8 +70,17 @@ function global:New-FfUnifiedEditorView {
     $webFit = [pscustomobject]@{ Active = $false }
     $fitWebPage = {
         if (-not $webFit.Active -or $null -eq $mainScroll) { return }
+        [Windows.Controls.Grid]::SetRow($page, [Windows.Controls.Grid]::GetRow($workspace))
         $above = if ([Windows.Controls.Grid]::GetRow($page) -gt 0 -and $null -ne $mainNav) { $mainNav.ActualHeight } else { 0 }
-        $page.Height = [Math]::Max(0, [Math]::Floor($mainScroll.ViewportHeight - $above))
+        $availH = if ($mainScroll.ViewportHeight -gt 0) { $mainScroll.ViewportHeight } else { $Surface.Root.ActualHeight }
+        $page.Height = [Math]::Max(240, [Math]::Floor($availH - $above))
+    }.GetNewClosure()
+    $fitKnowledgePage = {
+        if (-not $state.IsKnowledge -or $null -eq $mainScroll) { return }
+        [Windows.Controls.Grid]::SetRow($page, [Windows.Controls.Grid]::GetRow($workspace))
+        $above = if ([Windows.Controls.Grid]::GetRow($page) -gt 0 -and $null -ne $mainNav) { $mainNav.ActualHeight } else { 0 }
+        $availH = if ($mainScroll.ViewportHeight -gt 0) { $mainScroll.ViewportHeight } else { $Surface.Root.ActualHeight }
+        $page.MinHeight = [Math]::Max(520, [Math]::Floor($availH - $above))
     }.GetNewClosure()
     $holdWebPage = {
         $webFit.Active = $true
@@ -90,8 +99,8 @@ function global:New-FfUnifiedEditorView {
         if ($null -ne $mainScroll) { $mainScroll.VerticalScrollBarVisibility = [Windows.Controls.ScrollBarVisibility]::Auto }
     }.GetNewClosure()
     # ViewportHeight is final only once the viewer reports it (SizeChanged comes before that).
-    if ($null -ne $mainScroll) { $mainScroll.Add_ScrollChanged({ param($s, $e) if ($e.ViewportHeightChange -ne 0) { & $fitWebPage } }.GetNewClosure()) }
-    if ($null -ne $mainNav) { $mainNav.Add_SizeChanged({ & $fitWebPage }.GetNewClosure()) }
+    if ($null -ne $mainScroll) { $mainScroll.Add_ScrollChanged({ param($s, $e) if ($e.ViewportHeightChange -ne 0) { & $fitWebPage; & $fitKnowledgePage } }.GetNewClosure()) }
+    if ($null -ne $mainNav) { $mainNav.Add_SizeChanged({ & $fitWebPage; & $fitKnowledgePage }.GetNewClosure()) }
     $open = {
         if ($state.IsOpen) { return $true }
         try {
@@ -155,6 +164,7 @@ function global:New-FfUnifiedEditorView {
             $workspace.Visibility = [Windows.Visibility]::Collapsed
             $page.Visibility = [Windows.Visibility]::Visible
             $state.IsKnowledge = $true
+            & $fitKnowledgePage
             & $markNavigation 'knowledge'
             return $true
         } catch { if ($OnError) { & $OnError ([string]$_.Exception.Message) }; return $false }

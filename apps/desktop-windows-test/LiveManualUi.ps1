@@ -41,6 +41,8 @@ function global:Register-FfLiveManualUi {
         [System.Collections.Generic.List[object]]$LatencySamples
     )
     $worker = Join-Path $Root 'integration\live-manual.mjs'
+    if (Get-Command Set-FfProcessAppIdentity -ErrorAction SilentlyContinue) { [void](Set-FfProcessAppIdentity) }
+    if (Get-Command Set-FfFormBrandIcon -ErrorAction SilentlyContinue) { Set-FfFormBrandIcon -Form $Form }
     $isLive = [bool]$AllowLive
     $isOpenAITest = [bool]$OpenAITest
     $isDesktop = [bool]$DesktopMode
@@ -793,7 +795,7 @@ public static class FfStdoutWakeup {
     }.GetNewClosure()
 
     $openCalendar = {
-        if ($technical) { return }
+        if ($technical) { $Status.Text = 'Opcja niedostępna w izolowanym profilu odbioru P0.'; return }
         if ($state.UnifiedEditor) {
             if (-not $Form.Visible -or $state.MinimizedToTray -or $Form.WindowState -eq [Windows.Forms.FormWindowState]::Minimized) {
                 $Form.Show()
