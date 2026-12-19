@@ -626,6 +626,7 @@ function renderDashboard(data, body) {
     .sort((a, b) => a[1] - b[1])[0] || null;
 
   const wpm = rep.voiceCoach?.objectiveMeasurements?.paceWpm;
+  const paceSource = rep.voiceCoach?.objectiveMeasurements?.paceSource;
   const perf = rep.meetingPerformanceCoach || {};
 
   const kpis = el('div', '', 'kpi-grid');
@@ -653,10 +654,10 @@ function renderDashboard(data, body) {
   // KPI 3: Emisja głosu DSP
   const k3 = el('div', '', 'kpi-card');
   const wpmNum = wpm ? Math.round(Number(wpm)) : null;
-  const wpmHint = !wpmNum ? 'brak toru audio' : (wpmNum > 155 ? 'szybko (norma C-level: 130–155)' : (wpmNum < 130 ? 'wolno (norma C-level: 130–155)' : 'w normie C-level'));
+  const wpmHint = !wpmNum ? 'brak pomiaru' : 'Szacunek; źródło nie jest jednoznaczne.';
   k3.append(
-    el('div', 'Tempo mowy (DSP)', 'wallet-title'),
-    el('div', wpmNum ? `${wpmNum} WPM` : 'brak audio', 'kpi-value'),
+    el('div', paceSource === 'transcript' ? 'Tempo z transkrypcji (szacunek)' : 'Tempo mowy (szacunek)', 'wallet-title'),
+    el('div', wpmNum ? `${wpmNum} WPM` : 'brak pomiaru', 'kpi-value'),
     el('div', wpmHint, 'muted-text')
   );
   kpis.append(k3);
@@ -1002,7 +1003,6 @@ function renderVoiceCoach(data, body) {
 
   const benchList = el('div', '', 'bench-list');
   benchList.append(
-    buildBenchmarkRow({ title: 'Tempo mowy', value: obj.paceWpm, unit: 'WPM', minOk: preset.wpm[0], maxOk: preset.wpm[1], maxScale: preset.wpm[2] }),
     buildBenchmarkRow({ title: 'Śr. pauza między frazami', value: obj.avgPauseMs, unit: 'ms', minOk: preset.pauseMs[0], maxOk: preset.pauseMs[1], maxScale: preset.pauseMs[2] }),
     buildBenchmarkRow({ title: 'Zmienność intonacji (F0 stdDev)', value: obj.pitchStdDevHz, unit: 'Hz', minOk: preset.f0Std[0], maxOk: preset.f0Std[1], maxScale: preset.f0Std[2] }),
     buildBenchmarkRow({ title: 'Zakres dynamiki głosu', value: obj.dynamicRangeDb, unit: 'dB', minOk: preset.dynDb[0], maxOk: preset.dynDb[1], maxScale: preset.dynDb[2] })
@@ -1020,7 +1020,11 @@ function renderVoiceCoach(data, body) {
     qualWrap,
     modeBar,
     benchList,
-    el('p', `Średnia wysokość głosu F0: ${obj.pitchMeanHz ? `${obj.pitchMeanHz} Hz` : 'n/a'}${obj.fillerWordCount !== null && obj.fillerWordCount !== undefined ? ` · Wykryte wypełniacze (audio): ${obj.fillerWordCount}` : ''} · brak diagnoz medycznych.`, 'muted-text')
+    el('p', `Średnia wysokość głosu F0: ${obj.pitchMeanHz ? `${obj.pitchMeanHz} Hz` : 'n/a'} · brak diagnoz medycznych.`, 'muted-text')
+  ));
+
+  body.append(cardSection('Szacunki wymagające weryfikacji',
+    el('p', `Tempo ${obj.paceSource === 'transcript' ? 'z transkrypcji' : obj.paceSource === 'ai' ? 'według modelu' : '(źródło nieustalone)'}: ${obj.paceWpm == null ? 'brak pomiaru' : `${obj.paceWpm} WPM`} · Wypełniacze: ${obj.fillerWordCount == null ? 'brak danych' : obj.fillerWordCount}. Zweryfikuj szacunki w nagraniu.`, 'muted-text')
   ));
 
   const phraseGrid = el('div', '', 'gate-grid');
@@ -1056,9 +1060,9 @@ function renderVoiceCoach(data, body) {
   const pauseCard = el('div', '', 'gate-card');
   pauseCard.append(
     el('span', obj.rhetoricalPauseRatioPct !== null && obj.rhetoricalPauseRatioPct !== undefined ? `Retoryczne: ${obj.rhetoricalPauseRatioPct}%` : 'Brak PCM', `gate-badge ${pauseBadgeCls}`),
-    el('div', 'Pauza retoryczna vs zawahanie', 'wallet-title'),
+    el('div', 'Długość pauz w nagraniu', 'wallet-title'),
     el('p', obj.hesitationCount !== null && obj.hesitationCount !== undefined
-      ? `Świadome (>650 ms): ${obj.rhetoricalCount ?? 0} · Krótkie zawahania (300–650 ms): ${obj.hesitationCount ?? 0}.`
+      ? `Długie (>650 ms): ${obj.rhetoricalCount ?? 0} · Krótkie (300–650 ms): ${obj.hesitationCount ?? 0}. Długość pauzy nie rozpoznaje „yyy” ani intencji.`
       : 'Wymaga pełnego toru PCM.', 'muted-text')
   );
   phraseGrid.append(pauseCard);
@@ -1176,6 +1180,7 @@ function renderVoiceCoach(data, body) {
 
   const abSaved = abPracticeByRecord.get(recKey);
   if (abSaved && abSaved.practice && abSaved.comparison) {
+    abBox.append(el('p', abSaved.comparisonWarning || 'Warunki i źródła nagrań nie są potwierdzone; różnice mogą wynikać ze sprzętu lub otoczenia.', 'status-error'));
     const d = abSaved.comparison.deltas || {};
     const fmtDelta = (val, unit = '') => {
       if (val === null || val === undefined) return 'n/a';
@@ -1283,10 +1288,10 @@ function renderVoiceCoach(data, body) {
       notesWrap.append(card);
     }
   }
-  body.append(cardSection('Ocena AI emisji głosu — oś czasu (Astra Audio, skala 1–5)',
-    el('p', `Dykcja: ${subj.dictionScore ?? 'n/a'}/5 · Intonacja: ${subj.intonationScore ?? 'n/a'}/5 · Energia końcówek: ${subj.sentenceEndingsQualityScore ?? 'n/a'}/5`),
+  body.append(cardSection(`Ocena emisji głosu - oś czasu (dostawca: ${data.latestReport?.analysisProvider || 'nieznany'}, skala 1-5)`,
+    el('p', `Dykcja: ${subj.dictionScore == null ? 'brak pomiaru' : `${subj.dictionScore}/5`} · Intonacja: ${subj.intonationScore == null ? 'brak pomiaru' : `${subj.intonationScore}/5`} · Energia końcówek: ${subj.sentenceEndingsQualityScore == null ? 'brak pomiaru' : `${subj.sentenceEndingsQualityScore}/5`}`),
     notesWrap,
-    el('p', 'Analiza obejmuje wyłącznie parametry emisji głosu — zero diagnoz medycznych i zero karania akcentu narodowego.', 'muted-text')
+    el('p', 'Oceny modelu są niepewne i wymagają sprawdzenia na nagraniu. Analiza nie stanowi diagnozy medycznej i nie ocenia akcentu narodowego.', 'muted-text')
   ));
 }
 
@@ -1920,7 +1925,8 @@ function renderOrthophony(pl, body) {
   if (!o || o.status !== 'evaluated') return;
   const box = el('div', '', 'form-stack');
   box.append(el('p', `Zakres: ${o.scope === 'user_turns' ? 'Twoje wypowiedzi' : 'cała transkrypcja (nie rozpoznano mówcy)'} · reguły lokalne, $0.00.`, 'muted-text'));
-  if (!o.findings.length) box.append(el('p', 'Nie wykryto błędów ortofonicznych ani fleksyjnych potwierdzalnych w transkrypcji.', 'muted-text'));
+  box.append(el('p', 'Sugestie form językowych pochodzą z transkrypcji i mogą wynikać z błędu rozpoznawania mowy. Wymowę sprawdź w nagraniu.', 'muted-text'));
+  if (!o.findings.length) box.append(el('p', 'Nie wykryto form językowych wymagających sprawdzenia w transkrypcji.', 'muted-text'));
   for (const f of o.findings) {
     const card = el('div', '', 'rewrite-card');
     card.append(
@@ -1948,7 +1954,7 @@ function renderOrthophony(pl, body) {
   if (o.hotspots?.length) {
     box.append(el('p', `Trudne słowa z Twojej wypowiedzi do ćwiczenia (wskazówka z tekstu, nie błąd): ${o.hotspots.map(h => h.word).join(', ')}`, 'muted-text'));
   }
-  body.append(cardSection('Ortofonia i fleksja mówiona', box));
+  body.append(cardSection('Formy językowe z transkrypcji i obserwacje audio', box));
 }
 
 function renderArticulationDrills(data, body) {
@@ -3025,7 +3031,7 @@ function renderJournalistProsody(data, body) {
   const tempo = pr.tempo || {};
   for (const [l, v] of [
     ['Kadencja / antykadencja', pr.cadence?.status === 'measured' ? `↑ ${pr.cadence.anticadenceCount} z ${pr.cadence.phrases} fraz` : na],
-    ['Pauzy logiczne / wypełniane', pr.pauses?.status === 'measured' ? `${pr.pauses.logicalOrPsychological} / ${pr.pauses.filled} („yyy”)` : na],
+    ['Pauzy długie / krótkie', pr.pauses?.status === 'measured' ? `${pr.pauses.logicalOrPsychological} / ${pr.pauses.shortPauses ?? 'brak danych'}` : na],
     ['Tempo', tempo.status === 'measured' ? `${tempo.wpm} słów/min (ref. ${tempo.reference.min}–${tempo.reference.max}, ${tempo.reference.label})` : na],
     ['Gasnące końcówki', pr.endings?.status === 'measured' ? `${pr.endings.cadenceDropPct}% fraz` : na]
   ]) {

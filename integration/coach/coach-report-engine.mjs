@@ -440,7 +440,7 @@ export function buildLocalCoachDraft({
 
   const audioIsPoor = effectiveAudioMode && acousticMetrics?.qualityGrade === 'poor';
   const voiceDiction = effectiveAudioMode
-    ? clampRubricScore(aiVoice?.subjectiveObservations?.dictionScore ?? 4.0)
+    ? clampRubricScore(aiVoice?.subjectiveObservations?.dictionScore)
     : null;
 
   const aiPolish = rawAiReport?.polishCoach || null;
@@ -533,6 +533,7 @@ export function buildLocalCoachDraft({
           audioQualityBlocked: audioIsPoor,
           objectiveMeasurements: {
             paceWpm: acousticMetrics?.paceWpm ?? aiVoice?.objectiveMeasurements?.paceWpm ?? null,
+            paceSource: acousticMetrics?.paceWpm != null ? (acousticMetrics.paceSource ?? 'unknown') : (aiVoice?.objectiveMeasurements?.paceWpm != null ? 'ai' : null),
             paceWpmStdDev: acousticMetrics?.paceWpmStdDev ?? null,
             avgPauseMs: acousticMetrics?.avgPauseMs ?? aiVoice?.objectiveMeasurements?.avgPauseMs ?? null,
             pitchMeanHz: acousticMetrics?.pitchMeanHz ?? aiVoice?.objectiveMeasurements?.pitchMeanHz ?? null,
@@ -567,18 +568,19 @@ export function buildLocalCoachDraft({
           },
           subjectiveObservations: {
             dictionScore: voiceDiction,
-            intonationScore: clampRubricScore(aiVoice?.subjectiveObservations?.intonationScore ?? 3.9),
-            sentenceEndingsQualityScore: clampRubricScore(aiVoice?.subjectiveObservations?.sentenceEndingsQualityScore ?? 3.8),
-            timbreScore: audioIsPoor ? null : clampRubricScore(aiVoice?.subjectiveObservations?.timbreScore ?? 3.8),
+            intonationScore: clampRubricScore(aiVoice?.subjectiveObservations?.intonationScore),
+            sentenceEndingsQualityScore: clampRubricScore(aiVoice?.subjectiveObservations?.sentenceEndingsQualityScore),
+            timbreScore: audioIsPoor ? null : clampRubricScore(aiVoice?.subjectiveObservations?.timbreScore),
             timbreSummary: audioIsPoor
               ? 'Jakość toru audio (SNR/kliping) jest niewystarczająca do rzetelnej oceny barwy i rezonansu — powtórz nagranie w cichszym otoczeniu.'
-              : assertCleanText(
+              : (aiVoice?.subjectiveObservations?.timbreSummary || Number.isFinite(acousticMetrics?.warmthLowBandRatio))
+                ? assertCleanText(
                   aiVoice?.subjectiveObservations?.timbreSummary ||
-                    (acousticMetrics?.warmthLowBandRatio >= 1.1
+                    (acousticMetrics.warmthLowBandRatio >= 1.1
                       ? 'Barwa osadzona w niskim rejestrze piersiowym; zachowuj stabilny wydech przy puentach.'
                       : 'Warto pogłębić rezonans piersiowy i zwolnić przed kluczową rekomendacją.'),
                   'voice_timbre'
-                ),
+                ) : null,
             strengthToKeep: aiVoice?.subjectiveObservations?.strengthToKeep
               ? assertCleanText(aiVoice.subjectiveObservations.strengthToKeep, 'voice_strength')
               : null,

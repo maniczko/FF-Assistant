@@ -455,7 +455,9 @@ export function analyzeJournalistProsody({
     out.pauses = {
       status: 'measured',
       logicalOrPsychological: Number(m.rhetoricalCount || 0),
-      filled: Number(m.hesitationCount || 0),
+      shortPauses: Number(m.hesitationCount || 0),
+      filled: null,
+      transcriptFillers: (String(transcriptText || '').match(/(?<!\p{L})(?:y{2,}|e{2,})(?!\p{L})/giu) || []).length,
       avgPauseMs: m.avgPauseMs ?? null,
       rhetoricalPauseRatioPct: m.rhetoricalPauseRatioPct ?? null
     };
@@ -475,14 +477,6 @@ export function analyzeJournalistProsody({
         evidence: `Głośność spada o ≥ 6 dB na końcu ${m.endingCadenceDropPct}% fraz.`,
         cause: 'Kończy się powietrze przed końcem frazy — ostatnie słowa (często kluczowe) giną.',
         drill: 'Partytura z ^ (oddech) przed długą frazą i *akcentem* na ostatnim słowie tezy.' });
-    }
-    const minutes = Math.max(0.5, Number(m.speechMs || 0) / 60000 || (phrases * 3) / 60);
-    if (Number(m.hesitationCount || 0) / minutes > 6) {
-      candidates.push({ id: 'filled_pauses', severity: 3, source: 'measured',
-        title: 'Pauzy wypełniane „yyy”',
-        evidence: `${m.hesitationCount} zawahań (ok. ${Math.round(Number(m.hesitationCount) / minutes)}/min).`,
-        cause: 'Pauza w środku frazy jest wypełniana dźwiękiem zamiast ciszą — brzmi jak szukanie słów.',
-        drill: 'Zamień każde „yyy” na świadome / (0,5 s ciszy); ćwicz na tekście „Wywiad / Q&A”.' });
     }
     if (m.paceWpm && m.paceWpm > reference.max + 15) {
       candidates.push({ id: 'tempo_fast', severity: 4, source: 'measured',

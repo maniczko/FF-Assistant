@@ -406,20 +406,22 @@ export function computeVadAndAcoustics({
     // 1. Terminal cadence & energy fade check (body 20-70% vs final ~360ms tail)
     const bodyStart = startF + Math.floor(segFrames * 0.2);
     const bodyEnd = Math.max(bodyStart + 6, Math.min(endF - tailTargetFrames, startF + Math.floor(segFrames * 0.72)));
-    const tailStart = Math.max(bodyEnd, endF - tailTargetFrames);
+    let tailEnd = endF;
+    while (tailEnd > bodyEnd && !rawActive[tailEnd - 1]) tailEnd -= 1;
+    const tailStart = Math.max(bodyEnd, tailEnd - tailTargetFrames);
     const bodyDbs = [];
     const tailDbs = [];
     const bodyPitches = [];
     const tailPitches = [];
 
     for (let f = bodyStart; f < bodyEnd; f += 1) {
-      if (active[f]) {
+      if (rawActive[f]) {
         bodyDbs.push(frameDb[f]);
         if (framePitchHz[f] !== null) bodyPitches.push(framePitchHz[f]);
       }
     }
-    for (let f = tailStart; f < endF; f += 1) {
-      if (active[f]) {
+    for (let f = tailStart; f < tailEnd; f += 1) {
+      if (rawActive[f]) {
         tailDbs.push(frameDb[f]);
         if (framePitchHz[f] !== null) tailPitches.push(framePitchHz[f]);
       }
