@@ -18,9 +18,9 @@
       <div class="wallet-pill" id="walletCard">
         <div class="wallet-pill-top">
           <span class="wallet-title">Portfel OpenAI</span>
-          <strong class="wallet-balance" id="walletBalance">$10.00</strong>
+          <strong class="wallet-balance" id="walletBalance">—</strong>
         </div>
-        <div class="wallet-meta" id="walletReserve">Rezerwa Live P0: $2.50 · PoC limit: $2.00</div>
+        <div class="wallet-meta" id="walletReserve">Ładowanie stanu portfela…</div>
       </div>
       <label class="tenant-picker">Profil:
         <select id="profileSelect" aria-label="Profil klienta">
@@ -41,8 +41,8 @@
         <button data-view="meeting_review"><span class="nav-ico" aria-hidden="true" data-icon="target"></span><span>Przegląd spotkania</span></button>
         <button data-view="voice_coach"><span class="nav-ico" aria-hidden="true" data-icon="mic"></span><span>Głos</span></button>
         <button data-view="executive_coach"><span class="nav-ico" aria-hidden="true" data-icon="chat"></span><span>Komunikacja</span></button>
-        <button data-view="english_coach"><span class="nav-ico" aria-hidden="true">EN</span><span>Angielski</span></button>
-        <button data-view="polish_coach"><span class="nav-ico" aria-hidden="true">PL</span><span>Polszczyzna</span></button>
+        <button data-view="english_coach"><span class="nav-ico" aria-hidden="true" data-icon="globe"></span><span>Angielski</span></button>
+        <button data-view="polish_coach"><span class="nav-ico" aria-hidden="true" data-icon="book"></span><span>Polszczyzna</span></button>
         <button data-view="training_center"><span class="nav-ico" aria-hidden="true" data-icon="bolt"></span><span>Trening</span></button>
         <button data-view="progress"><span class="nav-ico" aria-hidden="true" data-icon="trend"></span><span>Postępy</span></button>
         <button data-view="audio_library"><span class="nav-ico" aria-hidden="true" data-icon="headphones"></span><span>Nagrania</span></button>
@@ -51,22 +51,24 @@
       </nav>
 
       <section class="streamdeck-panel" aria-label="Stream Deck MK.2">
-        <h2>Stream Deck MK.2</h2>
-        <div id="streamDeckGrid" class="streamdeck-grid">
-          <button data-sd="start_training">Start treningu</button>
-          <button data-sd="stop_recording">Stop nagrania</button>
-          <button data-sd="analyze_last_meeting">Analizuj spotkanie</button>
-          <button data-sd="analyze_last_utterance">Analizuj wypowiedź</button>
-          <button data-sd="show_top_feedback">Najważniejszy feedback</button>
-          <button data-sd="start_daily_drill">Ćwiczenie dnia</button>
-        </div>
+        <details id="sdDetails" open>
+          <summary class="sd-summary">Stream Deck MK.2 (6 akcji)</summary>
+          <div id="streamDeckGrid" class="streamdeck-grid">
+            <button data-sd="start_training">Start treningu</button>
+            <button data-sd="stop_recording">Stop nagrania</button>
+            <button data-sd="analyze_last_meeting">Analizuj spotkanie</button>
+            <button data-sd="analyze_last_utterance">Analizuj wypowiedź</button>
+            <button data-sd="show_top_feedback">Najważniejszy feedback</button>
+            <button data-sd="start_daily_drill">Ćwiczenie dnia</button>
+          </div>
+        </details>
       </section>
     </aside>
 
     <section class="coach-content" id="coachContent" aria-live="polite">
       <div class="coach-header">
-        <h1 id="viewTitle">Dashboard</h1>
-        <span id="isolationBadge" class="badge-isolated">Izolacja AES-GCM: aktywna</span>
+        <h1 id="viewTitle">Panel</h1>
+        <span id="isolationBadge" class="badge-isolated">Profil chroniony: aktywny</span>
       </div>
       <div id="viewBody" class="view-body">Ładowanie widoku...</div>
     </section>

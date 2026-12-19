@@ -344,6 +344,35 @@ function global:New-FfUnifiedEditorView {
                     if ($null -ne $sessExp) { $sessExp.IsExpanded = $true }
                     [void]$panel.Children.Add($sessionRail)
                 }
+
+                $aboutBorder = New-Object Windows.Controls.Border
+                if ($cardStyle) { $aboutBorder.Style = $cardStyle }
+                $aboutBorder.Margin = [Windows.Thickness]::new(0, 12, 0, 0)
+                $aboutStack = New-Object Windows.Controls.StackPanel
+                $aboutTitle = New-Object Windows.Controls.TextBlock
+                $aboutTitle.Text = 'O aplikacji FF Assistant'
+                $aboutTitle.Foreground = New-FfWpfBrush '#14141C'
+                $aboutTitle.FontSize = 15
+                $aboutTitle.FontWeight = [Windows.FontWeights]::SemiBold
+                $aboutTitle.Margin = [Windows.Thickness]::new(0, 0, 0, 6)
+                $appVer = '0.8.3'
+                try {
+                    $bJsonPath = Join-Path $Root 'BUILD.json'
+                    if ([IO.File]::Exists($bJsonPath)) {
+                        $bObj = [IO.File]::ReadAllText($bJsonPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
+                        if ($bObj.version) { $appVer = [string]$bObj.version }
+                    }
+                } catch {}
+                $aboutBody = New-Object Windows.Controls.TextBlock
+                $aboutBody.Text = ('Wersja: ' + $appVer + '  |  Ochrona danych: lokalne szyfrowanie DPAPI / AES-256-GCM oraz jawnokosztowy portfel OpenAI.')
+                $aboutBody.Foreground = New-FfWpfBrush '#55556A'
+                $aboutBody.FontSize = 12
+                $aboutBody.TextWrapping = [Windows.TextWrapping]::Wrap
+                [void]$aboutStack.Children.Add($aboutTitle)
+                [void]$aboutStack.Children.Add($aboutBody)
+                $aboutBorder.Child = $aboutStack
+                [void]$panel.Children.Add($aboutBorder)
+
                 $state.SettingsView = $panel
             }
             $page.Content = $state.SettingsView

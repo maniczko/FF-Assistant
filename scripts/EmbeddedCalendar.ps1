@@ -1,5 +1,44 @@
 #requires -Version 5.1
 # The calendar server keeps its existing loopback session token and API guard.
+function global:Resolve-FfWebView2RuntimePaths {
+    $candidates = New-Object Collections.Generic.List[object]
+    $vendorDir = Join-Path $PSScriptRoot 'vendor\webview2'
+    $candidates.Add(@{
+        Sdk = $vendorDir
+        Native = Join-Path $vendorDir 'runtimes\win-x64\native\WebView2Loader.dll'
+    })
+    if ($env:USERPROFILE) {
+        $nugetRoot = Join-Path $env:USERPROFILE '.nuget\packages\microsoft.web.webview2'
+        if ([IO.Directory]::Exists($nugetRoot)) {
+            $pkg = Get-ChildItem -LiteralPath $nugetRoot -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1
+            if ($pkg) {
+                $candidates.Add(@{
+                    Sdk = Join-Path $pkg.FullName 'lib\net462'
+                    Native = Join-Path $pkg.FullName 'runtimes\win-x64\native\WebView2Loader.dll'
+                })
+            }
+        }
+    }
+    foreach ($pf in @(${env:ProgramFiles(x86)}, $env:ProgramFiles)) {
+        if (-not $pf) { continue }
+        foreach ($ed in @('BuildTools', 'Community', 'Professional', 'Enterprise')) {
+            $vs = Join-Path $pf ("Microsoft Visual Studio\2022\$ed\Common7\IDE")
+            $candidates.Add(@{
+                Sdk = Join-Path $vs 'PrivateAssemblies'
+                Native = Join-Path $vs 'CommonExtensions\Microsoft\Markdown\runtimes\win-x64\native\WebView2Loader.dll'
+            })
+        }
+    }
+    foreach ($c in $candidates) {
+        $core = Join-Path $c.Sdk 'Microsoft.Web.WebView2.Core.dll'
+        $wpf = Join-Path $c.Sdk 'Microsoft.Web.WebView2.Wpf.dll'
+        if ([IO.File]::Exists($core) -and [IO.File]::Exists($wpf) -and [IO.File]::Exists($c.Native)) {
+            return [pscustomobject]@{ Core = $core; Wpf = $wpf; Native = $c.Native }
+        }
+    }
+    return $null
+}
+
 function global:New-FfEmbeddedCalendar {
     param(
         [Parameter(Mandatory=$true)][string]$Root,
@@ -7,17 +46,16 @@ function global:New-FfEmbeddedCalendar {
         [scriptblock]$OnError,
         [scriptblock]$OnOpenUrl
     )
-    $vs = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\2022\BuildTools\Common7\IDE'
-    $sdk = Join-Path $vs 'PrivateAssemblies'
-    $native = Join-Path $vs 'CommonExtensions\Microsoft\Markdown\runtimes\win-x64\native\WebView2Loader.dll'
-    if (-not [Environment]::Is64BitProcess -or -not [IO.File]::Exists($native)) { throw 'Brak biblioteki WebView2 x64.' }
+    if (-not [Environment]::Is64BitProcess) { throw 'Wymagany jest 64-bitowy proces PowerShell do uruchomienia widoku WebView2.' }
+    $wv = Resolve-FfWebView2RuntimePaths
+    if ($null -eq $wv) { throw 'Brak bibliotek WebView2 (Core/Wpf/Loader) w pakiecie aplikacji oraz w systemie.' }
     if (-not ('FfWebViewNative' -as [type])) {
         Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class FfWebViewNative { [DllImport("kernel32", SetLastError=true, CharSet=CharSet.Unicode)] public static extern IntPtr LoadLibrary(string path); }'
     }
-    if ([FfWebViewNative]::LoadLibrary($native) -eq [IntPtr]::Zero) { throw 'Nie udalo sie zaladowac WebView2.' }
+    if ([FfWebViewNative]::LoadLibrary($wv.Native) -eq [IntPtr]::Zero) { throw 'Nie udalo sie zaladowac natywnej biblioteki WebView2Loader.' }
     if (-not ('Microsoft.Web.WebView2.Wpf.WebView2' -as [type])) {
-        Add-Type -Path (Join-Path $sdk 'Microsoft.Web.WebView2.Core.dll')
-        Add-Type -Path (Join-Path $sdk 'Microsoft.Web.WebView2.Wpf.dll')
+        Add-Type -Path $wv.Core
+        Add-Type -Path $wv.Wpf
     }
     $state = [pscustomobject]@{ Process = $null; ReadTask = $null; InitTask = $null; Origin = ''; Session = ''; Url = ''; TargetMode = 'calendar'; Started = $false; NavigationBegun = $false; NavigationBlocked = $false; PageLoaded = $false; Error = ''; Deadline = [DateTime]::MinValue }
     $grid = New-Object Windows.Controls.Grid

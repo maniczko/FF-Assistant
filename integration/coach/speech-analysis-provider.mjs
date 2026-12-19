@@ -192,44 +192,49 @@ export class MockOfflineProvider {
       usage: { input_tokens: Math.max(120, Math.round(transcriptText.length / 4)), output_tokens: 420 },
       rawReport: {
         schemaVersion: '1.0',
+        isSimulation: true,
         mode,
         language,
         speakerLabel,
         executiveCoach: {
           overallScore: 3.8,
-          summary: firstQuote ? 'Struktura wymaga szybszego BLUF przed detalami technicznymi.' : 'Brak pelnego kontekstu wypowiedzi.',
+          summary: firstQuote ? 'Tryb symulacji offline: brak analizy chmurowej AI — podgląd oparty wyłącznie o reguły lokalne.' : 'Tryb symulacji offline: brak pełnego kontekstu wypowiedzi.',
           recommendedFrameworks: ['BLUF', 'PREP', 'PIRD'],
           dimensions: {
             clarity: 3.7,
             conciseness: 3.4,
             executivePresence: 4.0,
-            recommendationStructure: 3.8
+            decisionCommunication: 3.8
           },
           rewrites: firstQuote
             ? [{
                 timestampMs: clip?.startMs ?? 0,
                 originalUtterance: firstQuote,
-                improvedExecutiveVersion: firstQuote,
+                improvedExecutiveVersion: 'Rekomenduję [konkretna decyzja] do [termin], ponieważ [wpływ na SLA/budżet]. (Szablon BLUF — pełne przepisanie dostępne po podłączeniu OpenAI)',
                 framework: 'BLUF',
-                rationale: 'Prowadzenie od glownej decyzji i wplywu skraca czas spotkania.'
+                weaknessReason: 'Brak jednoznacznej rekomendacji i prośby o decyzję w pierwszym zdaniu (podgląd offline).',
+                rationale: 'Prowadzenie od głównej decyzji i wpływu skraca czas spotkania.'
               }]
             : []
         },
         voiceCoach: hasAudio
           ? {
-              status: 'evaluated',
-              objectiveMeasurements: {
-                paceWpm: acousticMetrics?.paceWpm ?? 138,
-                avgPauseMs: acousticMetrics?.avgPauseMs ?? 420,
-                pitchMeanHz: acousticMetrics?.pitchMeanHz ?? 118,
-                dynamicRangeDb: acousticMetrics?.dynamicRangeDb ?? 14.2,
-                fillerWordCount: acousticMetrics?.fillerWordCount ?? 2
-              },
+              status: acousticMetrics ? 'evaluated' : 'not_evaluated',
+              unavailableReason: acousticMetrics ? null : 'offline_simulation_no_dsp',
+              objectiveMeasurements: acousticMetrics
+                ? {
+                    paceWpm: acousticMetrics.paceWpm ?? null,
+                    avgPauseMs: acousticMetrics.avgPauseMs ?? null,
+                    pitchMeanHz: acousticMetrics.pitchMeanHz ?? null,
+                    dynamicRangeDb: acousticMetrics.dynamicRangeDb ?? null,
+                    fillerWordCount: acousticMetrics.fillerWordCount ?? null
+                  }
+                : null,
               subjectiveObservations: {
-                dictionScore: 4.1,
-                intonationScore: 3.9,
-                sentenceEndingsQualityScore: 3.8,
-                notes: ['Dobra slyszalnosc sylab, warto utrzymac energie w ostatnim slowie zdania.']
+                dictionScore: null,
+                intonationScore: null,
+                sentenceEndingsQualityScore: null,
+                notes: ['Tryb symulacji offline — brak oceny jakościowej przez AI; dostępne są wyłącznie lokalne pomiary DSP z pliku audio.']
               }
             }
           : {

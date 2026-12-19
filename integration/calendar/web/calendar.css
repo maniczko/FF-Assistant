@@ -39,7 +39,20 @@ button,select,input,textarea {
   border:1px solid var(--line);
   border-radius:8px;
   background:var(--card);
-  padding:7px 12px
+  padding:8px 12px
+}
+.ff-icon {
+  display:inline-block;
+  vertical-align:middle;
+  flex-shrink:0
+}
+button svg,.calendar-settings summary svg,.nav-link svg {
+  vertical-align:-2px
+}
+.nav-link {
+  display:inline-flex;
+  align-items:center;
+  gap:8px
 }
 button {
   cursor:pointer;
@@ -62,11 +75,11 @@ button:disabled {
 header,.heading,.tools,.brand,.bar,.rangebar,.navigation,nav,footer,.asidehead,.row,.actions {
   display:flex;
   align-items:center;
-  gap:10px
+  gap:8px
 }
 header {
   justify-content:space-between;
-  padding:7px clamp(16px,3vw,48px);
+  padding:8px clamp(16px,3vw,48px);
   background:var(--card);
   border-bottom:1px solid var(--line)
 }
@@ -88,27 +101,30 @@ header {
 }
 .calendar-settings {
   position:relative;
-  font-size:13px
+  font-size:14px
 }
 .calendar-settings summary {
   cursor:pointer;
-  padding:5px 8px;
-  border-radius:8px
+  padding:4px 8px;
+  border-radius:8px;
+  display:inline-flex;
+  align-items:center;
+  gap:8px
 }
 .settings-card {
   position:absolute;
   z-index:2;
   right:0;
   min-width:max-content;
-  margin-top:3px;
-  padding:6px;
+  margin-top:4px;
+  padding:8px;
   border:1px solid var(--line);
-  border-radius:10px;
+  border-radius:12px;
   background:var(--card);
   box-shadow:var(--shadow)
 }
 main {
-  padding:14px clamp(16px,3vw,48px) 20px;
+  padding:16px clamp(16px,3vw,48px) 20px;
   max-width:1840px;
   margin:auto
 }
@@ -148,7 +164,7 @@ p#status[data-error=true] {
   filter:brightness(.93)
 }
 .bar {
-  margin:14px 0 10px;
+  margin:16px 0 8px;
   flex-wrap:wrap
 }
 .bar input {
@@ -160,7 +176,7 @@ p#status[data-error=true] {
 }
 .more,.listbar {
   display:flex;
-  gap:10px;
+  gap:8px;
   flex-wrap:wrap;
   align-items:flex-end
 }
@@ -172,7 +188,7 @@ p#status[data-error=true] {
 }
 .more label,.formfield {
   display:grid;
-  gap:3px;
+  gap:4px;
   color:var(--muted);
   font-size:12px
 }
@@ -180,14 +196,14 @@ p#status[data-error=true] {
   max-width:190px
 }
 .rangebar {
-  margin:12px 0 9px;
+  margin:12px 0 8px;
   flex-wrap:wrap
 }
 .navigation {
-  gap:5px
+  gap:4px
 }
 .navigation h2 {
-  margin:0 14px 0 7px;
+  margin:0 16px 0 8px;
   font-size:20px;
   letter-spacing:-.025em
 }
@@ -195,18 +211,18 @@ p#status[data-error=true] {
   text-transform:uppercase
 }
 .navigation button {
-  padding:5px 10px
+  padding:8px 12px
 }
 .navigation #prev,.navigation #next {
-  font-size:20px;
-  line-height:1.1
+  font-size:16px;
+  line-height:1.2
 }
 nav {
-  gap:3px;
-  padding:3px;
+  gap:4px;
+  padding:4px;
   border:1px solid var(--line);
   background:var(--card);
-  border-radius:10px
+  border-radius:12px
 }
 nav button {
   border:0
@@ -219,7 +235,7 @@ nav button {
 #canvas,aside {
   background:var(--card);
   border:1px solid var(--line);
-  border-radius:14px;
+  border-radius:12px;
   box-shadow:var(--shadow)
 }
 #canvas {
@@ -234,13 +250,13 @@ nav button {
 .weekday {
   font-size:12px;
   font-weight:600;
-  padding:11px;
+  padding:12px;
   color:var(--muted);
   border-bottom:1px solid var(--line)
 }
 .cell {
   min-height:62px;
-  padding:7px 5px;
+  padding:8px 4px;
   border-right:1px solid var(--line);
   border-bottom:1px solid var(--line)
 }
@@ -259,23 +275,23 @@ nav button {
 }
 .daynum {
   min-width:27px;
-  padding:3px 6px;
+  padding:4px 8px;
   font-weight:600
 }
 .current {
-  border-radius:99px;
+  border-radius:999px;
   background:var(--accent);
   color:var(--card)
 }
 .event {
   display:block;
   width:100%;
-  margin:3px 0;
+  margin:4px 0;
   text-align:left;
   border:0;
   border-left:3px solid var(--marker);
   border-radius:4px;
-  padding:3px 5px;
+  padding:4px 4px;
   background:var(--tint);
   max-width:100%;
   overflow:hidden;
@@ -316,30 +332,30 @@ nav button {
 .extra {
   color:var(--accent);
   font-size:12px;
-  padding:2px 6px
+  padding:4px 8px
 }
 .week .cell {
   min-height:250px
 }
 .week .event {
   white-space:normal;
-  padding:7px
+  padding:8px
 }
 .event small,.row small {
   display:block;
   color:var(--muted)
 }
 .listbar,.shead {
-  padding:11px 16px
+  padding:12px 16px
 }
 .shead {
   background:var(--bg);
   margin:0;
-  font-size:13px;
+  font-size:14px;
   border-block:1px solid var(--line)
 }
 .row {
-  padding:8px 14px;
+  padding:8px 16px;
   border-bottom:1px solid var(--line)
 }
 .row button {
@@ -348,7 +364,7 @@ nav button {
   background:transparent;
   border-left:3px solid var(--marker);
   flex:1;
-  padding:3px 10px
+  padding:4px 8px
 }
 .empty {
   padding:24px;
@@ -356,7 +372,7 @@ nav button {
 }
 aside {
   width:clamp(270px,30vw,420px);
-  padding:14px;
+  padding:16px;
   position:sticky;
   top:8px;
   max-height:85vh;
@@ -374,18 +390,18 @@ aside {
 }
 h3 {
   margin:8px 0;
-  font-size:21px;
+  font-size:20px;
   letter-spacing:-.035em
 }
 h4 {
-  margin:16px 0 5px
+  margin:16px 0 4px
 }
 .actions {
   flex-wrap:wrap;
   margin:12px 0
 }
 .actions button,.actions a {
-  font-size:13px
+  font-size:14px
 }
 a {
   color:var(--accent)
@@ -399,13 +415,13 @@ a {
   max-width:220px
 }
 footer {
-  margin-top:10px;
+  margin-top:8px;
   font-size:12px;
   flex-wrap:wrap
 }
 dialog {
   border:1px solid var(--line);
-  border-radius:16px;
+  border-radius:12px;
   padding:24px;
   background:var(--card);
   color:var(--ink);
@@ -416,7 +432,12 @@ dialog::backdrop {
   background:#12101e80
 }
 .dismiss {
-  float:right
+  float:right;
+  padding:8px 8px;
+  border-radius:8px;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center
 }
 textarea {
   width:100%;
@@ -434,8 +455,8 @@ textarea {
   bottom:18px;
   left:50%;
   transform:translateX(-50%);
-  border-radius:9px;
-  padding:10px 18px;
+  border-radius:8px;
+  padding:8px 16px;
   background:var(--ink);
   color:var(--card);
   z-index:5
@@ -475,21 +496,30 @@ textarea {
   }
   .navigation h2 {
     margin:0 8px 0 4px;
-    font-size:18px
+    font-size:20px
   }
   .weekday {
-    padding:9px 6px
+    padding:8px 8px
   }
   .cell {
-    padding:5px 3px
+    padding:4px 4px
   }
   .event {
     font-size:11px;
-    padding:2px 4px
+    padding:4px 4px
   }
   .event time {
     display:block
   }
+}
+.onboarding-card {
+  margin:16px;
+  padding:16px;
+  border:1px solid var(--line);
+  border-radius:12px;
+  background:var(--tint);
+  display:grid;
+  gap:4px
 }
 @media(prefers-reduced-motion:reduce) {
   * {

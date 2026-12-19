@@ -133,6 +133,7 @@ function global:Get-FfWpfIconSpec {
         'pause'    { return @{ data = 'M4 3H6.5V12H4Z M8.5 3H11V12H8.5Z'; fill = $true } }
         'record'   { return @{ data = 'M7.5 3.5A4 4 0 1 1 7.5 11.5A4 4 0 1 1 7.5 3.5Z'; fill = $true } }
         'warning'  { return @{ data = 'M7.5 2L13.5 12.5H1.5Z M7.5 6V9 M7.5 10.8V11'; fill = $false } }
+        'globe'    { return @{ data = 'M7.5 1.8A5.7 5.7 0 1 1 7.5 13.2A5.7 5.7 0 1 1 7.5 1.8Z M1.8 7.5H13.2 M7.5 1.8C9.3 3.4 9.3 11.6 7.5 13.2 M7.5 1.8C5.7 3.4 5.7 11.6 7.5 13.2'; fill = $false } }
         default    { return $null }
     }
 }
@@ -3280,7 +3281,7 @@ function global:New-FfWpfMainSurface {
                 conflict = ('Rozbie' + [char]0x017C + 'no' + [char]0x015B + 'ci')
                 reply = 'Pytanie do mnie'
                 language = ('Wsparcie j' + [char]0x0119 + 'zykowe')
-                negotiation = 'Negocjacje i zakres (FF-194)'
+                negotiation = 'Negocjacje i zakres'
                 english = ('Wsparcie EN na ' + [char]0x017C + 'ywo (opcja OFF dom.)')
             }
             # Each category: its own level, threshold, detail and language (FF-119). The category item is
@@ -3369,7 +3370,7 @@ function global:New-FfWpfMainSurface {
             $extraProdActions = [ordered]@{
                 closing_30 = 'Domykanie: ustaw T-5/2 min (30 min)'
                 closing_check = ('Domykanie: sprawd' + [char]0x017A + ' luki teraz')
-                productivity_open = ('Panel produktywno' + [char]0x015B + 'ci (FF-188..193)' + [char]0x2026)
+                productivity_open = ('Panel produktywno' + [char]0x015B + 'ci' + [char]0x2026)
             }
             foreach ($pEntry in $extraProdActions.GetEnumerator()) {
                 $pItem = New-Object System.Windows.Controls.MenuItem
@@ -3510,7 +3511,7 @@ function global:New-FfWpfMainSurface {
     if ($null -ne $btnProductivity) {
         Set-FfWpfBtnIconText -Button $btnProductivity -IconName 'check' -Text ('Produktywno' + [char]0x015B + [char]0x0107) -UseButtonForeground -IconSize 11
         [Windows.Automation.AutomationProperties]::SetName($btnProductivity, ('Produktywno' + [char]0x015B + [char]0x0107))
-        $btnProductivity.ToolTip = ('Zobowi' + [char]0x0105 + 'zania, ryzyka, follow-up, EN Coach, ocena spotkania i domykanie (FF-188..194)')
+        $btnProductivity.ToolTip = ('Zobowi' + [char]0x0105 + 'zania, ryzyka, follow-up, EN Coach, ocena spotkania i domykanie')
     }
     if ($null -ne $suggest) {
         Set-FfWpfBtnIconText -Button $suggest -IconName 'sparkles' -Text 'Sugestie' -UseButtonForeground -IconSize 11.5
