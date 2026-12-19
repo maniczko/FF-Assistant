@@ -1,0 +1,9 @@
+FF Assistant — EKSPERYMENTALNY TEST OPENAI
+
+1. Rozpakuj caly folder. Wymagany Windows i Node.js 20+.
+2. Uruchom RUN-OPENAI-FEEDBACK-TEST.cmd.
+3. Kliknij Test OpenAI i potwierdz. Wybierz Podpowiedz: zostanie wyslany wylacznie przykladowy tekst.
+4. Pojedyncze zapytanie moze byc platne. Klucz OPENAI_API_KEY musi byc ustawiony jako zmienna uzytkownika lub procesu. Nie wklejaj go do czatu.
+5. Cennik testowy jest wazny tylko do 23.11.2026; potem test zostanie zablokowany do aktualizacji danych cenowych.
+
+Poprawka fokusu przeszla test syntetyczny; nie sprawdzono pisania w innych programach. Nie potwierdzono prawdziwej odpowiedzi API w tym srodowisku. Brak integracji z Fireflies w tym tescie.

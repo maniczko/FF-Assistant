@@ -1,0 +1,11 @@
+FF Assistant p06 - MIGAWKA ROBOCZA, NIE GOTOWA POPRAWKA
+
+P06 bazuje na p05. Nie obsluguje automatycznego kopiowania przy zwinietej pastylce; ta funkcja pozostaje zablokowana. Wczesniejsza wersja p04 raz pokazala podglad przy rozwinietej pastylce. Wersja p05 ma eksperymentalna obsluge pelnego okna, nieweryfikowana w rzeczywistym Fireflies.
+
+Dodano limit oczekiwania w eksperymentalnym, syntetycznym koordynatorze integration/capture/capture-session.mjs: jesli adapter nie reaguje na anulowanie, uzytkownik dostaje timeout, a nastepna proba jest blokowana do zakonczenia poprzedniej i sprzatania. Opozniony wynik nie jest zwracany. Koordynator NIE JEST PODLACZONY DO RZECZYWISTEGO ADAPTERA FIREFLIES. Nie gwarantuje anulowania lub przywrocenia gdy wywolanie UI nigdy nie powroci albo proces zostanie zabity.
+
+Testy: 17 odpowiednich testow Node PASS, w tym symulacja niekooperujacego adaptera; 6 syntetycznych przypadkow wyboru pelnego okna PASS; kontrole skladni/kodowania/zrodel PASS. Brak testu rzeczywistej pastylki, przycisku, skrotu, API oraz widgetu. Ostatni pelny test z p05: 132/133 integracyjnych; brak config/openai-test-budget-2026-11-23.json.
+
+Schowek w p05/p06 moze byc nadpisany i nie jest przywracany. P06 nie rozwija ani nie przywraca pastylki automatycznie. Nie stosowac przy rzeczywistych spotkaniach jako potwierdzonego rozwiazania.
+
+Wymagane dla dalszej implementacji: dostep do interaktywnej sesji Windows z Fireflies oraz oddzielne nagranie zawierajace wylacznie syntetyczny tekst. Nalezy zbadac wywolania UIA dla Notes/Transcript i stan po kopiowaniu, utworzyc adapter, zapewnic przywracanie takze przy timeout/awarii, przetestowac responsywnosc i caly przeplyw. Nie nalezy interpretowac samej symulacji jako odbioru.

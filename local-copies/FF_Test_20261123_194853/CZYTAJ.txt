@@ -1,0 +1,8 @@
+FF Assistant — EKSPERYMENTALNY TEST OPTYMALIZACJI
+
+Rozpakuj caly ZIP do osobnego folderu. Zamknij stara wersje aplikacji.
+RUN-WINDOWS-LIVE-DEMO.cmd: demo offline.
+RUN-OPENAI-FEEDBACK-TEST.cmd: test API na przykladowym tekscie, po potwierdzeniu; zapytanie moze byc platne.
+Test API wymaga klucza w zmiennej uzytkownika i internetu. Konfiguracja cennika wazna jest tylko 23.11.2026.
+
+Przyspieszono kontrole wstepna. Wynik dotyczy tylko tej kontroli. Opis i wyniki pomiaru sa w docs/qa/FF040-preflight-20261123.md. Nie testowano rzeczywistej transkrypcji Fireflies.

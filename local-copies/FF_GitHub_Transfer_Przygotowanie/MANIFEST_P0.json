@@ -1,0 +1,16 @@
+{
+  "Source": "FF-P0-experimental",
+  "Listed": 163,
+  "Excluded": [
+    "benchmark-cold-local.json",
+    "benchmark-preflight-local.json",
+    "config/openai-test-budget-2026-11-23.json",
+    "docs/qa/FF040-preflight-20261123.json",
+    "docs/qa/FF040-preflight-20261123.md",
+    "docs/qa/FF041-benchmark-20261123.json",
+    "docs/qa/FF041-wyniki-20261123.md",
+    "modules/live-copilot/.env.example"
+  ],
+  "PossibleSecretFileCount": 0,
+  "PossibleSecretFiles": []
+}

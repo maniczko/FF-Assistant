@@ -1,0 +1,17 @@
+# FF Assistant - eksperymentalny adapter Copy
+
+Stan: WERSJA ROBOCZA, NIEPOTWIERDZONA W FIREFLIES. Nie uzywaj do rzeczywistych spotkan przed odbiorem.
+
+Adapter znajduje przyciski aktywnego Live Assist i otwartej zakladki Transcript, wywoluje Copy, sprawdza numer sekwencji schowka, jego stabilnosc i proces wlasciciela. Wlasciciel schowka moze nie byc raportowany przez Fireflies, co spowoduje bezpieczne odrzucenie. Weryfikacja nie jest kryptograficznym dowodem pochodzenia. Podglad i ponowna kontrola zatwierdzonej tresci przed wysylka sa zachowane.
+
+Schowek: kopiowanie NADPISUJE schowek i nie przywraca go. Druga kontrola przed wysylka kopiuje ponownie. Zmiana sekwencji jest sprawdzana, ale wyscigow i opoznionych operacji nie da sie tu w pelni wykluczyc. Nie uruchamiac, gdy w schowku jest wazna zawartosc.
+
+Nie rozwija ani nie zwija pastylki. Otworz Transcript recznie. Brak testu rzeczywistego Fireflies, API i skrotu. Najnowsza wypowiedz i format kopiowanego tekstu nie zostaly jeszcze potwierdzone. Mozliwe, ze kolejna wypowiedz uniewazni podglad przed wysylka.
+
+Test: Uruchom osobne nagranie testowe, otworz Transcript, wypowiedz kilka zdan i pytanie. Uruchom RUN-DESKTOP-P0.cmd, wybierz Uruchom Desktop, kliknij Podpowiedz. Sprawdz podglad przed ewentualnym zatwierdzeniem; w razie bledu przekaz komunikat. Wysylaj tylko sztuczny tekst po weryfikacji ustawien kosztu.
+
+Testy lokalne: 11/11 skoncentrowanych; pelny npm test 132/133 integracyjnych oraz 41/41 live. Jedna porazka z powodu braku config/openai-test-budget-2026-11-23.json w paczce bazowej. Nie wykonano prob na zywej sesji Fireflies ani API.
+
+AKTUALIZACJA p03: diagnostyka pokazala, ze po Copy przycisk przestal byc widoczny pod nazwa Copy (copyCount=0), natomiast nagranie, Search i schowek pozostaly potwierdzone. Adapter dopuszcza brak tego przycisku po jednoznacznym wywolaniu, nadal odrzucajac inne i wielokrotne przyciski oraz zmiane nagrania, okna lub schowka. Przyczyna chwilowego braku przycisku nie jest potwierdzona. Ta wersja nie zostala sprawdzona w prawdziwym Fireflies.
+
+AKTUALIZACJA p04: limit odczytu 20 s zamiast 6,5 s; dwa zbiorcze odczyty przyciskow. Limit nie rozstrzyga przyczyny zawieszenia UIA. Test realny nadal niewykonany; schowek nadal jest nadpisywany.

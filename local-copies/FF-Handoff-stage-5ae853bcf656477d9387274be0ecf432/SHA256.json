@@ -1,0 +1,654 @@
+[
+  {
+    "path": "CZYTAJ_PRZEKAZANIE.txt",
+    "sha256": "9A0A7BFE28C83FAF6AF8BCEC65348F6A2A9424D4B5FA211838B3356795BC48D8"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\.gitattributes",
+    "sha256": "705FD4D6451A31D36B3DF7DE96F83F30AC976C9B4A6D1E51671D8E2F33E2D0DA"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\.gitignore",
+    "sha256": "14CC167065880217DDC6F373CBD0655E9F38C0D18EC552418BFB954721F581F9"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\BUILD.json",
+    "sha256": "7A527FF930A42124881BAC5F159D35275EA8DD4B083636AC1B099609ECF284BC"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\CZYTAJ-NAJPIERW-COPY.txt",
+    "sha256": "5E64EED6F8947E647A194BFD9DDC9B10B8F6852EC04850D930E58B9CA0D628CF"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\DIAGNOSTYKA-FIREFLIES-P0.cmd",
+    "sha256": "1A2100D680D654A512D207A72D358C2A2EFC03A22D1A88A7B259E826CC71BFE8"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\DIAGNOSTYKA-ODCZYT-P0.cmd",
+    "sha256": "37F105007220590187E1BD6527FAA30CDAB3473B88AA1BCDDF316335320D9613"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\DIAGNOSTYKA-TEKST-P0.cmd",
+    "sha256": "2EB81AE9266C3C7031919A217210FC20B88402632A4914CD12DBB338FA6E87DE"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\FF-P0-STAN-I-ODBIOR.md",
+    "sha256": "10E9464F08AE583FFAFA00DB0E0159695B6D3B459334ED610B4BAB4E3B918C17"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\INSTALL-DESKTOP-P0.cmd",
+    "sha256": "4ED54B35013CFE4C13330BC5E368ED6BC32F3D07EE4372F085C71B18F3C7658C"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\package.json",
+    "sha256": "3BA3D7855FE24FB22B49BC8315571114890B11F30E5652FF1AE76650B2CCB3A9"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\README-DESKTOP-P0.md",
+    "sha256": "346CA4AC22BC005B79A31F7B430752498B5F7BA21850B25C07C8B4A258BBC9DD"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\README-DIAGNOSTYKA.txt",
+    "sha256": "5E0B861840C86939720B96ACFBFC7E7BBED7A88A7443E58F44F9F8C20D8F8FE7"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\README.md",
+    "sha256": "EDB737B36B06DD5FD02977FDF6F5861294396ED6E56A25092E1A94A870A0CB7E"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\RUN-DESKTOP-P0-OFFLINE.cmd",
+    "sha256": "385555104F461E1C7BCF1697729BE5DFC2D188200AFE63C327FDF6443CB0AA4E"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\RUN-DESKTOP-P0.cmd",
+    "sha256": "BEFABDFAEDE4E5A713CA88D1D215E46676420695724C5133F5B6B90A8F6E5A93"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\RUN-DIAGNOSTYKA.cmd",
+    "sha256": "C2567A2499002CC5AC5ABDDBC688943931F2DEB3F302465C7BCE7F1370ABACF0"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\RUN-LIVE-DEMO.cmd",
+    "sha256": "9993668DB21F619440A29BFC2733086D074A42EDDA068B4BBBD6A262AFF2861E"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\RUN-OFFLINE-TESTS.cmd",
+    "sha256": "6747EDB524E385DBD841CAB6B3F611BC17B69D54AF85D9DCDF247CE21016520F"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\RUN-WINDOWS-LIVE-DEMO.cmd",
+    "sha256": "358BFB27C92DCABEE7C92BA27B283CA62C984AC848889BFC9DCA9B45B1395F17"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\RUN-WINDOWS-LIVE-OPTIN.cmd",
+    "sha256": "9D357193915A256714CC31048949B88A3A216E5C12B18E79A71D31835EE1378E"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\RUN-WINDOWS-PREFLIGHT.cmd",
+    "sha256": "61FD6399CEE42DCE9BC7658BC365F29DFD97AB601456A3725D5A72079922D7CE"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\UI-TEXT-FIX-README.txt",
+    "sha256": "BBCF78ED0E4DE112AA6327BC1869ECA712EDE43A96BD455AEDCB52A4A0D2FC94"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\WINDOWS-FIX-README.txt",
+    "sha256": "A6276A3233BFCB72A67FD81FD9560BF7F90922821AA3EF2EA8A0D655B27F5CDD"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\.github\\workflows\\ci.yml",
+    "sha256": "4843730418DB53C3284C3CAE711EF1350649AE166FDEB45B4FE2092543275143"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\apps\\desktop-windows-test\\Commands.ps1",
+    "sha256": "594198124C38351B6AAD953CDFBB2ECCCA7431F2AB861F6D16E6305B126BAB58"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\apps\\desktop-windows-test\\ConversationState.ps1",
+    "sha256": "1866E3B02C7C9F3E7569814A421140F647EFF202D8645D087BE80C33D5E3CD0F"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\apps\\desktop-windows-test\\Copy-FullTranscript-Test.ps1",
+    "sha256": "B42F2244B10A501194F4C63081B188E2319A2D2982C9483CDF995DF7DF249AD6"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\apps\\desktop-windows-test\\Copy-Transcript.ps1",
+    "sha256": "5259491DB663E9A668663661367002450960ED1134727D6B5F2FE88E366709C3"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\apps\\desktop-windows-test\\CopyTargetSelection.ps1",
+    "sha256": "919791A47534E4D364B3269A963C59F6A612775339786AEB03EDEE185A6FB755"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\apps\\desktop-windows-test\\Diagnoza-Pastylki.ps1",
+    "sha256": "E1362841561435003708E63D92100D4E32F7FC103846F4C8679FBD5C2B119820"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\apps\\desktop-windows-test\\Edytor-polecen.ps1",
+    "sha256": "CFD3C1CA943D0189A0714BE0E1FE7325602A90BD0328BFB0089D2590A22B0B1D"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\apps\\desktop-windows-test\\FirefliesGPT.ps1",
+    "sha256": "25EE37AEE735BBEA50525B32C0E668E534FE117F6DDBFCFE83B51799B900F617"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\apps\\desktop-windows-test\\Get-FirefliesTranscript.ps1",
+    "sha256": "18811E3CA9419CB6A6337488D9FFCAAC8ED2E686DDBB6EA33DAA26C28BB1EA55"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\apps\\desktop-windows-test\\LiveManualUi.ps1",
+    "sha256": "61C136A09728BFB1F417F7D29A5CE27E5F425BB6CADC129C1160C2D81726175D"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\apps\\desktop-windows-test\\LiveMockUi.ps1",
+    "sha256": "1CE6281EAA9A3C924315FB809B775F9BB5CC477046CFA3BDDEB40EE6CC43C533"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\apps\\desktop-windows-test\\OpenAI.ps1",
+    "sha256": "B2E68A84CF92A9A5B7CA0D8C78C239CFC628DAFDC1D83AAF89CB5E83B917BD06"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\apps\\desktop-windows-test\\PanelStyle.ps1",
+    "sha256": "91570CD2E90C34041C859B081B161CC539B59686434A0B6525804ED2D2EC7F3F"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\apps\\desktop-windows-test\\PremiumWidget.ps1",
+    "sha256": "73FB4E8BF99B96E59E9876F9D50A5B08A06A2C0BACAB3A740C101E667C8652D1"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\ci\\benchmark-latency.ps1",
+    "sha256": "681E74BEA4278BA13C20EE5C280B0CB0C34A90430B97CF10CAFB79C649A4E6D5"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\ci\\benchmark-preflight-cold.ps1",
+    "sha256": "409528008B1705371A52117B9C0DDB1EFC2C3A95AA5D8A77AA0889CCCFE0C517"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\ci\\benchmark-preflight.ps1",
+    "sha256": "06C2EDB95A06D9D13013AF6182415A41F41640874D10A68DBD54A588E6C704F4"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\ci\\parse-powershell.ps1",
+    "sha256": "747C0C4026056AF7A20394EFD386C380A2DF45C18AF31E1AAC974C5FABA179B9"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\ci\\preflight-cold-probe.ps1",
+    "sha256": "93ABF9D7850ADDFDEC6EA554BD99A42FAF54CB0BADC5CA076CB6F121C45C6968"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\ci\\test-copy-full-target.ps1",
+    "sha256": "B01096388577F176E7FE9C8EFC85B6241ED208BC21B9F58F49B72EFB83A62A8F"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\ci\\test-desktop-p0-gui.ps1",
+    "sha256": "9695B169D12313B4B07B4C75FF0EDA1C8A2278A387890D40CC62230CCB2E335D"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\ci\\test-observed-fireflies-selection.ps1",
+    "sha256": "125DD214339176097188AE7C8889316839BDD09A039778B08F81712449ADB15E"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\ci\\test-premium-gui.ps1",
+    "sha256": "F98A6FA051AB7CC93431F8E0A89D6CEDBAFDD0CABA60A0BFD61C70F3EF766EF7"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\ci\\test-premium-modal.ps1",
+    "sha256": "1A9C5DFFB92F1423591DB205442EC5D31856CC024E2076CCACD302001EEB753B"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\ci\\test-windows-integration.ps1",
+    "sha256": "D6C703071D95B32178714CD741F07A2F62227B8D3A915A666D2A3E68D91D8E6B"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\ci\\test-windows-live-manual.ps1",
+    "sha256": "44840DD38EB467E62AB4E7765C8C13F3D816367A486144E8C89EB791B94EE0C5"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\ci\\test-windows-live-ui.ps1",
+    "sha256": "1D5E7987B011EB4A5C1564BFA8E1F90F2834D128A5B29983C0FE3307C05AA9D3"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\ci\\verify-artifacts.mjs",
+    "sha256": "299A73E5D9A82370642BFC047890C17B0DD736D7DD78E4E1FD36790B03E99F5D"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\ci\\verify-ps-encodings.mjs",
+    "sha256": "DD7C5DE5044688B8A4FED75C620DCB12CA02AA11398AF365F76136B3B43D3A4E"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\ci\\verify-sources.mjs",
+    "sha256": "7F84E7E9BB49554A5967B814326C36AEBDBDA514216BF4B5BD6F0ED08FCC5771"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\ci\\windows-qa-lib.mjs",
+    "sha256": "109A1BBD4C20C39DC913099C9232F95118762A516F10E88C9591EFD2E37AE7BE"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\ci\\windows-qa.mjs",
+    "sha256": "D7FADEEEDE5F984C65F26C43C65C22D6EE3C625E827D45B5F062B5A14775AF53"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\config\\live-budget.example.json",
+    "sha256": "F23F4901A2AE3D2734CA549078C8853D64CBD1C22FD7C4641D7E0BB8B8DE3F07"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\docs\\CAPTURE-PROTOTYPE-README.md",
+    "sha256": "D8004EC2182774AC7B48106F53DBFF41D91CBBA053392133C81EB766A3DC83E9"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\docs\\FF-109-110-v08.md",
+    "sha256": "2A94FBEE2A0A00C5945F1384122C4C5B1373957EBB023A121C43765D0ADD3412"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\docs\\FF-143-QA-Windows-fix-v081.md",
+    "sha256": "DCDE00BC14AD40CC4C64AA6B5FF601DA8365191E861B6F22DF8C8BE06EACCB7D"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\docs\\PREMIUM-UI-STATUS.md",
+    "sha256": "71548117A62CA17BDEF4BAF575BD2F24F927CB58D290CF028800747B29D19F67"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\docs\\recovery-notes.md",
+    "sha256": "7996D41DECCD65E95DCC084F946DA809B9BEA253345A7A8E107B614A9F43B3F8"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\docs\\selected-baseline-sha256.json",
+    "sha256": "4C1F514E55C96FB18B8BAF50F6DD6F1467A44E0BFD2B036B1ADA60848919AD51"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\docs\\source-lineage.json",
+    "sha256": "40D7667F39ACEB13EB474792211AD8DA914B1852C7493B4BA8B4C4680517FD94"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\docs\\test-report.md",
+    "sha256": "8B73F1E263C8BAC44EF6D5CC21B57FF68AC5F22D71B6AD2E13B5C4C850D36CA0"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\docs\\qa\\D1-2026-11-23.md",
+    "sha256": "95D90E8A072FB82D0BF7B10EAA8D4289FDBD6B396717F3FB67EA1C8953142092"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\docs\\qa\\D2-live-manual-prep.md",
+    "sha256": "BA7D8BC10FA0C6AD0DBD5D8E5131AD68A71A46DED1E390964BAF51AE533432BB"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\docs\\qa\\D3-live-manual-ui-v05.md",
+    "sha256": "E5F856BFBDE66727FA976CA77B4BA62D13008F9F616BC9C890F1AD2CB01E039F"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\docs\\qa\\D4-v06-lifecycle-preflight.md",
+    "sha256": "9A962A37AAF80DDDC95F09330E5BAAEEFF39CF9EDEACD4A5E8DE49958CF37798"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\docs\\qa\\D5-v07-watchdog-correlation.md",
+    "sha256": "4D7EAD29420E62B9C9483DBAD074C8D72817F44E24DD4E4851AD3FA8F4850D06"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\integration\\Invoke-LiveMockHint.ps1",
+    "sha256": "A098E0C97508EBB97B635FB2A885920248FB1B61CE2D2A0A60555895E265FA6D"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\integration\\live-manual.mjs",
+    "sha256": "CB0A28B3AB7D447BC907B931E9AAAC3CA926DD3690C115910F84890C433F205E"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\integration\\mock-hint.mjs",
+    "sha256": "1C24D30569F10DB823167E9F6AF96861CE077B68E93CD9DB3086ADC4B03C1054"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\integration\\Show-LiveMockHint.ps1",
+    "sha256": "88E731F4B2170E882496B9B5E0982E7E4F9FA681EC88C30BD866A9060D968169"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\integration\\capture\\capture-session.mjs",
+    "sha256": "7995934EAC50453C7045383D28B190E41E08F11387513C82410D67A0F19DEB46"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\integration\\capture\\desktop-pipeline.mjs",
+    "sha256": "473F0F3B83B5653AF99F1CA40C8BB32D6DA5D30389A70EBA743985B238B4105F"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\integration\\capture\\desktop-requests.mjs",
+    "sha256": "1CFB47FABDC4EDB47A6D570A61C8F0FBA2460FCE47188C13E9AC88BE36172FB1"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\integration\\capture\\privacy-gate.mjs",
+    "sha256": "0319175F3CD20E8055D9D9FE6065775D1271E7D559A197DE55CBD52E48924AF2"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\integration\\capture\\windows-text-reader.mjs",
+    "sha256": "3DD012780F03940D5A4AED960BC0ADE69BEA2F9DCF4B47F197C5F5254140EF4D"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\integration\\live\\budget-guard.mjs",
+    "sha256": "CCA58BCB94A6E33DEC824A1DF75A6E621CC912698DB1997C3F9C1F665CE88101"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\integration\\live\\commands.mjs",
+    "sha256": "A63DADE4D56878D3191439351938D5F4FB447E4C98B4E9093A9A6325E551B018"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\integration\\live\\desktop-session.mjs",
+    "sha256": "787C8C7790C4A0D099359BF9EFB7B7BF3C8B40F1CB5E38979C5D0A0D64338FED"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\integration\\live\\heartbeat.mjs",
+    "sha256": "82F1F77F52A808F4FBA346971AEA95120845705547D108BEA6E12B26330AED2A"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\integration\\live\\hint-freshness.mjs",
+    "sha256": "EC72C1CB6C15E77AD72D3AE82BDCA210ADA311491395CA2BFF21135B5C95C29D"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\integration\\live\\manual-hint-service.mjs",
+    "sha256": "FF0842B33CE55B3536A782A2262A37B54025F6C01925DDB89512C59BC00462AE"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\integration\\live\\openai-hint-client.mjs",
+    "sha256": "2ED7F96EF485F752C12CD69511B5C258A45CFEC5D06CCCBD0B91B5845CA833D6"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\integration\\live\\transcript-context.mjs",
+    "sha256": "239EB64DFF459F48F90ED46337F228F416EEBDCE9352B6C511CDAEA037C6FE20"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\integration\\test-fixtures\\block-network.mjs",
+    "sha256": "3AEECCE25C148F2F52CB202CC8B993CBE279CC6D65EC6631A8DEDA50A9B0E1F6"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\integration\\test-fixtures\\mock-openai-test.mjs",
+    "sha256": "E031C1A76F74E5AD913A9F324682F7011828735E5AEDA6226EE766C72A20E29C"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\integration\\tests\\budget-guard-v08.test.mjs",
+    "sha256": "C4CAF4CEF7B954C95B335684E659FFDEDE16EF7184EE4CC05D26F89DB349AB22"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\integration\\tests\\capture-session.test.mjs",
+    "sha256": "B06C26C118A398E336D59F6B9BA4872AD45D8BEBF01623B8F9F0F389CF30DE37"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\integration\\tests\\clipboard-copy-experimental.test.mjs",
+    "sha256": "97EC1BA3742E441471D14438D4849A43C90B8BA737D10C2668659365E9E3E11C"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\integration\\tests\\clipboard-errors.test.mjs",
+    "sha256": "D41A9F65C2B11216CF7BB43CDA9FCC9E708356092560EC65A826B7AA1B4EE279"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\integration\\tests\\demo-openai.test.mjs",
+    "sha256": "E7A09E567DE3504EDD0356DA52300C56211E3AB59E67E1D759E22BBABAD285DA"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\integration\\tests\\desktop-app-wiring.test.mjs",
+    "sha256": "BA975CD90086F4A7F8527DA71B2ED53FF7670000A2940C241E7FD5F00F70F3F4"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\integration\\tests\\desktop-pipeline.test.mjs",
+    "sha256": "35E32E67A0A14DD18C800D2D3EED88894FFE87540AAE711B6C93D92D0F5FEAA4"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\integration\\tests\\desktop-session.test.mjs",
+    "sha256": "7BC64F55A29991724EA6F7FB4F608A155030CF90FFD30A53803B1ACABC6B045D"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\integration\\tests\\desktop-worker.test.mjs",
+    "sha256": "DB5ACC3BAB6F7BDA10DD5C59AFF8396EAF8488BD5A87301695E65207A7D1D05E"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\integration\\tests\\latency.test.mjs",
+    "sha256": "152C201FE66EF80CC1CB29F2F05649A7F4303A912F30578E8A97B733F2C2F831"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\integration\\tests\\launcher-preflight.test.mjs",
+    "sha256": "5C7247649774AD53F48801AB005A22084DFABFEA2E797E2919E4CD7F0B8A1CB3"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\integration\\tests\\live-robustness-v07.test.mjs",
+    "sha256": "E786D3479C657D3DDC11306967425AA5459B561612D13FAD320C4227E6DAB531"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\integration\\tests\\live-session-protocol.test.mjs",
+    "sha256": "0D06BD694DB898487704BCDFEE08BF35381CF2951C004B1700662BFAF039AB45"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\integration\\tests\\live-ui-lifecycle-v06.test.mjs",
+    "sha256": "E3EAED2C203933B5494A40B075BDF862CA9211682FE915A98CF9642BB2A38202"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\integration\\tests\\manual-hint.test.mjs",
+    "sha256": "68FE8F41E325796D843735B2DB68B665E04C208DA717EEAC4333966B9E430C39"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\integration\\tests\\mock-hint.test.mjs",
+    "sha256": "CF4264CD64AF3BFF1A10F3328CF1D51412CCC28A59D39D7F9C40CD12B95B9E7E"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\integration\\tests\\openai-hint-client.test.mjs",
+    "sha256": "5D8114ABD465DD30BA19AEFF1B3579FB9919CD3D427AD1A9032C415DE217E5AB"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\integration\\tests\\privacy-gate.test.mjs",
+    "sha256": "131ED0D2DDE8E3A454D0C031E72B09AEECF09B67177D300BE88235AC30A17E86"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\integration\\tests\\transcript-context.test.mjs",
+    "sha256": "2ABD487737DE9FA36657E980FD2387677828D313EDBEED6282F3169D61A9EAE2"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\integration\\tests\\windows-polish-ui-utf8.test.mjs",
+    "sha256": "229FB67578D7BB6D989FE8F1C954AFE7D57680813FBB9298B83DB8D6211D4713"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\integration\\tests\\windows-qa-diagnostics.test.mjs",
+    "sha256": "842E111FA6E50F0B3B0DB538FE52555BE4768B167D331DFD8A536F42C88D37E3"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\integration\\tests\\windows-text-reader.test.mjs",
+    "sha256": "5547B7360B245E11A5EA95550DB98E3C4D9A6B87710972A2374BF91480E4FE2E"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\legacy\\reference-tests-unverified\\Test-CopyTarget.ps1",
+    "sha256": "B4F6DE14FB6EB29BD762EF40C4DEBF20B855769849DCFB5A33A9D7B0C32652E9"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\legacy\\reference-tests-unverified\\Test-Core.ps1",
+    "sha256": "E1F54751B3A3BD61E06D91B59635A6536D159B926EFF60A04B4A3A6F64A528BC"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\legacy\\reference-tests-unverified\\Test-OpenAI.ps1",
+    "sha256": "E7854B010DD791B80A755BFF7B5D807A3B40042852C5A7934EB78B1FA8A29536"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\legacy\\v4-recovered-candidate\\Commands.ps1",
+    "sha256": "594198124C38351B6AAD953CDFBB2ECCCA7431F2AB861F6D16E6305B126BAB58"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\legacy\\v4-recovered-candidate\\ConversationState.ps1",
+    "sha256": "1866E3B02C7C9F3E7569814A421140F647EFF202D8645D087BE80C33D5E3CD0F"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\legacy\\v4-recovered-candidate\\Copy-FullTranscript-Test.ps1",
+    "sha256": "B42F2244B10A501194F4C63081B188E2319A2D2982C9483CDF995DF7DF249AD6"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\legacy\\v4-recovered-candidate\\Copy-Transcript.ps1",
+    "sha256": "5259491DB663E9A668663661367002450960ED1134727D6B5F2FE88E366709C3"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\legacy\\v4-recovered-candidate\\CopyTargetSelection.ps1",
+    "sha256": "919791A47534E4D364B3269A963C59F6A612775339786AEB03EDEE185A6FB755"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\legacy\\v4-recovered-candidate\\Diagnoza-Pastylki.ps1",
+    "sha256": "E1362841561435003708E63D92100D4E32F7FC103846F4C8679FBD5C2B119820"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\legacy\\v4-recovered-candidate\\Edytor-polecen.ps1",
+    "sha256": "CFD3C1CA943D0189A0714BE0E1FE7325602A90BD0328BFB0089D2590A22B0B1D"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\legacy\\v4-recovered-candidate\\FirefliesGPT.ps1",
+    "sha256": "44856D6DB4CFECCD770E855FDC4AA071C6B0C6B158761B105608A45A74727BF9"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\legacy\\v4-recovered-candidate\\OpenAI.ps1",
+    "sha256": "B2E68A84CF92A9A5B7CA0D8C78C239CFC628DAFDC1D83AAF89CB5E83B917BD06"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\legacy\\v4-recovered-candidate\\PanelStyle.ps1",
+    "sha256": "91570CD2E90C34041C859B081B161CC539B59686434A0B6525804ED2D2EC7F3F"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\legacy\\v4-recovered-candidate\\STATUS-AKTUALNY.txt",
+    "sha256": "98D94828092828242336D34BD99D14207969F21C737D32328C07FF99616567C1"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\modules\\live-copilot\\.env.example",
+    "sha256": "A0DE68C35A1F516B5B39412F55D6E7A12AA3343AA3DCCC9D68C5BFCF2ABD4FEC"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\modules\\live-copilot\\.gitignore",
+    "sha256": "F85C344185E20EE9758F49F4294F4814B40E2C1DEBB52073C5CBDB17E293654A"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\modules\\live-copilot\\package.json",
+    "sha256": "D3FCB35C25A78973F7BC286F0DD32669D55121E5C40E33E9188B6ED5831E95B6"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\modules\\live-copilot\\README.md",
+    "sha256": "066073CDE1BC6F891B98554EA2508D735FFBD37A01A3C2F62B8603157677EFC6"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\modules\\live-copilot\\RUN-OFFLINE-TESTS.cmd",
+    "sha256": "6BA6ADB82E1DF09B2120C4E11E01175C0FEF8A0033EDA4B2D9049EE19D8152F6"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\modules\\live-copilot\\SHA256SUMS.txt",
+    "sha256": "5B9A86E01A889AB86AAF38858A7F6F48FD4EA2732A4011FD7870410DB754E32B"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\modules\\live-copilot\\docs\\contracts.md",
+    "sha256": "12AAB5B831CE47CA913FF34E6973A99B96E09CED6ED9B6ACDBF0C8B49D8E3170"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\modules\\live-copilot\\docs\\reconnect-contract.md",
+    "sha256": "2111C6EC8D2F58581A67482E2C2ADC22FFFDCE0284077C68824D0195C4E7BE4B"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\modules\\live-copilot\\fixtures\\demo-events.json",
+    "sha256": "C63D4385406E8FF7B8EB17D82BF1A49D49AFEDA7BF9426F38C8BD7F281D41BAD"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\modules\\live-copilot\\src\\contracts.js",
+    "sha256": "DE7F2ACD75649750BAECFA2E015BD8A1C113E671EFCB1175EBAAB284D3E1BC30"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\modules\\live-copilot\\src\\demo.js",
+    "sha256": "C0C713F036B4161101E296E491C353C7815C1BD57EE04C011B442F155720E8D2"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\modules\\live-copilot\\src\\live.js",
+    "sha256": "2DDE0B05B9DF266B6857DE32E08F39BB224D2C8757A5C199C9A8C88682251A4C"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\modules\\live-copilot\\src\\realtime-session.js",
+    "sha256": "9D191BAFC81B4C43B1E36CB9133DEF8527412EA518BC40DF23A01D3D12FD7063"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\modules\\live-copilot\\src\\recovery-demo.js",
+    "sha256": "C632AB0B7ACA5B73F0E12C3D45FA2F6105AD598A7AD4EFC04A375F3809A4BC04"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\modules\\live-copilot\\src\\transcript-buffer.js",
+    "sha256": "8B6B1429DA2A0400D7F4ECF03F1C0FD8B96989C3A2147B49712547396768EDEF"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\modules\\live-copilot\\tests\\buffer.test.js",
+    "sha256": "B66AD735C6DC06B1565B3384EE9964FDD48BD7DEF81C6D5192E8B731426A278F"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\modules\\live-copilot\\tests\\cli.test.js",
+    "sha256": "A7B4F1D57BA52DBA5EFEC3CD636D154EC997F58D1CEC1D018B79321A82F25386"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\modules\\live-copilot\\tests\\contracts.test.js",
+    "sha256": "A8D2E140404A8290EB3EE62B1CAB5D852CB59F6C50AF1AD525DACC5D4240965F"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\modules\\live-copilot\\tests\\realtime-session.test.js",
+    "sha256": "3E32477A669F79E9AC5358C123FC72CE47310B9AE08FD9A7DD1C8431140441F1"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\scripts\\check-desktop-reader.mjs",
+    "sha256": "D89E15A38A29B76B7DCCC15DAEDFB61DA2FF414A9A1F4A50EC5231857150347B"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\scripts\\Compare-InstalledV4.ps1",
+    "sha256": "1EA61A6028411A21ECF7D9E37BEFD10452F2D55D2983278F99BF080CC5AE2322"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\scripts\\Inspect-FirefliesCapture.ps1",
+    "sha256": "003113426F8CD159B3A89AD9D5571B60DDEE1A5F40D1F05806C8C82301FD69B2"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\scripts\\Install-DesktopP0.ps1",
+    "sha256": "FE073C379569845835535F8E3BD65B74FF845E58C8165EEC36551C5F504DC978"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\scripts\\Preflight-Windows.ps1",
+    "sha256": "54A4A0933427D307EF322EBFE6F8A9E69ECD28A6F1EDF658FB32A95AA78743E5"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\scripts\\Read-FirefliesClipboard.ps1",
+    "sha256": "CBEFD6086FA285BC6BE388F06A11A0027B3D46CECB848A839223BAD1DB1C9C41"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\scripts\\Read-FirefliesDesktop.ps1",
+    "sha256": "ABC7C3F5AFD7FB37B7CCAFB41439D539B32F7697F827BD9D1B58B3CFDCD3DB14"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\scripts\\Run-WindowsQA.ps1",
+    "sha256": "5658A22F8E25BBA32CFD6B925696A18A6A6314D03001B200D7C1FA13BD2EF383"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\scripts\\Select-FirefliesFull.ps1",
+    "sha256": "840212241BBFC38A0BE84CA58F29DBACF1AA264114AA080A3F618FB0CF619462"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\scripts\\Start-FfAssistant-QA.ps1",
+    "sha256": "CD65931A382562BAC303D3C6AE423052AF6C45F528423E112BF4000A84BEFC88"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\scripts\\Start-LiveManual.ps1",
+    "sha256": "0AFC1A7247070A2284322B867B214D80F9D40A6DE881B5948A109CD2EA2F050A"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\scripts\\Start-Windows-Integration-Demo.ps1",
+    "sha256": "4A6C898BA20800D500FFE3764037C8DFF9BC216D83B810A27902586EFB690C45"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\scripts\\Start-Windows-LiveManual.ps1",
+    "sha256": "A25FF5A375AFDF6FA42ED020A3F9E0EEA90D9E28696024B246749757616C8373"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\scripts\\summarize-latency.mjs",
+    "sha256": "C86B2F30D9F73BB13BA36F54737FFE050B3AFE9A0BA6D73E50ACDEC787865D81"
+  },
+  {
+    "path": "FF-Assistant-copy-p08\\scripts\\Test-TextPattern-Marker.ps1",
+    "sha256": "4A68ED5594867E77186C5023008F2A3E950443116AB1A78969DE195486585BAD"
+  },
+  {
+    "path": "FirefliesCopy-legacy\\copy.ps1",
+    "sha256": "5BCB2DD3E91C2E4977AF16D4B73555C2F4D60878DFC6B1D560D1481418B0D6FA"
+  },
+  {
+    "path": "FirefliesCopy-legacy\\fireflies_copy.ahk",
+    "sha256": "AF49321CBAC5278347F80017C197B9056E99F0B3971AFAC99D4EC2ECC5547B05"
+  },
+  {
+    "path": "FirefliesCopy-legacy\\README.md",
+    "sha256": "78BE5FF2B5712E3BE9AD289D2A0DD0EEC126D9EB2E2C1E4E9A0E816DC1041D25"
+  }
+]

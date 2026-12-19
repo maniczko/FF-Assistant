@@ -1,0 +1,23 @@
+Ff Assistant v0.8.2 — raport techniczny, 23.11.2026
+
+ŹRÓDŁO I HISTORIA
+Instalator v0.8.1 z katalogu Downloads, SHA-256 94d05a46997631140942cea777955249ff1741c35144a1cd6ba736e24065cb03. Osadzony ZIP: 9c7921396b4dcc5379cb13d94fd12d2b8c6fdc343b2fcd23be2baa9fd1fcdeb7. Dane porównano z dokumentacją v0.8.1. Pełny log NodeTests-v081-full.txt przeanalizowano w kontekście zgłoszenia.
+W tej sesji dostępna była kopia źródeł z instalatora, ale nie udało się pobrać pełnej wcześniejszej historii Git. Dlatego zaimportowano snapshot v0.8.1 do NOWEGO lokalnego repozytorium; NIE jest ono potomkiem 5d7e74c90f179da7d22aa0f4a222f5204302434f. Bundle zawiera wyłącznie historię tego importu i poprawek. Gałąź fix/FF-144-windows-preflight-v082, HEAD d58734a39ba51afdd6e43b3a11548d7850713abd. Nic nie wysłano na GitHub.
+
+PRZYCZYNA
+Test przekazywał worker.pathname jako argument do Node. W Windows zwraca on URL pathname /C:/... z zakodowanymi spacjami i znakami. Node nie znajdował pliku i zwracał kod 1, zanim aplikacja uruchomiła walidację. Oczekiwany kod 2 to świadome odrzucenie live przez preflight. Poprawka: fileURLToPath(worker). Wcześniejszy test 7/8 odtworzono na Windows; po zmianie przechodzi. Nie zmieniano oczekiwanego kodu 2.
+
+ZMIANY
+Test regresyjny blokuje sieć za pomocą hooka testowego i sprawdza brak/nieprawidłowy cennik, brak zgody i brak klucza. Zmodyfikowano izolację PSModulePath przy uruchomieniu PowerShell 5.1 z hosta PowerShell 7, ponieważ mieszane ścieżki modułów uniemożliwiały odnalezienie Get-FileHash. Raport JSON zapisuje nazwę błędnego testu i przyczynę, z redakcją danych, a także ograniczony fragment błędu. Wersja z package.json. Aktywne launchery i diagnostyka nie używają przełącznika ExecutionPolicy Bypass; historyczne źródła pozostają nienaruszone. Git checkout chroniony przed konwersją końców linii.
+
+WALIDACJA — WINDOWS, offline
+Windows NT 10.0.26300.9974 (identyfikacja systemu: Windows 10 Pro 26H2), Node v24.20.0, Windows PowerShell 5.1.26100.9818.
+Node: 135 PASS, 0 FAIL, 0 SKIPPED (41 Live Copilot, 94 integracja). Testy negatywne: 4 przypadki w jednym teście PASS; blokada prób sieci w hooku. Pełna diagnostyka: 8 PASS, 0 FAIL, 0 SKIPPED; wersja raportu 0.8.2. PowerShell encoding: 38 skryptów PASS; parser preflight 0 błędów; historyczne v4 11/11 SHA PASS; Live v0.2 18/18 SHA PASS. Most Node–PowerShell, syntetyczny Live i komponent WinForms bez GUI PASS.
+Test instalatora: wyodrębniony identyczny kod instalatora z jedną testową podmianą lokalizacji Pulpitu, oddzielne LOCALAPPDATA/APPDATA, -NoLaunch -NoNodeDownload, bez administratora. Instalacja PASS i dwa skróty w izolowanym Pulpicie. Diagnostyka z zainstalowanego katalogu 8/8 PASS. Ponowne zbudowanie końcowej paczki po dodaniu wyłącznie .gitattributes; SHA osadzonej paczki odpowiada wynikowemu ZIP. Bundle sklonowano ponownie: v4 11/11 i Live 18/18 PASS.
+
+ARTEFAKTY
+FF-Assistant-Install-v0.8.2.cmd SHA-256 024015ad19eb21b192ff278021c4795bdb14f3a86bf342d9490c4a0cb3f187f2
+FF_Assistant_v0.8.2_Source.zip SHA-256 17a8e35b1ef06cf74e0ac7eb0f2dc14ea95158d2e7e9d986b1b9c8a1691f33ca
+
+OGRANICZENIA
+Nie przeprowadzono GUI odbioru ręcznego, działania przycisku Logitech, rzeczywistego Fireflies Live, prawdziwych transkrypcji ani płatnych wywołań OpenAI. Nie uruchomiono GitHub Actions. Instalator korzysta z istniejącego Node 20+; jeśli nie jest dostępny, pobiera przenośny Node z nodejs.org i sprawdza przypięty SHA-256 (ten wariant nie został przetestowany). Rzeczywista instalacja końcowego CMD i utworzenie skrótów na Pulpicie użytkownika wymagają osobnego potwierdzenia. Lokalne zasady wykonania PowerShell mogą zablokować uruchamianie skryptów; nie zmieniano ich.

@@ -1,0 +1,13 @@
+FF Assistant p05 - EKSPERYMENTALNA, NIEUKONCZONA
+
+Rozwinieta pastylka: p04 pokazala podglad w jednej probie u uzytkownika, brak potwierdzenia calego przeplywu i p05 w rzeczywistym Windows.
+Pelne okno: nowa eksperymentalna sciezka wymaga okna Fireflies.ai, jednego aktywnego dokumentu z Stop recording, jednego Copy transcript i jednoznacznie wybranej Transcript. Wybranie sprawdzane przed i po kopiowaniu. Nie potwierdzono zgodnosci z rzeczywistym ukladem Fireflies. W razie braku dowodu odmawia odczytu.
+Zwinieta pastylka: NIE ZREALIZOWANO. Stan interfejsu i bezpieczne przywrocenie po rozwinieciu nie sa potwierdzone. Program nie rozwija ani nie zwija pastylki; prosi o otwarcie Transcript.
+
+Przycisk i skrot: ich przeplyw istnieje, nie przetestowano w p05 w rzeczywistej sesji. Podglad, zatwierdzenie i ponowne sprawdzenie zachowane. OpenAI i widget: nie wykonano pelnego testu z rzeczywistym tekstem. Oczekiwanie na zatwierdzenie wygasa; nowe wypowiedzi moga uniewaznic podglad.
+
+Schowek jest NADPISYWANY i NIE JEST PRZYWRACANY; dwukrotny odczyt przed wysylka moze zrobic to ponownie. Sprawdzane sa zmiana numeru sekwencji, stabilnosc i wlasciciel Fireflies; nie gwarantuje to wykrycia wszystkich opoznien ani wyscigow. Zapisz wazna zawartosc schowka przed proba. Nie uzywaj na rozmowach prywatnych lub produkcyjnych przed odbiorem.
+
+Testy: selekcja syntetyczna pelnego okna 6 przypadkow PASS; parser PowerShell i sprawdzenie kodowania PASS; npm test 132/133 integracyjnych oraz 41/41 live. Jeden blad: brak config/openai-test-budget-2026-11-23.json w paczce bazowej. Nie wykonano testu realnego Fireflies ani rzeczywistego OpenAI.
+
+Test: zamknij poprzedni FF Assistant. Utworz osobne nagranie testowe w Fireflies z wymyslonymi wypowiedziami, a nastepnie otworz jego pelne okno i zakladke Transcript. Uruchom RUN-DESKTOP-P0.cmd, kliknij Uruchom Desktop oraz Podpowiedz. Pokaz wynik lub blad, nie zatwierdzaj wysylki przed porownaniem tresci. Nie kopiuj zadnych rzeczywistych danych do zrzutu.

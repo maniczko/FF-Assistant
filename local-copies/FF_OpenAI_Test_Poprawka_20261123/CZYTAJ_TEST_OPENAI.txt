@@ -1,0 +1,9 @@
+FF Assistant — EKSPERYMENTALNY TEST OPENAI, POPRAWKA PRZYCISKOW
+
+1. Rozpakuj caly plik ZIP. Wymagany Windows i Node.js 20+.
+2. Zamknij poprzednia wersje Ff Assistant. Uruchom RUN-OPENAI-FEEDBACK-TEST.cmd.
+3. Kliknij Test OpenAI i potwierdz. Wybierz Podpowiedz: wysylany jest tylko przykladowy tekst.
+4. Zapytanie moze byc platne. Klucz OPENAI_API_KEY musi byc w zmiennej uzytkownika lub procesu. Nie wklejaj go do czatu.
+5. Cennik testowy wazny jest tylko do 23.11.2026. Po tej dacie test zostanie zablokowany do aktualizacji danych cenowych.
+
+Poprawiono blokade przyciskow w oknie modalnym. Systemowe testy klikniec przeszly, fizyczna mysz i schowek wymagaja weryfikacji. Test nie laczy sie z transkrypcja Fireflies.

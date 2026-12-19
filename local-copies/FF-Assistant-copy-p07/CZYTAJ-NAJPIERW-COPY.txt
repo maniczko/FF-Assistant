@@ -1,0 +1,9 @@
+FF Assistant p07 - NIEUKONCZONE, MIGAWKA PRAC
+
+P07 naprawia test integracyjny korzystajacy z pliku budzetu, ktory nie byl dostarczony: test czyta wzorcowy config/live-budget.example.json i tworzy w katalogu tymczasowym testowe stawki. Nie zmienia konfiguracji budzetu uzytkownika ani prawdziwych stawek; test uzywa podstawionego klienta API.
+
+Pelny npm test PASS w tym srodowisku. Nie jest to odbior Fireflies ani rzeczywisty test OpenAI. Zadanie zwiniętej pastylki nadal niezrealizowane. Koordynator p06 nie jest polaczony z Fireflies. Biezacy p07 ma ten sam adapter runtime jak p05; pozostale ograniczenia p06 i p05 obowiazuja.
+
+Rozwinieta pastylka: pojedynczy podglad we wczesniejszym tescie, bez pelnej weryfikacji ostatniej wypowiedzi i OpenAI. Zwinieta: funkcja zablokowana. Pelne okno: kod eksperymentalny, brak testu rzeczywistego.
+
+Schowek moze zostac nadpisany, nie jest przywracany. Przycisk, skrot, zachowanie pastylki, odpowiedz OpenAI i widgecie w p07 nieweryfikowane w sesji Windows. Wymagana interaktywna sesja Windows z testowym Fireflies. Pakiet nie jest wersja gotowa do spotkan.
