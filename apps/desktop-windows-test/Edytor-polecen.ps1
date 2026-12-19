@@ -5,6 +5,8 @@
 # and configurable card action hotkeys + side mouse button bindings (XButton1/XButton2).
 param([string]$ConfigPath = '', [switch]$PassThru, [switch]$Embedded, $OwnerForm = $null, [scriptblock]$OnSaved)
 $ErrorActionPreference = 'Stop'
+# R1-10: the editor run on its own is a separate UI process; system DPI awareness before any window.
+if (-not $Embedded) { . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'scripts\DpiAwareness.ps1'); [void](Enable-FfProcessDpiAwareness) }
 . (Join-Path $PSScriptRoot 'Commands.ps1')
 . (Join-Path $PSScriptRoot 'WpfNotification.ps1')
 Initialize-FfWpfRuntime

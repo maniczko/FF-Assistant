@@ -82,7 +82,7 @@ Porównanie z Fireflies opiera się na publicznie znanym wyglądzie i zachowaniu
 | R1-7 | Ta sama ikona dla Poleceń i Ustawień; drugie Ustawienia w Kalendarzu | `WpfNotification.ps1:3198/3202`, `14` | Ustawienia: `gear`. Kalendarz kieruje do zakładki Ustawienia. |
 | R1-8 | Boczna nawigacja kończy się w połowie wysokości | `12` | `VerticalAlignment=Stretch` dla kolumny nawigacji. |
 | R1-9 | Wolne **pierwsze** otwarcie Poleceń i Wiedzy | `timings.json`: 447 i 474 ms | Pomiar po R0-1 (krok 4): widoki już są budowane raz i trzymane, kolejne przełączenia trwają 12–20 ms. Wolne jest tylko pierwsze otwarcie. Około 1 s z 1,3 s pierwszej budowy Poleceń to rozgrzewka PowerShella i WPF, która musi działać w wątku interfejsu. Budowa z wyprzedzeniem zamroziłaby okno po starcie i pokazałaby nieaktualny plik poleceń (edytor nie wczytuje go ponownie). Do zrobienia: odświeżanie edytora z dysku, potem budowa w tle. |
-| R1-10 | Rozmyty tekst przy skalowaniu 125% i 150% | Wątek UI ma `DPI_AWARENESS_UNAWARE` (pomiar na ekranie 144 DPI). `SetThreadDpiAwarenessContext` w repo działa tylko chwilowo, przy odczycie okna Fireflies (`FirefliesUiaCommon.ps1`). | Obsługa DPI dla okien WPF przed utworzeniem pierwszego okna (`PerMonitorV2`) i test układu przy 150%. Docelowo host natywny z `docs/NATIVE-HOST-MSIX-PLAN.md` (`PerMonitorV2` w `app.manifest`). |
+| R1-10 | Rozmyty tekst przy skalowaniu 125% i 150% | Wątek UI ma `DPI_AWARENESS_UNAWARE` (pomiar na ekranie 144 DPI). `SetThreadDpiAwarenessContext` w repo działa tylko chwilowo, przy odczycie okna Fireflies (`FirefliesUiaCommon.ps1`). | Obsługa DPI dla okien WPF przed utworzeniem pierwszego okna (`PerMonitorV2`) i test układu przy 150%. Docelowo host natywny z `docs/NATIVE-HOST-MSIX-PLAN.md` (`PerMonitorV2` w `app.manifest`). **Zrobione w kroku 8, z korektą diagnozy.** Pomiar na prawdziwej aplikacji (start przez `FirefliesGPT.ps1`, zrzuty `PrintWindow`) pokazał, że tekst nie był rozmyty: WPF sam przełączał proces na obsługę DPI. Robił to jednak w trakcie startu, gdy WinForms zapamiętało już 96 DPI, więc przy 150% główne okno otwierało się w rozmiarze dla 96 DPI (1060×690 px, około 707×460 DIP) i wpadało w ciasny układ z zakładkami u góry i uciętą treścią (`after-step-8/before-36`). Teraz `FirefliesGPT.ps1` i samodzielny edytor poleceń włączają obsługę DPI przed pierwszym oknem (`scripts/DpiAwareness.ps1`). Okno ma 1060×640 DIP i panel boczny (`after-37`); WebView2 dostaje `devicePixelRatio` 1,5. Wybrany tryb to system-aware, a nie PerMonitorV2: WinForms i WPF na .NET Framework uruchamiane przez `powershell.exe` nie przeskalują się same po przeniesieniu okna na monitor o innym skalowaniu. Na takim monitorze Windows skaluje obraz jak dotąd. `FF_DPI_AWARENESS=unaware` przywraca stare zachowanie. Test: `test-dpi-awareness.ps1`. Rozmiar okna odróżnia go od starego zachowania tylko na ekranie ze skalowaniem; na CI (100%) test pilnuje kolejności włączenia i trybu okien. |
 
 ### P2: detale
 
@@ -93,6 +93,7 @@ Porównanie z Fireflies opiera się na publicznie znanym wyglądzie i zachowaniu
 | R2-3 | „Do odp.”, ucięty placeholder w karcie | `07` | „Dopytaj”, placeholder „Zapytaj… (Ctrl+Alt+Q)”. |
 | R2-4 | Stopka mówi „kliknij Wyślij”, przycisk to „Zatwierdź test” | `05` | Ta sama nazwa akcji w obu miejscach. |
 | R2-5 | „Allowlista” | `11-780` | „Wybrane źródła”. |
+| R2-6 | Przy starcie widać najpierw stary, ciemny układ WinForms | Zgłoszenie z 2026-12-19. Okno pokazuje się, zanim zamontuje się widok WPF (timer 320 ms i wczytanie XAML). Pomiar z ekranu przy 150% na `main`: ciemny stary układ przez około 1,8 s. | **Zrobione w kroku 8.** Jasna zasłona w kolorze tła okna przykrywa stare kontrolki do chwili zamontowania widoku, a samo okno przełącza się na jasne tło, zanim kontrolki zostaną przeniesione. Gdy widok się nie montuje (szerokość poniżej 680 px), zasłona znika po próbie i zostaje stary interfejs. Po poprawce: 0 ciemnych klatek w 3 startach; przez ułamek sekundy widać jasne puste okno, potem od razu nowy układ. Test: `test-startup-cover.ps1` (sprawdza drzewo kontrolek, bo PrintWindow czeka na zajęty wątek UI i nie widzi tego etapu). |
 
 ## Co już jest premium
 
@@ -127,7 +128,7 @@ Po krokach 1–5 średnia wyniesie około 6,5 (beta). Do 8 potrzebny jest krok 6
   - karta podpowiedzi (krótka i długa), 3 okna dialogowe, menu w zasobniku.
 - **Czasy** pochodzą z `timings.json` z tego samego przebiegu, na jednej maszynie bez rozgrzewki. Test CI `time_to_ui_ms` waha się na tej maszynie między 3,5 a 6,3 s także na `main`.
 - **Nie sprawdzono:**
-  - skalowania 100% i 125%: wszystkie kadry są z ekranu 1920×1080 przy 150%. Aplikacja nie obsługuje DPI, więc zrzuty pokazują obraz rozciągnięty przez Windows (R1-10);
+  - skalowania 100% i 125%: wszystkie kadry są z ekranu 1920×1080 przy 150%. Aplikacja nie obsługuje DPI, więc zrzuty pokazują obraz rozciągnięty przez Windows (R1-10; po kroku 8 ta diagnoza została skorygowana, zob. R1-10);
   - stanów błędu API i braku sieci, bo Demo działa offline;
   - nawigacji samą klawiaturą krok po kroku;
   - Fireflies na żywo (patrz uwaga pod tabelą ocen).
