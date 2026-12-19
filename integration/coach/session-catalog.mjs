@@ -375,6 +375,8 @@ export function sliceWavBySpeakerIntervals({
   const wanted = String(userSpeaker || '').trim().toLowerCase();
   const rawSpans = (Array.isArray(sentences) ? sentences : [])
     .filter(s => !wanted || String(s.speaker_name || s.speaker || '').trim().toLowerCase() === wanted)
+    .filter(s => s.start_time != null && s.end_time != null && Number.isFinite(Number(s.start_time))
+      && Number.isFinite(Number(s.end_time)) && Number(s.start_time) >= 0 && Number(s.end_time) > Number(s.start_time))
     .map(s => ({
       startMs: Math.max(0, Math.round(Number(s.start_time || 0) * 1000) - 150),
       endMs: Math.round(Number(s.end_time || 0) * 1000) + 150
@@ -412,11 +414,8 @@ export function sliceWavBySpeakerIntervals({
       slicedCursorMs += chunkMs;
     }
   }
-  const slicedPcm = chunks.length ? Buffer.concat(chunks) : pcmFull;
-  if (!spanMappings.length) {
-    const totalMs = Math.round(pcmFull.length / bytesPerMs);
-    spanMappings.push({ slicedStartMs: 0, slicedEndMs: totalMs, originalStartMs: 0, originalEndMs: totalMs });
-  }
+  if (!chunks.length) throw Error('speaker_specific_audio_required');
+  const slicedPcm = Buffer.concat(chunks);
 
   const hdr = Buffer.alloc(44);
   hdr.write('RIFF', 0, 'ascii');

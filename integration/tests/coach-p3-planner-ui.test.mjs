@@ -283,6 +283,12 @@ test('FF-220 / FF-236 / FF-213: pairs Fireflies + Drive timestamps, slices Speak
   });
   assert.equal(sliced.spanCount, 1);
   assert.ok(sliced.slicedDurationMs >= 1000 && sliced.slicedDurationMs <= 1300);
+  const missingOut = path.join(dir, 'missing-speaker.wav');
+  assert.throws(() => sliceWavBySpeakerIntervals({ wavPath: rawWav, outWavPath: missingOut,
+    userSpeaker: 'Iwo', sentences: [{ speaker_name: 'Anna', start_time: 0.2, end_time: 1 }] }), /speaker_specific_audio_required/);
+  assert.equal(fs.existsSync(missingOut), false);
+  assert.throws(() => sliceWavBySpeakerIntervals({ wavPath: rawWav, outWavPath: missingOut,
+    userSpeaker: 'Iwo', sentences: [{ speaker_name: 'Iwo', start_time: null, end_time: 1 }] }), /speaker_specific_audio_required/);
 
   // Test HTTP /coach endpoints for list_fireflies_and_drive + analyze_fireflies_session
   const vault = new CoachProfileVault({ rootDir: path.join(dir, 'vault'), masterSecret: 'secret-ui-e2e-0123456789' });
