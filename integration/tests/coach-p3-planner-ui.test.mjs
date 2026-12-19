@@ -658,8 +658,13 @@ test('FF-214 / FF-221 / FF-225: Hybrid Terra+Astra orchestrator, Notion preview/
   assert.equal(evaluated.evaluation.status, 'not_evaluated');
   assert.ok(evaluated.evaluation.checks.some(c => c.metric === 'durationSec' && c.status === 'passed'));
   assert.ok(evaluated.evaluation.checks.some(c => c.metric === 'paceWpm' && c.status === 'not_evaluated'));
+  const ownComparison = await coachHandler({ action: 'analyze_ab_practice', profileId: 'prywatne' });
+  assert.equal(ownComparison.ok, true);
   const otherProfile = await coachHandler({ action: 'evaluate_training_card', profileId: 'onedynamics', cardId: validationCard.cardId });
   assert.equal(otherProfile.evaluation.reason, 'profile_recording_missing');
+  const otherComparison = await coachHandler({ action: 'analyze_ab_practice', profileId: 'onedynamics' });
+  assert.equal(otherComparison.ok, false);
+  assert.equal(otherComparison.reason, 'no_practice_wav_recorded');
 
   const uttRes = await coachHandler({
     action: 'stream_deck',

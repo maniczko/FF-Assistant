@@ -1050,7 +1050,7 @@ export function createCoachApiHandler({
     }
 
     if (action === 'analyze_ab_practice') {
-      const targetPath = args.wavPath ? String(args.wavPath) : lastTrainingWavPath;
+      const targetPath = args.wavPath ? String(args.wavPath) : trainingRecordingByProfile.get(profileId);
       if (!targetPath || !fs.existsSync(targetPath)) {
         return { ok: false, reason: 'no_practice_wav_recorded' };
       }
