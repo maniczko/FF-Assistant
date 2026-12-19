@@ -559,7 +559,7 @@ $xaml = @'
 
         <Border Background="#FFFFFF" BorderBrush="#E4E4EC" BorderThickness="1" CornerRadius="12" Padding="16">
           <StackPanel>
-            <TextBlock Text="Boczne przyciski myszy i Logitech (FF-022 / FF-083)" Foreground="#14141C" FontSize="14.5" FontWeight="SemiBold"/>
+            <TextBlock Text="Boczne przyciski myszy i Logitech" Foreground="#14141C" FontSize="14.5" FontWeight="SemiBold"/>
             <CheckBox x:Name="FfEdMouseHookChk" Style="{StaticResource FfEdSwitch}" Content="Przechwytuj boczne przyciski myszy (XButton1 / XButton2) podczas aktywnej sesji" Margin="0,10,0,12"/>
             <Grid Margin="0,0,0,10">
               <Grid.ColumnDefinitions>

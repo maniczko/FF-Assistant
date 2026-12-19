@@ -253,7 +253,7 @@ export function normalizeExecutiveDimensions(rawDims = {}) {
   ]));
   const out = {};
   for (const key of keys) {
-    const val = src[key];
+    const val = key === 'decisionCommunication' ? (src[key] ?? src.recommendationStructure) : src[key];
     if (val === undefined || val === null) continue;
     if (typeof val === 'object') {
       const score = clampRubricScore(val.score);
@@ -352,7 +352,8 @@ export function buildLocalCoachDraft({
   rawAiReport = null,
   hasAudio = true,
   pronunciationProfile = null,
-  previousReport = null
+  previousReport = null,
+  aiProvider = null
 } = {}) {
   const turns = extractSpeakerTurnSpans(transcriptText);
   const rhetoricMetrics = computeRhetoricMetrics({ transcriptText, userSpeaker, durationMs });
@@ -413,7 +414,7 @@ export function buildLocalCoachDraft({
   const execOverall = clampRubricScore(rawAiReport?.executiveCoach?.overallScore ?? fallbackExecScore);
   const rawHabit = rawAiReport?.executiveCoach?.dominantHabit || (rhetoricMetrics.hedgingCount >= 2
     ? {
-        name: `Asekuracyjne zmiekczenia / hedging (${rhetoricMetrics.hedgingCount}x)`,
+        name: `Asekuracyjne zmiękczenia (${rhetoricMetrics.hedgingCount}x)`,
         count: rhetoricMetrics.hedgingCount,
         businessImpact: 'Osłabia autorytet rekomendacji i wydłuża dojście do decyzji.',
         weeklyRule: 'Zaczynaj każdą odpowiedź od tezy lub rekomendacji bez słów „może/chyba/w sumie”.'
@@ -430,7 +431,7 @@ export function buildLocalCoachDraft({
     const verdict = diff >= 0.25 ? 'Poprawa' : (diff <= -0.25 ? 'Regres' : 'Bez zmian');
     rawCont = {
       previousFocus: prevFocus,
-      observedOnThisMeeting: `Porównanie z poprzednim raportem (${prevScore || 'n/a'} -> ${execOverall}/5 · hedging: ${rhetoricMetrics.hedgingPer100Words}/100 słów).`,
+      observedOnThisMeeting: `Porównanie z poprzednim raportem (${prevScore || 'n/a'} -> ${execOverall}/5 · wypełniacze: ${rhetoricMetrics.hedgingPer100Words}/100 słów).`,
       verdict
     };
   }
@@ -438,9 +439,11 @@ export function buildLocalCoachDraft({
   const maxTurnMs = turns.reduce((mx, t) => Math.max(mx, Number(t?.startMs || 0)), 0);
   const effectiveMeetingDurationMs = Math.max(Number(durationMs) || 0, maxTurnMs > 0 ? maxTurnMs + 60_000 : 0);
 
+  const isSimulation = aiProvider === 'mock_offline' || Boolean(rawAiReport?.isSimulation);
   const audioIsPoor = effectiveAudioMode && acousticMetrics?.qualityGrade === 'poor';
-  const voiceDiction = effectiveAudioMode
-    ? clampRubricScore(aiVoice?.subjectiveObservations?.dictionScore)
+  const rawVoiceSubj = aiVoice?.subjectiveObservations || null;
+  const voiceDiction = effectiveAudioMode && rawVoiceSubj?.dictionScore !== null && rawVoiceSubj?.dictionScore !== undefined
+    ? clampRubricScore(rawVoiceSubj.dictionScore)
     : null;
 
   const aiPolish = rawAiReport?.polishCoach || null;
@@ -501,6 +504,7 @@ export function buildLocalCoachDraft({
     generatedAtUtc: new Date().toISOString(),
     meetingId,
     profileId,
+    isSimulation,
     analysisMode: effectiveAudioMode ? mode : (mode === 'pdf_only' ? 'pdf_only' : 'text_only'),
     rubricScale: '1-5_anchored',
     calibratedZeroToHundredReady: false,
@@ -568,9 +572,15 @@ export function buildLocalCoachDraft({
           },
           subjectiveObservations: {
             dictionScore: voiceDiction,
-            intonationScore: clampRubricScore(aiVoice?.subjectiveObservations?.intonationScore),
-            sentenceEndingsQualityScore: clampRubricScore(aiVoice?.subjectiveObservations?.sentenceEndingsQualityScore),
-            timbreScore: audioIsPoor ? null : clampRubricScore(aiVoice?.subjectiveObservations?.timbreScore),
+            intonationScore: rawVoiceSubj?.intonationScore !== null && rawVoiceSubj?.intonationScore !== undefined
+              ? clampRubricScore(rawVoiceSubj.intonationScore)
+              : null,
+            sentenceEndingsQualityScore: rawVoiceSubj?.sentenceEndingsQualityScore !== null && rawVoiceSubj?.sentenceEndingsQualityScore !== undefined
+              ? clampRubricScore(rawVoiceSubj.sentenceEndingsQualityScore)
+              : null,
+            timbreScore: audioIsPoor || rawVoiceSubj?.timbreScore === null || rawVoiceSubj?.timbreScore === undefined
+              ? null
+              : clampRubricScore(rawVoiceSubj.timbreScore),
             timbreSummary: audioIsPoor
               ? 'Jakość toru audio (SNR/kliping) jest niewystarczająca do rzetelnej oceny barwy i rezonansu — powtórz nagranie w cichszym otoczeniu.'
               : (aiVoice?.subjectiveObservations?.timbreSummary || Number.isFinite(acousticMetrics?.warmthLowBandRatio))

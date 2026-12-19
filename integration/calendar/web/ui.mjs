@@ -1,5 +1,9 @@
 import {dayOf,timeOf,today,plus,monday,month,range,monthGrid,format,filterRows,meetingAssignment} from './dates.mjs';
+import {icon} from './icons.mjs';
 const $=id=>document.getElementById(id);
+for (const node of document.querySelectorAll('[data-icon]')) {
+  if (!node.querySelector('svg')) node.prepend(icon(node.dataset.icon));
+}
 const token=location.hash.slice(1) || sessionStorage.getItem('ff-session');
 if(token) sessionStorage.setItem('ff-session',token);
 const isEmbedded = location.search.includes('embedded=1') || sessionStorage.getItem('ff-embedded') === '1';
@@ -30,8 +34,9 @@ function filtered(){return filterRows(rows,p.filters,matches);}
 function onDay(d,list=filtered()){return list.filter(r=>dayOf(r.start)===d);}
 function updateStatus(){
   $('refresh').disabled=!!status.syncing;
+  const isSetupHint=status.error==='notion_token_required';
   const last=status.lastSync?'Ostatnia synchronizacja '+new Date(status.lastSync).toLocaleString('pl-PL'):'Oczekiwanie na pierwszą synchronizację';
-  $('status').dataset.error=String(Boolean(status.error&&!status.syncing));
+  $('status').dataset.error=String(Boolean(status.error&&!status.syncing&&!isSetupHint));
   $('status').textContent=status.syncing?'Synchronizacja z Notion…':(status.error?(messages[status.error]||status.error)+' · ':'')+last;
 }
 function renderFilters(){
@@ -79,6 +84,14 @@ function render(){
   $('theme').textContent=p.theme==='dark'?'Motyw: ciemny · przełącz na jasny':'Motyw: jasny · przełącz na ciemny';
   document.querySelectorAll('[data-mode]').forEach(b=>{b.classList.toggle('active',b.dataset.mode===p.mode);b.setAttribute('aria-pressed',String(b.dataset.mode===p.mode));});
   const list=filtered(),c=$('canvas');c.replaceChildren();
+  if(!rows.length && status.error==='notion_token_required'){
+    const onboard=el('div','','onboarding-card');
+    onboard.append(
+      el('strong','Połącz spotkania z Notion, aby wypełnić kalendarz'),
+      el('p','Otwórz w głównym oknie FF Assistant zakładkę Wiedza → Źródła i bezpieczeństwo i dodaj token integracji Notion. Po zapisaniu kliknij Odśwież.','muted')
+    );
+    c.append(onboard);
+  }
   const week=p.mode==='week',isList=p.mode==='list';for(const id of ['prev','next','today'])$(id).hidden=isList;
   const period=range(p.day,week?'week':'month');
   $('period').textContent=isList?'Wszystkie spotkania':week?format(period[0],{day:'numeric',month:'short'})+' – '+format(period[1],{day:'numeric',month:'short',year:'numeric'}):format(p.day,{month:'long',year:'numeric'});
@@ -149,7 +162,7 @@ function aiDialog(ids){
   const send=btn('Wyślij do OpenAI',async()=>{send.disabled=true;const wanted=resolveIds();result.replaceChildren(el('p','Odczyt źródeł i analiza…'));
     try{const r=await api('analyze',{ids:wanted,question:q.value,transcript:include.checked});result.replaceChildren(el('p',r.answer,'bodytext'));if(r.shortened)result.append(el('p','Skrócone materiały źródłowe: '+r.shortened,'muted'));r.sources.forEach((s,i)=>{const div=el('div');div.append(link('['+(i+1)+'] '+s.title,s.url));result.append(div);});}
     catch(e){result.textContent=explain(e);}finally{send.disabled=false;}},'accent');
-  function describe(){const list=resolveIds();total.textContent='Do OpenAI trafią fragmenty z '+list.length+' spotkań. '+(list.length<=3?rows.filter(m=>list.includes(m.id)).map(m=>m.title).join(' · '):'');send.disabled=!list.length;}
+  function describe(){const list=resolveIds();const overCap=list.length>125;total.textContent=overCap?'Wybrano '+list.length+' spotkań — przekracza limit pojedynczego zapytania (zawęź filtry lub okres).':'Do OpenAI trafią fragmenty z '+list.length+' spotkań (limit 11 300 zn., szacowany maks. koszt: <= $0.01 USD, model gpt-5.4-mini). '+(list.length<=3?rows.filter(m=>list.includes(m.id)).map(m=>m.title).join(' · '):'');send.disabled=!list.length||overCap;}
   scope.onchange=describe;describe();out.append(send,result);
 }
 function indexDialog(){const out=dialog('Indeksowanie treści'),list=filtered();out.append(el('p','Pobierz z Notion notatki i dostępne transkrypcje dla '+list.length+' spotkań po filtrach. Zapisany tekst będzie dostępny w wyszukiwarce offline.'));
@@ -172,7 +185,7 @@ $('close').onclick=()=>{closePanel();$('canvas').focus();};
 function appendBullet(parent,txt,url=''){const li=el('div','','bodytext');li.style.margin='4px 0';li.append(document.createTextNode('• '+txt+' '));if(url)li.append(link('Notion ↗',url));parent.append(li);}
 
 async function briefDialog({client='',project='',meetingTitle=''}={}){
-  const out=dialog('Brief przed spotkaniem (FF-179)');
+  const out=dialog('Brief przed spotkaniem');
   const pick=el('select');
   const clients=[...new Set(rows.map(r=>r.client).filter(c=>c && !/nie ustalono|do sprawdzenia/i.test(c)))].sort((a,b)=>a.localeCompare(b,'pl'));
   fillSelect(pick,[['','Auto / Wybierz klienta'],...clients.map(c=>[c,c])],client);
@@ -203,7 +216,7 @@ async function briefDialog({client='',project='',meetingTitle=''}={}){
 }
 
 async function productivityDialog(row){
-  const out=dialog('Produktywność spotkania (FF-188..193)');
+  const out=dialog('Produktywność spotkania');
   const speakerInp=el('input');speakerInp.placeholder='Np. Iwo (dla EN Coach i Moich zobowiązań)';
   const langSel=el('select');fillSelect(langSel,[['pl','Polski (follow-up)'],['en','English (follow-up)']],'pl');
   const runBtn=btn('Przelicz offline',()=>run(),'accent');
@@ -225,10 +238,10 @@ async function productivityDialog(row){
       body.append(btn('Kopiuj szkic maila',async()=>{try{await navigator.clipboard.writeText(mail.value);toast('Skopiowano szkic maila');}catch{toast('Schowek niedostępny');}}));
       body.append(el('h4','Proponowany diff Notion (wymaga akceptacji)'));
       r.followUp.notionUpdates.forEach(u=>{const lbl=el('label');const cb=el('input');cb.type='checkbox';lbl.append(cb,document.createTextNode(' '+u.section));body.append(lbl,el('pre',u.diffMarkdown,'bodytext'));});
-      body.append(el('h4','EN Coach (FF-192)'));
+      body.append(el('h4','Komunikacja angielska (EN Coach)'));
       body.append(el('p',r.english.summaryPl,'muted'));
       r.english.findings.forEach(f=>appendBullet(body,f.category+': "'+f.original+'" -> "'+f.improved+'" ('+f.explanationPl+')'));
-      body.append(el('h4','Ocena spotkania (FF-193) · średnia: '+(r.performance.averageScore??'brak danych')));
+      body.append(el('h4','Ocena spotkania · średnia: '+(r.performance.averageScore??'brak danych')));
       Object.entries(r.performance.rubric).forEach(([k,v])=>appendBullet(body,k+': '+(v.score??'brak danych')+'/5 — '+v.note));
     }catch(e){body.replaceChildren(el('p',explain(e)));}finally{runBtn.disabled=false;}
   }
@@ -236,7 +249,7 @@ async function productivityDialog(row){
 }
 
 async function weeklyDialog(){
-  const out=dialog('Brief i Raport tygodniowy (FF-179 / FF-189 / FF-193)');
+  const out=dialog('Brief i Raport tygodniowy');
   const cPick=el('select');
   const clients=[...new Set(rows.map(r=>r.client).filter(c=>c && !/nie ustalono|do sprawdzenia/i.test(c)))].sort((a,b)=>a.localeCompare(b,'pl'));
   fillSelect(cPick,[['','Wszyscy / wg filtrów'],...clients.map(c=>[c,c])],p.filters.client||'');

@@ -108,7 +108,7 @@ try {
     Assert-Layout ($scroll.VerticalOffset -le 1 -and -not $surface.Controls.PreviewCard.IsVisible) 'Cancelled preview must stay hidden without scrolling.'
     # UI audit quick wins: every window carries the brand icon; pause and mute have their own session pill.
     Assert-Layout ($null -ne $window.Icon) 'Every WPF window should carry the brand icon.'
-    $plain = [Windows.Markup.XamlReader]::Parse('<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Width="200" Height="80" ShowInTaskbar="False" WindowStartupLocation="Manual" Left="-4000"/>')
+    $plain = [Windows.Markup.XamlReader]::Parse('<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Width="200" Height="80" ShowActivated="False" ShowInTaskbar="False" WindowStartupLocation="Manual" Left="-4000"/>')
     try { $plain.Show(); $plain.Dispatcher.Invoke([Action]{}, [Windows.Threading.DispatcherPriority]::ContextIdle); Assert-Layout ($null -ne $plain.Icon) 'A plain dialog without its own Loaded handler should also carry the brand icon.' } finally { $plain.Close() }
     $connText = $root.FindName('ConnText')
     Assert-Layout ($connText.Text -eq 'Sesja trwa') "Connected idle pill expected, got '$($connText.Text)'."

@@ -42,6 +42,7 @@ export const ICONS = {
   pause: {d: 'M4 3H6.5V12H4Z M8.5 3H11V12H8.5Z', fill: true},
   record: {d: 'M7.5 3.5A4 4 0 1 1 7.5 11.5A4 4 0 1 1 7.5 3.5Z', fill: true},
   warning: {d: 'M7.5 2L13.5 12.5H1.5Z M7.5 6V9 M7.5 10.8V11', fill: false},
+  globe: {d: 'M7.5 1.8A5.7 5.7 0 1 1 7.5 13.2A5.7 5.7 0 1 1 7.5 1.8Z M1.8 7.5H13.2 M7.5 1.8C9.3 3.4 9.3 11.6 7.5 13.2 M7.5 1.8C5.7 3.4 5.7 11.6 7.5 13.2', fill: false},
 };
 
 const SVG = 'http://www.w3.org/2000/svg';

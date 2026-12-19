@@ -824,7 +824,8 @@ export class CoachOrchestrator {
       rawAiReport: activeProvider.providerName === 'mock_offline' ? null : (aiResult?.rawReport || null),
       hasAudio: Boolean(audioMeta),
       pronunciationProfile,
-      previousReport
+      previousReport,
+      aiProvider: aiResult?.provider || activeProvider?.providerName || null
     });
 
     validatedReport.analysisProvider = activeProvider.providerName;

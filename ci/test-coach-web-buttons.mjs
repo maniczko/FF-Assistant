@@ -251,8 +251,8 @@ try {
   assert.equal(report.themeRestored, 'dark', 'Expected second themeToggle click to restore dark');
   assert.equal(report.nativeAudioControlsCount, 0, 'Native <audio controls> element must not be visible');
   // R2-1 / R2-2: the app's SVG icons instead of emoji and glyphs; views fade in.
-  assert.equal(report.navSvgIcons, 9, `Expected 9 SVG navigation icons, got ${report.navSvgIcons}`);
-  assert.deepEqual(report.navTextIcons, ['EN', 'PL'], 'Only the language codes stay text');
+  assert.equal(report.navSvgIcons, 11, `Expected 11 SVG navigation icons, got ${report.navSvgIcons}`);
+  assert.deepEqual(report.navTextIcons, [], 'All navigation items use SVG icons');
   assert.equal(report.themeToggleIcon, 'sun|Jasny', 'Theme toggle shows the sun icon, not an emoji');
   assert.equal(report.backLinkIcon, 'prev', 'Back link shows the arrow icon');
   assert.deepEqual(report.glyphLabels, [], `Labels still start with a glyph: ${report.glyphLabels.join('; ')}`);
