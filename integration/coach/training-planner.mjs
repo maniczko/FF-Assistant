@@ -189,6 +189,12 @@ export class TrainingPlanner {
         prompt: report.postMeetingSummary.nextDayDrill,
         referenceAnswer: ds.referenceExcerpt || null,
         passCriteria: ds.passCriteria || 'Czas <= 35 s · tempo 130–155 WPM · min. 2 pauzy >= 600 ms.',
+        validationRules: ds.passCriteria ? null : [
+          { metric: 'durationSec', operator: 'max', value: 35 },
+          { metric: 'paceWpm', operator: 'min', value: 130 },
+          { metric: 'paceWpm', operator: 'max', value: 155 },
+          { metric: 'pauseCount600ms', operator: 'min', value: 2 }
+        ],
         targetDurationSec: Number(ds.targetDurationSec || 35),
         referenceExcerpt: ds.referenceExcerpt || null,
         sourceReportId: report.reportId
@@ -210,7 +216,7 @@ export class TrainingPlanner {
       candidateCards.push({
         category: 'diction',
         estimatedMinutes: 4,
-        prompt: 'Speak a 30-second executive status update keeping pauses >= 350ms before numbers.',
+        prompt: 'Speak a 30-second executive status update keeping pauses >= 600ms before numbers.',
         passCriteria: 'Zero zaników końcówek dB, tempo 130–155 WPM, pauzy >= 600 ms.',
         targetDurationSec: 30,
         referenceExcerpt: null,
@@ -245,6 +251,7 @@ export class TrainingPlanner {
         prompt: cand.prompt,
         referenceAnswer: cand.referenceAnswer || null,
         passCriteria: cand.passCriteria || null,
+        validationRules: cand.validationRules || null,
         targetDurationSec: cand.targetDurationSec || null,
         referenceExcerpt: cand.referenceExcerpt || null,
         sourceReportId: cand.sourceReportId || null,
