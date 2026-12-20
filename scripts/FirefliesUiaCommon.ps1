@@ -319,28 +319,64 @@ function Find-FfSurfaceBucketed {
 }
 
 function Test-FfActiveRecording {
-    param([int[]]$ProcessIds, [string]$ExpectedRecordingId = '', [string]$WindowId = '')
+    param(
+        [int[]]$ProcessIds,
+        [string]$ExpectedRecordingId = '',
+        [string]$WindowId = '',
+        [switch]$AllowDockedV2,
+        [string]$ExpectedMeetingHint = ''
+    )
     if (!$ProcessIds.Count) { return @{ ok = $false; code = 'fireflies_not_running' } }
     $windows = @(Get-FfLiveAssistWindows -ProcessIds $ProcessIds -WindowId $WindowId)
     if ($WindowId -and !$windows.Count) { return @{ ok = $false; code = 'target_gone' } }
     if (!$windows.Count) { return @{ ok = $false; code = 'no_active_recording' } }
     if ($windows.Count -gt 1) { return @{ ok = $false; code = 'multiple_windows' } }
     $stops = $null
+    $recStops = $null
     $stopAct = $script:FfStopCacheReq.Activate()
     try {
         $stops = @($windows[0].FindAll($script:FfScope::Descendants, $script:FfStopBtnCond))
         if (!$stops.Count) {
-            $stops = @($windows[0].FindAll($script:FfScope::Descendants, $script:FfRecordingBtnCond))
+            $recStops = @($windows[0].FindAll($script:FfScope::Descendants, $script:FfRecordingBtnCond))
         }
     } finally { $stopAct.Dispose() }
-    if (!$stops.Count) { return @{ ok = $false; code = 'no_active_recording' } }
-    if ($stops.Count -gt 1) { return @{ ok = $false; code = 'multiple_controls' } }
-    if (-not [bool]$stops[0].Cached.IsEnabled) { return @{ ok = $false; code = 'no_active_recording' } }
-    $rid = Get-FfRuntimeId $stops[0]
-    if ($ExpectedRecordingId -and $rid -ne $ExpectedRecordingId) {
-        return @{ ok = $false; code = 'source_changed' }
+    if ($stops -and $stops.Count -gt 0) {
+        if ($stops.Count -gt 1) { return @{ ok = $false; code = 'multiple_controls' } }
+        if (-not [bool]$stops[0].Cached.IsEnabled) { return @{ ok = $false; code = 'no_active_recording' } }
+        $rid = Get-FfRuntimeId $stops[0]
+        if ($ExpectedRecordingId -and $rid -ne $ExpectedRecordingId) {
+            return @{ ok = $false; code = 'source_changed' }
+        }
+        return @{ ok = $true; code = $null; windowId = (Get-FfRuntimeId $windows[0]); recordingId = $rid }
     }
-    return @{ ok = $true; code = $null; windowId = (Get-FfRuntimeId $windows[0]); recordingId = $rid }
+    if ($recStops -and $recStops.Count -gt 0) {
+        if ($recStops.Count -gt 1) { return @{ ok = $false; code = 'multiple_controls' } }
+        if (-not [bool]$recStops[0].Cached.IsEnabled) { return @{ ok = $false; code = 'no_active_recording' } }
+        $rid = Get-FfRuntimeId $recStops[0]
+        if ($AllowDockedV2) {
+            if ($ExpectedMeetingHint) {
+                $curHint = Get-FfExplicitMeetingIdHint -Window $windows[0]
+                if ($curHint -and $curHint -ne $ExpectedMeetingHint) {
+                    return @{ ok = $false; code = 'source_changed' }
+                }
+            }
+            return @{ ok = $true; code = $null; windowId = (Get-FfRuntimeId $windows[0]); recordingId = $rid }
+        }
+        if ($ExpectedRecordingId -and $rid -ne $ExpectedRecordingId) {
+            return @{ ok = $false; code = 'source_changed' }
+        }
+        return @{ ok = $true; code = $null; windowId = (Get-FfRuntimeId $windows[0]); recordingId = $rid }
+    }
+    if ($AllowDockedV2 -and (Test-FfDockedOpenFirefliesPill -Window $windows[0]) -and -not (Test-FfPausedRecording -Window $windows[0])) {
+        if ($ExpectedMeetingHint) {
+            $curHint = Get-FfExplicitMeetingIdHint -Window $windows[0]
+            if ($curHint -and $curHint -ne $ExpectedMeetingHint) {
+                return @{ ok = $false; code = 'source_changed' }
+            }
+        }
+        return @{ ok = $true; code = $null; windowId = (Get-FfRuntimeId $windows[0]); recordingId = 'docked:open_fireflies' }
+    }
+    return @{ ok = $false; code = 'no_active_recording' }
 }
 
 function Get-FfProcessIds {

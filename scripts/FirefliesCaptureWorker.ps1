@@ -75,6 +75,9 @@ function Wait-FfPanel {
 }
 
 $script:FfLastVerifyWindowId = ''
+$script:FfLastCaptureSourceId = ''
+$script:FfLastCaptureIsV2 = $false
+$script:FfLastCaptureMeetingHint = ''
 
 function Get-FfLockedTranscriptObservation {
     param($Target, $ObsCount = $null, [int[]]$ProcessIds = $null)
@@ -311,6 +314,9 @@ function Invoke-FfCapture {
             $frame.ok = $true; $frame.sourceId = [string]$read.sourceId
             $meetingHint = Get-FfExplicitMeetingIdHint -Window $current.window -CacheKey ($target.windowId + '|' + $target.recordingId)
             if ($meetingHint) { $frame.meetingHint = $meetingHint }
+            $script:FfLastCaptureSourceId = [string]$frame.sourceId
+            $script:FfLastCaptureIsV2 = ($readerUsed -eq 'v2' -or [string]$current.stop.Current.Name -eq 'Recording')
+            $script:FfLastCaptureMeetingHint = [string]$meetingHint
         } elseif ([string]$Request.clipboard -eq 'text-only' -and -not $copyIsDisabledEmpty -and $v1Code -ne 'no_active_recording' -and
             ([string]$read.diag -like 'v2:empty,*' -or [string]$read.diag -eq 'v2:too_long')) {
             # Controlled opt-in Copy fallback only when UIA confirmed an active textless/too-long Transcript surface.
@@ -328,6 +334,9 @@ function Invoke-FfCapture {
             $frame.ok = $true; $frame.sourceId = [string]$target.recordingId; $frame.clipboardText = $clip.clipboardText
             $meetingHint = Get-FfExplicitMeetingIdHint -Window $current.window -CacheKey ($target.windowId + '|' + $target.recordingId)
             if ($meetingHint) { $frame.meetingHint = $meetingHint }
+            $script:FfLastCaptureSourceId = [string]$frame.sourceId
+            $script:FfLastCaptureIsV2 = ([string]$current.stop.Current.Name -eq 'Recording')
+            $script:FfLastCaptureMeetingHint = [string]$meetingHint
         } else {
             Stop-FfStep $read.code
         }
@@ -434,10 +443,11 @@ function Invoke-FfVerify {
     try {
         $ids = @(Get-FfProcessIds)
         $expectedId = [string]$Request.sourceId
-        $chk = Test-FfActiveRecording -ProcessIds $ids -ExpectedRecordingId $expectedId -WindowId $script:FfLastVerifyWindowId
+        $allowV2 = ($script:FfLastCaptureIsV2 -and $expectedId -and $expectedId -eq $script:FfLastCaptureSourceId)
+        $chk = Test-FfActiveRecording -ProcessIds $ids -ExpectedRecordingId $expectedId -WindowId $script:FfLastVerifyWindowId -AllowDockedV2:$allowV2 -ExpectedMeetingHint $script:FfLastCaptureMeetingHint
         if (!$chk.ok -and $chk.code -eq 'target_gone' -and $script:FfLastVerifyWindowId) {
             $script:FfLastVerifyWindowId = ''
-            $chk = Test-FfActiveRecording -ProcessIds $ids -ExpectedRecordingId $expectedId
+            $chk = Test-FfActiveRecording -ProcessIds $ids -ExpectedRecordingId $expectedId -AllowDockedV2:$allowV2 -ExpectedMeetingHint $script:FfLastCaptureMeetingHint
         }
         if ($chk.ok) {
             if ($chk.windowId) { $script:FfLastVerifyWindowId = [string]$chk.windowId }
