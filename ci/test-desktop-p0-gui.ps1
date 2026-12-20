@@ -27,6 +27,11 @@ function Wait-ForUi([scriptblock]$condition, [string]$step = '') {
 try {
     $form.Show()
     Register-FfLiveManualUi -Form $form -Status $status -Root $root -DesktopMode Demo -DesktopPreview $preview
+    # Opening and closing the read-only delta review must not commit a fragment.
+    $review1 = & $form.Tag.OpenDeltaReview -CurrentText 'First test fragment' -MeetingId 'test-meeting' -SourceVerified $true
+    try { if ($review1.Review.Status -ne 'FIRST_REQUIRES_REVIEW') { throw 'Unexpected first review status.' } } finally { $review1.Window.Close() }
+    $review2 = & $form.Tag.OpenDeltaReview -CurrentText 'First test fragment' -MeetingId 'test-meeting' -SourceVerified $true
+    try { if ($review2.Review.Status -ne 'FIRST_REQUIRES_REVIEW') { throw 'Opening review committed an unapproved fragment.' } } finally { $review2.Window.Close() }
     $start = $form.Controls.Find('FfLiveStartButton',$true)[0]
     $hint = $form.Controls.Find('FfLiveHintButton',$true)[0]
     $approve = $form.Controls.Find('FfDesktopApprove',$true)[0]

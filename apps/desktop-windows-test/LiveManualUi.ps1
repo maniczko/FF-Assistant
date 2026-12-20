@@ -1109,6 +1109,20 @@ public static class FfStdoutWakeup {
     $state.MouseHook = $mouseHook
     $poll = New-Object Windows.Forms.Timer
     $poll.Interval = 100
+    # Prune on startup and periodically while the assistant is running. Nothing
+    # is scheduled while it is closed; the next start catches up.
+    $historyRetentionTimer = New-Object Windows.Forms.Timer
+    $historyRetentionTimer.Interval = 5000
+    $historyRetentionTimer.Add_Tick({
+        $historyRetentionTimer.Interval = 3600000
+        try {
+            if (Get-Command Get-FfLocalHistoryEntries -CommandType Function -ErrorAction SilentlyContinue) {
+                $historyPaths = Get-FfLocalHistoryPaths -BaseDir $state.LocalHistoryDir
+                [void](Get-FfLocalHistoryEntries -DataPath $historyPaths.DataPath -SettingsPath $historyPaths.SettingsPath)
+            }
+        } catch { }
+    }.GetNewClosure())
+    $historyRetentionTimer.Start()
 
     $finishTrace = {
         param([string]$id, [string]$outcome, $timing, $atArrival, $atPresent)
@@ -4712,9 +4726,7 @@ public static class FfStdoutWakeup {
         if (-not (Get-Command Get-FirefliesDeltaReview -CommandType Function -ErrorAction SilentlyContinue)) { return $null }
         $txt = if (-not [string]::IsNullOrEmpty($CurrentText)) { $CurrentText } else { [string]$state.FullCapturedPreview }
         $rev = Get-FirefliesDeltaReview -CurrentText $txt -MeetingId $MeetingId -PreviousState $state.LastCommittedDeltaState -SourceVerified $SourceVerified
-        if ($rev.Status -in @('FIRST_REQUIRES_REVIEW','NEW_REQUIRES_REVIEW','NO_NEW_TEXT')) {
-            $state.LastCommittedDeltaState = [pscustomobject]@{ MeetingId = $MeetingId; Transcript = $txt }
-        }
+        # A read-only comparison is not approval or successful processing.
         return [pscustomobject]@{ Review = $rev; Window = (New-FirefliesDeltaReviewWindow -Review $rev) }
     }.GetNewClosure()
     $Form.Tag.OpenQualityDashboard = {
@@ -6002,6 +6014,8 @@ public static class FfStdoutWakeup {
     $Form.Add_FormClosed({
         if ($state.UnifiedEditor) { & $state.UnifiedEditor.Dispose }
         $state.Closing = $true
+        $historyRetentionTimer.Stop()
+        $historyRetentionTimer.Dispose()
         $autoQuestionsTimer.Stop()
         $autoQuestionsTimer.Dispose()
         $state.AutoQuestionsTimer = $null
