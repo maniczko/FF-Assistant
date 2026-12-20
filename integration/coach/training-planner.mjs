@@ -195,7 +195,7 @@ export class TrainingPlanner {
         estimatedMinutes: 5,
         prompt: report.postMeetingSummary.nextDayDrill,
         referenceAnswer: ds.referenceExcerpt || null,
-        passCriteria: ds.passCriteria || 'Czas <= 35 s  tempo 130-155 WPM  min. 2 pauzy >= 600 ms.',
+        passCriteria: ds.passCriteria || 'Czas <= 35 s · tempo 130–155 WPM · min. 2 pauzy >= 600 ms.',
         validationRules: ds.passCriteria ? null : [
           { metric: 'durationSec', operator: 'max', value: 35 },
           { metric: 'paceWpm', operator: 'min', value: 130 },
@@ -213,7 +213,7 @@ export class TrainingPlanner {
         estimatedMinutes: 4,
         prompt: item.drillExercise || `Rewrite to Executive English: "${item.originalUtterance}"`,
         referenceAnswer: item.executiveVersion || item.correctedVersion,
-        passCriteria: 'Wypowiedz bez b��du kolokacji i zatrzymaj g�os w d�� na ostatnim s�owie.',
+        passCriteria: 'Wypowiedz bez błędu kolokacji i zatrzymaj głos w dół na ostatnim słowie.',
         targetDurationSec: 25,
         referenceExcerpt: item.executiveVersion || item.correctedVersion,
         sourceReportId: report.reportId
@@ -223,8 +223,8 @@ export class TrainingPlanner {
       candidateCards.push({
         category: 'diction',
         estimatedMinutes: 4,
-        prompt: 'Przedstaw 30-sekundow� informacj� o stanie projektu, robi�c pauz� co najmniej 600 ms przed liczbami.',
-        passCriteria: 'Zero zanik�w ko�c�wek dB, tempo 130-155 WPM, pauzy >= 600 ms.',
+        prompt: 'Przedstaw 30-sekundową informację o stanie projektu, robiąc pauzę co najmniej 600 ms przed liczbami.',
+        passCriteria: 'Zero zaników końcówek dB, tempo 130–155 WPM, pauzy >= 600 ms.',
         targetDurationSec: 30,
         referenceExcerpt: null,
         sourceReportId: report.reportId
@@ -380,4 +380,3 @@ export class TrainingPlanner {
     return this._loadDeck(profileId).benchmarks || [];
   }
 }
-
