@@ -3137,7 +3137,7 @@ function global:Show-FfWpfQualityDashboardDialog {
     $histTb = $win.FindName('QdHistoryInfo')
     $closeBtn = $win.FindName('QdCloseBtn')
 
-    $histLabelOn = 'Historia DPAPI: wl' + [char]0x0105 + 'czona (retencja ' + $LocalHistoryRetentionDays + ' dni)'
+    $histLabelOn = 'Historia lokalna: w' + [char]0x0142 + [char]0x0105 + 'czona (' + $LocalHistoryRetentionDays + ' dni; sprawdzanie po uruchomieniu i co godzin' + [char]0x0119 + ')'
     $histLabelOff = 'Historia lokalna: wy' + [char]0x0142 + [char]0x0105 + 'czona domy' + [char]0x015B + 'lnie'
     $histTb.Text = if ($LocalHistoryEnabled) { $histLabelOn } else { $histLabelOff }
 
@@ -3167,8 +3167,15 @@ function global:Show-FfWpfQualityDashboardDialog {
 
     $periodCb.Add_SelectionChanged({ & $refreshView }.GetNewClosure())
     $clearBtn.Add_Click({
-        if ($OnClearHistory) { [void](& $OnClearHistory) }
-        $histTb.Text = 'Usuni' + [char]0x0119 + 'to zapis lokalnej historii.'
+        $cleared = $false
+        try {
+            if ($OnClearHistory) { $cleared = ((& $OnClearHistory) -eq $true) }
+        } catch { $cleared = $false }
+        $histTb.Text = if ($cleared) {
+            'Usuni' + [char]0x0119 + 'to zapis lokalnej historii.'
+        } else {
+            'Nie potwierdzono usuni' + [char]0x0119 + 'cia. Historia mo' + [char]0x017C + 'e by' + [char]0x0107 + ' pusta lub niedost' + [char]0x0119 + 'pna.'
+        }
     }.GetNewClosure())
     $closeBtn.Add_Click({ $win.Close() }.GetNewClosure())
     $win.Add_PreviewKeyDown({ if ($_.Key -eq [System.Windows.Input.Key]::Escape) { $win.Close(); $_.Handled = $true } }.GetNewClosure())

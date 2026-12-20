@@ -1,9 +1,10 @@
 ﻿#requires -Version 5.1
 . (Join-Path (Split-Path -Parent $PSScriptRoot) 'apps\desktop-windows-test\ConversationState.ps1')
+Set-Item -Path 'Function:\global:Get-FirefliesDelta' -Value ${function:Get-FirefliesDelta}
 
 # Review only. A matching, independently verified meeting identity is required
 # before any earlier text is displayed. This function never advances state or sends data.
-function Get-FirefliesDeltaReview {
+function global:Get-FirefliesDeltaReview {
     param(
         [Parameter(Mandatory=$true)][AllowEmptyString()][string]$CurrentText,
         [Parameter(Mandatory=$true)][AllowEmptyString()][string]$MeetingId,
@@ -34,7 +35,7 @@ function Get-FirefliesDeltaReview {
 }
 
 # Read-only display; closing the dialog cannot approve or transmit a fragment.
-function New-FirefliesDeltaReviewWindow {
+function global:New-FirefliesDeltaReviewWindow {
     param([Parameter(Mandatory=$true)]$Review)
     $win = New-Object System.Windows.Window
     $win.Title='Porównanie fragmentów'; $win.Width=900; $win.Height=600; $win.MinWidth=500; $win.MinHeight=360
