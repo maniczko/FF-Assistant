@@ -373,4 +373,10 @@ test('Fireflies 2.1.2 Recording control, collapsed sidebar recovery, lazy Win32 
   assert.match(readerJs, /MAX_DIAG_LOG_LINES/);
   assert.match(ui, /obs:recording_paused/);
   assert.match(ui, /empty_copy_disabled/);
+  assert.match(common, /function Resolve-FfTabListScope\b/);
+  assert.match(common, /\$scopedTabs = Resolve-FfTabListScope -Window \$window -TranscriptElement \$transcript\[0\]/);
+  assert.match(common, /\$scopedTabs = Resolve-FfTabListScope -Window \$now\.window -TranscriptElement \$now\.transcript/);
+  assert.match(tokens, /search = \$search\[0\]/);
+  assert.match(tokens, /Get-FfAncestorChain \$surface\.search \$walker \$panel/);
+  assert.match(tokens, /\$visScrollers = @\(\$scrollers \| Where-Object/);
 });
