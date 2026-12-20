@@ -355,31 +355,49 @@ function global:New-FfUnifiedEditorView {
                     [void]$panel.Children.Add($sessionRail)
                 }
 
+                $audioScript = Join-Path $Root 'scripts\WpfAudioSettingsCard.ps1'
+                if ([IO.File]::Exists($audioScript)) {
+                    try {
+                        . $audioScript
+                        $audioCard = New-FfWpfAudioSettingsCard -Root $Root -SurfaceRoot $Surface.Root
+                        if ($null -ne $audioCard) { [void]$panel.Children.Add($audioCard) }
+                    } catch {}
+                }
+
                 $aboutBorder = New-Object Windows.Controls.Border
                 if ($cardStyle) { $aboutBorder.Style = $cardStyle }
                 $aboutBorder.Margin = [Windows.Thickness]::new(0, 12, 0, 0)
                 $aboutStack = New-Object Windows.Controls.StackPanel
                 $aboutTitle = New-Object Windows.Controls.TextBlock
-                $aboutTitle.Text = 'O aplikacji FF Assistant'
+                $aboutTitle.Text = 'O aplikacji FF Assistant i skr' + [char]0x00F3 + 'ty'
                 $aboutTitle.Foreground = New-FfWpfBrush '#14141C'
                 $aboutTitle.FontSize = 15
                 $aboutTitle.FontWeight = [Windows.FontWeights]::SemiBold
                 $aboutTitle.Margin = [Windows.Thickness]::new(0, 0, 0, 6)
                 $appVer = '0.8.3'
+                $buildSha = ''
                 try {
                     $bJsonPath = Join-Path $Root 'BUILD.json'
                     if ([IO.File]::Exists($bJsonPath)) {
                         $bObj = [IO.File]::ReadAllText($bJsonPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
                         if ($bObj.version) { $appVer = [string]$bObj.version }
+                        if ($bObj.commit) { $buildSha = ' (' + ([string]$bObj.commit).Substring(0, [Math]::Min(8, ([string]$bObj.commit).Length)) + ')' }
                     }
                 } catch {}
                 $aboutBody = New-Object Windows.Controls.TextBlock
-                $aboutBody.Text = ('Wersja: ' + $appVer + '  |  Ochrona danych: lokalne szyfrowanie DPAPI / AES-256-GCM oraz jawnokosztowy portfel OpenAI.')
+                $aboutBody.Text = ('Wersja: ' + $appVer + $buildSha + '  |  Ochrona danych: szyfrowanie DPAPI / AES-256-GCM oraz jawnokosztowy portfel OpenAI.')
                 $aboutBody.Foreground = New-FfWpfBrush '#55556A'
                 $aboutBody.FontSize = 12
                 $aboutBody.TextWrapping = [Windows.TextWrapping]::Wrap
+                $aboutBody.Margin = [Windows.Thickness]::new(0, 0, 0, 6)
+                $helpBody = New-Object Windows.Controls.TextBlock
+                $helpBody.Text = ('Skr' + [char]0x00F3 + 'ty: Ctrl+Alt+1..7 (polecenia), Ctrl+Alt+R (od' + [char]0x015B + 'wie' + [char]0x017C + ' transkrypcj' + [char]0x0119 + '), Ctrl+Alt+Q (zapytaj AI), Ctrl+Alt+K (kopiuj wynik), Ctrl+Alt+Shift+S/P/M (Stop audio / Pauza Live / Wycisz).')
+                $helpBody.Foreground = New-FfWpfBrush '#55556A'
+                $helpBody.FontSize = 12
+                $helpBody.TextWrapping = [Windows.TextWrapping]::Wrap
                 [void]$aboutStack.Children.Add($aboutTitle)
                 [void]$aboutStack.Children.Add($aboutBody)
+                [void]$aboutStack.Children.Add($helpBody)
                 $aboutBorder.Child = $aboutStack
                 [void]$panel.Children.Add($aboutBorder)
 

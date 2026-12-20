@@ -220,7 +220,7 @@ function global:ConvertTo-NormalizedFirefliesCommand {
     }
 }
 function global:Get-FirefliesCommandTemplates {
-    @(
+    $list = @(
         [pscustomobject]@{Id='popraw-pl';Name='Popraw PL';Prompt='Zredaguj treść po polsku, zachowując fakty, znaczenie, stopień stanowczości, negacje, liczby, nazwy, skróty i zobowiązania. Usuń błędy ortograficzne, gramatyczne i interpunkcyjne; nie rozbudowuj bez powodu i nie zmieniaj sensu zdań przeczących.';Shortcut='';Enabled=$false;Profile='extended';OutputMode='both';Language='pl';Style='plain';Length='standard';Role='neutral';Model='';ReasoningEffort='auto';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14;UseNotion=$false;NotionMode='auto';NotionLimit=5},
         [pscustomobject]@{Id='tlumacz-fr';Name='Tłumacz na francuski';Prompt='Przetłumacz źródło na naturalny francuski, dobierając poziom formalności do źródła. Zachowaj wszystkie nazwy produktów i firm, kwoty, daty, parametry techniczne, przeczenia i warunki; nie tłumacz kodów systemowych.';Shortcut='';Enabled=$false;Profile='extended';OutputMode='both';Language='fr';Style='plain';Length='standard';Role='neutral';Model='';ReasoningEffort='auto';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14;UseNotion=$false;NotionMode='auto';NotionLimit=5},
         [pscustomobject]@{Id='business-en';Name='Business English';Prompt='Przekształć tekst na naturalny business English (neutralny, profesjonalny ton). Zachowaj sens, liczby, terminy i stopień zobowiązań ("we might" to nie "we will", "not approved" pozostaje "not approved").';Shortcut='';Enabled=$false;Profile='extended';OutputMode='both';Language='en';Style='plain';Length='standard';Role='neutral';Model='';ReasoningEffort='auto';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14;UseNotion=$false;NotionMode='auto';NotionLimit=5},
@@ -234,6 +234,14 @@ function global:Get-FirefliesCommandTemplates {
         [pscustomobject]@{Id='template-next-step';Name='Ustal konkret';Prompt='Zaproponuj krótkie zdanie prowadzące do ustalenia następnego działania. Nie wymyślaj dat, kosztów ani właścicieli.';Shortcut='';Enabled=$false;Profile='short';OutputMode='widget';Language='auto';Style='plain';Length='brief';Role='auto';Model='';ReasoningEffort='auto';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14;UseNotion=$false;NotionMode='auto';NotionLimit=5}
         [pscustomobject]@{Id='template-translate-last-fr';Name='Ostatnie zdanie po francusku';Prompt='Na podstawie kontekstu przetłumacz na naturalny francuski wyłącznie ostatnie zdanie ostatniej wypowiedzi. Zachowaj znaczenie, liczby, nazwy własne i przeczenia. Nie dopowiadaj faktów. Zwróć wyłącznie tłumaczenie tego zdania.';Shortcut='';Enabled=$false;Profile='short';OutputMode='widget';Language='fr';Style='plain';Length='brief';Role='neutral';Model='';ReasoningEffort='auto';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14;UseNotion=$false;NotionMode='auto';NotionLimit=5}
     )
+    $execPath = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'scripts\ExecutiveCommandTemplates.ps1'
+    if (-not (Get-Command Get-FfExecutiveCommandTemplates -CommandType Function -ErrorAction SilentlyContinue) -and [IO.File]::Exists($execPath)) {
+        try { . $execPath } catch {}
+    }
+    if (Get-Command Get-FfExecutiveCommandTemplates -CommandType Function -ErrorAction SilentlyContinue) {
+        $list += @(Get-FfExecutiveCommandTemplates)
+    }
+    return $list
 }
 function global:Get-DefaultFirefliesCommands {
     @(
