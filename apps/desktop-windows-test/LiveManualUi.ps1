@@ -4712,9 +4712,7 @@ public static class FfStdoutWakeup {
         if (-not (Get-Command Get-FirefliesDeltaReview -CommandType Function -ErrorAction SilentlyContinue)) { return $null }
         $txt = if (-not [string]::IsNullOrEmpty($CurrentText)) { $CurrentText } else { [string]$state.FullCapturedPreview }
         $rev = Get-FirefliesDeltaReview -CurrentText $txt -MeetingId $MeetingId -PreviousState $state.LastCommittedDeltaState -SourceVerified $SourceVerified
-        if ($rev.Status -in @('FIRST_REQUIRES_REVIEW','NEW_REQUIRES_REVIEW','NO_NEW_TEXT')) {
-            $state.LastCommittedDeltaState = [pscustomobject]@{ MeetingId = $MeetingId; Transcript = $txt }
-        }
+        # A read-only comparison is not approval or successful processing.
         return [pscustomobject]@{ Review = $rev; Window = (New-FirefliesDeltaReviewWindow -Review $rev) }
     }.GetNewClosure()
     $Form.Tag.OpenQualityDashboard = {
