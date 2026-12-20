@@ -70,8 +70,9 @@ try {
             'true' { { return $true } }
             default { $null }
         }
-        $dialog = Show-FfWpfQualityDashboardDialog -Samples @() -OnClearHistory $clearCallback -PassThru
+        $dialog = Show-FfWpfQualityDashboardDialog -Samples @() -LocalHistoryEnabled $true -OnClearHistory $clearCallback -PassThru
         try {
+            if ($dialog.HistoryInfo.Text -notmatch 'przy kolejnym zapisie') { throw 'FF-062: retention cleanup timing is missing.' }
             $dialog.ClearHistoryBtn.RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Button]::ClickEvent)))
             if ($case -eq 'true') {
                 if ($dialog.HistoryInfo.Text -notmatch '^Usuni') { throw 'FF-062: successful deletion was not reported.' }
