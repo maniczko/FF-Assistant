@@ -1,7 +1,8 @@
 /** Windows wiring for the recoverable Fireflies desktop reader. No network, no secrets. */
 import {spawn} from 'node:child_process';
+import {appendFileSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
-import {join} from 'node:path';
+import {dirname, join} from 'node:path';
 import {createCaptureJournal, defaultJournalPath} from './capture-journal.mjs';
 import {createRecoverableReader} from './recoverable-reader.mjs';
 import {validateDesktopCapture} from './windows-text-reader.mjs';
@@ -9,6 +10,7 @@ import {validateDesktopCapture} from './windows-text-reader.mjs';
 const worker = fileURLToPath(new URL('../../scripts/FirefliesCaptureWorker.ps1', import.meta.url));
 const restorer = fileURLToPath(new URL('../../scripts/Restore-FirefliesState.ps1', import.meta.url));
 const openSurfaceScript = fileURLToPath(new URL('../../scripts/Open-FirefliesLiveSurface.ps1', import.meta.url));
+const MAX_DIAG_LOG_LINES = 200;
 
 /** Child processes never receive OpenAI, Fireflies, or Notion credentials. */
 export function workerEnvironment(env = process.env) {
@@ -19,13 +21,96 @@ export function workerEnvironment(env = process.env) {
   return copy;
 }
 
+function sanitizeStderr(raw) {
+  if (typeof raw !== 'string' || !raw.trim()) return '';
+  return raw
+    .replace(/[A-Za-z]:\\Users\\[^\\\r\n]+/gi, '<user>')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 400);
+}
+
+const ALLOW_CONTROLS = new Set(['Stop_recording','Recording','Resume','Open_Fireflies','Hide_Recording_continues','Show_meeting_controls','Transcript','AskFred','Show_transcript_and_AskFred','Hide_transcript_and_AskFred','Find_in_transcript','Copy','Copy_transcript','Search']);
+
+function sanitizeMeta(meta) {
+  if (!meta || typeof meta !== 'object') return null;
+  const pidCount = Number.isInteger(meta.pidCount) ? meta.pidCount : null;
+  const winCount = Number.isInteger(meta.winCount) ? meta.winCount : null;
+  const rawWins = Array.isArray(meta.windows) ? meta.windows.slice(0, 8) : [];
+  const windows = rawWins.map(w => {
+    const kind = w?.kind === 'Live Assist' || w?.kind === 'Fireflies.ai' ? w.kind : 'other';
+    const off = Boolean(w?.off);
+    const sz = typeof w?.sz === 'string' && /^\d{1,5}x\d{1,5}$/.test(w.sz) ? w.sz : '';
+    const controls = {};
+    if (w?.controls && typeof w.controls === 'object') {
+      for (const [k, v] of Object.entries(w.controls)) {
+        if (ALLOW_CONTROLS.has(k) && (v === 'on' || v === 'offscreen' || v === 'disabled')) {
+          controls[k] = v;
+        }
+      }
+    }
+    return {kind, off, sz, controls};
+  });
+  return {pidCount, winCount, windows};
+}
+
+function createDiagWriter(logPath) {
+  const path = typeof logPath === 'string' ? logPath.trim() : '';
+  if (!path) return () => {};
+  let writes = 0;
+  return entry => {
+    try {
+      mkdirSync(dirname(path), {recursive: true});
+      const safe = {
+        ts: new Date().toISOString(),
+        kind: typeof entry?.kind === 'string' ? entry.kind : 'event',
+        ok: Boolean(entry?.ok),
+        ...(entry?.code ? {code: String(entry.code)} : {}),
+        ...(entry?.diag ? {diag: String(entry.diag).slice(0, 300)} : {}),
+        ...(entry?.timing && typeof entry.timing === 'object' ? {timing: entry.timing} : {}),
+        ...(entry?.meta ? {meta: sanitizeMeta(entry.meta)} : {}),
+        ...(entry?.stderr ? {stderr: sanitizeStderr(entry.stderr)} : {})
+      };
+      appendFileSync(path, JSON.stringify(safe) + '\n', 'utf8');
+      writes++;
+      if (writes % 50 === 0) {
+        const lines = readFileSync(path, 'utf8').split(/\r?\n/).filter(Boolean);
+        if (lines.length > MAX_DIAG_LOG_LINES) {
+          writeFileSync(path, lines.slice(-MAX_DIAG_LOG_LINES).join('\n') + '\n', 'utf8');
+        }
+      }
+    } catch { /* logging must never interrupt capture */ }
+  };
+}
+
 export function createDesktopReader({env = process.env, spawnProcess = spawn, preserveUnrestored = false} = {}) {
   const executable = join(env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const childEnv = workerEnvironment(env);
-  const launch = file => spawnProcess(executable, ['-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-File', file],
-    {env: childEnv, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore']});
+  const writeDiag = createDiagWriter(env.FF_CAPTURE_DIAG_LOG);
+  let lastWorkerStderr = '';
+  const attachStderr = (p, onText) => {
+    try {
+      p?.stderr?.on?.('data', chunk => {
+        const s = String(chunk);
+        onText(s);
+      });
+    } catch {}
+  };
+  const launch = file => {
+    const p = spawnProcess(executable, ['-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-File', file],
+      {env: childEnv, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe']});
+    return p;
+  };
   const recoverable = createRecoverableReader({
-    spawnWorker: () => launch(worker),
+    spawnWorker: () => {
+      lastWorkerStderr = '';
+      const p = launch(worker);
+      attachStderr(p, chunk => {
+        if (lastWorkerStderr.length < 1024) lastWorkerStderr += chunk;
+      });
+      return p;
+    },
     spawnRestorer: () => launch(restorer),
     journal: createCaptureJournal({path: defaultJournalPath(env)}), preserveUnrestored,
     validate: data => validateDesktopCapture(data, { maxChars: 12000 }),
@@ -33,21 +118,38 @@ export function createDesktopReader({env = process.env, spawnProcess = spawn, pr
     allowClipboard: env.FF_P0_TECHNICAL !== '1' && env.FF_CAPTURE_CLIPBOARD_FALLBACK === '1',
     timeoutMs: 15000,
     graceMs: 3000,
-    restoreTimeoutMs: 8000
+    restoreTimeoutMs: 8000,
+    onTelemetry: info => {
+      if (info?.kind === 'verify' && info?.ok) return;
+      writeDiag({
+        ...info,
+        ...(!info?.ok && lastWorkerStderr ? {stderr: lastWorkerStderr} : {})
+      });
+    }
   });
 
-  function openLiveSurface({signal = null, timeoutMs = 6500} = {}) {
+  function openLiveSurface({signal = null, timeoutMs = 8000} = {}) {
     if (signal?.aborted) return Promise.resolve({ok: false, code: 'cancelled'});
+    const started = performance.now();
     return new Promise(resolve => {
       let settled = false;
       let stdout = '';
+      let stderr = '';
       let timer = null;
       let child = null;
-      const done = payload => {
+      const done = (payload, meta = null) => {
         if (settled) return;
         settled = true;
         if (timer) clearTimeout(timer);
         if (signal) signal.removeEventListener('abort', onAbort);
+        writeDiag({
+          kind: 'open_live',
+          ok: Boolean(payload?.ok),
+          code: payload?.code ?? null,
+          timing: {open_live_ms: Math.round((performance.now() - started) * 100) / 100},
+          meta,
+          stderr: payload?.ok ? '' : stderr
+        });
         resolve(payload);
       };
       const killChild = () => {
@@ -63,6 +165,9 @@ export function createDesktopReader({env = process.env, spawnProcess = spawn, pr
         return done({ok: false, code: 'open_failed'});
       }
       if (!child) return done({ok: false, code: 'open_failed'});
+      attachStderr(child, chunk => {
+        if (stderr.length < 1024) stderr += chunk;
+      });
       if (signal) signal.addEventListener('abort', onAbort, {once: true});
       timer = setTimeout(() => {
         killChild();
@@ -82,7 +187,7 @@ export function createDesktopReader({env = process.env, spawnProcess = spawn, pr
             return done({
               ok: parsed.ok,
               code: typeof parsed.code === 'string' && /^[a-z0-9_]+$/.test(parsed.code) ? parsed.code : null
-            });
+            }, parsed.meta ?? null);
           }
         } catch {}
         done({ok: false, code: 'open_failed'});

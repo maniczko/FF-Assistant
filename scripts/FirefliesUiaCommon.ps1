@@ -10,8 +10,9 @@
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 
-if (-not ('FfUiaCollapseWin32' -as [type])) {
-Add-Type @"
+function Initialize-FfCollapseWin32 {
+    if ('FfUiaCollapseWin32' -as [type]) { return }
+    Add-Type @"
 using System;
 using System.Text;
 using System.Runtime.InteropServices;
@@ -119,13 +120,15 @@ $script:FfScope = [System.Windows.Automation.TreeScope]
 $script:FfCT = [System.Windows.Automation.ControlType]
 $script:FfSurfaceCond = [System.Windows.Automation.OrCondition]::new([System.Windows.Automation.Condition[]]@(
     [System.Windows.Automation.PropertyCondition]::new($script:FfAE::NameProperty, 'Stop recording'),
+    [System.Windows.Automation.PropertyCondition]::new($script:FfAE::NameProperty, 'Recording'),
     [System.Windows.Automation.PropertyCondition]::new($script:FfAE::NameProperty, 'Transcript'),
     [System.Windows.Automation.PropertyCondition]::new($script:FfAE::NameProperty, 'Notes'),
     [System.Windows.Automation.PropertyCondition]::new($script:FfAE::NameProperty, 'Search'),
     [System.Windows.Automation.PropertyCondition]::new($script:FfAE::NameProperty, 'Copy'),
     [System.Windows.Automation.PropertyCondition]::new($script:FfAE::NameProperty, 'Copy transcript'),
     [System.Windows.Automation.PropertyCondition]::new($script:FfAE::NameProperty, 'Find in transcript'),
-    [System.Windows.Automation.PropertyCondition]::new($script:FfAE::NameProperty, 'Show transcript and AskFred')
+    [System.Windows.Automation.PropertyCondition]::new($script:FfAE::NameProperty, 'Show transcript and AskFred'),
+    [System.Windows.Automation.PropertyCondition]::new($script:FfAE::NameProperty, 'Hide transcript and AskFred')
 ))
 $script:FfLiveAssistCond = [System.Windows.Automation.PropertyCondition]::new($script:FfAE::NameProperty, 'Live Assist')
 $script:FfLiveWindowCond = [System.Windows.Automation.OrCondition]::new(
@@ -157,6 +160,28 @@ $script:FfStopEnabledCond = [System.Windows.Automation.AndCondition]::new([Syste
     [System.Windows.Automation.PropertyCondition]::new($script:FfAE::ControlTypeProperty, $script:FfCT::Button),
     [System.Windows.Automation.PropertyCondition]::new($script:FfAE::IsEnabledProperty, $true)
 ))
+$script:FfRecordingBtnCond = [System.Windows.Automation.AndCondition]::new(
+    [System.Windows.Automation.PropertyCondition]::new($script:FfAE::NameProperty, 'Recording'),
+    [System.Windows.Automation.PropertyCondition]::new($script:FfAE::ControlTypeProperty, $script:FfCT::Button)
+)
+$script:FfRecordingEnabledCond = [System.Windows.Automation.AndCondition]::new([System.Windows.Automation.Condition[]]@(
+    [System.Windows.Automation.PropertyCondition]::new($script:FfAE::NameProperty, 'Recording'),
+    [System.Windows.Automation.PropertyCondition]::new($script:FfAE::ControlTypeProperty, $script:FfCT::Button),
+    [System.Windows.Automation.PropertyCondition]::new($script:FfAE::IsEnabledProperty, $true)
+))
+$script:FfAnyStopEnabledCond = [System.Windows.Automation.OrCondition]::new(
+    $script:FfStopEnabledCond,
+    $script:FfRecordingEnabledCond
+)
+$script:FfResumeBtnCond = [System.Windows.Automation.AndCondition]::new([System.Windows.Automation.Condition[]]@(
+    [System.Windows.Automation.PropertyCondition]::new($script:FfAE::NameProperty, 'Resume'),
+    [System.Windows.Automation.PropertyCondition]::new($script:FfAE::ControlTypeProperty, $script:FfCT::Button),
+    [System.Windows.Automation.PropertyCondition]::new($script:FfAE::IsEnabledProperty, $true)
+))
+$script:FfGenNotesBtnCond = [System.Windows.Automation.AndCondition]::new(
+    [System.Windows.Automation.PropertyCondition]::new($script:FfAE::NameProperty, 'Generate Notes'),
+    [System.Windows.Automation.PropertyCondition]::new($script:FfAE::ControlTypeProperty, $script:FfCT::Button)
+)
 $script:FfMinVisCond = [System.Windows.Automation.AndCondition]::new([System.Windows.Automation.Condition[]]@(
     [System.Windows.Automation.PropertyCondition]::new($script:FfAE::NameProperty, 'Minimize'),
     [System.Windows.Automation.PropertyCondition]::new($script:FfAE::IsOffscreenProperty, $false),
@@ -203,6 +228,8 @@ function Resolve-FfSurfaceScanRoot {
         $walker = [System.Windows.Automation.TreeWalker]::RawViewWalker
         $stopEl = $Window.FindFirst($script:FfScope::Descendants, $script:FfStopEnabledCond)
         if ($null -eq $stopEl) { $stopEl = $Window.FindFirst($script:FfScope::Descendants, $script:FfStopBtnCond) }
+        if ($null -eq $stopEl) { $stopEl = $Window.FindFirst($script:FfScope::Descendants, $script:FfRecordingEnabledCond) }
+        if ($null -eq $stopEl) { $stopEl = $Window.FindFirst($script:FfScope::Descendants, $script:FfRecordingBtnCond) }
         if ($null -eq $stopEl) { return $Window }
         $doc = $stopEl
         while ($null -ne $doc -and $doc.Current.ControlType -ne $docType -and -not $doc.Equals($Window)) {
@@ -220,11 +247,13 @@ function Find-FfSurfaceBucketed {
     $tabType = $script:FfCT::TabItem
     $editType = $script:FfCT::Edit
     $stops = [Collections.Generic.List[object]]::new()
+    $recStops = [Collections.Generic.List[object]]::new()
     $transcript = [Collections.Generic.List[object]]::new()
     $notes = [Collections.Generic.List[object]]::new()
     $search = [Collections.Generic.List[object]]::new()
     $copy = [Collections.Generic.List[object]]::new()
     $showSidebar = [Collections.Generic.List[object]]::new()
+    $hideSidebar = [Collections.Generic.List[object]]::new()
     $found = $null
     $activation = $script:FfSurfaceCacheRequest.Activate()
     try { $found = $scanRoot.FindAll($script:FfScope::Descendants, $script:FfSurfaceCond) } finally { $activation.Dispose() }
@@ -235,6 +264,7 @@ function Find-FfSurfaceBucketed {
         $vis = ([bool]$el.Cached.IsEnabled -and $onScreen)
         switch ($name) {
             'Stop recording' { if ($ct -eq $buttonType) { [void]$stops.Add($el) } }
+            'Recording' { if ($ct -eq $buttonType) { [void]$recStops.Add($el) } }
             'Transcript' { if (($ct -eq $buttonType -or $ct -eq $tabType) -and $vis) { [void]$transcript.Add($el) } }
             'Notes' { if ([bool]$el.Cached.IsEnabled -and $null -ne (Get-FfToggle $el)) { [void]$notes.Add($el) } }
             'Search' { if ($ct -eq $buttonType -and $vis) { [void]$search.Add($el) } }
@@ -242,15 +272,19 @@ function Find-FfSurfaceBucketed {
             'Copy' { if ($ct -eq $buttonType -and $vis) { [void]$copy.Add($el) } }
             'Copy transcript' { if ($ct -eq $buttonType -and $onScreen) { [void]$copy.Add($el) } }
             'Show transcript and AskFred' { if ($ct -eq $buttonType -and $vis) { [void]$showSidebar.Add($el) } }
+            'Hide transcript and AskFred' { if ($ct -eq $buttonType -and $vis) { [void]$hideSidebar.Add($el) } }
         }
     }
+    $effectiveStops = if ($stops.Count -gt 0) { $stops.ToArray() } else { $recStops.ToArray() }
     return @{
-        stops = @($stops.ToArray())
+        scanRoot = $scanRoot
+        stops = @($effectiveStops)
         transcript = @($transcript.ToArray())
         notes = @($notes.ToArray())
         search = @($search.ToArray())
         copy = @($copy.ToArray())
         showSidebar = @($showSidebar.ToArray())
+        hideSidebar = @($hideSidebar.ToArray())
     }
 }
 
@@ -263,7 +297,12 @@ function Test-FfActiveRecording {
     if ($windows.Count -gt 1) { return @{ ok = $false; code = 'multiple_windows' } }
     $stops = $null
     $stopAct = $script:FfStopCacheReq.Activate()
-    try { $stops = @($windows[0].FindAll($script:FfScope::Descendants, $script:FfStopBtnCond)) } finally { $stopAct.Dispose() }
+    try {
+        $stops = @($windows[0].FindAll($script:FfScope::Descendants, $script:FfStopBtnCond))
+        if (!$stops.Count) {
+            $stops = @($windows[0].FindAll($script:FfScope::Descendants, $script:FfRecordingBtnCond))
+        }
+    } finally { $stopAct.Dispose() }
     if (!$stops.Count) { return @{ ok = $false; code = 'no_active_recording' } }
     if ($stops.Count -gt 1) { return @{ ok = $false; code = 'multiple_controls' } }
     if (-not [bool]$stops[0].Cached.IsEnabled) { return @{ ok = $false; code = 'no_active_recording' } }
@@ -375,6 +414,7 @@ function Get-FfLiveAssistWindows {
     if ($laVisible.Count -eq 0 -and $laAll.Count -gt 0) {
         # Collapsed Fireflies 2.x overlay can sit at Top=-12 with WS_EX_TRANSPARENT; if UIA marks
         # it IsOffscreen, confirm via Win32 visibility and physical bounds instead of failing closed.
+        Initialize-FfCollapseWin32
         $prevDpi = [IntPtr]::Zero
         try {
             try { $prevDpi = [FfUiaCollapseWin32]::SetThreadDpiAwarenessContext([IntPtr]::new(-4)) } catch { $prevDpi = [IntPtr]::Zero }
@@ -403,7 +443,7 @@ function Get-FfLiveAssistWindows {
     $ffLive = @()
     $ffCandidates = @($all | Where-Object { [string]$_.Cached.Name -eq 'Fireflies.ai' -and -not $_.Cached.IsOffscreen })
     foreach ($w in $ffCandidates) {
-        if ($null -ne $w.FindFirst($script:FfScope::Descendants, $script:FfStopEnabledCond)) {
+        if ($null -ne $w.FindFirst($script:FfScope::Descendants, $script:FfAnyStopEnabledCond)) {
             $ffLive += $w
         }
     }
@@ -464,8 +504,17 @@ function Find-FfMainOpenLiveState {
     return $result
 }
 
+function Test-FfPausedRecording {
+    param($Window)
+    if ($null -eq $Window) { return $false }
+    try {
+        if ($null -eq $Window.FindFirst($script:FfScope::Descendants, $script:FfResumeBtnCond)) { return $false }
+        return ($null -ne $Window.FindFirst($script:FfScope::Descendants, $script:FfGenNotesBtnCond))
+    } catch { return $false }
+}
+
 # Why no visible Live Assist window was found. Returns a short code only (never a window title):
-# no_window, window_offscreen, live_panel_closed,windows=N, no_assist_window,windows=N or probe_failed.
+# no_window, window_offscreen, live_panel_closed,windows=N, recording_paused,windows=N, no_assist_window,windows=N or probe_failed.
 function Get-FfNoWindowDetail {
     param([int[]]$ProcessIds)
     try {
@@ -475,6 +524,7 @@ function Get-FfNoWindowDetail {
         if (!$all.Count) { return 'no_window' }
         if (@($all | Where-Object { [string]$_.Current.Name -eq 'Live Assist' }).Count) { return 'window_offscreen' }
         $hasShowControls = $false
+        $hasPaused = $false
         $smallWins = @()
         $mainWins = @()
         foreach ($w in $all) {
@@ -493,6 +543,10 @@ function Get-FfNoWindowDetail {
         if (-not $hasShowControls) {
             foreach ($w in $mainWins) {
                 try {
+                    if (Test-FfPausedRecording -Window $w) {
+                        $hasPaused = $true
+                        break
+                    }
                     $mainLive = Find-FfMainOpenLiveState -Window $w
                     if ($mainLive.hasRecording) {
                         $hasShowControls = $true
@@ -502,6 +556,7 @@ function Get-FfNoWindowDetail {
             }
         }
         if ($hasShowControls) { return ('live_panel_closed,windows=' + $all.Count) }
+        if ($hasPaused) { return ('recording_paused,windows=' + $all.Count) }
         return ('no_assist_window,windows=' + $all.Count)
     } catch { return 'probe_failed' }
 }
@@ -513,6 +568,9 @@ function Find-FfSurfaceNamedFallback {
     $tabType = $script:FfCT::TabItem
     $editType = $script:FfCT::Edit
     $stops = @(Find-FfNamed $scanRoot 'Stop recording' | Where-Object { $_.Current.ControlType -eq $buttonType })
+    if (!$stops.Count) {
+        $stops = @(Find-FfNamed $scanRoot 'Recording' | Where-Object { $_.Current.ControlType -eq $buttonType })
+    }
     $transcript = @(Find-FfNamed $scanRoot 'Transcript' | Where-Object {
         ($_.Current.ControlType -eq $buttonType -or $_.Current.ControlType -eq $tabType) -and (Test-FfVisible $_)
     })
@@ -526,12 +584,14 @@ function Find-FfSurfaceNamedFallback {
         @(Find-FfNamed $scanRoot 'Copy transcript' | Where-Object { $_.Current.ControlType -eq $buttonType -and -not [bool]$_.Current.IsOffscreen })
     )
     $showSidebar = @(Find-FfNamed $scanRoot 'Show transcript and AskFred' | Where-Object { $_.Current.ControlType -eq $buttonType -and (Test-FfVisible $_) })
-    return @{ stops = $stops; transcript = $transcript; notes = $notes; search = $search; copy = $copy; showSidebar = $showSidebar }
+    $hideSidebar = @(Find-FfNamed $scanRoot 'Hide transcript and AskFred' | Where-Object { $_.Current.ControlType -eq $buttonType -and (Test-FfVisible $_) })
+    return @{ scanRoot = $scanRoot; stops = $stops; transcript = $transcript; notes = $notes; search = $search; copy = $copy; showSidebar = $showSidebar; hideSidebar = $hideSidebar }
 }
 
 function Get-FfStopMissingProbe {
     param($Window, [int[]]$ProcessIds)
     try {
+        Initialize-FfCollapseWin32
         $prevDpi = [IntPtr]::Zero
         $sz = '0x0'
         try {
@@ -547,12 +607,13 @@ function Get-FfStopMissingProbe {
         $btCond = [System.Windows.Automation.PropertyCondition]::new($script:FfAE::ControlTypeProperty, $script:FfCT::Button)
         $btnCnt = @($Window.FindAll($script:FfScope::Descendants, $btCond)).Count
         $srCnt = @(Find-FfNamed $Window 'Stop recording').Count
+        $rcCnt = @(Find-FfNamed $Window 'Recording').Count
         $nCnt = @(Find-FfNamed $Window 'Notes').Count
         $trCnt = @(Find-FfNamed $Window 'Transcript').Count
         $laAll = @($script:FfAE::RootElement.FindAll($script:FfScope::Children, $script:FfLiveAssistCond) | Where-Object {
             $_.Current.ProcessId -in $ProcessIds
         }).Count
-        return ('sz=' + $sz + ',w=' + $laAll + ',b=' + $btnCnt + ',sr=' + $srCnt + ',n=' + $nCnt + ',t=' + $trCnt)
+        return ('sz=' + $sz + ',w=' + $laAll + ',b=' + $btnCnt + ',sr=' + $srCnt + ',rc=' + $rcCnt + ',n=' + $nCnt + ',t=' + $trCnt)
     } catch { return 'probe=err' }
 }
 
@@ -599,6 +660,9 @@ function Get-FfObservation {
             $dockProbe = $(if ($SkipMissingProbe) { 'dock=open_fireflies' } else { 'dock=open_fireflies,' + (Get-FfStopMissingProbe -Window $window -ProcessIds $ProcessIds) })
             return @{ok = $false; code = 'no_active_recording'; detail = 'live_panel_closed'; probe = $dockProbe }
         }
+        if (Test-FfPausedRecording -Window $window) {
+            return @{ok = $false; code = 'no_active_recording'; detail = 'recording_paused'; probe = $(if ($SkipMissingProbe) { '' } else { (Get-FfStopMissingProbe -Window $window -ProcessIds $ProcessIds) }) }
+        }
         return @{ok = $false; code = 'no_active_recording'; detail = 'no_stop_button'; probe = $(if ($SkipMissingProbe) { '' } else { (Get-FfStopMissingProbe -Window $window -ProcessIds $ProcessIds) }) }
     }
     if ($stops.Count -gt 1) { return @{ok = $false; code = 'multiple_controls' } }
@@ -607,6 +671,8 @@ function Get-FfObservation {
     $notes = $buckets.notes
     $search = $buckets.search
     $copy = $buckets.copy
+    $showSidebar = $buckets.showSidebar
+    $hideSidebar = $buckets.hideSidebar
     if ($transcript.Count -gt 1 -or $notes.Count -gt 1 -or $search.Count -gt 1 -or $copy.Count -gt 1) {
         return @{ok = $false; code = 'multiple_controls'; detail = ('t=' + $transcript.Count + ',n=' + $notes.Count + ',search=' + $search.Count + ',copy=' + $copy.Count) }
     }
@@ -619,7 +685,7 @@ function Get-FfObservation {
             $tab = 'other'
             if (-not $SkipTabName) {
                 # Identify the visible selected tab only when it is unambiguous.
-                $scanRoot = Resolve-FfSurfaceScanRoot -Window $window
+                $scanRoot = if ($null -ne $buckets.scanRoot) { $buckets.scanRoot } else { Resolve-FfSurfaceScanRoot -Window $window }
                 $tabBtns = $null
                 $tabAct = $script:FfSurfaceCacheRequest.Activate()
                 try { $tabBtns = $scanRoot.FindAll($script:FfScope::Descendants, $script:FfTabBtnCond) } finally { $tabAct.Dispose() }
@@ -636,8 +702,8 @@ function Get-FfObservation {
         $tab = 'transcript'
     } elseif ($notes.Count -eq 1 -and !$search.Count -and !$copy.Count) {
         $panel = 'collapsed'
-    } elseif ($null -ne $buckets.showSidebar -and $buckets.showSidebar.Count -eq 1) {
-        return @{ok = $false; code = 'transcript_closed'; detail = 'sidebar_collapsed' }
+    } elseif ($null -ne $showSidebar -and $showSidebar.Count -eq 1 -and !$search.Count -and !$copy.Count) {
+        $panel = 'collapsed'
     } else {
         return @{ok = $false; code = 'panel_state_unknown' }
     }
@@ -649,6 +715,8 @@ function Get-FfObservation {
         copyCount = $copy.Count
         stop = $stops[0]
         notes = $(if ($notes.Count) { $notes[0] } else { $null })
+        showSidebar = $(if ($showSidebar -and $showSidebar.Count -eq 1) { $showSidebar[0] } else { $null })
+        hideSidebar = $(if ($hideSidebar -and $hideSidebar.Count -eq 1) { $hideSidebar[0] } else { $null })
         transcript = $(if ($transcript.Count) { $transcript[0] } else { $null })
         target = [ordered]@{ pid = [int]$window.Current.ProcessId; windowId = (Get-FfRuntimeId $window); recordingId = (Get-FfRuntimeId $stops[0]) }
         state = [ordered]@{ panel = $panel; tab = $tab; tabName = $tabName }
@@ -683,6 +751,7 @@ function Wait-FfState {
 
 function Get-FfCollapseTargets {
     param([IntPtr]$PillHwnd, [int[]]$ProcessIds, [switch]$SkipRenderChild)
+    Initialize-FfCollapseWin32
     $u = [IntPtr]::Zero
     $ur = New-Object FfUiaCollapseWin32+RECT
     $dr = New-Object FfUiaCollapseWin32+RECT
@@ -701,6 +770,7 @@ function Get-FfCollapseTargets {
 
 function Get-FfCollapsedPillAnchor {
     param($Window, [int[]]$ProcessIds)
+    Initialize-FfCollapseWin32
     $prevDpi = [IntPtr]::Zero
     try {
         try { $prevDpi = [FfUiaCollapseWin32]::SetThreadDpiAwarenessContext([IntPtr]::new(-4)) } catch { $prevDpi = [IntPtr]::Zero }
@@ -750,6 +820,7 @@ $script:FfLastRestoreDiag = ''
 
 function Invoke-FfDirectMinimizeCollapse {
     param($Now, $Target, [int[]]$ProcessIds, $HoverAnchor = $null, [IntPtr]$RestoreForeground = [IntPtr]::Zero, [int]$TimeoutMs = 4000)
+    Initialize-FfCollapseWin32
     $script:FfLastRestoreDiag = ''
     $pillHwnd = [IntPtr]::Zero
     try { $pillHwnd = [IntPtr]::new([int]$Now.window.Current.NativeWindowHandle) } catch { $pillHwnd = [IntPtr]::Zero }
@@ -914,22 +985,32 @@ function Restore-FfState {
         if (-not (Test-FfSameState $now.state $Left)) { return 'user_changed' }
         if ([string]$Before.panel -eq 'expanded' -and [string]$Before.tab -eq 'other') {
             if (-not $Before.tabName) { return 'unconfirmed' }
-            $tabs = @(Find-FfNamed $now.window ([string]$Before.tabName) | Where-Object { Test-FfVisible $_ })
+            $tabCt = $script:FfCT::TabItem
+            $btnCt = $script:FfCT::Button
+            $tabs = @(Find-FfNamed $now.window ([string]$Before.tabName) | Where-Object {
+                (Test-FfVisible $_) -and ($_.Current.ControlType -eq $tabCt -or $_.Current.ControlType -eq $btnCt)
+            })
             if ($tabs.Count -ne 1 -or -not (Invoke-FfElement $tabs[0])) { return 'unconfirmed' }
         } elseif ([string]$Before.panel -eq 'collapsed') {
             $script:FfLastRestoreDiag = ''
-            $directOk = Invoke-FfDirectMinimizeCollapse -Now $now -Target $Target -ProcessIds $ids -HoverAnchor $HoverAnchor -RestoreForeground $RestoreForeground -TimeoutMs $TimeoutMs
-            if ($directOk) { return 'restored' }
-            $failDiag = $script:FfLastRestoreDiag
-            $afterDirect = Get-FfObservation -ProcessIds $ids -WindowId ([string]$Target.windowId)
-            if ($afterDirect.ok -and (Test-FfSameTarget $afterDirect.target $Target) -and (Test-FfSameState $afterDirect.state $Before)) {
-                $script:FfLastRestoreDiag = $(if ($failDiag) { $failDiag + ';dir:late_ok' } else { 'dir:late_ok' })
-                return 'restored'
+            if ($null -ne $now.notes) {
+                $directOk = Invoke-FfDirectMinimizeCollapse -Now $now -Target $Target -ProcessIds $ids -HoverAnchor $HoverAnchor -RestoreForeground $RestoreForeground -TimeoutMs $TimeoutMs
+                if ($directOk) { return 'restored' }
+                $failDiag = $script:FfLastRestoreDiag
+                $afterDirect = Get-FfObservation -ProcessIds $ids -WindowId ([string]$Target.windowId)
+                if ($afterDirect.ok -and (Test-FfSameTarget $afterDirect.target $Target) -and (Test-FfSameState $afterDirect.state $Before)) {
+                    $script:FfLastRestoreDiag = $(if ($failDiag) { $failDiag + ';dir:late_ok' } else { 'dir:late_ok' })
+                    return 'restored'
+                }
+                $toggle = Get-FfToggle $now.notes
+                if ($null -eq $toggle) { return 'unconfirmed' }
+                $toggle.Toggle()
+            } elseif ($null -ne $now.hideSidebar) {
+                $failDiag = 'sb:hide'
+                if (-not (Invoke-FfElement $now.hideSidebar)) { return 'unconfirmed' }
+            } else {
+                return 'unconfirmed'
             }
-            if ($null -eq $now.notes) { return 'unconfirmed' }
-            $toggle = Get-FfToggle $now.notes
-            if ($null -eq $toggle) { return 'unconfirmed' }
-            $toggle.Toggle()
         } else {
             return 'unconfirmed'
         }
@@ -957,21 +1038,75 @@ function Test-FfDockedOpenFirefliesPill {
     } catch { return $false }
 }
 
+# Returns strictly allowlisted structural metadata (zero transcript text or arbitrary window titles).
+function Get-FfDiagMeta {
+    param([int[]]$ProcessIds)
+    $winSummaries = New-Object 'System.Collections.Generic.List[object]'
+    try {
+        if (-not $ProcessIds.Count) {
+            return [ordered]@{ pidCount = 0; winCount = 0; windows = @() }
+        }
+        $wins = @($script:FfAE::RootElement.FindAll($script:FfScope::Children, [System.Windows.Automation.Condition]::TrueCondition) | Where-Object {
+            $_.Current.ProcessId -in $ProcessIds
+        })
+        $hasWin32 = [bool]('FfUiaCollapseWin32' -as [type])
+        $allowNames = @('Stop recording','Recording','Resume','Open Fireflies','Hide. Recording continues','Show meeting controls','Transcript','AskFred','Show transcript and AskFred','Hide transcript and AskFred','Find in transcript','Copy','Copy transcript','Search')
+        $cond = [System.Windows.Automation.PropertyCondition]::new($script:FfAE::IsEnabledProperty, $true)
+        foreach ($w in $wins) {
+            $rawName = ''
+            try { $rawName = [string]$w.Current.Name } catch { $rawName = '' }
+            $kind = if ($rawName -eq 'Live Assist') { 'Live Assist' } elseif ($rawName -eq 'Fireflies.ai') { 'Fireflies.ai' } else { 'other' }
+            $off = $false
+            try { $off = [bool]$w.Current.IsOffscreen } catch {}
+            $sz = ''
+            if ($hasWin32) {
+                try {
+                    $hw = [IntPtr]::new([int]$w.Current.NativeWindowHandle)
+                    $rc = New-Object FfUiaCollapseWin32+RECT
+                    if ($hw -ne [IntPtr]::Zero -and [FfUiaCollapseWin32]::GetWindowRect($hw, [ref]$rc)) {
+                        $sz = ([string]($rc.R - $rc.L)) + 'x' + ([string]($rc.B - $rc.T))
+                    }
+                } catch {}
+            }
+            $flags = [ordered]@{}
+            try {
+                $found = $null
+                $act = $script:FfSurfaceCacheRequest.Activate()
+                try { $found = $w.FindAll($script:FfScope::Descendants, $script:FfBtnCond) } finally { $act.Dispose() }
+                foreach ($el in $found) {
+                    $n = [string]$el.Cached.Name
+                    if ($n -in $allowNames) {
+                        $key = $n.Replace(' ', '_').Replace('.', '')
+                        $flags[$key] = $(if ([bool]$el.Cached.IsEnabled -and -not [bool]$el.Cached.IsOffscreen) { 'on' } elseif ([bool]$el.Cached.IsEnabled) { 'offscreen' } else { 'disabled' })
+                    }
+                }
+            } catch {}
+            [void]$winSummaries.Add([ordered]@{ kind = $kind; off = $off; sz = $sz; controls = $flags })
+        }
+        return [ordered]@{ pidCount = $ProcessIds.Count; winCount = $wins.Count; windows = $winSummaries.ToArray() }
+    } catch {
+        return [ordered]@{ pidCount = $ProcessIds.Count; winCount = -1; windows = @() }
+    }
+}
+
 # Explicit user fix action helper only (never called automatically by capture/restore workers):
-# invokes Fireflies 2.0.13 live surface launchers ('Open Fireflies' docked pill, 'Show meeting controls',
-# toolbar timer badge, or 'View Notes') via UIA InvokePattern so Live Assist opens without cursor movement.
+# invokes Fireflies 2.0.13 / 2.1.2 live surface launchers ('Open Fireflies' docked pill,
+# 'Show meeting controls', toolbar timer badge, or 'View Notes') via UIA InvokePattern.
 function Invoke-FfOpenLiveSurface {
-    param([int[]]$ProcessIds, [int]$TimeoutMs = 3500)
-    if (!$ProcessIds.Count) { return @{ ok = $false; code = 'fireflies_not_running' } }
+    param([int[]]$ProcessIds, [int]$TimeoutMs = 4500)
+    if (!$ProcessIds.Count) { return @{ ok = $false; code = 'fireflies_not_running'; meta = (Get-FfDiagMeta -ProcessIds $ProcessIds) } }
     $existing = @(Get-FfLiveAssistWindows -ProcessIds $ProcessIds)
     $invoked = $false
     $openedFromDock = $false
     if ($existing.Count -eq 1) {
         try {
-            if ($null -ne $existing[0].FindFirst($script:FfScope::Descendants, $script:FfStopEnabledCond)) {
-                return @{ ok = $true; code = $null }
+            if ($null -ne $existing[0].FindFirst($script:FfScope::Descendants, $script:FfAnyStopEnabledCond)) {
+                return @{ ok = $true; code = $null; meta = (Get-FfDiagMeta -ProcessIds $ProcessIds) }
             }
         } catch { }
+        if (Test-FfPausedRecording -Window $existing[0]) {
+            return @{ ok = $false; code = 'recording_paused'; meta = (Get-FfDiagMeta -ProcessIds $ProcessIds) }
+        }
         if (Test-FfDockedOpenFirefliesPill -Window $existing[0]) {
             try {
                 $openBtn = $existing[0].FindFirst($script:FfScope::Descendants, $script:FfOpenFirefliesBtnCond)
@@ -1005,6 +1140,9 @@ function Invoke-FfOpenLiveSurface {
         if (-not $invoked) {
             foreach ($w in $mainWins) {
                 try {
+                    if (Test-FfPausedRecording -Window $w) {
+                        return @{ ok = $false; code = 'recording_paused'; meta = (Get-FfDiagMeta -ProcessIds $ProcessIds) }
+                    }
                     $btn = $w.FindFirst($script:FfScope::Descendants, $script:FfShowControlsBtnCond)
                     if ($null -ne $btn -and (Invoke-FfElement $btn)) {
                         $invoked = $true
@@ -1022,35 +1160,37 @@ function Invoke-FfOpenLiveSurface {
             }
         }
     }
-    if (-not $invoked) { return @{ ok = $false; code = 'no_active_recording' } }
+    if (-not $invoked) { return @{ ok = $false; code = 'no_active_recording'; meta = (Get-FfDiagMeta -ProcessIds $ProcessIds) } }
     $deadline = [DateTime]::UtcNow.AddMilliseconds([Math]::Max(500, $TimeoutMs))
     $sawWindowAt = [DateTime]::MinValue
     while ([DateTime]::UtcNow -lt $deadline) {
-        Start-Sleep -Milliseconds 120
+        Start-Sleep -Milliseconds 60
         $liveNow = @(Get-FfLiveAssistWindows -ProcessIds $ProcessIds)
-        if ($liveNow.Count -eq 1) {
+        if ($liveNow.Count -ge 1) {
             if ($sawWindowAt -eq [DateTime]::MinValue) { $sawWindowAt = [DateTime]::UtcNow }
-            try {
-                if ($null -ne $liveNow[0].FindFirst($script:FfScope::Descendants, $script:FfStopEnabledCond)) {
-                    return @{ ok = $true; code = $null }
-                }
-            } catch { }
-            if (-not $openedFromDock -and ([DateTime]::UtcNow - $sawWindowAt).TotalMilliseconds -ge 900) {
-                return @{ ok = $true; code = $null }
+            foreach ($lw in $liveNow) {
+                try {
+                    if ($null -ne $lw.FindFirst($script:FfScope::Descendants, $script:FfAnyStopEnabledCond)) {
+                        return @{ ok = $true; code = $null; meta = (Get-FfDiagMeta -ProcessIds $ProcessIds) }
+                    }
+                } catch { }
+            }
+            if (-not $openedFromDock -and $liveNow.Count -eq 1 -and ([DateTime]::UtcNow - $sawWindowAt).TotalMilliseconds -ge 900) {
+                return @{ ok = $true; code = $null; meta = (Get-FfDiagMeta -ProcessIds $ProcessIds) }
             }
         }
     }
     $finalLive = @(Get-FfLiveAssistWindows -ProcessIds $ProcessIds)
     if ($openedFromDock) {
-        if ($finalLive.Count -eq 1) {
+        foreach ($lw in $finalLive) {
             try {
-                if ($null -ne $finalLive[0].FindFirst($script:FfScope::Descendants, $script:FfStopEnabledCond)) {
-                    return @{ ok = $true; code = $null }
+                if ($null -ne $lw.FindFirst($script:FfScope::Descendants, $script:FfAnyStopEnabledCond)) {
+                    return @{ ok = $true; code = $null; meta = (Get-FfDiagMeta -ProcessIds $ProcessIds) }
                 }
             } catch { }
         }
-        return @{ ok = $false; code = 'open_failed' }
+        return @{ ok = $false; code = 'open_failed'; meta = (Get-FfDiagMeta -ProcessIds $ProcessIds) }
     }
-    if ($finalLive.Count -eq 1) { return @{ ok = $true; code = $null } }
-    return @{ ok = $false; code = 'no_active_recording' }
+    if ($finalLive.Count -eq 1) { return @{ ok = $true; code = $null; meta = (Get-FfDiagMeta -ProcessIds $ProcessIds) } }
+    return @{ ok = $false; code = 'no_active_recording'; meta = (Get-FfDiagMeta -ProcessIds $ProcessIds) }
 }

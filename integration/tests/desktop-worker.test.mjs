@@ -2,7 +2,9 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn,spawnSync} from 'node:child_process';
 import {createInterface} from 'node:readline';
-import {resolve} from 'node:path';
+import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join,resolve} from 'node:path';
 import {EventEmitter} from 'node:events';
 import {PassThrough} from 'node:stream';
 import {createDesktopReader} from '../capture/desktop-reader.mjs';
@@ -791,6 +793,62 @@ test('captureWithAutoOpen handles docked Open Fireflies pill (dock=open_fireflie
   const autoErr = autoEvents.find(e => e.type === 'desktop.error');
   assert.equal(autoErr?.code, 'no_active_recording');
   assert.equal(autoErr?.diag, dockDiag);
+});
+
+test('createDesktopReader writes bounded privacy-safe diagnostics to FF_CAPTURE_DIAG_LOG without leaking text or usernames', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ff-diag-log-'));
+  const diagLogPath = join(dir, 'capture-diag.jsonl');
+  try {
+    const reader = createDesktopReader({
+      env: {
+        ...process.env,
+        FF_CAPTURE_JOURNAL_DIR: dir,
+        FF_CAPTURE_DIAG_LOG: diagLogPath
+      },
+      spawnProcess: () => {
+        const child = new EventEmitter();
+        child.stdout = new PassThrough();
+        child.stderr = new PassThrough();
+        child.stdin = new PassThrough();
+        child.kill = () => {};
+        queueMicrotask(() => {
+          child.stderr.end('At C:\\Users\\SecretPerson\\AppData\\script.ps1:1\n');
+          child.stdout.end(JSON.stringify({
+            ok: false,
+            code: 'open_failed',
+            meta: {
+              pidCount: 1,
+              winCount: 1,
+              windows: [{
+                kind: 'Fireflies.ai',
+                off: false,
+                sz: '1280x800',
+                controls: { Recording: 'on', Copy_transcript: 'disabled', SecretSpeech: 'on' }
+              }]
+            }
+          }) + '\n');
+          child.emit('close', 2);
+        });
+        return child;
+      }
+    });
+    const res = await reader.openLiveSurface();
+    assert.deepEqual(res, { ok: false, code: 'open_failed' });
+    const lines = readFileSync(diagLogPath, 'utf8').trim().split(/\r?\n/);
+    assert.equal(lines.length, 1);
+    const entry = JSON.parse(lines[0]);
+    assert.equal(entry.kind, 'open_live');
+    assert.equal(entry.ok, false);
+    assert.equal(entry.code, 'open_failed');
+    assert.equal(entry.meta.windows[0].kind, 'Fireflies.ai');
+    assert.equal(entry.meta.windows[0].controls.Recording, 'on');
+    assert.equal(entry.meta.windows[0].controls.Copy_transcript, 'disabled');
+    assert.equal(entry.meta.windows[0].controls.SecretSpeech, undefined); // non-allowlisted control keys stripped
+    assert.ok(!lines[0].includes('SecretPerson'), 'username path must be redacted in stderr');
+    assert.match(entry.stderr, /<user>/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('createDesktopReader.openLiveSurface spawns Open-FirefliesLiveSurface.ps1 without secrets and handles abort', async () => {

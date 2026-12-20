@@ -93,6 +93,7 @@ function Get-FfLockedTranscriptObservation {
 
 function Get-FfFocusPid {
     param([IntPtr]$Handle)
+    Initialize-FfCollapseWin32
     [uint32]$owner = 0
     [void][FfUiaCollapseWin32]::GetWindowThreadProcessId($Handle, [ref]$owner)
     return [int]$owner
@@ -101,6 +102,7 @@ function Get-FfFocusPid {
 # Plain-text clipboard fallback. Refuses when the clipboard holds non-text formats.
 function Read-FfClipboardTranscript {
     param($Copy, [int[]]$ProcessIds)
+    Initialize-FfCollapseWin32
     if (-not ('System.Windows.Forms.Clipboard' -as [type])) {
         Add-Type -AssemblyName System.Windows.Forms
     }
@@ -167,6 +169,7 @@ function Invoke-FfCapture {
     $target = $null; $before = $null; $left = $null; $mutated = $false; $diag = ''; $hoverHint = $null; $collapseAnchor = $null
     $visualBase = $null; $visualCursor = '0'; $visualUnderlay = -1; $expandedAt = $null
     $obsCount = 0; $observeMs = 0.0; $expandMs = 0.0; $tabSwitchMs = 0.0; $readMs = 0.0; $settleMetricMs = 0.0; $restoreStageMs = 0.0; $readerUsed = 'none'
+    Initialize-FfCollapseWin32
     $foreground = [FfUiaCollapseWin32]::GetForegroundWindow()
     $ids = @()
     try {
@@ -178,14 +181,14 @@ function Invoke-FfCapture {
             [string]$observed.detail -in @('no_window', 'window_offscreen', 'no_stop_button')) {
             # Chromium/Electron initializes renderer UIA trees lazily; retry briefly and wake hover bar once if needed.
             $wokeHover = $false
-            for ($obsTry = 0; $obsTry -lt 3; $obsTry++) {
+            for ($obsTry = 0; $obsTry -lt 2; $obsTry++) {
                 if ($obsTry -ge 1 -and [string]$observed.detail -eq 'no_stop_button') {
-                    if (Invoke-FfHoverWake -ProcessIds $ids -Alt:($obsTry -eq 2)) { $wokeHover = $true }
+                    if (Invoke-FfHoverWake -ProcessIds $ids -Alt:($obsTry -eq 1)) { $wokeHover = $true }
                 }
-                Start-Sleep -Milliseconds 180
+                Start-Sleep -Milliseconds 110
                 $ids = @(Get-FfProcessIds)
                 $obsCount++
-                $observed = Get-FfObservation -ProcessIds $ids -SkipMissingProbe:($obsTry -lt 2)
+                $observed = Get-FfObservation -ProcessIds $ids -SkipMissingProbe:($obsTry -lt 1)
                 if ($observed.ok -or $observed.code -ne 'no_active_recording') { break }
             }
             if ($wokeHover -and !$observed.ok) {
@@ -226,11 +229,18 @@ function Invoke-FfCapture {
             $obsCount++
             $recheck = Get-FfObservation -ProcessIds $ids -WindowId ([string]$target.windowId)
             if (!$recheck.ok -or -not (Test-FfSameTarget $recheck.target $target) -or -not (Test-FfSameState $recheck.state $before)) { Stop-FfStep 'user_changed' }
-            $toggle = Get-FfToggle $recheck.notes
-            if ($null -eq $toggle) { $diag = 'expand:toggle_missing'; Stop-FfStep 'expand_failed' }
-            $mutated = $true
-            $toggle.Toggle()
-            $expandedAt = [DateTime]::UtcNow
+            if ($null -ne $recheck.notes) {
+                $toggle = Get-FfToggle $recheck.notes
+                if ($null -eq $toggle) { $diag = 'expand:toggle_missing'; Stop-FfStep 'expand_failed' }
+                $mutated = $true
+                $toggle.Toggle()
+                $expandedAt = [DateTime]::UtcNow
+            } elseif ($null -ne $recheck.showSidebar) {
+                $mutated = $true
+                if (-not (Invoke-FfElement $recheck.showSidebar)) { $diag = 'expand:sidebar_unavailable'; Stop-FfStep 'expand_failed' }
+            } else {
+                $diag = 'expand:toggle_missing'; Stop-FfStep 'expand_failed'
+            }
             $current = Wait-FfPanel -ProcessIds $ids -Target $target -Panel 'expanded' -Deadline $deadline -ObsCount ([ref]$obsCount)
             $swExp.Stop()
             $expandMs = $swExp.Elapsed.TotalMilliseconds
@@ -267,8 +277,11 @@ function Invoke-FfCapture {
         $current = Get-FfLockedTranscriptObservation -Target $target -ObsCount ([ref]$obsCount) -ProcessIds $ids
         $read = Get-FfTranscriptTokens -Window $current.window -ExpectedRecordingId $target.recordingId -MaxTokens $reqMaxTokens -MaxChars $reqMaxChars -SurfaceBuckets $current.buckets
         $diag = [string]$read.diag
+        $copyIsDisabledEmpty = ($diag -like 'v2:empty,*' -and $null -ne $current.buckets -and $current.buckets.copy.Count -eq 1 -and (-not [bool]$current.buckets.copy[0].Current.IsEnabled))
         $v1Code = ''
-        if (!$read.ok -and [string]$read.code -in @('source_unconfirmed', 'capture_unavailable')) {
+        if ($copyIsDisabledEmpty) {
+            $diag += ',empty_copy_disabled'
+        } elseif (!$read.ok -and [string]$read.code -in @('source_unconfirmed', 'capture_unavailable')) {
             $v1Offscreen = $false
             try { if ($null -ne $current -and $null -ne $current.stop) { $v1Offscreen = [bool]$current.stop.Current.IsOffscreen } } catch { $v1Offscreen = $false }
             if ($v1Offscreen) {
@@ -298,9 +311,9 @@ function Invoke-FfCapture {
             $frame.ok = $true; $frame.sourceId = [string]$read.sourceId
             $meetingHint = Get-FfExplicitMeetingIdHint -Window $current.window -CacheKey ($target.windowId + '|' + $target.recordingId)
             if ($meetingHint) { $frame.meetingHint = $meetingHint }
-        } elseif ([string]$Request.clipboard -eq 'text-only' -and $v1Code -ne 'no_active_recording' -and
-            [string]$read.diag -like 'v2:empty,*') {
-            # Only a recognized but textless UIA surface can take the opt-in Copy path.
+        } elseif ([string]$Request.clipboard -eq 'text-only' -and -not $copyIsDisabledEmpty -and $v1Code -ne 'no_active_recording' -and
+            ([string]$read.diag -like 'v2:empty,*' -or [string]$read.diag -eq 'v2:too_long')) {
+            # Controlled opt-in Copy fallback only when UIA confirmed an active textless/too-long Transcript surface.
             Test-FfExpired $deadline
             $current = Get-FfLockedTranscriptObservation -Target $target -ObsCount ([ref]$obsCount)
             $surface = Get-FfTranscriptSurface -Window $current.window
@@ -409,6 +422,7 @@ function Invoke-FfCapture {
     }
     # Reader stage codes only (no text): which layout reader answered and why another one refused.
     if ($diag) { $frame.diag = $diag }
+    if (-not $frame.ok) { $frame.meta = (Get-FfDiagMeta -ProcessIds $ids) }
     Send-FfFrame $frame
     $frame = $null
 }

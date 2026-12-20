@@ -3862,14 +3862,18 @@ public static class FfStdoutWakeup {
                             $state.ActiveFixActionLabel = if ($fix) { [string]$fix.Label } else { '' }
                             if ($code -eq 'no_active_recording') {
                                 if ($diagTag -match '^obs:live_panel_closed(?:[,;]|$)') {
-                                    $message = 'Fireflies nagrywa aktywne spotkanie, ale panel podglądu (Live Assist / View Notes) jest zamknięty. Kliknij „Otwórz panel Live w Fireflies” lub przycisk „View Notes” w Fireflies i ponów odczyt.'
+                                    $message = 'Fireflies nagrywa aktywne spotkanie, ale panel podglądu (Live Assist / View Notes) jest zamknięty. Kliknij „Otwórz panel Live w Fireflies” lub przycisk „Open Fireflies” / „View Notes” w Fireflies i ponów odczyt.'
+                                } elseif ($diagTag -match '^obs:recording_paused(?:[,;]|$)') {
+                                    $message = 'Nagranie w Fireflies jest wstrzymane. Wznów nagrywanie przyciskiem „Resume” w Fireflies i ponów odczyt.'
                                 } elseif ([string]::IsNullOrWhiteSpace($state.ActiveFixActionId)) {
                                     $message = if ($diagTag -match '^obs:no_stop_button(?:[,;]|$)') {
-                                        'Okno Fireflies nie pokazuje aktywnego „Stop recording”. Rozpocznij nagranie lub rozwiń panel Transcript.'
+                                        'Okno Fireflies nie pokazuje aktywnego przycisku nagrywania („Recording” / „Stop recording”). Rozpocznij nagranie lub rozwiń panel Transcript.'
                                     } else {
                                         'Fireflies działa z obsługą odczytu, ale nie wykryto aktywnego nagrania. Rozpocznij nagranie i spróbuj ponownie.'
                                     }
                                 }
+                            } elseif ($code -eq 'source_unconfirmed' -and $diagTag -match 'empty_copy_disabled') {
+                                $message = 'Transkrypcja w Fireflies jest jeszcze pusta — poczekaj na pierwsze zdania rozmowy i ponów odczyt.'
                             }
                             if ($state.LastAdHocUseNotion -and $state.LastAdHocInstruction -and $code -in @('fireflies_not_running','no_active_recording','transcript_closed','transcript_tab_required','capture_unavailable','capture_timeout','source_unconfirmed','panel_state_unknown','expand_failed','tab_switch_failed')) {
                                 $state.ActiveFixActionId = 'retry_adhoc_notion_only'
@@ -4938,6 +4942,9 @@ public static class FfStdoutWakeup {
                 if ($_ -eq 'no_active_recording' -and $DiagTag -match '^obs:live_panel_closed(?:[,;]|$)') {
                     return [pscustomobject]@{ Id = 'open_fireflies_live'; Label = 'Otwórz panel Live w Fireflies' }
                 }
+                if ($_ -eq 'no_active_recording' -and $DiagTag -match '^obs:recording_paused(?:[,;]|$)') {
+                    return [pscustomobject]@{ Id = ''; Label = '' }
+                }
                 if ($_ -eq 'no_active_recording' -and $null -ne $state.GetFirefliesDiagFn) {
                     $ffDiag = & $state.GetFirefliesDiagFn -Force:$false
                     if ($null -ne $ffDiag -and [string]$ffDiag.Level -eq 'ok') {
@@ -5293,7 +5300,7 @@ public static class FfStdoutWakeup {
                     return
                 }
                 $escapedUia = $uiaCommon.Replace("'", "''")
-                $openScript = "`$ErrorActionPreference='Stop'; . '$escapedUia'; `$r = Invoke-FfOpenLiveSurface -ProcessIds @(Get-FfProcessIds); if (-not `$r.ok) { exit 2 }"
+                $openScript = "`$ErrorActionPreference='Stop'; . '$escapedUia'; `$r = Invoke-FfOpenLiveSurface -ProcessIds @(Get-FfProcessIds) -TimeoutMs 4500; if (-not `$r.ok) { if (`$r.code -eq 'recording_paused') { exit 3 }; exit 2 }"
                 $b64Open = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($openScript))
                 try {
                     $psiOpen = New-Object Diagnostics.ProcessStartInfo
@@ -5332,8 +5339,10 @@ public static class FfStdoutWakeup {
                             if ($hadOpenCard -and $null -ne $fxNoticeRef -and (& $fxNoticeRef.IsShown)) {
                                 & $fxPresentRef 'FF Assistant' 'Otwarto panel Live w Fireflies. Kliknij ponownie „Pobierz aktualny fragment” lub wyślij polecenie.' 'Fireflies Desktop' $false $false $false ($fxStRef.LastCommandId) $fxStRef.HasCapturedContext $false @() @() '' ''
                             }
+                        } elseif ($ec -eq 3) {
+                            $fxLblSt.Text = 'Nagranie w Fireflies jest wstrzymane — kliknij „Resume” w Fireflies.'
                         } else {
-                            $fxLblSt.Text = 'Nie udało się automatycznie otworzyć panelu Live — kliknij „View Notes” w Fireflies.'
+                            $fxLblSt.Text = 'Nie udało się automatycznie otworzyć panelu Live — kliknij „Open Fireflies” / „View Notes” w Fireflies.'
                         }
                         if ($null -ne $fxStRef.SyncWpfMainFn) { & $fxStRef.SyncWpfMainFn }
                     }.GetNewClosure())

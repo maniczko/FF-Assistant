@@ -265,7 +265,7 @@ test('v2 reads first on the locked Transcript, falls back cleanly, and gates Cop
   assert.match(read, /Wait-FfHostReply \$op[\s\S]+Get-FfLockedTranscriptObservation -Target \$target(?:\s+-ObsCount \(\[ref\]\$obsCount\))?(?:\s+-ProcessIds \$ids)?\s+\$read = Get-FfTranscriptTokens -Window \$current\.window -ExpectedRecordingId \$target\.recordingId/);
   assert.match(read, /'source_unconfirmed', 'capture_unavailable'[\s\S]+Get-FirefliesTranscript/);
   assert.match(read, /\$v1Offscreen[\s\S]+\$v1Code = 'no_active_recording'/);
-  assert.match(read, /\$v1Code -ne 'no_active_recording' -and\s+\[string\]\$read\.diag -like 'v2:empty,\*'/);
+  assert.match(read, /\$v1Code -ne 'no_active_recording' -and\s+\(\[string\]\$read\.diag -like 'v2:empty,\*' -or \[string\]\$read\.diag -eq 'v2:too_long'\)/);
   assert.match(read, /\$read\.sourceId -ne \[string\]\$target\.recordingId/);
   assert.match(tokens, /\$sourceId -ne \$ExpectedRecordingId[\s\S]+\$after\.panel\.Equals\(\$panel\)/);
   assert.match(worker, /'expand:unconfirmed'; Stop-FfStep 'expand_failed'/);
@@ -350,8 +350,27 @@ test('Fireflies collapsed Open Fireflies dock pill reports live_panel_closed pas
   assert.match(common, /function Test-FfDockedOpenFirefliesPill[\s\S]{0,360}FfOpenFirefliesBtnCond[\s\S]{0,220}FfHideRecordingBtnCond/);
   assert.match(common, /if \(Test-FfDockedOpenFirefliesPill -Window \$window\)[\s\S]{0,220}dock=open_fireflies[\s\S]{0,250}detail = 'live_panel_closed'/);
   assert.match(common, /function Invoke-FfOpenLiveSurface[\s\S]{0,900}Test-FfDockedOpenFirefliesPill -Window \$existing\[0\][\s\S]{0,320}\$script:FfOpenFirefliesBtnCond[\s\S]{0,320}\$openedFromDock = \$true/);
-  assert.match(common, /if \(\$openedFromDock\)[\s\S]{0,360}FindFirst\(\$script:FfScope::Descendants,\s*\$script:FfStopEnabledCond\)[\s\S]{0,180}code = 'open_failed'/);
+  assert.match(common, /if \(\$openedFromDock\)[\s\S]{0,360}FindFirst\(\$script:FfScope::Descendants,\s*\$script:FfAnyStopEnabledCond\)[\s\S]{0,300}code = 'open_failed'/);
   assert.doesNotMatch(worker, /Invoke-FfOpenLiveSurface/);
   assert.doesNotMatch(restorer, /Invoke-FfOpenLiveSurface/);
   assert.match(ui, /\^obs:live_panel_closed\(\?:\[,;\]\|\$\)/);
+});
+
+test('Fireflies 2.1.2 Recording control, collapsed sidebar recovery, lazy Win32 load, and capture diagnostics work without text leakage', () => {
+  const readerJs = read('integration/capture/desktop-reader.mjs');
+  const legacyReader = read('apps/desktop-windows-test/Get-FirefliesTranscript.ps1');
+  assert.match(common, /function Initialize-FfCollapseWin32\b/);
+  assert.match(common, /\$script:FfRecordingBtnCond\b[\s\S]{0,180}NameProperty,\s*'Recording'/);
+  assert.match(common, /\$script:FfRecordingEnabledCond\b[\s\S]{0,220}NameProperty,\s*'Recording'/);
+  assert.match(common, /\$script:FfAnyStopEnabledCond\b/);
+  assert.match(common, /function Test-FfPausedRecording\b[\s\S]{0,320}FfResumeBtnCond[\s\S]{0,220}FfGenNotesBtnCond/);
+  assert.match(common, /Hide transcript and AskFred/);
+  assert.match(common, /function Get-FfDiagMeta\b/);
+  assert.match(worker, /empty_copy_disabled/);
+  assert.match(worker, /\$frame\.meta = \(Get-FfDiagMeta -ProcessIds \$ids\)/);
+  assert.match(legacyReader, /Get-FfTranscriptAnchors \$_ 'Recording'/);
+  assert.match(readerJs, /FF_CAPTURE_DIAG_LOG/);
+  assert.match(readerJs, /MAX_DIAG_LOG_LINES/);
+  assert.match(ui, /obs:recording_paused/);
+  assert.match(ui, /empty_copy_disabled/);
 });
