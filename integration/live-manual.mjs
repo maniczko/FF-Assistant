@@ -622,6 +622,10 @@ rl.on('line',async line=>{
           return;
         }
         if (action === 'boundary' && first && second && !third) { desktop.decideBoundary(first,second); return; }
+        if (action === 'compare-preview' && /^[a-f0-9]{32}$/.test(first || '') && /^[a-f0-9-]{36}$/.test(second || '') && !third) {
+          void desktop.verifyPreview(first, second);
+          return;
+        }
         if (action === 'decide' && first && second && (!third || /^\d{1,5}:\d{1,5}$/.test(third)) && !fourth) {
           let slice = null;
           if (third) {

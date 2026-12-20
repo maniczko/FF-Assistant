@@ -60,6 +60,23 @@ try {
     try { if ($afterCancel.Review.Status -ne 'FIRST_REQUIRES_REVIEW') { throw 'Cancelled preview was committed.' } } finally { $afterCancel.Window.Close() }
     $hint.PerformClick()
     Wait-ForUi {$approve.Enabled} 'preview-2'
+    # Compare performs a fresh source check before showing any prior content.
+    $comparisonState = [pscustomobject]@{ Status = '' }
+    $originalDeltaReview = $form.Tag.OpenDeltaReview
+    $comparisonHook = {
+        param($CurrentText, $MeetingId, $SourceVerified)
+        $result = & $originalDeltaReview -CurrentText $CurrentText -MeetingId $MeetingId -SourceVerified $SourceVerified
+        $comparisonState.Status = [string]$result.Review.Status
+        $result.Window.Add_ContentRendered({ $this.Close() })
+        return $result
+    }.GetNewClosure()
+    $form.Tag.OpenDeltaReview = $comparisonHook
+    Wait-ForUi { $form.Tag.WpfMainHost -and $form.Tag.WpfMainHost.Controls.BtnComparePreview -and $form.Tag.WpfMainHost.Controls.BtnComparePreview.IsEnabled } 'compare-button'
+    $form.Tag.WpfMainHost.Controls.BtnComparePreview.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+    Wait-ForUi { $comparisonState.Status } 'compare-verified'
+    if ($comparisonState.Status -ne 'FIRST_REQUIRES_REVIEW') { throw 'Comparison did not respect the cancelled preview.' }
+    Write-Output 'PASS: compare button rechecked the source.'
+    $form.Tag.OpenDeltaReview = $originalDeltaReview
     $approvedPreview = $preview.Text.Replace("`r`n", "`n")
     $approve.PerformClick()
     Wait-ForUi { (& $wpf.IsShown) -and $wpf.Context.Controls.CopyBtn.IsEnabled } 'approve-2'
@@ -67,6 +84,19 @@ try {
     try { if ($afterSuccess.Review.Status -ne 'NO_NEW_TEXT' -or $afterSuccess.Review.ProcessedText -cne $approvedPreview) { throw 'Successful approved preview was not committed exactly.' } } finally { $afterSuccess.Window.Close() }
     Write-Output 'PASS: approved delta state and cancellation.'
     if ($preview.Text) { throw 'Review text was not cleared.' }
+    Start-Sleep -Milliseconds 1300
+    $hint.PerformClick()
+    Wait-ForUi {$approve.Enabled} 'compare-previous-preview'
+    $comparisonState.Status = ''
+    $form.Tag.OpenDeltaReview = $comparisonHook
+    Wait-ForUi { $form.Tag.WpfMainHost.Controls.BtnComparePreview.IsEnabled } 'compare-previous-button'
+    $form.Tag.WpfMainHost.Controls.BtnComparePreview.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+    Wait-ForUi { $comparisonState.Status } 'compare-previous-verified'
+    if ($comparisonState.Status -ne 'NO_NEW_TEXT') { throw 'Comparison did not use the previously approved text.' }
+    $form.Tag.OpenDeltaReview = $originalDeltaReview
+    $cancel.PerformClick()
+    Wait-ForUi {$hint.Enabled} 'cancel-compare-previous'
+    Write-Output 'PASS: previous approved text available after verification.'
     # 2. Fast mode flow: 1 click skips approval and displays WPF notification immediately
     Start-Sleep -Milliseconds 1300
     $fast.Checked = $true
@@ -288,7 +318,14 @@ try {
     $preview.Text = 'Poufny tekst spotkania do wyczyszczenia przy blokadzie ekranu'
     $approve.Enabled = $true
     [Windows.Forms.Application]::DoEvents()
+    $lockReviewData = [pscustomobject]@{ Message='test'; ProcessedText='previous private text'; CandidateText='current private text' }
+    $lockReviewWindow = New-FirefliesDeltaReviewWindow -Review $lockReviewData
+    $sessState.DeltaReviewWindow = $lockReviewWindow
+    $lockReviewWindow.Show()
     & $form.Tag.SimulateSessionLock
+    if ($lockReviewWindow.IsVisible -or $lockReviewWindow.Tag.Processed.Text -or $lockReviewWindow.Tag.Candidate.Text -or $null -ne $sessState.DeltaReviewWindow) {
+        throw 'Session lock did not close and clear the delta review window.'
+    }
     [Windows.Forms.Application]::DoEvents()
     $copyAfterLock = $wpf.Context.Controls.CopyBtn
     $fullAfterLock = $wpf.Context.Controls.FullBtn

@@ -7,7 +7,7 @@ import { buildWorkerLatency } from '../live/latency-metrics.mjs';
 import {selectTranscriptContext} from '../live/transcript-context.mjs';
 import {isNearlyIdenticalAutoContext} from '../live/auto-context-similarity.mjs';
 import {extractSpeakersFromText, mergeSpeakerLists} from '../live/meeting-memory.mjs';
-import {createMeetingIdentityResolver} from './meeting-identity.mjs';
+import {createMeetingIdentityResolver, extractExternalMeetingId} from './meeting-identity.mjs';
 
 const NOTICES = new Set(['clipboard_not_restored', 'focus_not_restored', 'previous_state_recovered']);
 function selectRequestedChunks(frame, windowSeconds, selectedChunkIds, maxChars) {
@@ -183,7 +183,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
       return null;
     }
     usedIds.add(operationId);
-    const job = { controller: new AbortController(), decision: null };
+    const job = { operationId, controller: new AbortController(), decision: null };
     active = job;
     return job;
   }
@@ -543,6 +543,22 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         notionPreviewMeta = preRes.notionPreviewMeta;
       }
       if (!fast) {
+        // A compare is an explicit user action. Re-read the active source and
+        // fail closed unless recording ID, source and preview still match.
+        job.verifyPreview = async () => {
+          if (idInfo.stability !== 'confirmed_cloud_id' || !captured.sourceId) return false;
+          const current = await reader.capture({ signal, maxTokens: rawTokens, maxChars: rawChars });
+          if (!current?.ok || current.sourceId !== captured.sourceId ||
+              `ff-${extractExternalMeetingId(current.meetingHint)}` !== idInfo.meetingId ||
+              (current.restore && !['restored', 'not_needed'].includes(current.restore.panel)) ||
+              (current.effects?.clipboard && current.effects.clipboard !== 'untouched') || current.notices?.length) return false;
+          const selection = selectRequestedChunks(current, cmd.windowSeconds ?? 120, selectedChunkIds, maxContext);
+          if (!selection.ok) return false;
+          const currentFull = selection.active ? selection.text : selectTranscriptContext(current.text, fullContextCap);
+          const currentText = selection.active ? selection.text : selectTranscriptContext(currentFull, maxContext);
+          return currentText.replaceAll('\r\n', '\n') === context.replaceAll('\r\n', '\n');
+        };
+        job.previewMeetingId = idInfo.meetingId;
         const approval = await (previewPromise ?? openPreviewGate(context, captured.notices, notionPreviewMeta));
         if (signal.aborted) return error('cancelled');
         if (!approval.approved) return error('privacy_denied');
@@ -1166,6 +1182,27 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
 
   return {
     run,
+    async verifyPreview(operationId, approvalId) {
+      const job = active;
+      const unavailable = () => emit({ type: 'desktop.compareUnavailable', operationId, approvalId });
+      if (!job || job.operationId !== operationId || job.decision?.id !== approvalId ||
+          job.controller.signal.aborted || typeof job.verifyPreview !== 'function' || job.comparePending) return unavailable();
+      job.comparePending = true;
+      let verified = false;
+      try {
+        verified = await job.verifyPreview();
+        if (!verified || active !== job || job.controller.signal.aborted || job.decision?.id !== approvalId || job.pendingDecision) return unavailable();
+        emit({ type: 'desktop.compareVerified', operationId, approvalId, meetingId: job.previewMeetingId, verifiedAt: now() });
+      } catch { unavailable(); }
+      finally {
+        job.comparePending = false;
+        const deferred = job.pendingDecision;
+        job.pendingDecision = null;
+        if (deferred && active === job && !job.controller.signal.aborted && job.decision?.id === deferred.id) {
+          job.decision.finish(verified ? deferred : { id: deferred.id, action: 'deny' });
+        }
+      }
+    },
     rerun,
     runNotionOnly,
     followup,
@@ -1230,7 +1267,9 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     decide(id, action, slice = null) {
       const decision = active?.decision;
       if (decision?.id === id && ['approve','deny'].includes(action)) {
-        decision.finish({id, action, ...(slice ? {slice} : {})});
+        const answer = {id, action, ...(slice ? {slice} : {})};
+        if (active.comparePending) { if (!active.pendingDecision) active.pendingDecision = answer; }
+        else decision.finish(answer);
       }
     },
     cancel,

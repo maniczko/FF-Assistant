@@ -9,7 +9,7 @@
 
 // First word of a worker command that can start a request to OpenAI, Notion or Fireflies.
 // 'decide' approves a captured preview and sends it.
-const REQUEST_ACTIONS = new Set(['hint', 'decide', 'rerun', 'adhoc', 'wrapup', 'external', 'emotion', 'auto-start', 'auto-accept', 'auto-resume', 'memory-refresh', 'prewarm', 'followup-update']);
+const REQUEST_ACTIONS = new Set(['hint', 'decide', 'rerun', 'adhoc', 'wrapup', 'external', 'emotion', 'auto-start', 'auto-accept', 'auto-resume', 'memory-refresh', 'prewarm', 'followup-update', 'compare-preview']);
 const REQUEST_PREFIXES = ['notion-', 'productivity-', 'closing-', 'commitments-'];
 const ALWAYS_ALLOWED = new Set(['notion-status']);
 

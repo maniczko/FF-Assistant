@@ -2987,6 +2987,7 @@ function global:New-FfWpfMainSurface {
         [scriptblock]$OnSuggestions,
         [scriptblock]$OnToggleFast,
         [scriptblock]$OnSlice,
+        [scriptblock]$OnComparePreview,
         [scriptblock]$OnRestoreSlice,
         [scriptblock]$OnApprove,
         [scriptblock]$OnExport,
@@ -3330,6 +3331,7 @@ function global:New-FfWpfMainSurface {
                            SelectionBrush="#6A3DE8" Padding="8" FontSize="13.5"/>
                   <WrapPanel Margin="0,10,-6,-6">
                     <Button x:Name="BtnSlice" Style="{StaticResource FfSecondaryBtn}" Content="Wyslij zaznaczenie" Margin="0,0,6,6" IsEnabled="False"/>
+                    <Button x:Name="BtnComparePreview" Style="{StaticResource FfSecondaryBtn}" Content="Porownaj fragment" Margin="0,0,6,6" IsEnabled="False"/>
                     <Button x:Name="BtnRestoreSlice" Style="{StaticResource FfSecondaryBtn}" Content="Calosc" Margin="0,0,6,6" IsEnabled="False"/>
                     <Button x:Name="BtnApprove" Style="{StaticResource FfPrimaryBtn}" Content="Wyslij do OpenAI" Margin="0,0,6,6" IsEnabled="False"/>
                   </WrapPanel>
@@ -3684,6 +3686,7 @@ function global:New-FfWpfMainSurface {
     $previewTip = $root.FindName('PreviewTip')
     $previewBox = $root.FindName('PreviewTextBox')
     $btnSlice = $root.FindName('BtnSlice')
+    $btnComparePreview = $root.FindName('BtnComparePreview')
     $btnRestoreSlice = $root.FindName('BtnRestoreSlice')
     $btnApprove = $root.FindName('BtnApprove')
     $footerDot = $root.FindName('FooterDot')
@@ -3784,6 +3787,7 @@ function global:New-FfWpfMainSurface {
     $previewHeader.Text = 'Podgl' + [char]0x0105 + 'd pobranej transkrypcji'
     $previewTip.Text = 'Zaznacz tekst, aby wys' + [char]0x0142 + 'a' + [char]0x0107 + ' tylko wycinek'
     Set-FfWpfBtnIconText -Button $btnSlice -IconName 'copy' -Text ('Wy' + [char]0x015B + 'lij zaznaczenie') -UseButtonForeground -IconSize 12
+    $btnComparePreview.Content = 'Por' + [char]0x00F3 + 'wnaj fragment'
     Set-FfWpfBtnIconText -Button $btnRestoreSlice -IconName 'undo' -Text ('Ca' + [char]0x0142 + 'o' + [char]0x015B + [char]0x0107) -UseButtonForeground -IconSize 12
     Set-FfWpfBtnIconText -Button $btnApprove -IconName 'send' -Text $ApproveLabel -UseButtonForeground -IconSize 12.5
     Set-FfWpfBtnIconText -Button $btnExport -IconName 'folder' -Text 'Eksportuj pomiary' -UseButtonForeground -IconSize 12
@@ -4245,6 +4249,7 @@ function global:New-FfWpfMainSurface {
         $btnCancel.IsEnabled = $CancelEnabled
         $btnApprove.IsEnabled = $ApproveEnabled
         $btnSlice.IsEnabled = $SliceEnabled
+        $btnComparePreview.IsEnabled = $ApproveEnabled
         $btnRestoreSlice.IsEnabled = $RestoreEnabled
 
         $ctx.SuppressToggle = $true
@@ -4423,6 +4428,7 @@ function global:New-FfWpfMainSurface {
     $btnSlice.Add_Click({
         if ($OnSlice) { & $OnSlice ([int]$previewBox.SelectionStart) ([int]$previewBox.SelectionLength) }
     }.GetNewClosure())
+    $btnComparePreview.Add_Click({ if ($OnComparePreview) { & $OnComparePreview } }.GetNewClosure())
     $btnRestoreSlice.Add_Click({ if ($OnRestoreSlice) { & $OnRestoreSlice } }.GetNewClosure())
     $btnApprove.Add_Click({ if ($OnApprove) { & $OnApprove } }.GetNewClosure())
     $btnExport.Add_Click({ if ($OnExport) { & $OnExport } }.GetNewClosure())
@@ -4480,6 +4486,7 @@ function global:New-FfWpfMainSurface {
             PreviewCard = $previewCard
             PreviewBox = $previewBox
             BtnSlice = $btnSlice
+            BtnComparePreview = $btnComparePreview
             BtnRestoreSlice = $btnRestoreSlice
             BtnApprove = $btnApprove
             FooterStatus = $footerStatus
