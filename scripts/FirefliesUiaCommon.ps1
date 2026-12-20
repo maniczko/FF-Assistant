@@ -425,14 +425,28 @@ function Invoke-FfElement {
     return $false
 }
 
+function New-FfPidCondition {
+    param([int[]]$ProcessIds)
+    if ($null -eq $ProcessIds -or $ProcessIds.Count -eq 0) { return $null }
+    if ($ProcessIds.Count -eq 1) {
+        return [System.Windows.Automation.PropertyCondition]::new($script:FfAE::ProcessIdProperty, [int]$ProcessIds[0])
+    }
+    $conds = New-Object 'System.Collections.Generic.List[System.Windows.Automation.Condition]'
+    foreach ($pidVal in $ProcessIds) {
+        [void]$conds.Add([System.Windows.Automation.PropertyCondition]::new($script:FfAE::ProcessIdProperty, [int]$pidVal))
+    }
+    return [System.Windows.Automation.OrCondition]::new($conds.ToArray())
+}
+
 function Get-FfLiveAssistWindows {
     param([int[]]$ProcessIds, [string]$WindowId = '')
+    $pidCond = New-FfPidCondition -ProcessIds $ProcessIds
+    if ($null -eq $pidCond) { return @() }
+    $searchCond = [System.Windows.Automation.AndCondition]::new($pidCond, $script:FfLiveWindowCond)
     $foundWins = $null
     $winAct = $script:FfWindowCacheReq.Activate()
-    try { $foundWins = $script:FfAE::RootElement.FindAll($script:FfScope::Children, $script:FfLiveWindowCond) } finally { $winAct.Dispose() }
-    $all = @($foundWins | Where-Object {
-        $_.Cached.ProcessId -in $ProcessIds
-    })
+    try { $foundWins = $script:FfAE::RootElement.FindAll($script:FfScope::Children, $searchCond) } finally { $winAct.Dispose() }
+    $all = @($foundWins)
     if ($WindowId) {
         $byId = @($all | Where-Object { (Get-FfRuntimeId $_) -eq $WindowId })
         $visById = @($byId | Where-Object { -not $_.Cached.IsOffscreen })
@@ -1112,9 +1126,8 @@ function Get-FfDiagMeta {
         if (-not $ProcessIds.Count) {
             return [ordered]@{ pidCount = 0; winCount = 0; windows = @() }
         }
-        $wins = @($script:FfAE::RootElement.FindAll($script:FfScope::Children, [System.Windows.Automation.Condition]::TrueCondition) | Where-Object {
-            $_.Current.ProcessId -in $ProcessIds
-        })
+        $pidCond = New-FfPidCondition -ProcessIds $ProcessIds
+        $wins = if ($null -ne $pidCond) { @($script:FfAE::RootElement.FindAll($script:FfScope::Children, $pidCond)) } else { @() }
         $hasWin32 = [bool]('FfUiaCollapseWin32' -as [type])
         $allowNames = @('Stop recording','Recording','Resume','Open Fireflies','Hide. Recording continues','Show meeting controls','Transcript','AskFred','Show transcript and AskFred','Hide transcript and AskFred','Find in transcript','Copy','Copy transcript','Search')
         $cond = [System.Windows.Automation.PropertyCondition]::new($script:FfAE::IsEnabledProperty, $true)
@@ -1184,9 +1197,8 @@ function Invoke-FfOpenLiveSurface {
         }
     }
     if (-not $invoked) {
-        $wins = @($script:FfAE::RootElement.FindAll($script:FfScope::Children, [System.Windows.Automation.Condition]::TrueCondition) | Where-Object {
-            $_.Current.ProcessId -in $ProcessIds
-        })
+        $pidCond = New-FfPidCondition -ProcessIds $ProcessIds
+        $wins = if ($null -ne $pidCond) { @($script:FfAE::RootElement.FindAll($script:FfScope::Children, $pidCond)) } else { @() }
         $smallWins = @()
         $mainWins = @()
         foreach ($w in $wins) {

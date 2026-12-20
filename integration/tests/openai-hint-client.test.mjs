@@ -808,4 +808,33 @@ test('Pakiet 1A: prewarm refreshes idle sockets >=25s, completedSeen beats idle 
   assert.equal(reqAttempts, 2);
   assert.equal(retryRes.ok, true);
   retryTransport.close();
+
+  // prewarm() must not throw ReferenceError when 'socket' event fires
+  const warmAgent = new EventEmitter();
+  warmAgent.freeSockets = {};
+  warmAgent.destroy = () => {};
+  const warmTransport = createPersistentHttpsTransport({
+    agent: warmAgent,
+    httpsImpl: {
+      request: (_opts, cb) => {
+        const req = new EventEmitter();
+        req.reusedSocket = false;
+        req.destroy = () => {};
+        req.end = () => {
+          const sock = new EventEmitter();
+          sock.destroyed = false;
+          sock.destroy = () => {};
+          req.emit('socket', sock);
+          const res = new EventEmitter();
+          res.resume = () => {};
+          cb(res);
+          res.emit('end');
+          req.emit('close');
+        };
+        return req;
+      }
+    }
+  });
+  assert.doesNotThrow(() => warmTransport.prewarm());
+  warmTransport.close();
 });

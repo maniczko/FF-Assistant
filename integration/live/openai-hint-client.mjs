@@ -215,7 +215,6 @@ export function createPersistentHttpsTransport({
 
       req.on('socket', sock => {
         markSocketBusy(sock);
-        if (init.timings && typeof init.timings === 'object') init.timings.socket_reused = Boolean(req.reusedSocket);
       });
 
       const onAbort = () => {
@@ -287,7 +286,6 @@ export function createPersistentHttpsTransport({
       });
       req.on('socket', sock => {
         markSocketBusy(sock);
-        if (init.timings && typeof init.timings === 'object') init.timings.socket_reused = Boolean(req.reusedSocket);
       });
       req.once('close', finishPrewarm);
       req.on('timeout', () => { finishPrewarm(); req.destroy(); });
