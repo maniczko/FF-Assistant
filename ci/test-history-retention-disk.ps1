@@ -1,4 +1,5 @@
 #requires -Version 5.1
+param([switch]$SkipConcurrent)
 $ErrorActionPreference = 'Stop'
 . (Join-Path (Split-Path -Parent $PSScriptRoot) 'scripts\LocalHistoryStore.ps1')
 $dir = Join-Path ([IO.Path]::GetTempPath()) ('ff-retention-check-' + [guid]::NewGuid().ToString('N'))
@@ -15,12 +16,25 @@ try {
     $plain = [Security.Cryptography.ProtectedData]::Unprotect($cipher, $null, [Security.Cryptography.DataProtectionScope]::CurrentUser)
     $diskJson = [Text.Encoding]::UTF8.GetString($plain)
     if ($diskJson -notmatch '^\[\s*\]$') { throw 'Expired entry remains stored on disk' }
+    [void](Add-FfLocalHistoryEntry -CommandId 'test' -Title 'Expired' -AnswerText 'old' -DataPath $paths.DataPath -SettingsPath $paths.SettingsPath -NowUtc $now.AddDays(-8))
+    [void](Add-FfLocalHistoryEntry -CommandId 'test' -Title 'Retained' -AnswerText 'new' -DataPath $paths.DataPath -SettingsPath $paths.SettingsPath -NowUtc $now.AddDays(-6))
+    $kept = @(Get-FfLocalHistoryEntries -DataPath $paths.DataPath -SettingsPath $paths.SettingsPath -NowUtc $now)
+    $again = @(Get-FfLocalHistoryEntries -DataPath $paths.DataPath -SettingsPath $paths.SettingsPath -NowUtc $now)
+    if ($kept.Count -ne 1 -or $again.Count -ne 1 -or $again[0].Title -ne 'Retained') { throw 'Retention lost the current entry or retained an expired entry' }
     # An unreadable history must never be replaced by a new empty history.
     [IO.File]::WriteAllBytes($paths.DataPath, [byte[]](1,2,3))
     $failed = $false
     try { [void](Add-FfLocalHistoryEntry -CommandId 'test' -Title 'New' -AnswerText 'new' -DataPath $paths.DataPath -SettingsPath $paths.SettingsPath) } catch { $failed = $true }
     if (-not $failed -or [IO.File]::ReadAllBytes($paths.DataPath).Length -ne 3) { throw 'Unreadable history was overwritten' }
     [void](Clear-FfLocalHistory -DataPath $paths.DataPath)
+
+    foreach ($number in 1..3) {
+        [void](Add-FfLocalHistoryEntry -CommandId 'test' -Title ("Sequential $number") -AnswerText 'safe' -DataPath $paths.DataPath -SettingsPath $paths.SettingsPath)
+    }
+    $sequential = @(Get-FfLocalHistoryEntries -DataPath $paths.DataPath -SettingsPath $paths.SettingsPath)
+    if ($sequential.Count -ne 3) { throw "Sequential writes lost entries: $($sequential.Count)" }
+    [void](Clear-FfLocalHistory -DataPath $paths.DataPath)
+    if ($SkipConcurrent) { Write-Output 'PASS: history retention and sequential writes.'; return }
 
     # Separate processes must not overwrite one another's read-modify-write.
     $store = Join-Path (Split-Path -Parent $PSScriptRoot) 'scripts\LocalHistoryStore.ps1'
