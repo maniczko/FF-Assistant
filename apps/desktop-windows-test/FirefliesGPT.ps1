@@ -54,7 +54,9 @@ if(!$created){
    try { $created=$mutex.WaitOne(2500) } catch [Threading.AbandonedMutexException] { $created=$true }
   }
  } else {
-  [Windows.Forms.MessageBox]::Show('Program jest już uruchomiony.','Fireflies GPT')|Out-Null
+  if ([string]$env:FF_NO_GUI_PROMPTS -ne '1') {
+   [Windows.Forms.MessageBox]::Show('Program jest już uruchomiony.','Fireflies GPT')|Out-Null
+  }
  }
  if(!$created){$mutex.Dispose();exit 1}
 }
