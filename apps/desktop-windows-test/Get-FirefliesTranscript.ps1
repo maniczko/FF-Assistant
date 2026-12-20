@@ -32,13 +32,14 @@ function Get-FirefliesTranscript {
             $mainCond = [System.Windows.Automation.PropertyCondition]::new($ae::NameProperty,'Fireflies.ai')
             $windows = @($ae::RootElement.FindAll($scope::Children,$mainCond) | Where-Object {
                 $_.Current.ProcessId -in $processes.Id -and !$_.Current.IsOffscreen -and
-                @(Get-FfTranscriptAnchors $_ 'Stop recording').Count -gt 0
+                (@(Get-FfTranscriptAnchors $_ 'Stop recording').Count -gt 0 -or @(Get-FfTranscriptAnchors $_ 'Recording').Count -gt 0)
             })
         }
         if (!$windows.Count) { return (& $failure 'no_active_recording') }
         if ($windows.Count -ne 1) { return (& $failure 'source_unconfirmed') }
         $window = $windows[0]
         $record = @(Get-FfTranscriptAnchors $window 'Stop recording')
+        if (!$record.Count) { $record = @(Get-FfTranscriptAnchors $window 'Recording') }
         if (!$record.Count) { return (& $failure 'no_active_recording') }
         if ($record.Count -ne 1) { return (& $failure 'source_unconfirmed') }
         $transcript = @(Get-FfTranscriptAnchors $window 'Transcript' -AllowTab)
@@ -73,13 +74,13 @@ function Get-FirefliesTranscript {
         if ($null -eq $panel -or $panel.Current.ControlType -ne $type::Group -or $panel.Current.IsOffscreen) {
             return (& $failure 'source_unconfirmed')
         }
-        if (@(Get-FfTranscriptAnchors $panel 'Stop recording').Count) { return (& $failure 'source_unconfirmed') }
+        if (@(Get-FfTranscriptAnchors $panel 'Stop recording').Count -or @(Get-FfTranscriptAnchors $panel 'Recording').Count) { return (& $failure 'source_unconfirmed') }
         $document = $panel
         while ($null -ne $document -and $document.Current.ControlType -ne $type::Document -and !$document.Equals($window)) {
             $document = $walker.GetParent($document)
         }
         if ($null -eq $document -or $document.Current.ControlType -ne $type::Document -or
-            @(Get-FfTranscriptAnchors $document 'Stop recording').Count -ne 1) {
+            (@(Get-FfTranscriptAnchors $document 'Stop recording').Count -ne 1 -and @(Get-FfTranscriptAnchors $document 'Recording').Count -ne 1)) {
             return (& $failure 'source_unconfirmed')
         }
         $all = [System.Windows.Automation.Condition]::TrueCondition
@@ -125,8 +126,9 @@ function Get-FirefliesTranscript {
             $current.Add($text)
         }
         $recordAfter = @(Get-FfTranscriptAnchors $window 'Stop recording')
+        if (!$recordAfter.Count) { $recordAfter = @(Get-FfTranscriptAnchors $window 'Recording') }
         if ($recordAfter.Count -ne 1 -or !$recordAfter[0].Equals($record[0]) -or
-            @(Get-FfTranscriptAnchors $window 'Search').Count -ne 1) {
+            (@(Get-FfTranscriptAnchors $window 'Search').Count -ne 1 -and @(Get-FfTranscriptAnchors $window 'Find in transcript' -AllowEdit).Count -ne 1)) {
             return (& $failure 'source_unconfirmed')
         }
         return @{ok=$true;rows=$rows.ToArray();sourceId=($record[0].GetRuntimeId() -join '.')}
