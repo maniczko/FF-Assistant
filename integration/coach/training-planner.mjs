@@ -79,16 +79,22 @@ export function summarizeProfileProgress({
   const topImprovementCounts = new Map();
   let totalWasteMinutes = 0;
 
+  const optionalNumber = value => {
+    if (value == null || typeof value === 'boolean' || (typeof value === 'string' && !value.trim())) return null;
+    const number = Number(value);
+    return Number.isFinite(number) ? number : null;
+  };
+
   for (const r of reports) {
     const ts = Date.parse(r.generatedAtUtc || '') || now.getTime();
-    const execScore = Number(r.executiveCoach?.overallScore);
-    if (Number.isFinite(execScore)) {
+    const execScore = optionalNumber(r.executiveCoach?.overallScore);
+    if (execScore !== null) {
       execScores.push(execScore);
       if (ts >= weekAgoMs) weeklyExecScores.push(execScore);
       if (ts >= monthAgoMs) monthlyExecScores.push(execScore);
     }
-    const wpm = Number(r.voiceCoach?.objectiveMeasurements?.paceWpm);
-    const validWpm = r.voiceCoach?.status === 'evaluated' && Number.isFinite(wpm) ? wpm : null;
+    const wpm = optionalNumber(r.voiceCoach?.objectiveMeasurements?.paceWpm);
+    const validWpm = r.voiceCoach?.status === 'evaluated' ? wpm : null;
     if (validWpm !== null) {
       paceWpmSeries.push(validWpm);
     }
@@ -104,14 +110,14 @@ export function summarizeProfileProgress({
     }
     const wasteMin = Number(r.meetingPerformanceCoach?.estimatedWasteMinutes ?? 0);
     totalWasteMinutes += wasteMin;
-    const rhetPct = Number(r.voiceCoach?.objectiveMeasurements?.rhetoricalPauseRatioPct);
+    const rhetPct = optionalNumber(r.voiceCoach?.objectiveMeasurements?.rhetoricalPauseRatioPct);
     series.push({
       reportId: r.reportId,
       meetingId: r.meetingId,
       dateIso: r.generatedAtUtc || null,
-      executiveScore: Number.isFinite(execScore) ? execScore : null,
+      executiveScore: execScore,
       paceWpm: validWpm,
-      rhetoricalPauseRatioPct: r.voiceCoach?.status === 'evaluated' && Number.isFinite(rhetPct) ? rhetPct : null,
+      rhetoricalPauseRatioPct: r.voiceCoach?.status === 'evaluated' ? rhetPct : null,
       englishErrorCount: enCount,
       wasteMinutes: wasteMin
     });
@@ -189,7 +195,7 @@ export class TrainingPlanner {
         estimatedMinutes: 5,
         prompt: report.postMeetingSummary.nextDayDrill,
         referenceAnswer: ds.referenceExcerpt || null,
-        passCriteria: ds.passCriteria || 'Czas <= 35 s · tempo 130–155 WPM · min. 2 pauzy >= 600 ms.',
+        passCriteria: ds.passCriteria || 'Czas <= 35 s  tempo 130-155 WPM  min. 2 pauzy >= 600 ms.',
         validationRules: ds.passCriteria ? null : [
           { metric: 'durationSec', operator: 'max', value: 35 },
           { metric: 'paceWpm', operator: 'min', value: 130 },
@@ -207,7 +213,7 @@ export class TrainingPlanner {
         estimatedMinutes: 4,
         prompt: item.drillExercise || `Rewrite to Executive English: "${item.originalUtterance}"`,
         referenceAnswer: item.executiveVersion || item.correctedVersion,
-        passCriteria: 'Wypowiedz bez błędu kolokacji i zatrzymaj głos w dół na ostatnim słowie.',
+        passCriteria: 'Wypowiedz bez b��du kolokacji i zatrzymaj g�os w d�� na ostatnim s�owie.',
         targetDurationSec: 25,
         referenceExcerpt: item.executiveVersion || item.correctedVersion,
         sourceReportId: report.reportId
@@ -217,8 +223,8 @@ export class TrainingPlanner {
       candidateCards.push({
         category: 'diction',
         estimatedMinutes: 4,
-        prompt: 'Przedstaw 30-sekundową informację o stanie projektu, robiąc pauzę co najmniej 600 ms przed liczbami.',
-        passCriteria: 'Zero zaników końcówek dB, tempo 130–155 WPM, pauzy >= 600 ms.',
+        prompt: 'Przedstaw 30-sekundow� informacj� o stanie projektu, robi�c pauz� co najmniej 600 ms przed liczbami.',
+        passCriteria: 'Zero zanik�w ko�c�wek dB, tempo 130-155 WPM, pauzy >= 600 ms.',
         targetDurationSec: 30,
         referenceExcerpt: null,
         sourceReportId: report.reportId
@@ -374,3 +380,4 @@ export class TrainingPlanner {
     return this._loadDeck(profileId).benchmarks || [];
   }
 }
+
