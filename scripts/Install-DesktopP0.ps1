@@ -6,6 +6,7 @@ param(
     [string]$ProfileRoot = (Join-Path $env:LOCALAPPDATA 'FfAssistant-P0'),
     [switch]$Update,
     [switch]$Rollback,
+    [switch]$Verify,
     [switch]$Autostart,
     [switch]$DisableAutostart,
     [string]$AutostartRegistryPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run',
@@ -14,6 +15,129 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $autostartEntryName = 'FfAssistantP0'
+
+$script:RequiredLiveReleaseFiles = @(
+    'apps\desktop-windows-test\FirefliesGPT.ps1',
+    'apps\desktop-windows-test\LiveManualUi.ps1',
+    'apps\desktop-windows-test\Commands.ps1',
+    'integration\live-manual.mjs',
+    'integration\capture\desktop-requests.mjs',
+    'integration\live\manual-hint-service.mjs',
+    'integration\live\auto-suggestions.mjs',
+    'integration\live\live-controls.mjs',
+    'integration\live\audio-output-selection.mjs',
+    'integration\live\audio-playback-gate.mjs',
+    'modules\live-copilot\SHA256SUMS.txt',
+    'modules\live-copilot\src\contracts.js',
+    'modules\live-copilot\src\live.js',
+    'modules\live-copilot\src\realtime-session.js',
+    'modules\live-copilot\src\recovery-demo.js',
+    'modules\live-copilot\src\transcript-buffer.js',
+    'scripts\Start-LiveManual.ps1',
+    'scripts\Start-Windows-LiveManual.ps1',
+    'scripts\Get-FfAudioOutputs.ps1',
+    'scripts\FirefliesCaptureWorker.ps1',
+    'scripts\Preflight-Windows.ps1',
+    'config\acceptance-budget-2026-11-24.json'
+)
+
+function Assert-FfLiveFilesPresent {
+    param([string]$RootDir, [string]$Label)
+    foreach ($rel in $script:RequiredLiveReleaseFiles) {
+        $full = Join-Path $RootDir $rel
+        if (-not [IO.File]::Exists($full)) {
+            throw ('Incomplete FF Assistant Live package (' + $Label + '). Missing required file: ' + $rel)
+        }
+    }
+}
+
+function Assert-FfNotV4PathOrBaseline {
+    param([string]$InstallPath, [string]$ProfilePath, [string]$SourceRoot)
+    $normInstall = try { [IO.Path]::GetFullPath($InstallPath).TrimEnd('\', '/') } catch { $InstallPath.TrimEnd('\', '/') }
+    $normProfile = try { [IO.Path]::GetFullPath($ProfilePath).TrimEnd('\', '/') } catch { $ProfilePath.TrimEnd('\', '/') }
+    if ((Split-Path -Leaf $normProfile) -ieq 'FirefliesGPT-v4' -or $normProfile -match '[\\/]FirefliesGPT-v4(?:[\\/]|$)') {
+        throw ('Refusing to overwrite legacy FirefliesGPT-v4 configuration at: ' + $ProfilePath)
+    }
+    if ((Split-Path -Leaf $normInstall) -ieq 'FirefliesGPT-v4' -or $normInstall -match '[\\/]FirefliesGPT-v4(?:[\\/]|$)') {
+        throw ('Refusing to install into legacy FirefliesGPT-v4 folder: ' + $InstallPath)
+    }
+    $baselinePath = Join-Path $SourceRoot 'docs\selected-baseline-sha256.json'
+    if ([IO.File]::Exists($baselinePath) -and [IO.Directory]::Exists($normInstall)) {
+        $baseline = [IO.File]::ReadAllText($baselinePath, [Text.Encoding]::UTF8) | ConvertFrom-Json
+        foreach ($prop in $baseline.PSObject.Properties) {
+            $candFile = Join-Path $normInstall $prop.Name
+            if ([IO.File]::Exists($candFile)) {
+                $h = (Get-FileHash -LiteralPath $candFile -Algorithm SHA256).Hash.ToLowerInvariant()
+                if ($h -ceq ([string]$prop.Value).ToLowerInvariant()) {
+                    throw ('Refusing to install over legacy FirefliesGPT-v4 baseline script: ' + $candFile)
+                }
+            }
+        }
+    }
+}
+
+function Assert-FfChecksumManifest {
+    param([string]$TargetDir)
+    $sumPath = Join-Path $TargetDir 'INSTALL-CHECKSUMS.sha256'
+    if (-not [IO.File]::Exists($sumPath)) {
+        throw ('Missing INSTALL-CHECKSUMS.sha256 at: ' + $sumPath)
+    }
+    Assert-FfLiveFilesPresent -RootDir $TargetDir -Label 'checksum verify'
+    $fullTarget = ([IO.Path]::GetFullPath($TargetDir)).TrimEnd('\', '/') + '\'
+    $lines = [IO.File]::ReadAllLines($sumPath, [Text.Encoding]::UTF8)
+    $checked = 0
+    foreach ($line in $lines) {
+        if ([string]::IsNullOrWhiteSpace($line)) { continue }
+        if ($line -notmatch '^([a-f0-9]{64})  (.+)$') {
+            throw ('Invalid INSTALL-CHECKSUMS.sha256 entry: ' + $line)
+        }
+        $expectedHash = $Matches[1]
+        $rel = $Matches[2].Replace('/', '\')
+        if ($rel.StartsWith('\') -or $rel.Contains('..') -or $rel.Contains(':')) {
+            throw ('Unsafe path in INSTALL-CHECKSUMS.sha256: ' + $Matches[2])
+        }
+        $candidate = [IO.Path]::GetFullPath((Join-Path $TargetDir $rel))
+        if (-not $candidate.StartsWith($fullTarget, [StringComparison]::OrdinalIgnoreCase)) {
+            throw ('Escaping path in INSTALL-CHECKSUMS.sha256: ' + $Matches[2])
+        }
+        if (-not [IO.File]::Exists($candidate)) {
+            throw ('Missing installed file listed in INSTALL-CHECKSUMS.sha256: ' + $Matches[2])
+        }
+        $actual = (Get-FileHash -LiteralPath $candidate -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($actual -cne $expectedHash) {
+            throw ('Checksum mismatch for ' + $Matches[2])
+        }
+        $checked++
+    }
+    if ($checked -lt $script:RequiredLiveReleaseFiles.Count) {
+        throw ('Incomplete INSTALL-CHECKSUMS.sha256 count: ' + $checked)
+    }
+    return $checked
+}
+
+function Stop-FfInstalledProcesses {
+    param([string]$RootToMatch, [string]$ProfileDir)
+    if ([string]::IsNullOrWhiteSpace($RootToMatch) -or -not [IO.Directory]::Exists($RootToMatch)) { return }
+    $normRoot = ([IO.Path]::GetFullPath($RootToMatch)).TrimEnd('\', '/')
+    $defaultProfile = (Join-Path $env:LOCALAPPDATA 'FfAssistant-P0').TrimEnd('\', '/')
+    if (([IO.Path]::GetFullPath($ProfileDir)).TrimEnd('\', '/') -ieq $defaultProfile) {
+        try {
+            $ev = $null
+            if ([Threading.EventWaitHandle]::TryOpenExisting('Local\FfAssistant-P0-Shutdown', [ref]$ev)) {
+                [void]$ev.Set()
+                $ev.Dispose()
+            }
+        } catch {}
+    }
+    try {
+        $procs = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe' OR Name='node.exe'" -ErrorAction SilentlyContinue | Where-Object {
+            $_.ProcessId -ne $PID -and $_.CommandLine -and $_.CommandLine.IndexOf($normRoot, [StringComparison]::OrdinalIgnoreCase) -ge 0
+        })
+        foreach ($p in $procs) {
+            try { Stop-Process -Id ([int]$p.ProcessId) -Force -ErrorAction SilentlyContinue } catch {}
+        }
+    } catch {}
+}
 
 function Set-FfCurrentLauncherShim {
     param([string]$ProfileRoot, [string]$MainLauncher)
@@ -63,7 +187,7 @@ function Set-FfAutostartState {
 $source = Split-Path -Parent $PSScriptRoot
 $manifestPath = Join-Path $ProfileRoot 'INSTALL-MANIFEST.json'
 
-if ($DisableAutostart -and -not $Update -and -not $Rollback -and -not $Autostart) {
+if ($DisableAutostart -and -not $Update -and -not $Rollback -and -not $Autostart -and -not $Verify) {
     Set-FfAutostartState -Enable $false -RegPath $AutostartRegistryPath -StartupDir $AutostartStartupDir -LauncherCmd ''
     if (Test-Path -LiteralPath $manifestPath) {
         try {
@@ -75,6 +199,18 @@ if ($DisableAutostart -and -not $Update -and -not $Rollback -and -not $Autostart
     return
 }
 
+if ($Verify) {
+    if (-not (Test-Path -LiteralPath $manifestPath)) { throw ('No install manifest found to verify: ' + $manifestPath) }
+    $mfVer = [IO.File]::ReadAllText($manifestPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
+    $verTarget = [string]$mfVer.currentTarget
+    if ([string]::IsNullOrWhiteSpace($verTarget) -or -not (Test-Path -LiteralPath $verTarget)) {
+        throw ('Installed currentTarget does not exist: ' + $verTarget)
+    }
+    $verifiedCount = Assert-FfChecksumManifest -TargetDir $verTarget
+    Write-Output ('Checksums verified: ' + $verifiedCount + ' files OK at ' + $verTarget)
+    return
+}
+
 if ($Rollback) {
     if (-not (Test-Path -LiteralPath $manifestPath)) { throw ('No install manifest found for rollback: ' + $manifestPath) }
     $mf = [IO.File]::ReadAllText($manifestPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
@@ -83,6 +219,9 @@ if ($Rollback) {
     if ([string]::IsNullOrWhiteSpace($prev) -or -not (Test-Path -LiteralPath $prev)) {
         throw 'No previous installed version available for rollback.'
     }
+    # Fail closed before switching back if the rollback target is incomplete or modified.
+    $verifiedRbCount = Assert-FfChecksumManifest -TargetDir $prev
+    Stop-FfInstalledProcesses -RootToMatch $curr -ProfileDir $ProfileRoot
     $mf.currentTarget = $prev
     $mf.previousTarget = $curr
     # A previous installation may predate full SHA stamps. Never keep the outgoing SHA.
@@ -93,8 +232,7 @@ if ($Rollback) {
     $mf.commit = if ($oldSha) { $oldSha.Substring(0,8) } else { 'unknown' }
     $oldBuild = Join-Path $prev 'BUILD.json'
     if ([IO.File]::Exists($oldBuild)) { $mf.version = ([IO.File]::ReadAllText($oldBuild) | ConvertFrom-Json).version }
-    $oldSum = Join-Path $prev 'INSTALL-CHECKSUMS.sha256'
-    $mf.checksumCount = if ([IO.File]::Exists($oldSum)) { [IO.File]::ReadAllLines($oldSum).Length } else { 0 }
+    $mf.checksumCount = $verifiedRbCount
     $mf | Add-Member -NotePropertyName rolledBackAt -NotePropertyValue ([DateTime]::UtcNow.ToString('o')) -Force
     if (-not [IO.Directory]::Exists($ProfileRoot)) { [void][IO.Directory]::CreateDirectory($ProfileRoot) }
     [IO.File]::WriteAllText($manifestPath, ($mf | ConvertTo-Json -Depth 4), [Text.UTF8Encoding]::new($false))
@@ -103,10 +241,12 @@ if ($Rollback) {
     if ($Autostart -or ($null -ne $mf.autostartEnabled -and [bool]$mf.autostartEnabled)) {
         Set-FfAutostartState -Enable $true -RegPath $AutostartRegistryPath -StartupDir $AutostartStartupDir -LauncherCmd $rbLauncher
     }
-    Write-Output ('Rolled back active FF Assistant P0 target to: ' + $prev)
+    Write-Output ('Rolled back active FF Assistant P0 target to: ' + $prev + ' (' + $verifiedRbCount + ' checksums verified)')
     Write-Output 'User configuration (commands.json, widget-position.json) preserved.'
     return
 }
+
+Assert-FfNotV4PathOrBaseline -InstallPath $InstallRoot -ProfilePath $ProfileRoot -SourceRoot $source
 
 $buildPath = Join-Path $source 'BUILD.json'
 if (-not (Test-Path -LiteralPath $buildPath)) { throw 'Missing BUILD.json in package source.' }
@@ -141,11 +281,13 @@ foreach ($req in $requiredEntries) {
         throw ('Incomplete FF Assistant package. Missing required item: ' + $req)
     }
 }
+Assert-FfLiveFilesPresent -RootDir $source -Label 'package source'
 
 $optionalEntries = @(
     'package.json', 'config', 'docs',
     'README-DESKTOP-P0.md', 'FF-P0-STAN-I-ODBIOR.md',
     'RUN-DESKTOP-ACCEPTANCE.cmd', 'RUN-DESKTOP-P0-OFFLINE.cmd', 'START-FIREFLIES-FF011.cmd',
+    'RUN-LIVE-DEMO.cmd', 'RUN-WINDOWS-LIVE-OPTIN.cmd',
     'RUN-WINDOWS-LIVE-DEMO.cmd', 'RUN-WINDOWS-PREFLIGHT.cmd',
     'DIAGNOSTYKA-ODCZYT-P0.cmd', 'DIAGNOSTYKA-FIREFLIES-P0.cmd',
     'URUCHOM-AUTO-DIAG-FF011.cmd', 'PROFIL-FIREFLIES.cmd', 'ZBIERZ-WYNIKI-WINDOWS.cmd'
@@ -172,6 +314,7 @@ if (Test-Path -LiteralPath $target) {
     if (-not $Update) {
         throw ('This build is already installed: ' + $target + '. Re-run with -Update to refresh files without overwriting user config.')
     }
+    Stop-FfInstalledProcesses -RootToMatch $target -ProfileDir $ProfileRoot
     $backupDir = Join-Path $InstallRoot ($build.version + '-' + $commitTag + '.bak-' + [DateTime]::UtcNow.ToString('yyyyMMddHHmmss'))
     Move-Item -LiteralPath $target -Destination $backupDir -Force
     $previousTarget = $backupDir
@@ -193,6 +336,7 @@ foreach ($f in $installedFiles) {
     [void]$sumLines.Add(($hash + '  ' + $rel))
 }
 [IO.File]::WriteAllLines((Join-Path $target 'INSTALL-CHECKSUMS.sha256'), $sumLines.ToArray(), [Text.UTF8Encoding]::new($false))
+$null = Assert-FfChecksumManifest -TargetDir $target
 
 $effectiveAutostart = if ($DisableAutostart) { $false } elseif ($Autostart) { $true } else { $wasAutostart }
 if (-not [IO.Directory]::Exists($ProfileRoot)) { [void][IO.Directory]::CreateDirectory($ProfileRoot) }
