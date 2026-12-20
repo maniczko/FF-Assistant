@@ -639,6 +639,23 @@ function Invoke-FfHoverWake {
 
 # Observe the Live Assist window without changing it.
 # Returns @{ok; code; detail; probe; window; target; state; stop; notes; transcript}
+function Resolve-FfTabListScope {
+    param($Window, $TranscriptElement)
+    if ($null -eq $TranscriptElement) { return $null }
+    $tabWalker = [System.Windows.Automation.TreeWalker]::RawViewWalker
+    $curTabParent = $tabWalker.GetParent($TranscriptElement)
+    for ($up = 0; $up -lt 3 -and $null -ne $curTabParent -and -not $curTabParent.Equals($Window); $up++) {
+        $candAct = $script:FfSurfaceCacheRequest.Activate()
+        $candBtns = $null
+        try { $candBtns = $curTabParent.FindAll($script:FfScope::Descendants, $script:FfTabBtnCond) } finally { $candAct.Dispose() }
+        if ($null -ne $candBtns -and $candBtns.Count -ge 2) {
+            return @{ scope = $curTabParent; buttons = $candBtns }
+        }
+        $curTabParent = $tabWalker.GetParent($curTabParent)
+    }
+    return $null
+}
+
 function Get-FfObservation {
     param([int[]]$ProcessIds, [string]$WindowId = '', [switch]$SkipTabName, [switch]$SkipMissingProbe)
     if (!$ProcessIds.Count) { return @{ok = $false; code = 'fireflies_not_running' } }
@@ -685,10 +702,17 @@ function Get-FfObservation {
             $tab = 'other'
             if (-not $SkipTabName) {
                 # Identify the visible selected tab only when it is unambiguous.
-                $scanRoot = if ($null -ne $buckets.scanRoot) { $buckets.scanRoot } else { Resolve-FfSurfaceScanRoot -Window $window }
+                # Scope first to the Transcript tab list ancestor so secondary tab bars
+                # in Fireflies.ai (e.g. Notes views: AI Notes / My Notes) do not mask AskFred.
                 $tabBtns = $null
-                $tabAct = $script:FfSurfaceCacheRequest.Activate()
-                try { $tabBtns = $scanRoot.FindAll($script:FfScope::Descendants, $script:FfTabBtnCond) } finally { $tabAct.Dispose() }
+                $scopedTabs = Resolve-FfTabListScope -Window $window -TranscriptElement $transcript[0]
+                if ($null -ne $scopedTabs) {
+                    $tabBtns = $scopedTabs.buttons
+                } else {
+                    $scanRoot = if ($null -ne $buckets.scanRoot) { $buckets.scanRoot } else { Resolve-FfSurfaceScanRoot -Window $window }
+                    $tabAct = $script:FfSurfaceCacheRequest.Activate()
+                    try { $tabBtns = $scanRoot.FindAll($script:FfScope::Descendants, $script:FfTabBtnCond) } finally { $tabAct.Dispose() }
+                }
                 $selected = @($tabBtns | Where-Object {
                     [bool]$_.Cached.IsEnabled -and -not [bool]$_.Cached.IsOffscreen -and
                     (Test-FfSelected $_) -and $_.Cached.Name -ne 'Transcript' -and
@@ -987,9 +1011,16 @@ function Restore-FfState {
             if (-not $Before.tabName) { return 'unconfirmed' }
             $tabCt = $script:FfCT::TabItem
             $btnCt = $script:FfCT::Button
-            $tabs = @(Find-FfNamed $now.window ([string]$Before.tabName) | Where-Object {
+            $scopedTabs = Resolve-FfTabListScope -Window $now.window -TranscriptElement $now.transcript
+            $tabSearchRoot = if ($null -ne $scopedTabs) { $scopedTabs.scope } else { $now.window }
+            $tabs = @(Find-FfNamed $tabSearchRoot ([string]$Before.tabName) | Where-Object {
                 (Test-FfVisible $_) -and ($_.Current.ControlType -eq $tabCt -or $_.Current.ControlType -eq $btnCt)
             })
+            if ($tabs.Count -ne 1 -and -not $tabSearchRoot.Equals($now.window)) {
+                $tabs = @(Find-FfNamed $now.window ([string]$Before.tabName) | Where-Object {
+                    (Test-FfVisible $_) -and ($_.Current.ControlType -eq $tabCt -or $_.Current.ControlType -eq $btnCt)
+                })
+            }
             if ($tabs.Count -ne 1 -or -not (Invoke-FfElement $tabs[0])) { return 'unconfirmed' }
         } elseif ([string]$Before.panel -eq 'collapsed') {
             $script:FfLastRestoreDiag = ''
