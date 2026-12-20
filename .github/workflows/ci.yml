@@ -36,6 +36,9 @@ jobs:
           node-version: '22'
       - name: Node secret guard, encodings, provenance & integration suite
         run: npm test
+      - name: History retention and concurrent writers
+        shell: powershell
+        run: .\ci\test-history-retention-disk.ps1
       - name: Parse all recovered and integration scripts (PowerShell 5.1)
         shell: powershell
         run: .\ci\parse-powershell.ps1
