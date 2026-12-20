@@ -425,6 +425,19 @@ test('Audio Library auto fallback cleanly downgrades missing Drive OAuth to text
     }
   });
 
+  const missingSpeaker = await api({ action: 'analyze_fireflies_session', profileId: 'prywatne',
+    transcriptId: 'ff-fallback-1', driveFileId: 'drive-id-123', mode: 'auto' });
+  assert.equal(missingSpeaker.reason, 'speaker_selection_required');
+  const unconfirmed = await api({ action: 'analyze_fireflies_session', profileId: 'prywatne',
+    transcriptId: 'ff-fallback-1', driveFileId: 'drive-id-123', userSpeaker: 'Speaker 1', mode: 'auto' });
+  assert.equal(unconfirmed.reason, 'speaker_selection_required');
+  const invalidSpeaker = await api({ action: 'analyze_fireflies_session', profileId: 'prywatne',
+    transcriptId: 'ff-fallback-1', driveFileId: 'drive-id-123', userSpeaker: 'Someone else', speakerConfirmed: true, mode: 'auto' });
+  assert.equal(invalidSpeaker.reason, 'speaker_selection_invalid');
+  const unknownSpeaker = await api({ action: 'analyze_fireflies_session', profileId: 'prywatne',
+    transcriptId: 'ff-fallback-1', userSpeaker: 'Unknown', speakerConfirmed: true, mode: 'text_only' });
+  assert.equal(unknownSpeaker.reason, 'speaker_selection_required');
+
   // 1. mode='auto' falls back cleanly to text_only instead of failing
   const autoRes = await api({
     action: 'analyze_fireflies_session',
@@ -432,6 +445,7 @@ test('Audio Library auto fallback cleanly downgrades missing Drive OAuth to text
     transcriptId: 'ff-fallback-1',
     driveFileId: 'drive-id-123',
     userSpeaker: 'Speaker 1',
+    speakerConfirmed: true,
     mode: 'auto',
     executionMode: 'sync',
     recordingConsent: true,
@@ -449,6 +463,7 @@ test('Audio Library auto fallback cleanly downgrades missing Drive OAuth to text
       transcriptId: 'ff-fallback-1',
       driveFileId: 'drive-id-123',
       userSpeaker: 'Speaker 1',
+      speakerConfirmed: true,
       mode: 'audio_plus_transcript',
       executionMode: 'sync',
       recordingConsent: true,
