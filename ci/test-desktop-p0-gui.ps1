@@ -279,6 +279,14 @@ try {
     if ($preview.Text -ne '' -or $approve.Enabled -ne $false -or $copyAfterLock.IsEnabled -ne $false -or $fullAfterLock.IsEnabled -ne $false -or $wpfShown -or $sessState.LastAdHocInstruction -ne '' -or $sessState.LastAdHocRole -cne 'auto') {
         throw ('FF-087 SimulateSessionLock did not clear UI state cleanly: previewLen=' + $preview.Text.Length + ', approve=' + $approve.Enabled + ', copy=' + $copyAfterLock.IsEnabled + ', full=' + $fullAfterLock.IsEnabled + ', wpfShown=' + $wpfShown + ', adHocLen=' + $sessState.LastAdHocInstruction.Length + ', adHocRole=' + $sessState.LastAdHocRole)
     }
+    # FF-132: unlock stays explicitly paused with no silent prewarm/restart until conscious user resume.
+    & $form.Tag.SimulateSessionUnlock
+    [Windows.Forms.Application]::DoEvents()
+    if (-not $sessState.LivePaused -or -not $sessState.AwaitingExplicitResume) {
+        throw 'FF-132 unlock must keep Live paused and await explicit resume.'
+    }
+    [void](& $form.Tag.TriggerLiveControl 'pause')
+    Wait-ForUi { -not $sessState.LivePaused -and -not $sessState.AwaitingExplicitResume } 'ff132-explicit-resume'
 
     . (Join-Path $root 'apps\desktop-windows-test\ConversationState.ps1')
     $dNoId = Get-FirefliesDelta -CurrentText 'Jan: Czesc' -MeetingId '' -PreviousState $null

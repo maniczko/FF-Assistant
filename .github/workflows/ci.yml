@@ -138,6 +138,13 @@ jobs:
           .\ci\test-premium-modal.ps1
           .\ci\test-premium-gui.ps1 -OutputDir .ci-premium-gui
           if (Test-Path .ci-premium-gui) { Remove-Item -Recurse -Force .ci-premium-gui }
+      - name: Batch 12 checks (accessibility, history, emotion, export, profiles, live settings, stale result, sleep and lock)
+        shell: powershell
+        run: |
+          foreach ($test in @('ff039-a11y-multiscreen','ff062-ff063-ff069','ff064-emotion-mockup','ff066-export-import','ff067-work-profiles','ff104-command-live-settings','ff118-ff202-ui','ff132-sleep-lock')) {
+            powershell.exe -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File ".\ci\test-$test.ps1"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
       - name: Offline Windows QA smoke
         run: |
           node ci/windows-qa.mjs --smoke --output-dir=.ci-qa-smoke

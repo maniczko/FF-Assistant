@@ -171,3 +171,65 @@ test('Pakiet 1A: summarizeLatency includes retrieval_ms, headers_ms and token co
   assert.equal(latency.headers_ms, 31);
   assert.equal(latency.socket_reused, true);
 });
+
+test('FF-202: buildWorkerLatency and summarizeLatency track app/worker footprint, paint stages and leave unconfirmed transcript_age_ms unknown', async () => {
+  const { buildWorkerLatency } = await import('../live/latency-metrics.mjs');
+  const snapshotNoEnd = { meetingId: 'm-uia', epoch: 1, changeSequence: 2, latestEndSeconds: 0, chunks: [{ chunkId: 'c1', revision: 1 }], text: 'Klient omawia harmonogram bez znacznika końca wypowiedzi.' };
+  const service = new ManualHintService({
+    enabled: true,
+    cooldownMs: 0,
+    session: { safeSnapshot: () => ({ ok: true, snapshot: snapshotNoEnd }) },
+    generate: async () => ({ text: 'Ustalmy termin potwierdzenia zakresu.' })
+  });
+  const started = performance.now();
+  const latency = { started, capture_ms: 85, focus_check_ms: 3.2, shortcut_ready_ms: 1.4 };
+  const res = await service.request({ commandId: 'answer-short', latency });
+  assert.equal(res.ok, true);
+  assert.equal(latency.transcript_age_known, false);
+  assert.equal(latency.transcript_age_ms, null);
+
+  const payload = buildWorkerLatency(latency, { operationId: 'a'.repeat(32), started });
+  assert.equal(payload.transcript_age_known, false);
+  assert.equal(payload.transcript_age_ms, null);
+  assert.ok(typeof payload.worker_working_set_mb === 'number' && payload.worker_working_set_mb > 0);
+  assert.equal(payload.focus_check_ms, 3.2);
+  assert.equal(payload.shortcut_ready_ms, 1.4);
+  assert.doesNotMatch(JSON.stringify(payload), /harmonogram|Okno|Meeting/i);
+
+  const report = summarizeLatency([
+    {
+      mode: 'fireflies_desktop',
+      outcome: 'shown',
+      shortcut_ready_ms: 1.2,
+      focus_check_ms: 2.5,
+      card_paint_ms: 6.4,
+      full_paint_ms: 14.0,
+      capture_age_ms: 180,
+      transcript_age_ms: null,
+      app_cpu_ms: 19.5,
+      app_working_set_mb: 78.5,
+      worker_working_set_mb: payload.worker_working_set_mb
+    },
+    {
+      mode: 'fireflies_desktop',
+      outcome: 'shown',
+      shortcut_ready_ms: 1.8,
+      focus_check_ms: 4.5,
+      card_paint_ms: 8.6,
+      full_paint_ms: 18.0,
+      capture_age_ms: 240,
+      transcript_age_ms: null,
+      app_cpu_ms: 24.5,
+      app_working_set_mb: 82.5,
+      worker_working_set_mb: payload.worker_working_set_mb
+    }
+  ]);
+  const row = report[0];
+  assert.deepEqual(row.metrics.shortcut_ready_ms, { n: 2, p50: 1.5, p95: 1.8 });
+  assert.deepEqual(row.metrics.focus_check_ms, { n: 2, p50: 3.5, p95: 4.5 });
+  assert.deepEqual(row.metrics.card_paint_ms, { n: 2, p50: 7.5, p95: 8.6 });
+  assert.deepEqual(row.metrics.capture_age_ms, { n: 2, p50: 210, p95: 240 });
+  assert.deepEqual(row.metrics.transcript_age_ms, { n: 0, p50: null, p95: null });
+  assert.deepEqual(row.metrics.app_working_set_mb, { n: 2, p50: 80.5, p95: 82.5 });
+  assert.equal(row.metrics.worker_working_set_mb.n, 2);
+});

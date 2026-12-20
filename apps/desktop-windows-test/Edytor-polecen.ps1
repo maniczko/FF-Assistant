@@ -244,20 +244,47 @@ $xaml = @'
         <Grid>
           <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
           </Grid.RowDefinitions>
-          <Border Grid.Row="0" Background="#F7F7FA" BorderBrush="#E4E4EC" BorderThickness="1" CornerRadius="8" Margin="0,0,0,8">
+          <Border Grid.Row="0" Background="#F7F7FA" BorderBrush="#E4E4EC" BorderThickness="1" CornerRadius="8" Margin="0,0,0,6">
             <Grid>
               <TextBlock x:Name="EdSearchPlaceholder" Text="Szukaj (nazwa / skrót / treść)..." Foreground="#6B6B80" FontSize="12" Margin="10,0,10,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
               <TextBox x:Name="FfEdSearch" Background="Transparent" Foreground="#14141C" CaretBrush="#5830C7" SelectionBrush="#6A3DE8" BorderThickness="0" Padding="9,6" FontSize="12.5"/>
             </Grid>
           </Border>
-          <Border Grid.Row="1" Background="#F7F7FA" BorderBrush="#E4E4EC" BorderThickness="1" CornerRadius="8" Padding="3" Margin="0,0,0,8">
+          <Grid Grid.Row="1" Margin="0,0,0,6">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="4"/>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="4"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <ComboBox Grid.Column="0" x:Name="FfEdFilterProfile" AutomationProperties.Name="Filtruj po profilu pracy" ToolTip="Filtr profilu pracy">
+              <ComboBoxItem Tag="all" Content="Profil: wszystkie"/>
+              <ComboBoxItem Tag="meeting" Content="meeting"/>
+              <ComboBoxItem Tag="sales" Content="sales"/>
+              <ComboBoxItem Tag="delivery" Content="delivery"/>
+              <ComboBoxItem Tag="executive" Content="executive"/>
+            </ComboBox>
+            <ComboBox Grid.Column="2" x:Name="FfEdFilterCategory" AutomationProperties.Name="Filtruj po kategorii" ToolTip="Filtr kategorii">
+              <ComboBoxItem Tag="all" Content="Kat.: wszystkie"/>
+              <ComboBoxItem Tag="ogólne" Content="ogólne"/>
+              <ComboBoxItem Tag="podsumowanie" Content="podsumowanie"/>
+              <ComboBoxItem Tag="ryzyko" Content="ryzyko"/>
+              <ComboBoxItem Tag="język" Content="język"/>
+              <ComboBoxItem Tag="notion" Content="notion"/>
+              <ComboBoxItem Tag="ton" Content="ton"/>
+            </ComboBox>
+            <CheckBox Grid.Column="4" x:Name="FfEdFilterFav" Style="{StaticResource FfEdSwitch}" Content="★" ToolTip="Pokaż tylko ulubione" AutomationProperties.Name="Tylko ulubione" VerticalAlignment="Center"/>
+          </Grid>
+          <Border Grid.Row="2" Background="#F7F7FA" BorderBrush="#E4E4EC" BorderThickness="1" CornerRadius="8" Padding="3" Margin="0,0,0,8">
             <ListBox x:Name="FfEdList" Background="Transparent" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
           </Border>
-          <Grid Grid.Row="2" Margin="0,0,0,6">
+          <Grid Grid.Row="3" Margin="0,0,0,6">
             <Grid.ColumnDefinitions>
               <ColumnDefinition Width="*"/><ColumnDefinition Width="6"/><ColumnDefinition Width="*"/><ColumnDefinition Width="6"/><ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
@@ -265,7 +292,7 @@ $xaml = @'
             <Button Grid.Column="2" x:Name="FfEdDup" Style="{StaticResource FfEdSecBtn}" Content="Duplikuj"/>
             <Button Grid.Column="4" x:Name="FfEdRemove" Style="{StaticResource FfEdSecBtn}" Content="Usuń"/>
           </Grid>
-          <Expander Grid.Row="3" x:Name="FfEdProfileActions" Foreground="#3C3C4C" AutomationProperties.Name="Operacje na profilu">
+          <Expander Grid.Row="4" x:Name="FfEdProfileActions" Foreground="#3C3C4C" AutomationProperties.Name="Operacje na profilu">
             <Expander.Header><TextBlock Text="Operacje na profilu" Foreground="#3C3C4C" FontWeight="SemiBold"/></Expander.Header>
             <StackPanel Margin="0,5,0,0">
               <Button x:Name="FfEdImport" Style="{StaticResource FfEdSecBtn}" Content="Importuj" Margin="0,0,0,4"/>
@@ -363,7 +390,7 @@ $xaml = @'
             </Grid>
 
             <Expander x:Name="FfEdAdvanced" Foreground="#3C3C4C" Margin="0,3,0,10" AutomationProperties.Name="Zaawansowane ustawienia polecenia">
-              <Expander.Header><TextBlock Text="Zaawansowane: model i rola" Foreground="#3C3C4C" FontWeight="SemiBold"/></Expander.Header>
+              <Expander.Header><TextBlock Text="Zaawansowane: model, rola i Live" Foreground="#3C3C4C" FontWeight="SemiBold"/></Expander.Header>
               <StackPanel Margin="0,8,0,0">
                 <!-- Model & Reasoning Effort Row -->
                 <Grid Margin="0,0,0,10">
@@ -414,6 +441,117 @@ $xaml = @'
                     <ComboBoxItem Content="PM / Service Manager (pm-sm)"/>
                     <ComboBoxItem Content="Tech Lead (tech-lead)"/>
                   </ComboBox>
+                </Grid>
+
+                <!-- Live Command Options (FF-104) -->
+                <Grid Margin="0,0,0,10">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="12"/>
+                    <ColumnDefinition Width="*"/>
+                  </Grid.ColumnDefinitions>
+                  <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                  </Grid.RowDefinitions>
+                  <StackPanel Grid.Row="0" Grid.Column="0" Margin="0,0,0,10">
+                    <TextBlock Text="Szczegółowość odpowiedzi" Foreground="#6B6B80" FontSize="12" Margin="0,0,0,4"/>
+                    <ComboBox x:Name="FfEdLength" AutomationProperties.Name="Szczegółowość odpowiedzi">
+                      <ComboBoxItem Tag="standard" Content="Standardowa (standard)"/>
+                      <ComboBoxItem Tag="brief" Content="Krótka (brief)"/>
+                      <ComboBoxItem Tag="detailed" Content="Rozbudowana (detailed)"/>
+                    </ComboBox>
+                  </StackPanel>
+                  <StackPanel Grid.Row="0" Grid.Column="2" Margin="0,0,0,10">
+                    <TextBlock Text="Tryb wyzwolenia (Live)" Foreground="#6B6B80" FontSize="12" Margin="0,0,0,4"/>
+                    <ComboBox x:Name="FfEdTriggerMode" AutomationProperties.Name="Tryb wyzwolenia Live">
+                      <ComboBoxItem Tag="manual" Content="Ręczne — podgląd/skrót (manual)"/>
+                      <ComboBoxItem Tag="oneClick" Content="Jedno kliknięcie (oneClick)"/>
+                    </ComboBox>
+                  </StackPanel>
+                  <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,0,10">
+                    <TextBlock Text="Okno kontekstu Live" Foreground="#6B6B80" FontSize="12" Margin="0,0,0,4"/>
+                    <ComboBox x:Name="FfEdWindowSeconds" AutomationProperties.Name="Okno kontekstu Live">
+                      <ComboBoxItem Tag="" Content="Domyślne sesji"/>
+                      <ComboBoxItem Tag="30" Content="Ostatnie 30 s"/>
+                      <ComboBoxItem Tag="60" Content="Ostatnie 60 s"/>
+                      <ComboBoxItem Tag="120" Content="Ostatnie 120 s"/>
+                    </ComboBox>
+                  </StackPanel>
+                  <StackPanel Grid.Row="1" Grid.Column="2" Margin="0,0,0,10">
+                    <TextBlock Text="Autoukrywanie karty" Foreground="#6B6B80" FontSize="12" Margin="0,0,0,4"/>
+                    <ComboBox x:Name="FfEdAutoHide" AutomationProperties.Name="Autoukrywanie karty">
+                      <ComboBoxItem Tag="14" Content="Domyślne (14 s)"/>
+                      <ComboBoxItem Tag="0" Content="Wyłączone (0 s)"/>
+                      <ComboBoxItem Tag="5" Content="5 s"/>
+                      <ComboBoxItem Tag="10" Content="10 s"/>
+                      <ComboBoxItem Tag="20" Content="20 s"/>
+                      <ComboBoxItem Tag="30" Content="30 s"/>
+                      <ComboBoxItem Tag="60" Content="60 s"/>
+                    </ComboBox>
+                  </StackPanel>
+                  <StackPanel Grid.Row="2" Grid.Column="0">
+                    <TextBlock Text="Cooldown polecenia" Foreground="#6B6B80" FontSize="12" Margin="0,0,0,4"/>
+                    <ComboBox x:Name="FfEdCooldown" AutomationProperties.Name="Cooldown polecenia">
+                      <ComboBoxItem Tag="" Content="Domyślny sesji"/>
+                      <ComboBoxItem Tag="0" Content="0 s (wg minimum sesji)"/>
+                      <ComboBoxItem Tag="5" Content="5 s"/>
+                      <ComboBoxItem Tag="10" Content="10 s"/>
+                      <ComboBoxItem Tag="15" Content="15 s"/>
+                      <ComboBoxItem Tag="30" Content="30 s"/>
+                      <ComboBoxItem Tag="60" Content="60 s"/>
+                      <ComboBoxItem Tag="120" Content="120 s"/>
+                    </ComboBox>
+                  </StackPanel>
+                  <StackPanel Grid.Row="2" Grid.Column="2">
+                    <TextBlock Text="Maks. koszt na zapytanie (USD)" Foreground="#6B6B80" FontSize="12" Margin="0,0,0,4"/>
+                    <ComboBox x:Name="FfEdMaxCost" AutomationProperties.Name="Maksymalny koszt polecenia">
+                      <ComboBoxItem Tag="" Content="Domyślny budżet sesji"/>
+                      <ComboBoxItem Tag="0.01" Content="$0.01"/>
+                      <ComboBoxItem Tag="0.02" Content="$0.02"/>
+                      <ComboBoxItem Tag="0.05" Content="$0.05"/>
+                      <ComboBoxItem Tag="0.1" Content="$0.10"/>
+                      <ComboBoxItem Tag="0.25" Content="$0.25"/>
+                      <ComboBoxItem Tag="0.5" Content="$0.50"/>
+                      <ComboBoxItem Tag="1" Content="$1.00"/>
+                    </ComboBox>
+                  </StackPanel>
+                </Grid>
+
+                <CheckBox x:Name="FfEdAutoAudio" Style="{StaticResource FfEdSwitch}" Content="Auto-audio (tylko zapis konfiguracji opt-in — odtwarzanie L3 niedostępne)" ToolTip="Zapisuje wyłącznie preferencję polecenia. Końcowe odtwarzanie audio L3 (FF-124) nie jest jeszcze aktywne w tym wydaniu." Margin="0,2,0,8"/>
+
+                <!-- Work Profile, Category & Favorite (FF-067) -->
+                <Grid Margin="0,0,0,6">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="12"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="12"/>
+                    <ColumnDefinition Width="Auto"/>
+                  </Grid.ColumnDefinitions>
+                  <StackPanel Grid.Column="0">
+                    <TextBlock Text="Profil pracy (FF-067)" Foreground="#6B6B80" FontSize="12" Margin="0,0,0,4"/>
+                    <ComboBox x:Name="FfEdWorkProfile" IsEditable="True" AutomationProperties.Name="Profil pracy">
+                      <ComboBoxItem Content="all"/>
+                      <ComboBoxItem Content="meeting"/>
+                      <ComboBoxItem Content="sales"/>
+                      <ComboBoxItem Content="delivery"/>
+                      <ComboBoxItem Content="executive"/>
+                    </ComboBox>
+                  </StackPanel>
+                  <StackPanel Grid.Column="2">
+                    <TextBlock Text="Kategoria" Foreground="#6B6B80" FontSize="12" Margin="0,0,0,4"/>
+                    <ComboBox x:Name="FfEdCategory" IsEditable="True" AutomationProperties.Name="Kategoria polecenia">
+                      <ComboBoxItem Content="ogólne"/>
+                      <ComboBoxItem Content="podsumowanie"/>
+                      <ComboBoxItem Content="ryzyko"/>
+                      <ComboBoxItem Content="język"/>
+                      <ComboBoxItem Content="notion"/>
+                      <ComboBoxItem Content="ton"/>
+                    </ComboBox>
+                  </StackPanel>
+                  <CheckBox Grid.Column="4" x:Name="FfEdFavorite" Style="{StaticResource FfEdSwitch}" Content="Ulubione ★" VerticalAlignment="Bottom" Margin="0,0,0,4"/>
                 </Grid>
               </StackPanel>
             </Expander>
@@ -639,6 +777,9 @@ $addTemplateBtn = $wpfRoot.FindName('FfEdAddTpl')
 $countBadge = $wpfRoot.FindName('FfEdCount')
 $searchBox = $wpfRoot.FindName('FfEdSearch')
 $searchPh = $wpfRoot.FindName('EdSearchPlaceholder')
+$filterProfileBox = $wpfRoot.FindName('FfEdFilterProfile')
+$filterCategoryBox = $wpfRoot.FindName('FfEdFilterCategory')
+$filterFavChk = $wpfRoot.FindName('FfEdFilterFav')
 $list = $wpfRoot.FindName('FfEdList')
 $add = $wpfRoot.FindName('FfEdAdd')
 $duplicate = $wpfRoot.FindName('FfEdDup')
@@ -663,6 +804,16 @@ $modelBox = $wpfRoot.FindName('FfEdModel')
 $modelPh = $wpfRoot.FindName('FfEdModelPh')
 $reasoningBox = $wpfRoot.FindName('FfEdReasoning')
 $roleBox = $wpfRoot.FindName('FfEdRoleBox')
+$lengthBox = $wpfRoot.FindName('FfEdLength')
+$triggerBox = $wpfRoot.FindName('FfEdTriggerMode')
+$windowBox = $wpfRoot.FindName('FfEdWindowSeconds')
+$autoHideBox = $wpfRoot.FindName('FfEdAutoHide')
+$cooldownBox = $wpfRoot.FindName('FfEdCooldown')
+$maxCostBox = $wpfRoot.FindName('FfEdMaxCost')
+$autoAudioChk = $wpfRoot.FindName('FfEdAutoAudio')
+$workProfileBox = $wpfRoot.FindName('FfEdWorkProfile')
+$categoryBox = $wpfRoot.FindName('FfEdCategory')
+$favoriteChk = $wpfRoot.FindName('FfEdFavorite')
 $autoCopyChk = $wpfRoot.FindName('FfEdAutoCopy')
 $useNotionChk = $wpfRoot.FindName('FfEdUseNotion')
 $notionModeBox = $wpfRoot.FindName('FfEdNotionMode')
@@ -787,6 +938,44 @@ $getComboVal = {
     return $fallback
 }.GetNewClosure()
 
+$getComboTag = {
+    param($combo, [string]$fallback = '')
+    if ($null -ne $combo -and $combo.SelectedIndex -ge 0 -and
+        $combo.SelectedItem -is [System.Windows.Controls.ComboBoxItem] -and
+        $null -ne $combo.SelectedItem.Tag) {
+        return [string]$combo.SelectedItem.Tag
+    }
+    return $fallback
+}.GetNewClosure()
+
+$setComboTag = {
+    param($combo, [string]$tagVal, [string]$customLabel = '')
+    if ($null -eq $combo) { return }
+    for ($rm = $combo.Items.Count - 1; $rm -ge 0; $rm--) {
+        $it = $combo.Items[$rm]
+        if ($it -is [System.Windows.Controls.ComboBoxItem] -and $it.Uid -ceq 'ff-custom-tag') {
+            $combo.Items.RemoveAt($rm)
+        }
+    }
+    for ($ci = 0; $ci -lt $combo.Items.Count; $ci++) {
+        $it = $combo.Items[$ci]
+        if ($it -is [System.Windows.Controls.ComboBoxItem] -and [string]$it.Tag -ceq $tagVal) {
+            $combo.SelectedIndex = $ci
+            return
+        }
+    }
+    if ($tagVal) {
+        $cItem = New-Object System.Windows.Controls.ComboBoxItem
+        $cItem.Uid = 'ff-custom-tag'
+        $cItem.Tag = $tagVal
+        $cItem.Content = $(if ($customLabel) { $customLabel } else { $tagVal })
+        [void]$combo.Items.Add($cItem)
+        $combo.SelectedIndex = $combo.Items.Count - 1
+    } else {
+        $combo.SelectedIndex = 0
+    }
+}.GetNewClosure()
+
 $getActionShortcutsDraft = {
     $x1Idx = [Math]::Max(0, [Math]::Min($mouseActionOrder.Count - 1, [int]$mouseX1Box.SelectedIndex))
     $x2Idx = [Math]::Max(0, [Math]::Min($mouseActionOrder.Count - 1, [int]$mouseX2Box.SelectedIndex))
@@ -908,7 +1097,24 @@ $saveFields = {
         $unVal = [bool]$useNotionChk.IsChecked
         $nmVal = & $getComboVal $notionModeBox 'auto'
         $nlVal = [int](& $getComboVal $notionLimitBox '5')
-        foreach ($kv in @{ Profile = $pVal; OutputMode = $oVal; Style = $sVal; Language = $lVal; Role = $rVal; Model = $mVal; ReasoningEffort = $eVal; AutoCopy = $acVal; UseNotion = $unVal; NotionMode = $nmVal; NotionLimit = $nlVal }.GetEnumerator()) {
+        $lenVal = & $getComboTag $lengthBox 'standard'
+        $trigVal = & $getComboTag $triggerBox 'manual'
+        $winStr = & $getComboTag $windowBox ''
+        $winVal = if ($winStr -match '^(30|60|120)$') { [int]$winStr } else { $null }
+        $hideStr = & $getComboTag $autoHideBox '14'
+        $hideInt = 14
+        [void][int]::TryParse($hideStr, [ref]$hideInt)
+        $coolStr = & $getComboTag $cooldownBox ''
+        $coolInt = 0
+        $coolVal = if ($coolStr -ne '' -and [int]::TryParse($coolStr, [ref]$coolInt)) { $coolInt } else { $null }
+        $costStr = & $getComboTag $maxCostBox ''
+        $costDouble = 0.0
+        $costVal = if ($costStr -ne '' -and [double]::TryParse($costStr, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$costDouble) -and $costDouble -gt 0) { [math]::Round($costDouble, 4) } else { $null }
+        $aaVal = [bool]$autoAudioChk.IsChecked
+        $wpVal = ConvertTo-NormalizedFirefliesTag ([string]$workProfileBox.Text) 'all'
+        $catVal = ConvertTo-NormalizedFirefliesTag ([string]$categoryBox.Text) 'ogólne'
+        $favVal = [bool]$favoriteChk.IsChecked
+        foreach ($kv in @{ Profile = $pVal; OutputMode = $oVal; Style = $sVal; Language = $lVal; Length = $lenVal; TriggerMode = $trigVal; WindowSeconds = $winVal; AutoHideSeconds = $hideInt; CooldownSeconds = $coolVal; MaxCostUsd = $costVal; AutoAudio = $aaVal; WorkProfile = $wpVal; Category = $catVal; Favorite = $favVal; Role = $rVal; Model = $mVal; ReasoningEffort = $eVal; AutoCopy = $acVal; UseNotion = $unVal; NotionMode = $nmVal; NotionLimit = $nlVal }.GetEnumerator()) {
             if ($null -eq $c.PSObject.Properties[$kv.Key]) { $c | Add-Member -NotePropertyName $kv.Key -NotePropertyValue $kv.Value }
             else { $c.($kv.Key) = $kv.Value }
         }
@@ -943,6 +1149,20 @@ $loadSelected = {
             if ($roleIdx -ge 0) { $roleBox.SelectedIndex = $roleIdx }
             else { $roleBox.SelectedIndex = -1; $roleBox.Text = [string]$c.Role }
             $autoCopyChk.IsChecked = [bool]$c.AutoCopy
+            & $setComboTag $lengthBox ([string]$c.Length) ([string]$c.Length)
+            & $setComboTag $triggerBox ([string]$c.TriggerMode) ([string]$c.TriggerMode)
+            $winTag = if ($null -ne $c.WindowSeconds) { [string]$c.WindowSeconds } else { '' }
+            & $setComboTag $windowBox $winTag $(if ($winTag) { "$winTag s" } else { '' })
+            $hideTag = [string]$c.AutoHideSeconds
+            & $setComboTag $autoHideBox $hideTag ("$hideTag s")
+            $coolTag = if ($null -ne $c.CooldownSeconds) { [string]$c.CooldownSeconds } else { '' }
+            & $setComboTag $cooldownBox $coolTag $(if ($coolTag) { "$coolTag s" } else { '' })
+            $costTag = if ($null -ne $c.MaxCostUsd) { ([double]$c.MaxCostUsd).ToString([System.Globalization.CultureInfo]::InvariantCulture) } else { '' }
+            & $setComboTag $maxCostBox $costTag $(if ($costTag) { "`$$costTag" } else { '' })
+            $autoAudioChk.IsChecked = [bool]$c.AutoAudio
+            $workProfileBox.Text = [string]$c.WorkProfile
+            $categoryBox.Text = [string]$c.Category
+            $favoriteChk.IsChecked = [bool]$c.Favorite
             $useNotionChk.IsChecked = [bool]$c.UseNotion
             $nmi = & $findComboIdx $notionModeBox ([string]$c.NotionMode)
             $notionModeBox.SelectedIndex = if ($nmi -ge 0) { $nmi } else { 0 }
@@ -959,16 +1179,25 @@ $refreshList = {
     $list.Items.Clear()
     $edState.VisibleIndices.Clear()
     $q = ([string]$searchBox.Text).Trim()
+    $fWp = (& $getComboTag $filterProfileBox 'all').ToLowerInvariant()
+    $fCat = (& $getComboTag $filterCategoryBox 'all').ToLowerInvariant()
+    $fFav = [bool]$filterFavChk.IsChecked
     $selListIdx = -1
     for ($i = 0; $i -lt $commands.Count; $i++) {
         $c = $commands[$i]
+        $cWp = (ConvertTo-NormalizedFirefliesTag ([string]$c.WorkProfile) 'all').ToLowerInvariant()
+        $cCat = (ConvertTo-NormalizedFirefliesTag ([string]$c.Category) 'ogólne').ToLowerInvariant()
+        if ($fWp -ne 'all' -and $cWp -ne 'all' -and $cWp -ne $fWp) { continue }
+        if ($fCat -ne 'all' -and $cCat -ne $fCat) { continue }
+        if ($fFav -and -not [bool]$c.Favorite) { continue }
         if ($q) {
-            $hay = ([string]$c.Name + ' ' + [string]$c.Shortcut + ' ' + [string]$c.Id + ' ' + [string]$c.Role + ' ' + [string]$c.Model + ' ' + [string]$c.Prompt)
+            $hay = ([string]$c.Name + ' ' + [string]$c.Shortcut + ' ' + [string]$c.Id + ' ' + [string]$c.Role + ' ' + [string]$c.Model + ' ' + [string]$c.WorkProfile + ' ' + [string]$c.Category + ' ' + [string]$c.Prompt)
             if ($hay.IndexOf($q, [StringComparison]::OrdinalIgnoreCase) -lt 0) { continue }
         }
         [void]$edState.VisibleIndices.Add($i)
+        $favPrefix = if ($c.Favorite) { '★ ' } else { '' }
         $prefix = if ($c.Enabled) { '' } else { '[wył.] ' }
-        $lbl = $prefix + [string]$c.Name
+        $lbl = $favPrefix + $prefix + [string]$c.Name
         if ($c.Shortcut) { $lbl += ' [' + [string]$c.Shortcut + ']' }
         [void]$list.Items.Add($lbl)
         if ($i -eq $targetModelIndex) { $selListIdx = $list.Items.Count - 1 }
@@ -996,10 +1225,19 @@ $prompt.Add_TextChanged($markDirty)
 $shortcut.Add_TextChanged($markDirty)
 $enabled.Add_Checked($markDirty); $enabled.Add_Unchecked($markDirty)
 $autoCopyChk.Add_Checked($markDirty); $autoCopyChk.Add_Unchecked($markDirty)
+$autoAudioChk.Add_Checked($markDirty); $autoAudioChk.Add_Unchecked($markDirty)
+$favoriteChk.Add_Checked($markDirty); $favoriteChk.Add_Unchecked($markDirty)
 $useNotionChk.Add_Checked($markDirty); $useNotionChk.Add_Unchecked($markDirty)
-foreach ($cb in @($profileBox, $outBox, $styleBox, $langBox, $modelBox, $reasoningBox, $roleBox, $notionModeBox, $notionLimitBox)) {
+foreach ($cb in @($profileBox, $outBox, $styleBox, $langBox, $modelBox, $reasoningBox, $roleBox, $lengthBox, $triggerBox, $windowBox, $autoHideBox, $cooldownBox, $maxCostBox, $notionModeBox, $notionLimitBox, $workProfileBox, $categoryBox)) {
     $cb.Add_SelectionChanged($markDirty)
 }
+$workProfileBox.AddHandler([System.Windows.Controls.Primitives.TextBoxBase]::TextChangedEvent, [System.Windows.Controls.TextChangedEventHandler]$markDirty)
+$categoryBox.AddHandler([System.Windows.Controls.Primitives.TextBoxBase]::TextChangedEvent, [System.Windows.Controls.TextChangedEventHandler]$markDirty)
+foreach ($fcb in @($filterProfileBox, $filterCategoryBox)) {
+    $fcb.Add_SelectionChanged({ & $refreshList $edState.Current }.GetNewClosure())
+}
+$filterFavChk.Add_Checked({ & $refreshList $edState.Current }.GetNewClosure())
+$filterFavChk.Add_Unchecked({ & $refreshList $edState.Current }.GetNewClosure())
 $syncModelPh = {
     if ($null -ne $modelPh) {
         $modelPh.Visibility = if ([string]::IsNullOrWhiteSpace([string]$modelBox.Text)) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
@@ -1223,6 +1461,13 @@ $duplicate.Add_Click({
         TriggerMode = [string]$src.TriggerMode
         AutoCopy = $false
         AutoHideSeconds = $src.AutoHideSeconds
+        WindowSeconds = $(if ($null -ne $src.PSObject.Properties['WindowSeconds']) { $src.WindowSeconds } else { $null })
+        CooldownSeconds = $(if ($null -ne $src.PSObject.Properties['CooldownSeconds']) { $src.CooldownSeconds } else { $null })
+        MaxCostUsd = $(if ($null -ne $src.PSObject.Properties['MaxCostUsd']) { $src.MaxCostUsd } else { $null })
+        AutoAudio = $false
+        WorkProfile = $(if ($null -ne $src.PSObject.Properties['WorkProfile'] -and [string]$src.WorkProfile) { [string]$src.WorkProfile } else { 'all' })
+        Category = $(if ($null -ne $src.PSObject.Properties['Category'] -and [string]$src.Category) { [string]$src.Category } else { 'ogólne' })
+        Favorite = $false
         UseNotion = $(if ($null -ne $src.PSObject.Properties['UseNotion']) { [bool]$src.UseNotion } else { $false })
         NotionMode = $(if ($null -ne $src.PSObject.Properties['NotionMode'] -and [string]$src.NotionMode) { [string]$src.NotionMode } else { 'auto' })
         NotionLimit = $(if ($null -ne $src.PSObject.Properties['NotionLimit'] -and [int]$src.NotionLimit -gt 0) { [int]$src.NotionLimit } else { 5 })
@@ -1445,6 +1690,19 @@ if ($PassThru) {
         ModelBox = $modelBox
         ReasoningBox = $reasoningBox
         RoleBox = $roleBox
+        LengthBox = $lengthBox
+        TriggerModeBox = $triggerBox
+        WindowSecondsBox = $windowBox
+        AutoHideBox = $autoHideBox
+        CooldownBox = $cooldownBox
+        MaxCostBox = $maxCostBox
+        AutoAudioBox = $autoAudioChk
+        WorkProfileBox = $workProfileBox
+        CategoryBox = $categoryBox
+        FavoriteBox = $favoriteChk
+        FilterProfileBox = $filterProfileBox
+        FilterCategoryBox = $filterCategoryBox
+        FilterFavBox = $filterFavChk
         AutoCopyBox = $autoCopyChk
         UseNotionBox = $useNotionChk
         NotionModeBox = $notionModeBox

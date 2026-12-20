@@ -17,6 +17,7 @@ import { DesktopSession } from './live/desktop-session.mjs';
 import { getCommand, loadCommandsFromFile } from './live/commands.mjs';
 import { createOpenAIHintGenerator } from './live/openai-hint-client.mjs';
 import { createDeltaEmitter, ManualHintService } from './live/manual-hint-service.mjs';
+import { buildWorkerLatency } from './live/latency-metrics.mjs';
 import { createHeartbeatReporter } from './live/heartbeat.mjs';
 import {readLiveBudgetConfig,LiveBudgetGuard} from './live/budget-guard.mjs';
 import {HintFreshnessTracker} from './live/hint-freshness.mjs';
@@ -74,6 +75,7 @@ if (modeDesktopDemo) {
       text: '• Testowe wdrożenie jest przygotowane do kolejnego etapu.\n• Otwarte pytanie dotyczy dokładnych następnych kroków i właścicieli.\n• Kolejny krok: potwierdzić harmonogram i listę ryzyk.',
       fullText: '## Podsumowanie fragmentu rozmowy\n\n- **Status:** Testowe wdrożenie jest przygotowane do kolejnego etapu.\n- **Otwarte pytanie:** Jakie są dokładne następne kroki oraz odpowiedzialni?\n\n| Obszar | Stan | Działanie |\n| --- | --- | --- |\n| Wdrożenie testowe | Gotowe | Potwierdzić harmonogram |\n| Ryzyka | Do przeglądu | Uzgodnić listę i właścicieli |\n\n> Kolejny krok: potwierdzić harmonogram oraz właściciela zadania.'
     },
+    'translate-last-fr': 'Quelles sont les prochaines étapes ?',
     'translate-fr': 'Le déploiement de test est prêt.\nQuelles sont les prochaines étapes ?',
     'assess-risk': {
       text: '• Brak wskazanego właściciela kolejnego kroku.\n• Brak potwierdzonego terminu i zależności przed produkcją.\n• Pytanie zabezpieczające: kto i do kiedy zatwierdzi gotowość?',
@@ -118,6 +120,7 @@ if (modeDesktopDemo) {
     'ask-risk': 'Dopytaj o wpływ zmiany terminu na koszty i dostępność zespołu.',
     'next-step': 'Ustal, kto potwierdzi nowy termin i kiedy przekaże odpowiedź.',
     'summarize': '• Rozmowa dotyczy możliwości przesunięcia terminu i jego wpływu na zakres.\n• Do potwierdzenia pozostają dostępność zespołu oraz koszty.',
+    'translate-last-fr': 'Confirmons d’abord l’impact sur le périmètre et le calendrier.',
     'translate-fr': 'Nous pouvons l’envisager, mais confirmons d’abord l’impact sur le périmètre et le calendrier.',
     'assess-risk': '• Ryzyko poślizgu przy niepotwierdzonym zakresie.\n• Brak deklaracji wpływu na koszty i zasoby.\n• Dopytaj: jaki jest twardy termin i kto akceptuje zmianę?'
   });
@@ -916,7 +919,7 @@ rl.on('line',async line=>{
       return;
     }
     if (line.startsWith('adhoc ')) {
-      const match = /^adhoc ([a-f0-9]{32}) (preview|fast|rerun|notion|followup)(?: (\+notion))?(?: ([a-zA-Z0-9_-]{2,32}|b64:[A-Za-z0-9+/=]{4,400}))? ([A-Za-z0-9+/=]{4,11000})$/.exec(line);
+      const match = /^adhoc ([a-f0-9]{32}) (preview|fast|rerun|notion|followup)(?: (\+notion))?(?: (chunks[:=][A-Za-z0-9_,.-]{0,300}))?(?: ([a-zA-Z0-9_-]{2,32}|b64:[A-Za-z0-9+/=]{4,400}))?(?: (chunks[:=][A-Za-z0-9_,.-]{0,300}))? ([A-Za-z0-9+/=]{4,11000})$/.exec(line);
       if (!match) {
         const opMatch = /^adhoc ([a-f0-9]{32})\b/.exec(line.trim());
         if (opMatch) emit({ type: 'desktop.error', operationId: opMatch[1], code: 'invalid_command' });
@@ -924,19 +927,21 @@ rl.on('line',async line=>{
       }
       const useNotion = match[3] === '+notion' || match[2] === 'notion';
       let roleOverride = null;
-      if (match[4]) {
-        if (match[4].startsWith('b64:')) {
-          try { roleOverride = new TextDecoder('utf-8', {fatal:true}).decode(Buffer.from(match[4].slice(4), 'base64')); } catch { emit({ type: 'desktop.error', operationId: match[1], code: 'invalid_command' }); return; }
+      if (match[5]) {
+        if (match[5].startsWith('b64:')) {
+          try { roleOverride = new TextDecoder('utf-8', {fatal:true}).decode(Buffer.from(match[5].slice(4), 'base64')); } catch { emit({ type: 'desktop.error', operationId: match[1], code: 'invalid_command' }); return; }
         } else {
-          roleOverride = match[4];
+          roleOverride = match[5];
         }
       }
+      const chunkTok = match[4] || match[6] || null;
+      const selectedChunkIds = chunkTok ? chunkTok.slice(7).split(',').map(x => x.trim()) : null;
       let instruction = '';
-      try { instruction = new TextDecoder('utf-8', {fatal:true}).decode(Buffer.from(match[5], 'base64')); } catch { emit({ type: 'desktop.error', operationId: match[1], code: 'invalid_command' }); return; }
+      try { instruction = new TextDecoder('utf-8', {fatal:true}).decode(Buffer.from(match[7], 'base64')); } catch { emit({ type: 'desktop.error', operationId: match[1], code: 'invalid_command' }); return; }
       if (match[2] === 'notion') await manualPriority.run(match[1], () => desktop.runNotionOnly('adhoc', match[1], { adHocInstruction: instruction, roleOverride }));
       else if (match[2] === 'followup') await manualPriority.run(match[1], () => desktop.followup(match[1], { adHocInstruction: instruction, roleOverride, useNotion }));
-      else if (match[2] === 'rerun') await manualPriority.run(match[1], () => desktop.rerun('adhoc', match[1], { adHocInstruction: instruction, roleOverride, useNotion }));
-      else await manualPriority.run(match[1], () => desktop.run('adhoc', match[1], {fast:match[2] === 'fast', adHocInstruction:instruction, roleOverride, useNotion}));
+      else if (match[2] === 'rerun') await manualPriority.run(match[1], () => desktop.rerun('adhoc', match[1], { adHocInstruction: instruction, roleOverride, useNotion, ...(selectedChunkIds ? { selectedChunkIds } : {}) }));
+      else await manualPriority.run(match[1], () => desktop.run('adhoc', match[1], {fast:match[2] === 'fast', adHocInstruction:instruction, roleOverride, useNotion, ...(selectedChunkIds ? { selectedChunkIds } : {}) }));
       return;
     }
     if (line.startsWith('openai-set-key ') && line.length <= 1024) {
@@ -951,7 +956,12 @@ rl.on('line',async line=>{
       return;
     }
     if (line.length > 520) return;
-    const [action, first, second, third, fourth, ...rest] = line.trim().split(/\s+/);
+    const desktopTokens = line.trim().split(/\s+/);
+    let desktopChunkIds = null;
+    if ((desktopTokens[0] === 'hint' || desktopTokens[0] === 'rerun') && desktopTokens.length > 3 && /^chunks[:=][A-Za-z0-9_,.-]{0,300}$/.test(desktopTokens.at(-1))) {
+      desktopChunkIds = desktopTokens.pop().slice(7).split(',').map(x => x.trim());
+    }
+    const [action, first, second, third, fourth, ...rest] = desktopTokens;
     if (rest.length) return;
     if (action === 'memory-reset' && !first) {
       desktop.resetMemory();
@@ -977,9 +987,9 @@ rl.on('line',async line=>{
           roleOverride = fourth;
         }
       }
-      await manualPriority.run(second, () => desktop.run(first, second, {fast:third === 'fast' || third === 'auto', automatic:third === 'auto', roleOverride, ...(technical ? {useNotion:false} : {})}));
+      await manualPriority.run(second, () => desktop.run(first, second, {fast:third === 'fast' || third === 'auto', automatic:third === 'auto', roleOverride, ...(technical ? {useNotion:false} : {}), ...(desktopChunkIds ? { selectedChunkIds: desktopChunkIds } : {})}));
     }
-    else if (action === 'rerun' && !third) await manualPriority.run(second, () => desktop.rerun(first, second));
+    else if (action === 'rerun' && !third) await manualPriority.run(second, () => desktop.rerun(first, second, ...(desktopChunkIds ? [{ selectedChunkIds: desktopChunkIds }] : [])));
     else if (action === 'emotion' && !third) await manualPriority.run(second || 'emotion', () => runEmotionAnalysis({ optIn: first === 'optin', operationId: second || null }));
     else if (action === 'reload-commands' && !first) {
       commandRegistry = loadCommandsFromFile(process.env.FF_COMMANDS_FILE);
@@ -1001,9 +1011,14 @@ rl.on('line',async line=>{
     });
     return;
   }
-  // Only a command ID and an optional random diagnostic ID are accepted.
-  if(line.length > 200){emit({type:'command.error',code:'oversized_command'});return;}
-  const [action,argument,operationId,...rest]=line.trim().split(/\s+/);
+  // Only a command ID and an optional random diagnostic ID (plus optional chunk selection for hint) are accepted.
+  if(line.length > 360){emit({type:'command.error',code:'oversized_command'});return;}
+  const rawTokens = line.trim().split(/\s+/);
+  let selectedChunkIds = null;
+  if (rawTokens[0] === 'hint' && rawTokens.length >= 3 && /^chunks[:=][A-Za-z0-9_,.-]{0,240}$/.test(rawTokens.at(-1))) {
+    selectedChunkIds = rawTokens.pop().slice(7).split(',').map(x => x.trim());
+  }
+  const [action,argument,operationId,...rest]=rawTokens;
   if(rest.length || (operationId && ((action!=='hint' && action!=='emotion') || !/^[a-f0-9]{32}$/.test(operationId)))){
     emit({type:'command.error',code:'invalid_command'});return;
   }
@@ -1018,12 +1033,10 @@ rl.on('line',async line=>{
   const latency = operationId ? {started:performance.now()} : undefined;
   function withLatency(message) {
     if (!latency) return message;
-    const {snapshot_ms,worker_to_snapshot_ms,retrieval_ms,generation_ms,headers_ms,socket_reused,budget_reserve_ms,budget_settle_ms,ttft_ms,input_tokens,output_tokens,reasoning_tokens}=latency;
-    return {...message,latency:{
-      operationId,snapshot_ms,worker_to_snapshot_ms,generation_ms,
-      ...(extendLatency ? {retrieval_ms,headers_ms,socket_reused,budget_reserve_ms,budget_settle_ms,ttft_ms,input_tokens,output_tokens,reasoning_tokens} : {}),
-      worker_ms:performance.now()-latency.started
-    }};
+    return {
+      ...message,
+      latency: buildWorkerLatency(latency, { operationId, includeExtended: extendLatency })
+    };
   }
   try {
     if(action==='hint') {
@@ -1033,6 +1046,7 @@ rl.on('line',async line=>{
       try {
         result = await service.request({
           commandId: cmdIdArg,
+          ...(selectedChunkIds ? { selectedChunkIds } : {}),
           latency,
           onAccepted: ({commandId,requestNumber,jobId})=>emit({type:'hint.started',commandId,requestNumber,jobId}),
           onDelta: ev => deltaEmitter.push(ev)
