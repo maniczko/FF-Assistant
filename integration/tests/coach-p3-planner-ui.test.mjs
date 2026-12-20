@@ -971,6 +971,7 @@ test('1-on-1 Coach precision: remaps sliced WAV timestamps to original MP3, anch
 
   assert.ok(capturedInstruction.includes('PREVIOUS_LESSON_GOALS'), 'Previous goals passed for continuity');
   assert.equal(out.report.analysisProvider, 'openai_astra_spy');
+  assert.equal(out.report.analysisModelId, null, 'do not invent a model when the response omits it');
   assert.ok(capturedInstruction.includes('Tryb proszacy'), 'Previous dominant habit included in continuity');
   assert.equal(out.report.voiceCoach.objectiveMeasurements.paceWpm, 10);
   assert.equal(out.report.voiceCoach.subjectiveObservations.notes[0], '01:02–01:04 – dobrze');

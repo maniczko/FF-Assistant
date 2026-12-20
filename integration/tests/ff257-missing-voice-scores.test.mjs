@@ -37,6 +37,7 @@ test('FF-257: completed hybrid batch without voice observations does not invent 
     const result = await orchestrator.pollBatchJob({ jobId: 'missing-voice' });
     assert.equal(result.status, 'completed');
     assert.equal(result.report.analysisProvider, null, 'an unlabelled provider must remain unknown');
+    assert.equal(result.report.analysisModelId, null, 'an unlabelled model must remain unknown');
     const observations = result.report.voiceCoach.subjectiveObservations;
     assert.equal(observations.dictionScore, null);
     assert.equal(observations.intonationScore, null);

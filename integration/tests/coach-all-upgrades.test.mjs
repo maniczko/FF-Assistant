@@ -744,6 +744,7 @@ test('FF-249: 13 MiB WAV uploads via /v1/files and OpenAI Batch API uses .jsonl 
   const donePoll = await orch.pollBatchJob({ jobId: queued.jobId });
   assert.equal(donePoll.status, 'completed');
   assert.equal(donePoll.report.analysisProvider, 'openai_astra_batch');
+  assert.equal(donePoll.report.analysisModelId, 'gpt-6.3-astra');
   assert.equal(donePoll.report.voiceCoach.subjectiveObservations.dictionScore, 4.5);
   assert.ok(deletedFileIds.includes('file-batch-jsonl-1'));
   assert.ok(deletedFileIds.includes('file-out-249'));
