@@ -27,7 +27,7 @@ export const PROGRAM_STAGES = Object.freeze([
         levels: ['Stopy na szerokość bioder, kolana luźne, „nitka” ciągnie czubek głowy w górę. Krążenia barków i żuchwy po 30 s.',
           'To samo w pozycji siedzącej przy biurku: dwie stopy na podłodze, przepona nieściśnięta.',
           'Wypowiedz 3 zdania stojąc, potem siedząc — porównaj, czy głos nie traci nośności.'] },
-      { id: 'soft_onset', title: 'Atak miękki', minutes: 3, targets: ['hesitations', 'natural_range'],
+      { id: 'soft_onset', title: 'Atak miękki', minutes: 3, targets: ['natural_range'],
         levels: ['Westchnienie na „ha”, potem słowa na samogłoskę: „ale, oto, imię” — bez twardego uderzenia krtani.',
           'Zdania zaczynające się samogłoską, płynnie, bez „kliknięcia” na starcie.',
           'Odpowiedź na pytanie z 1 s pauzą i miękkim startem — bez „yyy”.'] }
@@ -179,7 +179,7 @@ export function adjustProgram(state, delta, now = new Date()) {
 /**
  * Daily session: exactly 3 elements. The drill is the stage exercise that best matches the open
  * priorities of the latest voice map; the previous session's drill is skipped when another candidate
- * exists, and the level rises with the number of times an exercise was completed.
+ * exists. Unverified practice sessions do not advance the exercise level.
  */
 export function buildDailySession({ state, baseline = null, now = new Date() } = {}) {
   const pos = computeProgramPosition(state, now);
@@ -192,6 +192,8 @@ export function buildDailySession({ state, baseline = null, now = new Date() } =
   // level, while the stage's other drills fill the gaps (no back-to-back repetition).
   const recent = new Set(sessions.slice(-1).map(s => s.exerciseId));
   const doneCount = (id) => sessions.filter(s => s.exerciseId === id).length;
+  const passedCount = (id) => sessions.filter(s => s.exerciseId === id
+    && s.evaluation?.status === 'passed' && s.evaluation?.source === 'validated_metrics').length;
   const score = (ex) => ex.targets.reduce((a, t) => {
     const idx = priorityIds.indexOf(t);
     return a + (idx < 0 ? 0 : 10 - idx);
@@ -202,7 +204,7 @@ export function buildDailySession({ state, baseline = null, now = new Date() } =
   const fresh = ranked.filter(r => !recent.has(r.ex.id));
   const pick = (fresh.length ? fresh : ranked)[0];
   const ex = pick.ex;
-  const level = Math.min(ex.levels.length, 1 + Math.floor(doneCount(ex.id) / 2));
+  const level = Math.min(ex.levels.length, 1 + Math.floor(passedCount(ex.id) / 2));
   const matched = priorities.find(p => ex.targets.includes(p.id));
   const diagnosis = matched || priorities[0] || null;
   const minutes = 2 + ex.minutes + 3;
@@ -229,7 +231,8 @@ export function recordProgramSession(state, { exerciseId, now = new Date() } = {
   if (!pos) throw Error('voice_program_not_started');
   const known = PROGRAM_STAGES.some(s => s.exercises.some(e => e.id === exerciseId));
   if (!known) throw Error('unknown_program_exercise');
-  const sessions = [...(state.sessions || []), { atUtc: toDate(now).toISOString(), week: pos.week, exerciseId }].slice(-200);
+  const sessions = [...(state.sessions || []), { atUtc: toDate(now).toISOString(), week: pos.week, exerciseId,
+    evaluation: { status: 'not_evaluated', source: null } }].slice(-200);
   return { ...state, sessions };
 }
 

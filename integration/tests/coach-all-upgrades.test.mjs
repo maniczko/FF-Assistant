@@ -401,6 +401,10 @@ test('Audio Library auto fallback cleanly downgrades missing Drive OAuth to text
     status: 200,
     json: async () => ({
       data: {
+        transcripts: [{
+          id: 'ff-fallback-1', title: 'Komitet KSeF', date: '1760000000000', duration: 10,
+          sentences: [{ speaker_name: 'Speaker 1', start_time: 1, end_time: 5 }]
+        }],
         transcript: {
           id: 'ff-fallback-1',
           title: 'Komitet KSeF',
@@ -420,10 +424,29 @@ test('Audio Library auto fallback cleanly downgrades missing Drive OAuth to text
     orchestrator,
     firefliesApiKey: 'test-ff-key',
     fetchImpl: ffDetailFetch,
+    driveListFn: async () => ({ ok: true, files: [] }),
     driveDownloadFn: async () => {
       throw Error('Command failed: gdrive readonly download unauthorized 401');
     }
   });
+
+  const shortcut = await api({ action: 'stream_deck', streamDeckAction: 'analyze_last_meeting',
+    profileId: 'prywatne', recordingConsent: true, cloudAiAuthorized: true });
+  assert.equal(shortcut.reason, 'speaker_selection_required');
+  assert.equal(shortcut.routedView, 'audio_library');
+  assert.equal(shortcut.candidateSession.id, 'ff-fallback-1');
+  const missingSpeaker = await api({ action: 'analyze_fireflies_session', profileId: 'prywatne',
+    transcriptId: 'ff-fallback-1', driveFileId: 'drive-id-123', mode: 'auto' });
+  assert.equal(missingSpeaker.reason, 'speaker_selection_required');
+  const unconfirmed = await api({ action: 'analyze_fireflies_session', profileId: 'prywatne',
+    transcriptId: 'ff-fallback-1', driveFileId: 'drive-id-123', userSpeaker: 'Speaker 1', mode: 'auto' });
+  assert.equal(unconfirmed.reason, 'speaker_selection_required');
+  const invalidSpeaker = await api({ action: 'analyze_fireflies_session', profileId: 'prywatne',
+    transcriptId: 'ff-fallback-1', driveFileId: 'drive-id-123', userSpeaker: 'Someone else', speakerConfirmed: true, mode: 'auto' });
+  assert.equal(invalidSpeaker.reason, 'speaker_selection_invalid');
+  const unknownSpeaker = await api({ action: 'analyze_fireflies_session', profileId: 'prywatne',
+    transcriptId: 'ff-fallback-1', userSpeaker: 'Unknown', speakerConfirmed: true, mode: 'text_only' });
+  assert.equal(unknownSpeaker.reason, 'speaker_selection_required');
 
   // 1. mode='auto' falls back cleanly to text_only instead of failing
   const autoRes = await api({
@@ -432,6 +455,7 @@ test('Audio Library auto fallback cleanly downgrades missing Drive OAuth to text
     transcriptId: 'ff-fallback-1',
     driveFileId: 'drive-id-123',
     userSpeaker: 'Speaker 1',
+    speakerConfirmed: true,
     mode: 'auto',
     executionMode: 'sync',
     recordingConsent: true,
@@ -449,6 +473,7 @@ test('Audio Library auto fallback cleanly downgrades missing Drive OAuth to text
       transcriptId: 'ff-fallback-1',
       driveFileId: 'drive-id-123',
       userSpeaker: 'Speaker 1',
+      speakerConfirmed: true,
       mode: 'audio_plus_transcript',
       executionMode: 'sync',
       recordingConsent: true,
@@ -675,6 +700,7 @@ test('FF-249: 13 MiB WAV uploads via /v1/files and OpenAI Batch API uses .jsonl 
   const cfg = readCoachBudgetConfig(path.resolve(import.meta.dirname, '..', '..', 'config', 'coach-budget-2026-12-13.json'), { today: '2026-12-15' });
   const guard = new CoachBudgetGuard({ config: cfg, ledgerPath: path.join(dir, 'ledger.json') });
   const astra = new AstraAudioProvider({ apiKey: 'sk-proj-test-ff249', fetchImpl: mockFetch });
+  assert.equal(astra.providerName, 'openai_astra');
   const orch = new CoachOrchestrator({
     budgetGuard: guard,
     vault,
@@ -717,6 +743,8 @@ test('FF-249: 13 MiB WAV uploads via /v1/files and OpenAI Batch API uses .jsonl 
 
   const donePoll = await orch.pollBatchJob({ jobId: queued.jobId });
   assert.equal(donePoll.status, 'completed');
+  assert.equal(donePoll.report.analysisProvider, 'openai_astra_batch');
+  assert.equal(donePoll.report.analysisModelId, 'gpt-6.3-astra');
   assert.equal(donePoll.report.voiceCoach.subjectiveObservations.dictionScore, 4.5);
   assert.ok(deletedFileIds.includes('file-batch-jsonl-1'));
   assert.ok(deletedFileIds.includes('file-out-249'));

@@ -317,7 +317,7 @@ export function proposeScore(text, { intent = null } = {}) {
 
 // ---------- Reading evaluation (score vs recorded take) ----------
 
-const contourWord = c => (c === 'rise' ? '↑ antykadencja' : c === 'fall' ? '↓ kadencja' : c === 'level' ? 'płasko' : 'brak pomiaru');
+const contourWord = c => (c === 'rise' ? '↑ kontur wznoszący' : c === 'fall' ? '↓ kontur opadający' : c === 'level' ? 'płasko' : 'brak pomiaru');
 
 export function evaluateScoreReading({ markup, analysis }) {
   const parsed = parseScore(markup);
@@ -450,39 +450,32 @@ export function analyzeJournalistProsody({
   if (audio) {
     const m = acousticMetrics;
     const phrases = Number(m.phraseCount || 0);
-    const uptalk = Number(m.endingUptalkCount || 0);
-    out.cadence = { status: 'measured', phrases, anticadenceCount: uptalk, anticadencePct: phrases ? Math.round((uptalk / phrases) * 100) : null };
+    out.cadence = {
+      status: 'not_measured',
+      reason: 'sentence_timing_unavailable',
+      note: 'Brak wiarygodnego dopasowania końców zdań do nagrania; kontur końca frazy nie jest oceną antykadencji.',
+      phrases,
+      anticadenceCount: null,
+      anticadencePct: null
+    };
     out.pauses = {
       status: 'measured',
       logicalOrPsychological: Number(m.rhetoricalCount || 0),
-      filled: Number(m.hesitationCount || 0),
+      shortPauses: Number(m.hesitationCount || 0),
+      filled: null,
+      transcriptFillers: (String(transcriptText || '').match(/(?<!\p{L})(?:y{2,}|e{2,})(?!\p{L})/giu) || []).length,
       avgPauseMs: m.avgPauseMs ?? null,
       rhetoricalPauseRatioPct: m.rhetoricalPauseRatioPct ?? null
     };
     out.tempo = { status: m.paceWpm ? 'measured' : 'not_measured', wpm: m.paceWpm ?? null, variabilityPct: m.paceVariabilityPct ?? null, reference };
     out.endings = { status: 'measured', fadeCount: Number(m.endingFadeCount || 0), cadenceDropPct: m.endingCadenceDropPct ?? 0, fadeDbAvg: m.endingFadeDbAvg ?? null };
 
-    if (phrases >= 3 && uptalk / phrases >= 0.3) {
-      candidates.push({ id: 'anticadence', severity: 5, source: 'measured',
-        title: 'Antykadencja na końcach tez',
-        evidence: `Intonacja wznosi się (↑) na końcu ${uptalk} z ${phrases} fraz.`,
-        cause: 'Brak domknięcia kadencji — zdania oznajmujące brzmią jak pytanie i osłabiają rekomendację.',
-        drill: 'Edytor Partytury: postaw ↓ przed każdym // i przeczytaj „Serwis informacyjny”, nagrywając Przed/Po.' });
-    }
     if (Number(m.endingCadenceDropPct || 0) >= 40) {
       candidates.push({ id: 'ending_fade', severity: 4, source: 'measured',
         title: 'Gaśnięcie końcówek',
         evidence: `Głośność spada o ≥ 6 dB na końcu ${m.endingCadenceDropPct}% fraz.`,
         cause: 'Kończy się powietrze przed końcem frazy — ostatnie słowa (często kluczowe) giną.',
         drill: 'Partytura z ^ (oddech) przed długą frazą i *akcentem* na ostatnim słowie tezy.' });
-    }
-    const minutes = Math.max(0.5, Number(m.speechMs || 0) / 60000 || (phrases * 3) / 60);
-    if (Number(m.hesitationCount || 0) / minutes > 6) {
-      candidates.push({ id: 'filled_pauses', severity: 3, source: 'measured',
-        title: 'Pauzy wypełniane „yyy”',
-        evidence: `${m.hesitationCount} zawahań (ok. ${Math.round(Number(m.hesitationCount) / minutes)}/min).`,
-        cause: 'Pauza w środku frazy jest wypełniana dźwiękiem zamiast ciszą — brzmi jak szukanie słów.',
-        drill: 'Zamień każde „yyy” na świadome / (0,5 s ciszy); ćwicz na tekście „Wywiad / Q&A”.' });
     }
     if (m.paceWpm && m.paceWpm > reference.max + 15) {
       candidates.push({ id: 'tempo_fast', severity: 4, source: 'measured',

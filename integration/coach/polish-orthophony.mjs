@@ -14,11 +14,11 @@ const L = '\\p{L}';
 const W = (body, flags = 'giu') => new RegExp(`(?<!${L})${body}(?!${L})`, flags);
 
 const WORD_FIXES = Object.freeze({
-  'wziąść': ['wziąć', 'orthophony'],
-  'zdjąść': ['zdjąć', 'orthophony'],
-  'przyjąść': ['przyjąć', 'orthophony'],
-  'podjąść': ['podjąć', 'orthophony'],
-  'czeba': ['trzeba', 'orthophony'],
+  'wziąść': ['wziąć', 'lexical_form'],
+  'zdjąść': ['zdjąć', 'lexical_form'],
+  'przyjąść': ['przyjąć', 'lexical_form'],
+  'podjąść': ['podjąć', 'lexical_form'],
+  'czeba': ['trzeba', 'lexical_form'],
   'poszłem': ['poszedłem', 'inflection'],
   'wyszłem': ['wyszedłem', 'inflection'],
   'weszłem': ['wszedłem', 'inflection'],
@@ -26,10 +26,7 @@ const WORD_FIXES = Object.freeze({
   'doszłem': ['doszedłem', 'inflection'],
   'poszłeś': ['poszedłeś', 'inflection'],
   'wyszłeś': ['wyszedłeś', 'inflection'],
-  'przyszłeś': ['przyszedłeś', 'inflection'],
-  'wogóle': ['w ogóle', 'orthophony'],
-  'napewno': ['na pewno', 'orthophony'],
-  'poprostu': ['po prostu', 'orthophony']
+  'przyszłeś': ['przyszedłeś', 'inflection']
 });
 
 const FEMININE_NOUNS = 'osoby|kobiety|firmy|godziny|minuty|strony|opcje|wersje|spółki|umowy|faktury|prezentacje|decyzje|propozycje|oferty|zmiany';
@@ -38,11 +35,11 @@ const ORDINAL_STEMS = 'pierwsz|drug|trzec|czwart|piąt|szóst|siódm|ósm|dziewi
 export const ORTHOPHONY_RULES = Object.freeze([
   {
     id: 'wlaczac',
-    category: 'orthophony',
+    category: 'lexical_form',
     label: 'włanczać → włączać',
     re: W('((?:w|wy|prze|za|od)?)łancz(\\p{L}*)'),
     fix: m => `${m[1]}łącz${m[2]}`,
-    rule: 'Czasownik „włączać” (i „wyłączać”) wymawiamy z nosówką: włą-czać, nie „włanczać”.'
+    rule: 'Transkrypcja wskazuje możliwą nienormatywną formę czasownika. Sprawdź nagranie: sam zapis nie potwierdza wymowy.'
   },
   {
     id: 'word_fix',
@@ -381,7 +378,7 @@ export function buildArticulationCards(orthophony, { limit = 3 } = {}) {
   const cards = [];
   for (const f of (orthophony.findings || []).slice(0, 2)) {
     cards.push({
-      category: 'diction',
+      category: 'polish_language',
       estimatedMinutes: 2,
       prompt: `Forma wzorcowa: powiedz 3 razy na głos „${f.correctedUtterance}” (zamiast: „${f.wrongForm}”). ${f.rule}`,
       referenceAnswer: f.correctedForm
