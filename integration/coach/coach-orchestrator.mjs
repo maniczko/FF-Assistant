@@ -674,6 +674,7 @@ export class CoachOrchestrator {
         }
         aiResult = {
           provider: astraOut?.provider || null,
+          modelId: astraOut?.modelId || null,
           rawReport: {
             ...(terraOut?.rawReport || {}),
             voiceCoach: rawVc
@@ -840,6 +841,7 @@ export class CoachOrchestrator {
     });
 
     validatedReport.analysisProvider = aiResult?.provider || activeProvider.providerName || null;
+    validatedReport.analysisModelId = typeof aiResult?.modelId === 'string' ? aiResult.modelId : null;
 
     if (reservationId) {
       this.budgetGuard.settle({
@@ -980,6 +982,7 @@ export class CoachOrchestrator {
       previousReport: this._getLatestVaultReport(st.profileId)
     });
     validatedReport.analysisProvider = fetched?.provider || null;
+    validatedReport.analysisModelId = typeof fetched?.modelId === 'string' ? fetched.modelId : null;
 
     if (st.reservationId) {
       this.budgetGuard.settle({

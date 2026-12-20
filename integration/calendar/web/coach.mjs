@@ -1307,11 +1307,12 @@ function renderVoiceCoach(data, body) {
   }
   const hasVoiceObservation = [subj.dictionScore, subj.intonationScore, subj.sentenceEndingsQualityScore]
     .some(value => typeof value === 'number' && Number.isFinite(value)) || notes.length > 0;
-  const confirmedAstra = ['openai_astra', 'openai_astra_batch'].includes(data.latestReport?.analysisProvider)
+  const confirmedOpenAiAudio = ['openai_astra', 'openai_astra_batch'].includes(data.latestReport?.analysisProvider)
     && hasVoiceObservation;
+  const audioModelId = typeof data.latestReport?.analysisModelId === 'string' ? data.latestReport.analysisModelId.trim() : '';
   const voiceSectionTitle = data.latestReport?.isSimulation
-    ? 'Ocena emisji głosu — tryb podglądu lokalnego (brak AI Astra Audio)'
-    : confirmedAstra ? 'Ocena AI emisji głosu - oś czasu (Astra Audio, skala 1-5)'
+    ? 'Ocena emisji głosu - tryb podglądu lokalnego (bez oceny AI audio)'
+    : confirmedOpenAiAudio ? `Ocena AI emisji głosu - OpenAI audio${audioModelId ? ` · ${audioModelId}` : ''} (skala 1-5)`
       : 'Emisja głosu - brak potwierdzonej oceny audio';
   body.append(cardSection(voiceSectionTitle,
     el('p', `Dykcja: ${subj.dictionScore == null ? 'brak pomiaru' : `${subj.dictionScore}/5`} · Intonacja: ${subj.intonationScore == null ? 'brak pomiaru' : `${subj.intonationScore}/5`} · Energia końcówek: ${subj.sentenceEndingsQualityScore == null ? 'brak pomiaru' : `${subj.sentenceEndingsQualityScore}/5`}`),
