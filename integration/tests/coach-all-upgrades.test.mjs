@@ -700,6 +700,7 @@ test('FF-249: 13 MiB WAV uploads via /v1/files and OpenAI Batch API uses .jsonl 
   const cfg = readCoachBudgetConfig(path.resolve(import.meta.dirname, '..', '..', 'config', 'coach-budget-2026-12-13.json'), { today: '2026-12-15' });
   const guard = new CoachBudgetGuard({ config: cfg, ledgerPath: path.join(dir, 'ledger.json') });
   const astra = new AstraAudioProvider({ apiKey: 'sk-proj-test-ff249', fetchImpl: mockFetch });
+  assert.equal(astra.providerName, 'openai_astra');
   const orch = new CoachOrchestrator({
     budgetGuard: guard,
     vault,
