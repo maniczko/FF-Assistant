@@ -9,6 +9,8 @@
  * Praat's sustained-vowel HNR on connected speech; it is a trend indicator, never a diagnosis.
  */
 
+import { PHONIATRIC_ALERT } from './voice-warmup.mjs';
+
 const ENV_STEP_MS = 5;
 const MIN_LAG_HZ = 400;
 const MAX_LAG_HZ = 75;
@@ -204,7 +206,7 @@ export function phonationMotorFixes(phonation) {
     out.push({
       title: 'Szorstkie brzmienie (szacunek)',
       rootCause: 'Niski stosunek harmonicznych do szumu w nagraniu — możliwe zmęczenie głosu lub słaba jakość mikrofonu.',
-      drill: 'Rozgrzewka mruczanką 2 min, nawodnienie i przerwa głosowa; powtórz nagranie bliżej mikrofonu. Jeśli chrypka trwa ponad 2 tygodnie — konsultacja z foniatrą.',
+      drill: 'Rozgrzewka mruczanką 2 min, nawodnienie i przerwa głosowa; powtórz nagranie bliżej mikrofonu. ' + PHONIATRIC_ALERT,
       targetCue: 'Lekko, bez forsowania.',
       source: 'local_dsp'
     });
