@@ -1897,7 +1897,7 @@ export function createCoachApiHandler({
       });
       const accepted = result?.status === 'completed' || result?.status === 'queued_batch';
       if (accepted) writePostQueue(readPostQueue().filter(q => q.id !== candidateId));
-      return { ok: accepted, candidateId, analyzedProfileId: targetProfile, ...result };
+      return { ...result, ok: accepted, candidateId, analyzedProfileId: targetProfile };
     }
 
     throw Error(`unknown_coach_action:${action}`);
