@@ -214,6 +214,7 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
     while(overlap&&!r.previous.slice(-overlap).every((x,i)=>x===signatures[i]))overlap--;
     r.previous=signatures;
     if(!overlap){stop('continuity_lost');return;}
+    if(r.offer&&!current.includes(r.offer.line))withdrawOffer(r,'source_corrected');
     const fresh=current.slice(overlap);
     const at=now();
     if(r.offer&&at>=r.offer.expiresAt)withdrawOffer(r,'expired');
@@ -275,13 +276,44 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
       // FF-134: a key or account that cannot work stops AI suggestions (no background retries) and offers the local mode.
       if(!result.ok){if(isPermanentAiFailure(result.code))stop(result.code,{fallback:'local'});else pause(result.code);return;}
       if(!result.text||result.text.trim()==='SKIP')return;
-      const final=await reader.verify({signal,sourceId:r.source});
-      if(!valid())return;
-      if(!final.ok){stop('source_changed');return;}
+      const fresh=await verifyInFlightTranscript(r,signal,line);
+      if(!fresh.ok||!valid())return;
       if(result.isCurrent&&!result.isCurrent()){pause('stale_notion_index');return;}
     }
     r.recent.push({topic,at});r.seen.push({topic,at});r.lastCategory=category;
     emit({type:'auto.suggestion',token:r.token,category,text:result.text,sources:result.sources||[]});
+  }
+  async function verifyInFlightTranscript(r,signal,targetLine,offerId=null,{preferCaptureOnly=false}={}){
+    const activeNow=()=>!signal.aborted&&run===r&&!r.paused;
+    const extractLines=txt=>String(txt||'').trim().split(/\r?\n/).map(x=>x.trim()).filter(Boolean).slice(-120);
+    const rejectStale=reason=>{
+      if(offerId)emit({type:'auto.offer.rejected',token:r.token,offerId,reason});
+      else emit({type:'auto.suggestion.withdrawn',token:r.token,reason});
+      return {ok:false,reason};
+    };
+    const needVerify=!preferCaptureOnly||!canRead()||typeof reader.capture!=='function';
+    const final=(needVerify&&typeof reader.verify==='function')?await reader.verify({signal,sourceId:r.source}):null;
+    if(!activeNow())return {ok:false,reason:'aborted'};
+    if(final&&!final.ok){stop('source_changed');return {ok:false,reason:'source_changed'};}
+    if(final&&typeof final.text==='string'){
+      return extractLines(final.text).includes(targetLine)?{ok:true}:rejectStale('source_corrected');
+    }
+    if(!canRead()||typeof reader.capture!=='function'){
+      return rejectStale('source_unconfirmed');
+    }
+    const freshFrame=await reader.capture({signal,maxChars:12000,maxTokens:600});
+    if(!activeNow())return {ok:false,reason:'aborted'};
+    if(!freshFrame?.ok||(freshFrame.sourceId&&freshFrame.sourceId!==r.source)){stop('source_changed');return {ok:false,reason:'source_changed'};}
+    if((freshFrame.restore&&!['restored','not_needed'].includes(freshFrame.restore?.panel))||
+       (freshFrame.effects?.clipboard&&freshFrame.effects.clipboard!=='untouched')||freshFrame.notices?.length){
+      stop('source_or_restore');return {ok:false,reason:'source_or_restore'};
+    }
+    const freshLines=extractLines(freshFrame.text);
+    if(!freshLines.length||!freshLines.includes(targetLine)){
+      r.previous=freshLines.map(hash);
+      return rejectStale('source_corrected');
+    }
+    return {ok:true};
   }
   // The user clicked the offer: only now is the utterance sent for a paid suggestion.
   async function acceptOffer(r,offer,signal){
@@ -299,6 +331,8 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
       return;
     }
     if(!result.text||result.text.trim()==='SKIP'){emit({type:'auto.offer.rejected',token:r.token,offerId:offer.offerId,reason:'nothing_to_suggest'});return;}
+    const fresh=await verifyInFlightTranscript(r,signal,offer.line,offer.offerId,{preferCaptureOnly:true});
+    if(!fresh.ok||!valid())return;
     if(result.isCurrent&&!result.isCurrent()){pause('stale_notion_index');return;}
     r.recent.push({topic:offer.topic,at:now()});r.lastCategory=offer.category;
     emit({type:'auto.suggestion',token:r.token,category:offer.category,text:result.text,sources:result.sources||[],offerId:offer.offerId});

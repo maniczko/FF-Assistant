@@ -139,7 +139,7 @@ export class LiveBudgetGuard{
     try{return this.#locked(state=>({month:state.monthly.month,usd:state.monthly.micros/1e6,
       limitUsd:this.#cfg.limits.maxEstimatedCostPerMonthUsd??null}));}catch{return null;}
   }
-  reserve({meetingId,context,modelId,maxOutputTokens}={}){
+  reserve({meetingId,context,modelId,maxOutputTokens,maxCostUsd}={}){
     if(typeof meetingId!=='string'||!meetingId.trim()||meetingId.length>300||typeof context!=='string')return {ok:false,code:'budget_unavailable'};
     try{
       const today=safeDay(this.#clock);
@@ -157,6 +157,11 @@ export class LiveBudgetGuard{
       const cappedOut=integer(maxOutputTokens,1,this.#cfg.limits.maxOutputTokens)?maxOutputTokens:this.#cfg.limits.maxOutputTokens;
       const held=Math.ceil(this.#cfg.limits.maxInputTokens*pricing.inputUsdPerMillionTokens +
         cappedOut*pricing.outputUsdPerMillionTokens);
+      if(maxCostUsd!==undefined&&maxCostUsd!==null){
+        if(typeof maxCostUsd!=='number'||!Number.isFinite(maxCostUsd)||maxCostUsd<=0||maxCostUsd>5||held>money(maxCostUsd)){
+          return {ok:false,code:'budget_cost_limit'};
+        }
+      }
       const limit=this.#cfg.limits;
       return this.#locked((state,now,day)=>{
         const id=keyFor(meetingId),prev=state.meetings[id],m={requests:prev?.requests??0,micros:prev?.micros??0,lastDay:day};
