@@ -309,6 +309,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
           }
         })
       : null;
+    void orchestrator?.resumeInterruptedJobs().catch(() => {});
     const settingsPath = join(coachRoot, 'coach-settings.json');
     const initialSettings = readCoachSettings(settingsPath);
     const indexCachePath = join(coachRoot, 'drive-recordings-index.json');

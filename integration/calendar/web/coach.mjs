@@ -2444,6 +2444,33 @@ function renderAudioLibrary(data, body) {
   ffWrap.append(topBar, ffStatus, sessionList, ffSelectedBox);
   body.append(cardSection('Spotkania z Fireflies Pro i Google Drive', ffWrap));
 
+  if (Array.isArray(data.interruptedJobs) && data.interruptedJobs.length) {
+    const iWrap = el('div', '', 'form-stack');
+    for (const job of data.interruptedJobs) {
+      const card = el('div', '', 'bench-row');
+      const hdr = el('div', '', 'bench-hdr');
+      hdr.append(el('strong', job.title || job.meetingId), el('span', job.paid ? 'płatna' : 'bez kosztu', 'gate-badge gate-na'));
+      const run = async (button, action, done) => {
+        button.disabled = true;
+        try {
+          const r = await coachApi({ action, profileId: $('profileSelect').value, jobId: job.jobId });
+          showToast(r.result && r.result.status !== 'completed' ? `Wstrzymano: ${formatCoachError(r.result.reason || r.result.status)}` : done);
+        } catch (err) {
+          showToast(`Nie udało się: ${formatCoachError(err.message)}`);
+        }
+        void loadView('audio_library');
+      };
+      const resumeBtn = el('button', job.paid ? 'Wznów analizę (płatna)' : 'Wznów analizę', 'mini-btn btn-accent');
+      resumeBtn.onclick = () => run(resumeBtn, 'resume_coach_job', 'Analiza wznowiona i zapisana w Vault.');
+      const dropBtn = el('button', 'Odrzuć', 'mini-btn');
+      dropBtn.onclick = () => run(dropBtn, 'discard_coach_job', 'Przerwana analiza odrzucona.');
+      hdr.append(resumeBtn, dropBtn);
+      card.append(hdr);
+      iWrap.append(card);
+    }
+    body.append(cardSection('Przerwane analizy (po restarcie)', iWrap));
+  }
+
   if (Array.isArray(data.pendingBatchJobs) && data.pendingBatchJobs.length) {
     const bWrap = el('div', '', 'form-stack');
     for (const job of data.pendingBatchJobs) {

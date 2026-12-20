@@ -337,6 +337,11 @@ export function inferProfileFromMetadata({
   return { profileId: null, ambiguous: true, confidence: 0, matchedCandidates: matches };
 }
 
+function isProcessAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); return true; } catch (err) { return err?.code === 'EPERM'; }
+}
+
 export class CoachOrchestrator {
   constructor({
     budgetGuard,
@@ -358,6 +363,91 @@ export class CoachOrchestrator {
     this.notionSyncFn = notionSyncFn;
     this.onProgressUpdated = onProgressUpdated;
     this.mediaConvertFn = mediaConvertFn;
+    this.activeJobs = new Set();
+  }
+
+  _isPaid() {
+    return [this.provider, this.audioProvider].some(p => p && p.providerName !== 'mock_offline');
+  }
+
+  _readJobState(jobId) {
+    try { return JSON.parse(fs.readFileSync(path.join(this.stateDir, `${jobId}.state.json`), 'utf8')); } catch { return null; }
+  }
+
+  // A run is recorded before it starts and forgotten when it ends in any way. What is left behind
+  // was cut off by a crash or restart. The inputs hold transcript text, so they live in the vault.
+  async runPipeline(args = {}) {
+    const { signal = null, ...inputs } = args;
+    const jobId = inputs.jobId || crypto.randomUUID();
+    const attribution = inferProfileFromMetadata({
+      explicitProfile: inputs.explicitProfile,
+      title: inputs.title,
+      fileName: inputs.audioFilePath ? path.basename(inputs.audioFilePath) : '',
+      attendees: inputs.attendees
+    });
+    const profileId = attribution.ambiguous ? null : attribution.profileId;
+    if (!this.stateDir || !profileId || signal?.aborted) return this._runStages({ ...inputs, jobId, signal });
+
+    const recordId = `${inputs.meetingId}_${jobId}`;
+    this.vault.saveEncryptedRecord({ profileId, kind: 'jobs', recordId, payload: { ...inputs, jobId } });
+    this._saveJobState(jobId, {
+      status: 'running', profileId, recordId, meetingId: inputs.meetingId,
+      title: inputs.title || inputs.meetingId, paid: this._isPaid(), pid: process.pid
+    });
+    this.activeJobs.add(jobId);
+    try {
+      return await this._runStages({ ...inputs, jobId, signal });
+    } finally {
+      this.activeJobs.delete(jobId);
+      this.vault.deleteEncryptedRecord({ profileId, kind: 'jobs', recordId });
+      // A stage that returned without writing its own outcome must not look interrupted.
+      if (this._readJobState(jobId)?.status === 'running') this._saveJobState(jobId, { status: 'ended', profileId });
+    }
+  }
+
+  listInterruptedJobs({ profileId = null } = {}) {
+    if (!this.stateDir || !fs.existsSync(this.stateDir)) return [];
+    const out = [];
+    for (const file of fs.readdirSync(this.stateDir)) {
+      if (!file.endsWith('.state.json')) continue;
+      const jobId = file.replace(/\.state\.json$/, '');
+      const st = this._readJobState(jobId);
+      if (st?.status !== 'running' || this.activeJobs.has(jobId)) continue;
+      // Another live process (a second window) may still be working on it.
+      if (st.pid !== process.pid && isProcessAlive(st.pid)) continue;
+      if (profileId && st.profileId !== profileId) continue;
+      out.push({ jobId, meetingId: st.meetingId, title: st.title, profileId: st.profileId, paid: Boolean(st.paid), updatedAtUtc: st.updatedAtUtc });
+    }
+    return out;
+  }
+
+  async resumeJob({ jobId } = {}) {
+    const job = this.listInterruptedJobs().find(j => j.jobId === jobId);
+    if (!job) throw Error('interrupted_job_not_found');
+    const st = this._readJobState(jobId);
+    const inputs = this.vault.readEncryptedRecord({ profileId: st.profileId, kind: 'jobs', recordId: st.recordId });
+    if (!inputs) throw Error('interrupted_job_inputs_missing');
+    if (inputs.audioFilePath && !fs.existsSync(inputs.audioFilePath)) throw Error('interrupted_job_audio_missing');
+    return this.runPipeline(inputs);
+  }
+
+  discardJob({ jobId } = {}) {
+    const job = this.listInterruptedJobs().find(j => j.jobId === jobId);
+    if (!job) throw Error('interrupted_job_not_found');
+    const st = this._readJobState(jobId);
+    this.vault.deleteEncryptedRecord({ profileId: st.profileId, kind: 'jobs', recordId: st.recordId });
+    this._saveJobState(jobId, { status: 'cancelled', profileId: st.profileId });
+  }
+
+  // After a restart: free (offline) jobs run again by themselves; paid ones wait for the user.
+  async resumeInterruptedJobs() {
+    const resumed = [];
+    const waiting = [];
+    for (const job of this.listInterruptedJobs()) {
+      if (job.paid || this._isPaid()) { waiting.push(job.jobId); continue; }
+      try { await this.resumeJob({ jobId: job.jobId }); resumed.push(job.jobId); } catch { waiting.push(job.jobId); }
+    }
+    return { resumed, waiting };
   }
 
   _saveJobState(jobId, state) {
@@ -402,7 +492,7 @@ export class CoachOrchestrator {
     return parts.join(' | ').slice(0, 500);
   }
 
-  async runPipeline({
+  async _runStages({
     jobId = crypto.randomUUID(),
     meetingId,
     title = '',
