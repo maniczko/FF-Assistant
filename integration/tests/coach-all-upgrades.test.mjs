@@ -401,6 +401,10 @@ test('Audio Library auto fallback cleanly downgrades missing Drive OAuth to text
     status: 200,
     json: async () => ({
       data: {
+        transcripts: [{
+          id: 'ff-fallback-1', title: 'Komitet KSeF', date: '1760000000000', duration: 10,
+          sentences: [{ speaker_name: 'Speaker 1', start_time: 1, end_time: 5 }]
+        }],
         transcript: {
           id: 'ff-fallback-1',
           title: 'Komitet KSeF',
@@ -420,11 +424,17 @@ test('Audio Library auto fallback cleanly downgrades missing Drive OAuth to text
     orchestrator,
     firefliesApiKey: 'test-ff-key',
     fetchImpl: ffDetailFetch,
+    driveListFn: async () => ({ ok: true, files: [] }),
     driveDownloadFn: async () => {
       throw Error('Command failed: gdrive readonly download unauthorized 401');
     }
   });
 
+  const shortcut = await api({ action: 'stream_deck', streamDeckAction: 'analyze_last_meeting',
+    profileId: 'prywatne', recordingConsent: true, cloudAiAuthorized: true });
+  assert.equal(shortcut.reason, 'speaker_selection_required');
+  assert.equal(shortcut.routedView, 'audio_library');
+  assert.equal(shortcut.candidateSession.id, 'ff-fallback-1');
   const missingSpeaker = await api({ action: 'analyze_fireflies_session', profileId: 'prywatne',
     transcriptId: 'ff-fallback-1', driveFileId: 'drive-id-123', mode: 'auto' });
   assert.equal(missingSpeaker.reason, 'speaker_selection_required');
