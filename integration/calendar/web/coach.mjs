@@ -1305,9 +1305,14 @@ function renderVoiceCoach(data, body) {
       notesWrap.append(card);
     }
   }
+  const hasVoiceObservation = [subj.dictionScore, subj.intonationScore, subj.sentenceEndingsQualityScore]
+    .some(value => typeof value === 'number' && Number.isFinite(value)) || notes.length > 0;
+  const confirmedAstra = ['openai_astra', 'openai_astra_batch'].includes(data.latestReport?.analysisProvider)
+    && hasVoiceObservation;
   const voiceSectionTitle = data.latestReport?.isSimulation
     ? 'Ocena emisji głosu — tryb podglądu lokalnego (brak AI Astra Audio)'
-    : 'Ocena AI emisji głosu — oś czasu (Astra Audio, skala 1–5)';
+    : confirmedAstra ? 'Ocena AI emisji głosu - oś czasu (Astra Audio, skala 1-5)'
+      : 'Emisja głosu - brak potwierdzonej oceny audio';
   body.append(cardSection(voiceSectionTitle,
     el('p', `Dykcja: ${subj.dictionScore == null ? 'brak pomiaru' : `${subj.dictionScore}/5`} · Intonacja: ${subj.intonationScore == null ? 'brak pomiaru' : `${subj.intonationScore}/5`} · Energia końcówek: ${subj.sentenceEndingsQualityScore == null ? 'brak pomiaru' : `${subj.sentenceEndingsQualityScore}/5`}`),
     notesWrap,
