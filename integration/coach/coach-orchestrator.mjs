@@ -556,6 +556,16 @@ export class CoachOrchestrator {
 
     checkCancel();
 
+    // A meeting recording with several identified speakers must not be attributed
+    // to the selected person unless a speaker-specific slice was supplied.
+    const speakerTurns = extractSpeakerTurnSpans(transcriptText);
+    const identifiedSpeakers = new Set(speakerTurns.map(t => String(t.speaker || '').trim().toLowerCase()).filter(Boolean));
+    if (audioFilePath && mode !== 'text_only' && mode !== 'pdf_only'
+      && identifiedSpeakers.size > 1 && !(Array.isArray(spanMappings) && spanMappings.length > 0)) {
+      this._saveJobState(jobId, { status: 'blocked_speaker_isolation', profileId });
+      return { status: 'blocked_speaker_isolation', jobId, meetingId, profileId, reason: 'speaker_specific_audio_required' };
+    }
+
     // Stage 4-9: Audio Acquisition + Transcript + VAD + Clips + Quality Check
     let audioMeta = null;
     let vad = null;
@@ -755,11 +765,13 @@ export class CoachOrchestrator {
             estimate: est
           };
         }
-        const rawVc = structuredClone(astraOut?.rawReport?.voiceCoach || { status: 'evaluated', subjectiveObservations: { dictionScore: 3.5, intonationScore: 3.5, sentenceEndingsQualityScore: 3.5, notes: [] } });
+        const rawVc = structuredClone(astraOut?.rawReport?.voiceCoach || { status: 'not_evaluated', subjectiveObservations: null });
         if (Array.isArray(spanMappings) && spanMappings.length && Array.isArray(rawVc?.subjectiveObservations?.notes)) {
           rawVc.subjectiveObservations.notes = remapSlicedNotesToOriginal(rawVc.subjectiveObservations.notes, spanMappings);
         }
         aiResult = {
+          provider: astraOut?.provider || null,
+          modelId: astraOut?.modelId || null,
           rawReport: {
             ...(terraOut?.rawReport || {}),
             voiceCoach: rawVc
@@ -881,10 +893,10 @@ export class CoachOrchestrator {
     const acousticWithPace = vad?.objectiveMetrics
       ? {
           ...vad.objectiveMetrics,
-          ...(computedPaceWpm ? { paceWpm: computedPaceWpm } : {}),
+          ...(computedPaceWpm ? { paceWpm: computedPaceWpm, paceSource: 'transcript' } : {}),
           ...(paceWpmStdDev !== null ? { paceWpmStdDev } : {})
         }
-      : (computedPaceWpm ? { paceWpm: computedPaceWpm, ...(paceWpmStdDev !== null ? { paceWpmStdDev } : {}) } : null);
+      : (computedPaceWpm ? { paceWpm: computedPaceWpm, paceSource: 'transcript', ...(paceWpmStdDev !== null ? { paceWpmStdDev } : {}) } : null);
 
     let azureAssessment = null;
     if (audioMeta?.format === 'wav' && process.env.AZURE_SPEECH_KEY && process.env.AZURE_SPEECH_REGION && cloudAiAuthorized) {
@@ -915,13 +927,18 @@ export class CoachOrchestrator {
       transcriptText,
       userSpeaker,
       durationMs,
-      acousticMetrics: acousticWithPace,
-      rawAiReport: aiResult?.rawReport || null,
+      acousticMetrics: activeProvider.providerName === 'mock_offline' && acousticWithPace
+        ? { ...acousticWithPace, paceWpm: null, pitchMeanHz: null }
+        : acousticWithPace,
+      rawAiReport: activeProvider.providerName === 'mock_offline' ? null : (aiResult?.rawReport || null),
       hasAudio: Boolean(audioMeta),
       pronunciationProfile,
       previousReport,
       aiProvider: aiResult?.provider || activeProvider?.providerName || null
     });
+
+    validatedReport.analysisProvider = aiResult?.provider || activeProvider.providerName || null;
+    validatedReport.analysisModelId = typeof aiResult?.modelId === 'string' ? aiResult.modelId : null;
 
     if (reservationId) {
       this.budgetGuard.settle({
@@ -1039,8 +1056,8 @@ export class CoachOrchestrator {
     }
 
     const rawVc = structuredClone(fetched.rawReport?.voiceCoach || {
-      status: 'evaluated',
-      subjectiveObservations: { dictionScore: 3.5, intonationScore: 3.5, sentenceEndingsQualityScore: 3.5, notes: [] }
+      status: 'not_evaluated',
+      subjectiveObservations: null
     });
     if (Array.isArray(st.spanMappings) && st.spanMappings.length && Array.isArray(rawVc?.subjectiveObservations?.notes)) {
       rawVc.subjectiveObservations.notes = remapSlicedNotesToOriginal(rawVc.subjectiveObservations.notes, st.spanMappings);
@@ -1061,6 +1078,8 @@ export class CoachOrchestrator {
       hasAudio: true,
       previousReport: this._getLatestVaultReport(st.profileId)
     });
+    validatedReport.analysisProvider = fetched?.provider || null;
+    validatedReport.analysisModelId = typeof fetched?.modelId === 'string' ? fetched.modelId : null;
 
     if (st.reservationId) {
       this.budgetGuard.settle({
@@ -1102,3 +1121,4 @@ export class CoachOrchestrator {
     return { status: 'completed', jobId, batchId: st.batchId, report: validatedReport, vaultPath, notionSynced };
   }
 }
+

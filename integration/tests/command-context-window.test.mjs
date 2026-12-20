@@ -202,6 +202,178 @@ test('FF-103: desktop-requests enforces selectedChunkIds end-to-end and fails cl
   assert.equal(events.at(-1).code, 'empty_context');
 });
 
+test('only successful manually approved requests can confirm the processed preview', async () => {
+  const { DesktopSession } = await import('../live/desktop-session.mjs');
+  const { createDesktopRequests } = await import('../capture/desktop-requests.mjs');
+  const session = new DesktopSession();
+  let fail = false;
+  const service = new ManualHintService({ session, enabled: true, cooldownMs: 0, generate: async () => { if (fail) throw Error('offline'); return 'ok'; } });
+  const events = [];
+  let desktop;
+  desktop = createDesktopRequests({
+    demo: true, session, service,
+    reader: { capture: async () => ({ ok: true, sourceId: 'source', meetingHint: 'meeting123', text: 'approved context' }), stop() {} },
+    emit: event => { events.push(event); if (event.type === 'desktop.preview') queueMicrotask(() => desktop.decide(event.approvalId, 'approve')); }
+  });
+  await desktop.run('answer-short', '11111111111111111111111111111111', { fast: false });
+  const success = events.find(event => event.type === 'hint.ready');
+  assert.equal(success.approvedContextMatches, true);
+  assert.equal(success.meeting.stability, 'confirmed_cloud_id');
+  assert.doesNotMatch(JSON.stringify(success), /approved context/);
+  events.length = 0;
+  await desktop.run('answer-short', '22222222222222222222222222222222', { fast: true });
+  assert.notEqual(events.find(event => event.type === 'hint.ready')?.approvedContextMatches, true);
+  events.length = 0; fail = true;
+  await desktop.run('answer-short', '33333333333333333333333333333333', { fast: false });
+  assert.equal(events.some(event => event.type === 'hint.ready'), false);
+});
+
+test('comparison rechecks recording and transcript before confirming a preview', async () => {
+  const { DesktopSession } = await import('../live/desktop-session.mjs');
+  const { createDesktopRequests } = await import('../capture/desktop-requests.mjs');
+  const session = new DesktopSession();
+  const service = new ManualHintService({ session, enabled: true, cooldownMs: 0, generate: async () => 'ok' });
+  let frame = { ok: true, sourceId: 'source', meetingHint: 'meeting123', text: 'first fragment' };
+  const events = [];
+  const desktop = createDesktopRequests({ demo: true, session, service, reader: { capture: async () => frame, stop() {} }, emit: e => events.push(e) });
+  const run = desktop.run('answer-short', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', { fast: false });
+  while (!events.some(e => e.type === 'desktop.preview')) await new Promise(resolve => setImmediate(resolve));
+  await new Promise(resolve => setImmediate(resolve));
+  const preview = events.find(e => e.type === 'desktop.preview');
+  try {
+    await desktop.verifyPreview('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', preview.approvalId);
+    assert.equal(events.at(-1).type, 'desktop.compareVerified');
+    frame = { ...frame, meetingHint: 'meeting456' };
+    await desktop.verifyPreview('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', preview.approvalId);
+    assert.equal(events.at(-1).type, 'desktop.compareUnavailable');
+    frame = { ...frame, meetingHint: 'meeting123', text: 'changed fragment' };
+    await desktop.verifyPreview('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', preview.approvalId);
+    assert.equal(events.at(-1).type, 'desktop.compareUnavailable');
+    frame = { ...frame, text: 'first fragment', sourceId: 'other' };
+    await desktop.verifyPreview('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', preview.approvalId);
+    assert.equal(events.at(-1).type, 'desktop.compareUnavailable');
+    frame = { ...frame, sourceId: 'source', meetingHint: null };
+    await desktop.verifyPreview('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', preview.approvalId);
+    assert.equal(events.at(-1).type, 'desktop.compareUnavailable');
+    frame = { ...frame, meetingHint: 'meeting123', restore: { panel: 'failed' } };
+    await desktop.verifyPreview('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', preview.approvalId);
+    assert.equal(events.at(-1).type, 'desktop.compareUnavailable');
+  } finally { desktop.decide(preview.approvalId, 'deny'); await run; }
+  await desktop.verifyPreview('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', preview.approvalId);
+  assert.equal(events.at(-1).type, 'desktop.compareUnavailable');
+});
+
+test('approval waits for an in-flight comparison capture and cannot expose a stale result', async () => {
+  const { DesktopSession } = await import('../live/desktop-session.mjs');
+  const { createDesktopRequests } = await import('../capture/desktop-requests.mjs');
+  const session = new DesktopSession();
+  let generateCalls = 0;
+  const service = new ManualHintService({ session, enabled: true, cooldownMs: 0, generate: async () => { generateCalls++; return 'ok'; } });
+  const frame = { ok: true, sourceId: 'source', meetingHint: 'meeting123', text: 'first fragment' };
+  let captureCount = 0, releaseCapture;
+  const delayed = new Promise(resolve => { releaseCapture = resolve; });
+  const events = [];
+  const desktop = createDesktopRequests({ demo: true, session, service, reader: { capture: async () => { captureCount++; if (captureCount > 1) await delayed; return frame; }, stop() {} }, emit: e => events.push(e) });
+  const run = desktop.run('answer-short', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', { fast: false });
+  while (!events.some(e => e.type === 'desktop.preview')) await new Promise(resolve => setImmediate(resolve));
+  await new Promise(resolve => setImmediate(resolve));
+  const approvalId = events.find(e => e.type === 'desktop.preview').approvalId;
+  const comparison = desktop.verifyPreview('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', approvalId);
+  await new Promise(resolve => setImmediate(resolve));
+  desktop.decide(approvalId, 'approve');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(generateCalls, 0);
+  releaseCapture();
+  await comparison;
+  await run;
+  assert.equal(generateCalls, 1);
+  assert.equal(events.some(e => e.type === 'desktop.compareVerified'), false);
+});
+
+test('cancelling while comparison is checking never confirms or sends text', async () => {
+  const { DesktopSession } = await import('../live/desktop-session.mjs');
+  const { createDesktopRequests } = await import('../capture/desktop-requests.mjs');
+  const session = new DesktopSession();
+  let generateCalls = 0, count = 0;
+  const service = new ManualHintService({ session, enabled: true, cooldownMs: 0, generate: async () => { generateCalls++; return 'ok'; } });
+  const frame = { ok: true, sourceId: 'source', meetingHint: 'meeting123', text: 'first fragment' };
+  const events = [];
+  const reader = { capture: async ({ signal }) => {
+    if (++count === 1) return frame;
+    await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+    return { ok: false, code: 'cancelled' };
+  }, stop() {} };
+  const desktop = createDesktopRequests({ demo: true, session, service, reader, emit: e => events.push(e) });
+  const run = desktop.run('answer-short', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', { fast: false });
+  while (!events.some(e => e.type === 'desktop.preview')) await new Promise(resolve => setImmediate(resolve));
+  await new Promise(resolve => setImmediate(resolve));
+  const approvalId = events.find(e => e.type === 'desktop.preview').approvalId;
+  const comparison = desktop.verifyPreview('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', approvalId);
+  await new Promise(resolve => setImmediate(resolve));
+  desktop.cancel();
+  await comparison;
+  await run;
+  assert.equal(generateCalls, 0);
+  assert.equal(events.some(e => e.type === 'desktop.compareVerified'), false);
+});
+
+test('approval during a comparison is denied if the recording changes', async () => {
+  const { DesktopSession } = await import('../live/desktop-session.mjs');
+  const { createDesktopRequests } = await import('../capture/desktop-requests.mjs');
+  const session = new DesktopSession();
+  let generateCalls = 0, count = 0, releaseCapture;
+  const service = new ManualHintService({ session, enabled: true, cooldownMs: 0, generate: async () => { generateCalls++; return 'ok'; } });
+  const delayed = new Promise(resolve => { releaseCapture = resolve; });
+  const events = [];
+  const reader = { capture: async () => {
+    if (++count === 1) return { ok: true, sourceId: 'source', meetingHint: 'meeting123', text: 'first fragment' };
+    await delayed;
+    return { ok: true, sourceId: 'source', meetingHint: 'meeting456', text: 'first fragment' };
+  }, stop() {} };
+  const desktop = createDesktopRequests({ demo: true, session, service, reader, emit: e => events.push(e) });
+  const run = desktop.run('answer-short', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', { fast: false });
+  while (!events.some(e => e.type === 'desktop.preview')) await new Promise(resolve => setImmediate(resolve));
+  await new Promise(resolve => setImmediate(resolve));
+  const approvalId = events.find(e => e.type === 'desktop.preview').approvalId;
+  const comparison = desktop.verifyPreview('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', approvalId);
+  await new Promise(resolve => setImmediate(resolve));
+  desktop.decide(approvalId, 'approve');
+  releaseCapture();
+  await comparison;
+  await run;
+  assert.equal(generateCalls, 0);
+  assert.equal(events.some(e => e.type === 'desktop.compareVerified'), false);
+  assert.equal(events.some(e => e.type === 'desktop.error' && e.code === 'privacy_denied'), true);
+});
+
+test('selected transcript chunks cannot override a smaller approved preview slice', async () => {
+  const { DesktopSession } = await import('../live/desktop-session.mjs');
+  const { createDesktopRequests } = await import('../capture/desktop-requests.mjs');
+  const sent = [];
+  const events = [];
+  const session = new DesktopSession();
+  const service = new ManualHintService({ session, enabled: true, cooldownMs: 0, generate: async req => { sent.push(req.context); return 'ok'; } });
+  let desktop;
+  desktop = createDesktopRequests({
+    demo: true, session, service,
+    reader: { capture: async () => ({ ok: true, sourceId: 'source', text: 'safe SECRET', chunks: [{ chunkId: 'c1', speakerLabel: 'A', text: 'safe SECRET' }] }), verify: async () => ({ ok: true }), stop() {} },
+    emit: event => {
+      events.push(event);
+      if (event.type === 'desktop.preview') {
+        const start = event.context.indexOf('safe');
+        queueMicrotask(() => desktop.decide(event.approvalId, 'approve', { start, end: start + 4 }));
+      }
+    }
+  });
+  await desktop.run('answer-short', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', { fast: false, selectedChunkIds: ['c1'] });
+  assert.deepEqual(sent, ['safe']);
+  const ready = events.find(event => event.type === 'hint.ready');
+  assert.equal(ready.approvedContextMatches, true);
+  assert.equal(JSON.stringify(ready).includes('SECRET'), false);
+  await desktop.rerun('answer-short', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb');
+  assert.deepEqual(sent, ['safe', 'safe']);
+});
+
 test('FF-067: filterCommands filters by workProfile, category, and favorites while sorting favorites first', () => {
   const reg = createCommandRegistry([
     cmd(60, { Id: 'p-sales', Name: 'Oferta', WorkProfile: 'sales', Category: 'podsumowanie', Favorite: false }),

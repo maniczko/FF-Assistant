@@ -5,9 +5,11 @@
 import crypto from 'node:crypto';
 import { HOURLY_RATE_PLN } from './coach-report-engine.mjs';
 import { buildArticulationCards } from './polish-orthophony.mjs';
+import { evaluateTrainingCriteria } from './training-criteria.mjs';
 
 export const EXERCISE_CATEGORIES = Object.freeze([
   'diction',
+  'polish_language',
   'english_pronunciation',
   'english_grammar',
   'rhetoric',
@@ -77,16 +79,22 @@ export function summarizeProfileProgress({
   const topImprovementCounts = new Map();
   let totalWasteMinutes = 0;
 
+  const optionalNumber = value => {
+    if (value == null || typeof value === 'boolean' || (typeof value === 'string' && !value.trim())) return null;
+    const number = Number(value);
+    return Number.isFinite(number) ? number : null;
+  };
+
   for (const r of reports) {
     const ts = Date.parse(r.generatedAtUtc || '') || now.getTime();
-    const execScore = Number(r.executiveCoach?.overallScore);
-    if (Number.isFinite(execScore)) {
+    const execScore = optionalNumber(r.executiveCoach?.overallScore);
+    if (execScore !== null) {
       execScores.push(execScore);
       if (ts >= weekAgoMs) weeklyExecScores.push(execScore);
       if (ts >= monthAgoMs) monthlyExecScores.push(execScore);
     }
-    const wpm = Number(r.voiceCoach?.objectiveMeasurements?.paceWpm);
-    const validWpm = r.voiceCoach?.status === 'evaluated' && Number.isFinite(wpm) ? wpm : null;
+    const wpm = optionalNumber(r.voiceCoach?.objectiveMeasurements?.paceWpm);
+    const validWpm = r.voiceCoach?.status === 'evaluated' ? wpm : null;
     if (validWpm !== null) {
       paceWpmSeries.push(validWpm);
     }
@@ -102,14 +110,14 @@ export function summarizeProfileProgress({
     }
     const wasteMin = Number(r.meetingPerformanceCoach?.estimatedWasteMinutes ?? 0);
     totalWasteMinutes += wasteMin;
-    const rhetPct = Number(r.voiceCoach?.objectiveMeasurements?.rhetoricalPauseRatioPct);
+    const rhetPct = optionalNumber(r.voiceCoach?.objectiveMeasurements?.rhetoricalPauseRatioPct);
     series.push({
       reportId: r.reportId,
       meetingId: r.meetingId,
       dateIso: r.generatedAtUtc || null,
-      executiveScore: Number.isFinite(execScore) ? execScore : null,
+      executiveScore: execScore,
       paceWpm: validWpm,
-      rhetoricalPauseRatioPct: r.voiceCoach?.status === 'evaluated' && Number.isFinite(rhetPct) ? rhetPct : null,
+      rhetoricalPauseRatioPct: r.voiceCoach?.status === 'evaluated' ? rhetPct : null,
       englishErrorCount: enCount,
       wasteMinutes: wasteMin
     });
@@ -188,6 +196,12 @@ export class TrainingPlanner {
         prompt: report.postMeetingSummary.nextDayDrill,
         referenceAnswer: ds.referenceExcerpt || null,
         passCriteria: ds.passCriteria || 'Czas <= 35 s · tempo 130–155 WPM · min. 2 pauzy >= 600 ms.',
+        validationRules: ds.passCriteria ? null : [
+          { metric: 'durationSec', operator: 'max', value: 35 },
+          { metric: 'paceWpm', operator: 'min', value: 130 },
+          { metric: 'paceWpm', operator: 'max', value: 155 },
+          { metric: 'pauseCount600ms', operator: 'min', value: 2 }
+        ],
         targetDurationSec: Number(ds.targetDurationSec || 35),
         referenceExcerpt: ds.referenceExcerpt || null,
         sourceReportId: report.reportId
@@ -209,7 +223,7 @@ export class TrainingPlanner {
       candidateCards.push({
         category: 'diction',
         estimatedMinutes: 4,
-        prompt: 'Speak a 30-second executive status update keeping pauses >= 350ms before numbers.',
+        prompt: 'Przedstaw 30-sekundową informację o stanie projektu, robiąc pauzę co najmniej 600 ms przed liczbami.',
         passCriteria: 'Zero zaników końcówek dB, tempo 130–155 WPM, pauzy >= 600 ms.',
         targetDurationSec: 30,
         referenceExcerpt: null,
@@ -244,6 +258,7 @@ export class TrainingPlanner {
         prompt: cand.prompt,
         referenceAnswer: cand.referenceAnswer || null,
         passCriteria: cand.passCriteria || null,
+        validationRules: cand.validationRules || null,
         targetDurationSec: cand.targetDurationSec || null,
         referenceExcerpt: cand.referenceExcerpt || null,
         sourceReportId: cand.sourceReportId || null,
@@ -326,6 +341,12 @@ export class TrainingPlanner {
       selectedMinutes: accumulatedMinutes,
       exercises: selected
     };
+  }
+
+  evaluateCard({ profileId, cardId, measurements }) {
+    const card = this._loadDeck(profileId).cards.find(c => c.cardId === cardId);
+    if (!card) throw Error('training_card_not_found');
+    return evaluateTrainingCriteria(card.validationRules, measurements);
   }
 
   recordReview({ profileId, cardId, quality }) {

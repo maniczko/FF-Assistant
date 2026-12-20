@@ -2,6 +2,19 @@
 . (Join-Path (Split-Path -Parent $PSScriptRoot) 'apps\desktop-windows-test\ConversationState.ps1')
 Set-Item -Path 'Function:\global:Get-FirefliesDelta' -Value ${function:Get-FirefliesDelta}
 
+# Called only after the UI has accepted a successful, current hint.ready.
+# No transcript is sent in the acknowledgement: the worker confirms only that
+# the already approved local preview exactly matched the processed context.
+function global:Resolve-FfApprovedDeltaState {
+    param([AllowNull()][object]$Pending, [AllowNull()][object]$Hint)
+    if ($null -eq $Pending -or $null -eq $Hint -or [string]$Hint.type -cne 'hint.ready' -or $Hint.approvedContextMatches -isnot [bool] -or $Hint.approvedContextMatches -ne $true) { return $null }
+    if ([string]::IsNullOrWhiteSpace([string]$Pending.OperationId) -or [string]$Pending.OperationId -cne [string]$Hint.operationId) { return $null }
+    if ($null -eq $Hint.meeting -or [string]$Hint.meeting.stability -cne 'confirmed_cloud_id' -or [string]$Hint.meeting.id -cnotmatch '^ff-[A-Za-z0-9_-]{8,64}$') { return $null }
+    $text = [string]$Pending.Text
+    if ([string]::IsNullOrWhiteSpace($text) -or $text.Length -gt 12000 -or $text.Contains([char]0)) { return $null }
+    return [pscustomobject]@{ MeetingId = [string]$Hint.meeting.id; Transcript = $text }
+}
+
 # Review only. A matching, independently verified meeting identity is required
 # before any earlier text is displayed. This function never advances state or sends data.
 function global:Get-FirefliesDeltaReview {

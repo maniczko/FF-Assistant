@@ -537,6 +537,7 @@ export function buildLocalCoachDraft({
           audioQualityBlocked: audioIsPoor,
           objectiveMeasurements: {
             paceWpm: acousticMetrics?.paceWpm ?? aiVoice?.objectiveMeasurements?.paceWpm ?? null,
+            paceSource: acousticMetrics?.paceWpm != null ? (acousticMetrics.paceSource ?? 'unknown') : (aiVoice?.objectiveMeasurements?.paceWpm != null ? 'ai' : null),
             paceWpmStdDev: acousticMetrics?.paceWpmStdDev ?? null,
             avgPauseMs: acousticMetrics?.avgPauseMs ?? aiVoice?.objectiveMeasurements?.avgPauseMs ?? null,
             pitchMeanHz: acousticMetrics?.pitchMeanHz ?? aiVoice?.objectiveMeasurements?.pitchMeanHz ?? null,
@@ -582,13 +583,14 @@ export function buildLocalCoachDraft({
               : clampRubricScore(rawVoiceSubj.timbreScore),
             timbreSummary: audioIsPoor
               ? 'Jakość toru audio (SNR/kliping) jest niewystarczająca do rzetelnej oceny barwy i rezonansu — powtórz nagranie w cichszym otoczeniu.'
-              : assertCleanText(
+              : (aiVoice?.subjectiveObservations?.timbreSummary || Number.isFinite(acousticMetrics?.warmthLowBandRatio))
+                ? assertCleanText(
                   aiVoice?.subjectiveObservations?.timbreSummary ||
-                    (acousticMetrics?.warmthLowBandRatio >= 1.1
+                    (acousticMetrics.warmthLowBandRatio >= 1.1
                       ? 'Barwa osadzona w niskim rejestrze piersiowym; zachowuj stabilny wydech przy puentach.'
                       : 'Warto pogłębić rezonans piersiowy i zwolnić przed kluczową rekomendacją.'),
                   'voice_timbre'
-                ),
+                ) : null,
             strengthToKeep: aiVoice?.subjectiveObservations?.strengthToKeep
               ? assertCleanText(aiVoice.subjectiveObservations.strengthToKeep, 'voice_strength')
               : null,

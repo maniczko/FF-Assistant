@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { PHONIATRIC_ALERT } from '../coach/voice-warmup.mjs';
 import { computeVadAndAcoustics } from '../coach/vad-segmenter.mjs';
 import { containsForcedRegisterAdvice, phonationMotorFixes } from '../coach/phonation-onset.mjs';
 import { buildLocalCoachDraft } from '../coach/coach-report-engine.mjs';
@@ -144,6 +145,10 @@ test('FF-253 AC: audio report carries onset type + release drills and drops forc
 
   assert.deepEqual(phonationMotorFixes(null), []);
   assert.equal(phonationMotorFixes({ dominantOnset: 'breathy', roughnessFlag: true }).length, 2);
+  const roughness = phonationMotorFixes({ dominantOnset: 'soft', roughnessFlag: true })[0];
+  assert.ok(roughness.drill.includes(PHONIATRIC_ALERT), 'roughness and warm-up use the same safety guidance');
+  assert.match(PHONIATRIC_ALERT, /dłużej niż 2 tygodnie/);
+  assert.match(PHONIATRIC_ALERT, /Krwioplucie lub duszność wymagają pilnej pomocy medycznej/);
   assert.equal(phonationMotorFixes({ dominantOnset: 'soft', roughnessFlag: false }).length, 0);
   for (const fx of phonationMotorFixes({ dominantOnset: 'hard', roughnessFlag: true })) {
     assert.equal(containsForcedRegisterAdvice(`${fx.title} ${fx.rootCause} ${fx.drill} ${fx.targetCue}`), false);

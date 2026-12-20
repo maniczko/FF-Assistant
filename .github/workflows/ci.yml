@@ -57,6 +57,9 @@ jobs:
       - name: Command Studio registry, templates, migrations & GUI
         shell: powershell
         run: .\ci\test-command-editor.ps1
+      - name: Delta comparison closes on session lock
+        shell: powershell
+        run: powershell.exe -NoProfile -NonInteractive -STA -File .\ci\test-delta-lock-isolated.ps1
       - name: Desktop P0 WinForms + WPF GUI, PrivacyGate & Emotion contracts
         shell: powershell
         run: .\ci\test-desktop-p0-gui.ps1

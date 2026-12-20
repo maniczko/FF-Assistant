@@ -69,8 +69,9 @@ export const VOICE_HYGIENE_CHECKLIST = Object.freeze([
   { id: 'no_shouting', label: 'Bez przekrzykiwania hałasu — podejdź bliżej albo użyj mikrofonu.' }
 ]);
 
-export const PHONIATRIC_ALERT = 'Chrypka trwająca dłużej niż 2–3 tygodnie, ból lub pieczenie krtani, utrata głosu albo krwioplucie '
-  + 'wymagają konsultacji foniatrycznej lub laryngologicznej. Ćwiczenia w aplikacji nie zastępują diagnozy lekarskiej — '
+export const PHONIATRIC_ALERT = 'Chrypka trwająca dłużej niż 2 tygodnie, ból lub pieczenie krtani oraz utrata głosu '
+  + 'wymagają konsultacji foniatrycznej lub laryngologicznej. Krwioplucie lub duszność wymagają pilnej pomocy medycznej. '
+  + 'Ćwiczenia w aplikacji nie zastępują diagnozy lekarskiej — '
   + 'przy bólu przerwij rozgrzewkę.';
 
 export function planWarmup(mode = 'full') {

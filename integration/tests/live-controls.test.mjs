@@ -63,7 +63,7 @@ test('FF-125: Mute stops the current playback and keeps audio off; text requests
 
 test('FF-125: Pause blocks every command that can start a request, and only those', () => {
   const requests = ['hint', 'decide', 'rerun', 'adhoc', 'wrapup', 'external', 'emotion', 'auto-start', 'auto-accept', 'auto-resume', 'memory-refresh', 'prewarm',
-    'followup-update', 'notion-search', 'notion-write', 'notion-write-inspect', 'productivity-run', 'closing-check', 'commitments-list'];
+    'followup-update', 'compare-preview', 'notion-search', 'notion-write', 'notion-write-inspect', 'productivity-run', 'closing-check', 'commitments-list'];
   const local = ['stop', 'cancel', 'auto-stop', 'auto-pause', 'auto-dismiss', 'auto-mute', 'notion-status', 'memory-status', 'memory-dump', 'memory-toggle',
     'memory-reset', 'window-context', 'boundary', 'reload-commands', 'budget-reload', 'openai-set-key', ...LIVE_CONTROL_ACTIONS];
   const c = createLiveControls();
