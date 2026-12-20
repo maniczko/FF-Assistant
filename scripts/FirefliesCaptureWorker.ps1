@@ -227,7 +227,7 @@ function Invoke-FfCapture {
             Send-FfFrame ([ordered]@{ ev = 'intent'; op = $op; action = 'expand'; target = $target; before = $before; expect = $expect })
             if (-not (Wait-FfHostReply $op)) { Stop-FfStep 'cancelled' }
             $obsCount++
-            $recheck = Get-FfObservation -ProcessIds $ids -WindowId ([string]$target.windowId)
+            $recheck = Get-FfObservation -ProcessIds $ids -WindowId ([string]$target.windowId) -SkipTabName -SkipMissingProbe
             if (!$recheck.ok -or -not (Test-FfSameTarget $recheck.target $target) -or -not (Test-FfSameState $recheck.state $before)) { Stop-FfStep 'user_changed' }
             if ($null -ne $recheck.notes) {
                 $toggle = Get-FfToggle $recheck.notes
@@ -256,7 +256,7 @@ function Invoke-FfCapture {
             Send-FfFrame ([ordered]@{ ev = 'intent'; op = $op; action = 'select_transcript'; target = $target; before = $before; expect = $expect })
             if (-not (Wait-FfHostReply $op)) { Stop-FfStep 'cancelled' }
             $obsCount++
-            $recheck = Get-FfObservation -ProcessIds $ids -WindowId ([string]$target.windowId)
+            $recheck = Get-FfObservation -ProcessIds $ids -WindowId ([string]$target.windowId) -SkipMissingProbe
             if (!$recheck.ok -or -not (Test-FfSameTarget $recheck.target $target) -or
                 -not (Test-FfSameState $recheck.state $left) -or $null -eq $recheck.transcript) { Stop-FfStep 'user_changed' }
             $mutated = $true

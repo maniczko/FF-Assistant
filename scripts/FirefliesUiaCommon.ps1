@@ -204,6 +204,7 @@ $script:FfWindowCacheReq.Add($script:FfAE::NativeWindowHandleProperty)
 $script:FfWindowCacheReq.TreeScope = $script:FfScope::Element
 $script:FfWindowCacheReq.TreeFilter = [System.Windows.Automation.Automation]::RawViewCondition
 $script:FfMeetingIdHintCache = @{}
+$script:FfScanRootCache = @{}
 $script:FfSurfaceCacheRequest = [System.Windows.Automation.CacheRequest]::new()
 $script:FfSurfaceCacheRequest.Add($script:FfAE::NameProperty)
 $script:FfSurfaceCacheRequest.Add($script:FfAE::ControlTypeProperty)
@@ -220,22 +221,51 @@ $script:FfTabBtnCond = [System.Windows.Automation.AndCondition]::new(
     [System.Windows.Automation.PropertyCondition]::new($script:FfAE::IsOffscreenProperty, $false)
 )
 
+function Set-FfCachedScanRootFromElement {
+    param($Window, $Element)
+    try {
+        if ($null -eq $Window -or $null -eq $Element) { return $null }
+        if ([string]$Window.Current.Name -ne 'Fireflies.ai') { return $null }
+        $docType = $script:FfCT::Document
+        $walker = [System.Windows.Automation.TreeWalker]::RawViewWalker
+        $doc = $Element
+        while ($null -ne $doc -and $doc.Current.ControlType -ne $docType -and -not $doc.Equals($Window)) {
+            $doc = $walker.GetParent($doc)
+        }
+        if ($null -ne $doc -and $doc.Current.ControlType -eq $docType) {
+            $key = Get-FfRuntimeId $Window
+            if ($key) {
+                if ($script:FfScanRootCache.Count -gt 16) { $script:FfScanRootCache.Clear() }
+                $script:FfScanRootCache[$key] = @{ root = $doc; until = [DateTime]::UtcNow.AddSeconds(10) }
+            }
+            return $doc
+        }
+    } catch { }
+    return $null
+}
+
 function Resolve-FfSurfaceScanRoot {
     param($Window)
     try {
         if ([string]$Window.Current.Name -ne 'Fireflies.ai') { return $Window }
         $docType = $script:FfCT::Document
-        $walker = [System.Windows.Automation.TreeWalker]::RawViewWalker
-        $stopEl = $Window.FindFirst($script:FfScope::Descendants, $script:FfStopEnabledCond)
+        $key = Get-FfRuntimeId $Window
+        if ($key -and $script:FfScanRootCache.ContainsKey($key)) {
+            $entry = $script:FfScanRootCache[$key]
+            if ($null -ne $entry -and [DateTime]::UtcNow -lt $entry.until -and $null -ne $entry.root) {
+                try {
+                    if ($entry.root.Current.ControlType -eq $docType) { return $entry.root }
+                } catch { }
+            }
+            $script:FfScanRootCache.Remove($key)
+        }
+        $stopEl = $Window.FindFirst($script:FfScope::Descendants, $script:FfAnyStopEnabledCond)
+        if ($null -eq $stopEl) { $stopEl = $Window.FindFirst($script:FfScope::Descendants, $script:FfStopEnabledCond) }
         if ($null -eq $stopEl) { $stopEl = $Window.FindFirst($script:FfScope::Descendants, $script:FfStopBtnCond) }
-        if ($null -eq $stopEl) { $stopEl = $Window.FindFirst($script:FfScope::Descendants, $script:FfRecordingEnabledCond) }
         if ($null -eq $stopEl) { $stopEl = $Window.FindFirst($script:FfScope::Descendants, $script:FfRecordingBtnCond) }
         if ($null -eq $stopEl) { return $Window }
-        $doc = $stopEl
-        while ($null -ne $doc -and $doc.Current.ControlType -ne $docType -and -not $doc.Equals($Window)) {
-            $doc = $walker.GetParent($doc)
-        }
-        if ($null -ne $doc -and $doc.Current.ControlType -eq $docType) { return $doc }
+        $cachedDoc = Set-FfCachedScanRootFromElement -Window $Window -Element $stopEl
+        if ($null -ne $cachedDoc) { return $cachedDoc }
     } catch { }
     return $Window
 }
@@ -443,7 +473,9 @@ function Get-FfLiveAssistWindows {
     $ffLive = @()
     $ffCandidates = @($all | Where-Object { [string]$_.Cached.Name -eq 'Fireflies.ai' -and -not $_.Cached.IsOffscreen })
     foreach ($w in $ffCandidates) {
-        if ($null -ne $w.FindFirst($script:FfScope::Descendants, $script:FfAnyStopEnabledCond)) {
+        $stopEl = $w.FindFirst($script:FfScope::Descendants, $script:FfAnyStopEnabledCond)
+        if ($null -ne $stopEl) {
+            [void](Set-FfCachedScanRootFromElement -Window $w -Element $stopEl)
             $ffLive += $w
         }
     }
@@ -765,9 +797,12 @@ function Test-FfSameTarget {
 function Wait-FfState {
     param([int[]]$ProcessIds, [string]$WindowId, $Want, [int]$TimeoutMs = 4000)
     $end = [DateTime]::UtcNow.AddMilliseconds([Math]::Max(200, $TimeoutMs))
+    $delays = @(15, 25, 45, 75, 120)
+    $step = 0
     do {
-        Start-Sleep -Milliseconds 150
-        $now = Get-FfObservation -ProcessIds $ProcessIds -WindowId $WindowId
+        Start-Sleep -Milliseconds $delays[[Math]::Min($step, 4)]
+        $step++
+        $now = Get-FfObservation -ProcessIds $ProcessIds -WindowId $WindowId -SkipMissingProbe
         if ($now.ok -and (Test-FfSameState $now.state $Want)) { return $now }
     } while ([DateTime]::UtcNow -lt $end)
     return $null
@@ -1132,7 +1167,7 @@ function Invoke-FfOpenLiveSurface {
     if ($existing.Count -eq 1) {
         try {
             if ($null -ne $existing[0].FindFirst($script:FfScope::Descendants, $script:FfAnyStopEnabledCond)) {
-                return @{ ok = $true; code = $null; meta = (Get-FfDiagMeta -ProcessIds $ProcessIds) }
+                return @{ ok = $true; code = $null }
             }
         } catch { }
         if (Test-FfPausedRecording -Window $existing[0]) {
@@ -1194,20 +1229,23 @@ function Invoke-FfOpenLiveSurface {
     if (-not $invoked) { return @{ ok = $false; code = 'no_active_recording'; meta = (Get-FfDiagMeta -ProcessIds $ProcessIds) } }
     $deadline = [DateTime]::UtcNow.AddMilliseconds([Math]::Max(500, $TimeoutMs))
     $sawWindowAt = [DateTime]::MinValue
+    $openDelays = @(20, 30, 50, 60)
+    $openStep = 0
     while ([DateTime]::UtcNow -lt $deadline) {
-        Start-Sleep -Milliseconds 60
+        Start-Sleep -Milliseconds $openDelays[[Math]::Min($openStep, 3)]
+        $openStep++
         $liveNow = @(Get-FfLiveAssistWindows -ProcessIds $ProcessIds)
         if ($liveNow.Count -ge 1) {
             if ($sawWindowAt -eq [DateTime]::MinValue) { $sawWindowAt = [DateTime]::UtcNow }
             foreach ($lw in $liveNow) {
                 try {
                     if ($null -ne $lw.FindFirst($script:FfScope::Descendants, $script:FfAnyStopEnabledCond)) {
-                        return @{ ok = $true; code = $null; meta = (Get-FfDiagMeta -ProcessIds $ProcessIds) }
+                        return @{ ok = $true; code = $null }
                     }
                 } catch { }
             }
             if (-not $openedFromDock -and $liveNow.Count -eq 1 -and ([DateTime]::UtcNow - $sawWindowAt).TotalMilliseconds -ge 900) {
-                return @{ ok = $true; code = $null; meta = (Get-FfDiagMeta -ProcessIds $ProcessIds) }
+                return @{ ok = $true; code = $null }
             }
         }
     }
@@ -1216,12 +1254,12 @@ function Invoke-FfOpenLiveSurface {
         foreach ($lw in $finalLive) {
             try {
                 if ($null -ne $lw.FindFirst($script:FfScope::Descendants, $script:FfAnyStopEnabledCond)) {
-                    return @{ ok = $true; code = $null; meta = (Get-FfDiagMeta -ProcessIds $ProcessIds) }
+                    return @{ ok = $true; code = $null }
                 }
             } catch { }
         }
         return @{ ok = $false; code = 'open_failed'; meta = (Get-FfDiagMeta -ProcessIds $ProcessIds) }
     }
-    if ($finalLive.Count -eq 1) { return @{ ok = $true; code = $null; meta = (Get-FfDiagMeta -ProcessIds $ProcessIds) } }
+    if ($finalLive.Count -eq 1) { return @{ ok = $true; code = $null } }
     return @{ ok = $false; code = 'no_active_recording'; meta = (Get-FfDiagMeta -ProcessIds $ProcessIds) }
 }

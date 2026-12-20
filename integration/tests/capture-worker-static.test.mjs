@@ -379,4 +379,11 @@ test('Fireflies 2.1.2 Recording control, collapsed sidebar recovery, lazy Win32 
   assert.match(tokens, /search = \$search\[0\]/);
   assert.match(tokens, /Get-FfAncestorChain \$surface\.search \$walker \$panel/);
   assert.match(tokens, /\$visScrollers = @\(\$scrollers \| Where-Object/);
+  assert.match(common, /function Set-FfCachedScanRootFromElement\b/);
+  assert.match(common, /\$script:FfScanRootCache\b/);
+  assert.match(common, /function Wait-FfState[\s\S]{0,400}Get-FfObservation -ProcessIds \$ProcessIds -WindowId \$WindowId -SkipMissingProbe/);
+  assert.match(tokens, /searchChain = \$searchChain/);
+  assert.match(tokens, /\$sChain = \$surface\.searchChain/);
+  assert.match(ui, /\$defaultFastMode = \(\$isDesktop -and \$DesktopMode -eq 'Live' -and -not \$technical\)/);
+  assert.match(ui, /\$chkFastMode\.Checked = \$defaultFastMode/);
 });
