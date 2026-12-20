@@ -386,4 +386,7 @@ test('Fireflies 2.1.2 Recording control, collapsed sidebar recovery, lazy Win32 
   assert.match(tokens, /\$sChain = \$surface\.searchChain/);
   assert.match(ui, /\$defaultFastMode = \(\$isDesktop -and \$DesktopMode -eq 'Live' -and -not \$technical\)/);
   assert.match(ui, /\$chkFastMode\.Checked = \$defaultFastMode/);
+  assert.match(common, /\[switch\]\$AllowDockedV2/);
+  assert.match(common, /Test-FfDockedOpenFirefliesPill -Window \$windows\[0\]/);
+  assert.match(worker, /Invoke-FfVerify[\s\S]{0,480}-AllowDockedV2:\$allowV2/);
 });

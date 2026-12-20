@@ -781,8 +781,9 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
       if (!lastExchange || !lastExchange.fullText) return error('empty_context');
       if (lastExchange.sourceKind === 'fireflies' && !demo) {
         await abortSilentRefresh(signal);
+        const followUpVerifyWindowMs = Math.max(maxContextAgeMs * 4, 0);
         if (!lastCaptured?.sourceId || lastCaptured.meetingMeta?.meetingId !== lastExchange.meetingId ||
-            now() - lastCaptured.capturedAt > maxContextAgeMs || typeof reader.verify !== 'function') return error('stale_context');
+            now() - lastCaptured.capturedAt > followUpVerifyWindowMs || typeof reader.verify !== 'function') return error('stale_context');
         const check = await reader.verify({signal,sourceId:lastCaptured.sourceId});
         if (!check?.ok || signal.aborted) return error('stale_context');
       }

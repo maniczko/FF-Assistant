@@ -961,3 +961,43 @@ test('FF-116: worker accepts auto-accept/auto-dismiss only with an offer id; a s
     assert.equal(seen.some(m=>m.type==='auto.suggestion'),false);
   } finally { output.close(); child.kill(); }
 });
+
+test('followup succeeds across extended conversation age up to 4x maxContextAgeMs while still enforcing verify', async () => {
+  const session = new DesktopSession();
+  let clock = 1000;
+  let verifyOk = true;
+  const events = [];
+  const desktop = createDesktopRequests({
+    reader: {
+      capture: async () => ({
+        ok: true,
+        sourceId: 'v2-rec-1',
+        capturedAt: clock,
+        meetingMeta: { meetingId: 'mtg-1', epoch: 0, stability: 'confirmed' },
+        text: 'Klient pyta o termin uruchomienia projektu w styczniu.'
+      }),
+      verify: async () => (verifyOk ? { ok: true } : { ok: false, code: 'source_changed' })
+    },
+    session,
+    maxContextAgeMs: 1000,
+    now: () => clock,
+    service: new ManualHintService({
+      session,
+      enabled: true,
+      cooldownMs: 0,
+      generate: async ({ followUpContext }) => (followUpContext ? 'Odpowiedź follow-up.' : 'Odpowiedź bazowa.')
+    }),
+    emit: e => events.push(e)
+  });
+
+  await desktop.run('answer-short', '1'.repeat(32), { fast: true });
+  // Advance past maxContextAgeMs (1000ms) but within 4x followUpVerifyWindowMs (4000ms)
+  clock += 2500;
+  await desktop.followup('2'.repeat(32), { adHocInstruction: 'Doprecyzuj datę' });
+  assert.equal(events.findLast(e => e.type === 'hint.ready')?.followUp, true);
+
+  // If recording actually changed, followup still fails closed with stale_context
+  verifyOk = false;
+  await desktop.followup('3'.repeat(32), { adHocInstruction: 'Kolejne pytanie' });
+  assert.equal(events.at(-1).code, 'stale_context');
+});
