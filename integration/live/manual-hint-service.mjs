@@ -127,6 +127,11 @@ export class ManualHintService {
       latency.snapshot_ms = performance.now() - snapshotStarted;
     }
     const hasTranscript = Boolean(source.ok && source.snapshot?.chunks?.length && source.snapshot?.text?.trim());
+    // An explicit selection must never silently become a Notion-only or follow-up request.
+    if (hasSelectedChunks && !hasTranscript) return error(!source.ok ? 'not_ready' : 'empty_context');
+    // Selected chunks are reconstructed from their full text; enforce the same
+    // command limit before resolving context, reserving budget, or calling AI.
+    if (hasSelectedChunks && source.snapshot.text.length > effectiveMaxChars) return error('budget_input_too_large');
     const reliableEndUnixMs = hasTranscript && typeof source.snapshot?.latestEndUnixMs === 'number' &&
       Number.isFinite(source.snapshot.latestEndUnixMs) && source.snapshot.latestEndUnixMs > 0
       ? source.snapshot.latestEndUnixMs
