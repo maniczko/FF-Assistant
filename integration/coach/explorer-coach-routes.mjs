@@ -388,6 +388,7 @@ export function createCoachApiHandler({
 } = {}) {
   let activeCapture = null;
   let lastTrainingWavPath = null;
+  const trainingRecordingByProfile = new Map();
   const pendingVoiceTrials = new Map();
   const readVoiceBaselineState = (profileId) => {
     const ids = vault.listProfileRecordIds({ profileId, kind: VOICE_BASELINE_KIND }).sort();
@@ -1049,7 +1050,7 @@ export function createCoachApiHandler({
     }
 
     if (action === 'analyze_ab_practice') {
-      const targetPath = args.wavPath ? String(args.wavPath) : lastTrainingWavPath;
+      const targetPath = args.wavPath ? String(args.wavPath) : trainingRecordingByProfile.get(profileId);
       if (!targetPath || !fs.existsSync(targetPath)) {
         return { ok: false, reason: 'no_practice_wav_recorded' };
       }
@@ -1172,8 +1173,15 @@ export function createCoachApiHandler({
       const transcriptId = String(args.transcriptId || '').trim();
       if (!transcriptId) throw Error('fireflies_transcript_id_required');
       if (!ffKey) throw Error('fireflies_key_missing');
+      const selectedSpeaker = String(args.userSpeaker || '').trim();
+      if (args.speakerConfirmed !== true || !selectedSpeaker || selectedSpeaker.toLowerCase() === 'unknown') {
+        return { ok: false, reason: 'speaker_selection_required' };
+      }
 
       const detail = await fetchFirefliesTranscriptDetail({ transcriptId, apiKey: ffKey, fetchImpl });
+      const speakerExists = detail.sentences.some(s =>
+        String(s?.speaker_name || '').trim().toLowerCase() === selectedSpeaker.toLowerCase());
+      if (!speakerExists) return { ok: false, reason: 'speaker_selection_invalid' };
       const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ff-coach-ui-run-'));
       let audioFilePath = null;
       let slicedDurationMin = null;
@@ -1200,7 +1208,7 @@ export function createCoachApiHandler({
               wavPath,
               outWavPath: spkWavPath,
               sentences: detail.sentences,
-              userSpeaker: String(args.userSpeaker || 'Speaker 1')
+              userSpeaker: selectedSpeaker
             });
             audioFilePath = sliced.outWavPath;
             slicedDurationMin = Number((sliced.slicedDurationMs / 60_000).toFixed(2));
@@ -1232,7 +1240,7 @@ export function createCoachApiHandler({
           audioFilePath,
           spanMappings,
           transcriptText: detail.transcriptText,
-          userSpeaker: String(args.userSpeaker || 'Speaker 1'),
+          userSpeaker: selectedSpeaker,
           language: args.language === 'en' ? 'en' : 'pl',
           mode: audioFilePath ? 'audio_plus_transcript' : 'text_only',
           executionMode: args.executionMode === 'batch' ? 'batch' : 'sync'
@@ -1267,6 +1275,28 @@ export function createCoachApiHandler({
         ok: true,
         plan: trainingPlanner.getDueDailyPlan({ profileId, maxMinutes: Number(args.maxMinutes || 15) })
       };
+    }
+
+    if (action === 'evaluate_training_card') {
+      const cardId = String(args.cardId || '').trim();
+      if (!cardId) return { ok: false, reason: 'training_card_required' };
+      const recordingPath = trainingRecordingByProfile.get(profileId);
+      if (!recordingPath || !fs.existsSync(recordingPath)) {
+        return { ok: true, evaluation: { status: 'not_evaluated', checks: [], reason: 'profile_recording_missing' } };
+      }
+      const media = ingestManualMediaFile({ filePath: recordingPath });
+      if (media.format !== 'wav') {
+        return { ok: true, evaluation: { status: 'not_evaluated', checks: [], reason: 'recording_format_unsupported' } };
+      }
+      const pcm = readWavPcm16FromFile(media.filePath, media.sampleRateHz);
+      if (!pcm?.samples?.length || !pcm.sampleRateHz) {
+        return { ok: true, evaluation: { status: 'not_evaluated', checks: [], reason: 'recording_data_missing' } };
+      }
+      const durationSec = pcm.samples.length / pcm.sampleRateHz;
+      // Pace and qualifying pauses need a trusted transcript/alignment and validated VAD.
+      // Do not infer either from a reference text or from unvalidated silence.
+      const evaluation = trainingPlanner.evaluateCard({ profileId, cardId, measurements: { durationSec } });
+      return { ok: true, evaluation };
     }
 
     if (action === 'review_training_card') {
@@ -1327,6 +1357,7 @@ export function createCoachApiHandler({
         const wavPath = path.join(recDir, `training-${profileId}-${stamp}.wav`);
         const stopFlagPath = path.join(os.tmpdir(), `ff-coach-stop-${crypto.randomUUID()}.flag`);
         const spoolDir = path.join(effectiveSpoolRoot, path.basename(wavPath, '.wav'));
+        trainingRecordingByProfile.delete(profileId);
         const cap = captureStartFn({
           profileId,
           wavPath,
@@ -1355,7 +1386,9 @@ export function createCoachApiHandler({
         }
         const stopped = await activeCapture.stop();
         const savedWav = stopped?.wavPath || activeCapture.wavPath;
+        const recordingProfile = activeCapture.profileId;
         lastTrainingWavPath = savedWav;
+        if (savedWav && fs.existsSync(savedWav)) trainingRecordingByProfile.set(recordingProfile, savedWav);
         activeCapture = null;
         return {
           ok: true,
@@ -1440,12 +1473,17 @@ export function createCoachApiHandler({
             routedView: 'audio_library'
           };
         }
+        if (args.speakerConfirmed !== true || !String(args.userSpeaker || '').trim()) {
+          return { ok: false, streamDeckAction: sdAction, reason: 'speaker_selection_required',
+            candidateSession: candidate, routedView: 'audio_library' };
+        }
         return handleCoachRequest({
           action: 'analyze_fireflies_session',
           profileId,
           transcriptId: candidate.id,
           driveFileId: candidate.driveMp3?.id || null,
-          userSpeaker: String(args.userSpeaker || Object.keys(candidate.speakerSeconds || {})[0] || 'Speaker 1'),
+          userSpeaker: String(args.userSpeaker),
+          speakerConfirmed: true,
           recordingConsent: true,
           cloudAiAuthorized: true,
           mode: candidate.driveMp3 ? 'audio_plus_transcript' : 'text_only'

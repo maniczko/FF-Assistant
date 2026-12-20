@@ -137,10 +137,6 @@ export function derivePriorities(map, trials) {
   if (maxFade >= 40) {
     out.push({ id: 'ending_fade', severity: 3, text: `Domykaj zdania energią — ${maxFade}% zakończeń gaśnie: utrzymaj głośność do ostatniej sylaby.` });
   }
-  const uptalk = trials.reduce((a, t) => a + (Number(t.endingUptalkCount) || 0), 0);
-  if (uptalk >= 2) {
-    out.push({ id: 'uptalk', severity: 3, text: 'Kończ twierdzenia pewną kadencją końcową — bez intonacji pytającej na końcu zdania oznajmującego.' });
-  }
   if (byId.pressure && byId.pressure.qualityGrade !== 'poor' && byId.pressure.speechSec !== null && byId.pressure.speechSec < 10) {
     out.push({ id: 'pressure_short', severity: 2, text: 'Pod presją odpowiadasz bardzo krótko — ćwicz strukturę odpowiedź → uzasadnienie → następny krok.' });
   }

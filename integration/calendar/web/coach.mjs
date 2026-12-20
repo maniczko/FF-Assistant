@@ -160,6 +160,7 @@ function launchAbTrainingFromReport(spec = {}) {
     referenceExcerpt: spec.referenceExcerpt || '',
     passCriteria: spec.passCriteria || 'Czas <= 35 s · tempo 130–155 WPM · min. 2 pauzy >= 600 ms',
     targetDurationSec: Number(spec.targetDurationSec || 35),
+    cardId: spec.cardId || null,
     recordId: spec.recordId || selectedRecordId || undefined
   };
   void loadView('training_center');
@@ -473,6 +474,10 @@ function formatCoachError(raw) {
     gdrive_unauthorized: 'Sesja Google Drive wygasła — połącz Google Drive ponownie w zakładce Settings.',
     gdrive_rate_limited: 'Google Drive chwilowo ograniczył zapytania — spróbuj za chwilę.',
     audio_processing_failed: 'Nie udało się przekonwertować pliku audio (WMF/WAV). Sprawdź plik lub użyj trybu „Tylko tekst”.',
+    speaker_specific_audio_required: 'Nagranie zawiera kilka osób. Przed analizą wybierz i wyodrębnij głos właściwego mówcy albo użyj trybu „Tylko tekst”.',
+    speaker_selection_required: 'Wybierz swoją etykietę mówcy w bibliotece nagrań przed uruchomieniem raportu.',
+    speaker_selection_invalid: 'Wybranej etykiety mówcy nie znaleziono w transkrypcji. Odśwież listę i wybierz ponownie.',
+    speaker_overlap_requires_manual_review: 'Wypowiedzi mówców nakładają się. Wybierz inny fragment lub użyj trybu „Tylko tekst”.',
     fireflies_key_missing: 'Brak klucza API Fireflies Pro — uzupełnij go w głównym oknie FF Assistant.',
     fireflies_transcript_not_found: 'Nie znaleziono wybranej transkrypcji w Fireflies Pro.',
     openai_api_key_required: 'Brak klucza OpenAI API — skonfiguruj go w FF Assistant.',
@@ -1048,7 +1053,7 @@ function renderVoiceCoach(data, body) {
     el('span', obj.endingFadeCount !== null && obj.endingFadeCount !== undefined ? `Spadki: ${obj.endingFadeCount} (${obj.endingCadenceDropPct ?? 0}%)` : 'Brak PCM', `gate-badge ${endBadgeCls}`),
     el('div', 'Energia końcówek zdań (DSP)', 'wallet-title'),
     el('p', obj.endingFadeCount !== null && obj.endingFadeCount !== undefined
-      ? `Śr. spadek na końcu frazy: ${obj.endingFadeDbAvg ?? 0} dB · Wznoszące końcówki (uptalk): ${obj.endingUptalkCount ?? 0}.`
+      ? `Śr. spadek na końcu frazy: ${obj.endingFadeDbAvg ?? 0} dB · Wznoszenia na końcach fraz: ${obj.endingUptalkCount ?? 0}; nie są oceną końców zdań.`
       : 'Prześlij WAV lub MP3 konwertowane przez WMF, aby zmierzyć spadki dB na końcach fraz.', 'muted-text')
   );
   phraseGrid.append(endCard);
@@ -1300,9 +1305,15 @@ function renderVoiceCoach(data, body) {
       notesWrap.append(card);
     }
   }
+  const hasVoiceObservation = [subj.dictionScore, subj.intonationScore, subj.sentenceEndingsQualityScore]
+    .some(value => typeof value === 'number' && Number.isFinite(value)) || notes.length > 0;
+  const confirmedOpenAiAudio = ['openai_astra', 'openai_astra_batch'].includes(data.latestReport?.analysisProvider)
+    && hasVoiceObservation;
+  const audioModelId = typeof data.latestReport?.analysisModelId === 'string' ? data.latestReport.analysisModelId.trim() : '';
   const voiceSectionTitle = data.latestReport?.isSimulation
-    ? 'Ocena emisji głosu — tryb podglądu lokalnego (brak AI Astra Audio)'
-    : 'Ocena AI emisji głosu — oś czasu (Astra Audio, skala 1–5)';
+    ? 'Ocena emisji głosu - tryb podglądu lokalnego (bez oceny AI audio)'
+    : confirmedOpenAiAudio ? `Ocena AI emisji głosu - OpenAI audio${audioModelId ? ` · ${audioModelId}` : ''} (skala 1-5)`
+      : 'Emisja głosu - brak potwierdzonej oceny audio';
   body.append(cardSection(voiceSectionTitle,
     el('p', `Dykcja: ${subj.dictionScore == null ? 'brak pomiaru' : `${subj.dictionScore}/5`} · Intonacja: ${subj.intonationScore == null ? 'brak pomiaru' : `${subj.intonationScore}/5`} · Energia końcówek: ${subj.sentenceEndingsQualityScore == null ? 'brak pomiaru' : `${subj.sentenceEndingsQualityScore}/5`}`),
     notesWrap,
@@ -1865,11 +1876,20 @@ function renderTrainingCenter(data, body) {
     const stopBtn = el('button', '■ Stop i porównaj ($0.00)');
     stopBtn.disabled = !recSt.recording;
     stopBtn.onclick = async () => {
-      await coachApi({ action: 'stream_deck', streamDeckAction: 'stop_recording', profileId: $('profileSelect').value });
+      const stopped = await coachApi({ action: 'stream_deck', streamDeckAction: 'stop_recording', profileId: $('profileSelect').value });
+      if (!stopped.ok || !stopped.exists) {
+        showToast('Nie udało się zapisać nagrania. Spróbuj ponownie.');
+        return;
+      }
       const cmp = await coachApi({ action: 'analyze_ab_practice', profileId: $('profileSelect').value, recordId: sc.recordId });
       if (cmp.ok) {
         abPracticeByRecord.set(sc.recordId || 'latest', cmp);
-        showToast('Próba A/B zmierzona! Zobacz szczegóły w Voice Coach lub zapisz postęp.');
+        if (sc.cardId) {
+          const checked = await coachApi({ action: 'evaluate_training_card', profileId: $('profileSelect').value, cardId: sc.cardId });
+          const status = checked.evaluation?.status;
+          showToast(status === 'failed' ? 'Nie spełniono sprawdzonego kryterium. Część pomiarów może być niedostępna.' :
+            status === 'passed' ? 'Sprawdzone kryteria spełnione.' : 'Nie oceniono całości: brakuje wiarygodnych danych lub obsługiwanych kryteriów.');
+        } else showToast('Próba A/B zmierzona! Zobacz szczegóły w Voice Coach lub zapisz postęp.');
       }
       void loadView('voice_coach');
     };
@@ -1903,6 +1923,7 @@ function renderTrainingCenter(data, body) {
       referenceExcerpt: ex.referenceExcerpt || ex.referenceAnswer || '',
       passCriteria: ex.passCriteria || '',
       targetDurationSec: ex.targetDurationSec || 35,
+      cardId: ex.cardId,
       recordId: data.activeRecordId
     });
     btnRow.append(drillBtn);
@@ -2296,8 +2317,11 @@ function renderAudioLibrary(data, body) {
         const srcTag = s.driveMp3 ? ` · MP3 z Drive (${s.driveMp3.sizeMiB} MB)` : ' · Tylko tekst (Fireflies)';
         pickedTitle.textContent = `WYBRANO: ${s.title} (${s.durationMinutes} min, ${s.sentenceCount} zdań${srcTag})`;
         spkPicker.replaceChildren();
-        const entries = Object.entries(s.speakerSeconds || {});
-        for (const [name, sec] of (entries.length ? entries : [['Speaker 1', s.durationMinutes * 60]])) {
+        const promptOption = el('option', 'Wybierz swoją etykietę mówcy');
+        promptOption.value = ''; promptOption.disabled = true; promptOption.selected = true;
+        spkPicker.append(promptOption);
+        const entries = Object.entries(s.speakerSeconds || {}).filter(([name]) => name.trim() && name.trim().toLowerCase() !== 'unknown');
+        for (const [name, sec] of entries) {
           const o = el('option', `${name} (${(sec / 60).toFixed(1)} min)`);
           o.value = name;
           spkPicker.append(o);
@@ -2341,6 +2365,11 @@ function renderAudioLibrary(data, body) {
 
   ffEstBtn.onclick = async () => {
     if (!pickedSession) return;
+    if (!spkPicker.value) {
+      ffEstBox.className = 'quote-box status-error';
+      ffEstBox.textContent = 'Wybierz swoją etykietę mówcy przed oszacowaniem kosztu.';
+      return;
+    }
     const spkSec = pickedSession.speakerSeconds?.[spkPicker.value] || (pickedSession.durationMinutes * 60 * 0.35);
     const hasAudio = Boolean(pickedSession.driveMp3) && modePicker.value !== 'text_only';
     try {
@@ -2363,6 +2392,11 @@ function renderAudioLibrary(data, body) {
 
   ffRunBtn.onclick = async () => {
     if (!pickedSession) return;
+    if (!spkPicker.value) {
+      ffEstBox.className = 'quote-box status-error';
+      ffEstBox.textContent = 'Wybierz swoją etykietę mówcy. Jeśli nie ma etykiet, analiza osobista jest wstrzymana.';
+      return;
+    }
     ffRunBtn.disabled = true;
     ffEstBtn.disabled = true;
     const origLabel = ffRunBtn.textContent;
@@ -2384,7 +2418,8 @@ function renderAudioLibrary(data, body) {
         profileId: $('profileSelect').value,
         transcriptId: pickedSession.id,
         driveFileId: pickedSession.driveMp3?.id || null,
-        userSpeaker: spkPicker.value || 'Speaker 1',
+        userSpeaker: spkPicker.value,
+        speakerConfirmed: true,
         mode: modePicker.value === 'text_only' ? 'text_only' : 'auto',
         executionMode: ffExecPicker.value === 'batch' ? 'batch' : 'sync',
         recordingConsent: ffRecChk.checked,
@@ -2402,13 +2437,13 @@ function renderAudioLibrary(data, body) {
         if (res.audioFallbackReason === 'gdrive_auth_required') {
           showToast('Raport wygenerowany z tekstu (brak autoryzacji Google Drive OAuth dla MP3 — połącz w Settings).');
         } else if (res.audioFallbackReason) {
-          showToast(`Raport wygenerowany z tekstu (pominięto MP3: ${res.audioFallbackReason}).`);
+          showToast(`Raport wygenerowany z tekstu. Pominięto audio: ${formatCoachError(res.audioFallbackReason)}`);
         } else {
           showToast('Raport spotkania wygenerowany i zapisany w Vault!');
         }
         void loadView('dashboard');
       } else {
-        const why = res.result?.reason || res.result?.status || 'nieznany_powód';
+        const why = res.reason || res.result?.reason || res.result?.status || 'nieznany_powód';
         const hint = why === 'recording_consent_required' || why === 'cloud_ai_authorization_required'
           ? 'Zaznacz oba checkboxy zgód powyżej i uruchom ponownie.'
           : formatCoachError(why);
@@ -2979,7 +3014,7 @@ function renderVoiceProgram(data, body) {
       const drill = t.elements.find(e => e.kind === 'drill');
       const res = await coachApi({ action: 'complete_program_session', profileId, exerciseId: drill.exerciseId });
       if (!res.ok) { showToast(`Nie zapisano: ${res.reason}`); return; }
-      showToast('Zapisano sesję. Następna dobierze kolejne ćwiczenie.');
+      showToast('Zapisano trening. Wynik nie został oceniony, dlatego poziom ćwiczenia się nie zmienia.');
       refresh();
     };
     card.append(done);
@@ -3051,7 +3086,7 @@ function renderJournalistProsody(data, body) {
   const kpis = el('div', '', 'kpi-grid');
   const tempo = pr.tempo || {};
   for (const [l, v] of [
-    ['Kadencja / antykadencja', pr.cadence?.status === 'measured' ? `↑ ${pr.cadence.anticadenceCount} z ${pr.cadence.phrases} fraz` : na],
+    ['Kadencja / antykadencja', pr.cadence?.status === 'measured' && pr.cadence?.alignment === 'sentence_verified' ? `↑ ${pr.cadence.anticadenceCount} z ${pr.cadence.phrases} zdań` : 'brak wiarygodnego dopasowania końców zdań'],
     ['Pauzy długie / krótkie', pr.pauses?.status === 'measured' ? `${pr.pauses.logicalOrPsychological} / ${pr.pauses.shortPauses ?? 'brak danych'}` : na],
     ['Tempo', tempo.status === 'measured' ? `${tempo.wpm} słów/min (ref. ${tempo.reference.min}–${tempo.reference.max}, ${tempo.reference.label})` : na],
     ['Gasnące końcówki', pr.endings?.status === 'measured' ? `${pr.endings.cadenceDropPct}% fraz` : na]
@@ -3073,10 +3108,12 @@ function renderJournalistProsody(data, body) {
       bulletList(pr.wordStress.exceptions.map(e => `${e.display} — ${e.exception}`), ''));
   }
   box.append(el('div', 'Priorytety (maks. 3): przyczyna → ćwiczenie', 'wallet-title'));
-  if (!pr.priorities?.length) {
+  const priorities = (pr.priorities || []).filter(p =>
+    p.id !== 'filled_pauses' && (p.id !== 'anticadence' || pr.cadence?.alignment === 'sentence_verified'));
+  if (!priorities.length) {
     box.append(el('p', measured ? 'Brak istotnych problemów prozodii w pomiarze.' : 'Priorytety prozodii wymagają nagrania audio.', 'muted-text'));
   }
-  for (const p of pr.priorities || []) {
+  for (const p of priorities) {
     const card = el('div', '', 'rewrite-card');
     card.append(el('div', `${p.title} · ${p.source === 'measured' ? 'pomiar' : 'obserwacja AI'}`, 'wallet-title'));
     if (p.quote) card.append(el('div', `„${p.quote}”`, 'quote-box before'));
@@ -3455,7 +3492,7 @@ $('streamDeckGrid').addEventListener('click', async evt => {
       const extra = res.status ? ` (${res.status})` : '';
       showToast(`Stream Deck: ${btn.dataset.sd}${extra}`);
     } else {
-      showToast(`Stream Deck wstrzymany: ${res.reason || 'wymagana zgoda w Settings'}`);
+      showToast(`Stream Deck wstrzymany: ${formatCoachError(res.reason || 'wymagana zgoda w Settings')}`);
     }
     if (res.routedView) await loadView(res.routedView);
   } catch (err) {
