@@ -673,6 +673,7 @@ export class CoachOrchestrator {
           rawVc.subjectiveObservations.notes = remapSlicedNotesToOriginal(rawVc.subjectiveObservations.notes, spanMappings);
         }
         aiResult = {
+          provider: astraOut?.provider || null,
           rawReport: {
             ...(terraOut?.rawReport || {}),
             voiceCoach: rawVc
@@ -838,7 +839,7 @@ export class CoachOrchestrator {
       aiProvider: aiResult?.provider || activeProvider?.providerName || null
     });
 
-    validatedReport.analysisProvider = activeProvider.providerName;
+    validatedReport.analysisProvider = aiResult?.provider || activeProvider.providerName || null;
 
     if (reservationId) {
       this.budgetGuard.settle({
@@ -978,6 +979,7 @@ export class CoachOrchestrator {
       hasAudio: true,
       previousReport: this._getLatestVaultReport(st.profileId)
     });
+    validatedReport.analysisProvider = fetched?.provider || null;
 
     if (st.reservationId) {
       this.budgetGuard.settle({
