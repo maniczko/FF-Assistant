@@ -57,7 +57,7 @@ function global:Move-FfAtomicFileReplace {
     }
 }
 
-function global:Save-FfLocalHistorySettings {
+function global:Save-FfLocalHistorySettingsCore {
     param(
         [string]$SettingsPath = '',
         [string]$DataPath = '',
@@ -108,7 +108,7 @@ function global:Select-FfRetainedHistoryEntries {
     return $arr
 }
 
-function global:Get-FfLocalHistoryEntries {
+function global:Get-FfLocalHistoryEntriesCore {
     param(
         [string]$DataPath = '',
         [string]$SettingsPath = '',
@@ -121,18 +121,34 @@ function global:Get-FfLocalHistoryEntries {
     try {
         Add-Type -AssemblyName System.Security -ErrorAction SilentlyContinue
         $cipher = [IO.File]::ReadAllBytes($dp)
-        if ($null -eq $cipher -or $cipher.Length -lt 16) { return @() }
+        if ($null -eq $cipher -or $cipher.Length -lt 16) { throw 'history_invalid' }
         $plainBytes = [System.Security.Cryptography.ProtectedData]::Unprotect($cipher, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)
         $json = [Text.Encoding]::UTF8.GetString($plainBytes)
         [Array]::Clear($plainBytes, 0, $plainBytes.Length)
         $parsed = ConvertFrom-Json -InputObject $json -ErrorAction Stop
-        return @(Select-FfRetainedHistoryEntries -Entries @($parsed) -RetentionDays $settings.RetentionDays -NowUtc $NowUtc)
+        $parsed = @($parsed)
+        $kept = @(Select-FfRetainedHistoryEntries -Entries $parsed -RetentionDays $settings.RetentionDays -NowUtc $NowUtc)
+        if ($kept.Count -ne $parsed.Count) {
+            $updatedJson = ConvertTo-Json -InputObject @($kept) -Depth 4
+            $updatedBytes = [Text.Encoding]::UTF8.GetBytes($updatedJson)
+            try {
+                $updatedCipher = [System.Security.Cryptography.ProtectedData]::Protect($updatedBytes, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)
+            } finally { [Array]::Clear($updatedBytes, 0, $updatedBytes.Length) }
+            $tmp = $dp + '.tmp-' + [guid]::NewGuid().ToString('N')
+            try {
+                [IO.File]::WriteAllBytes($tmp, $updatedCipher)
+                Move-FfAtomicFileReplace -TempPath $tmp -DestPath $dp
+            } finally { if ([IO.File]::Exists($tmp)) { [IO.File]::Delete($tmp) } }
+        }
+        return $kept
     } catch {
-        return @()
+        # Never turn an unreadable history into an empty one: the next write
+        # would otherwise overwrite entries that may still be recoverable.
+        throw 'history_read_failed'
     }
 }
 
-function global:Add-FfLocalHistoryEntry {
+function global:Add-FfLocalHistoryEntryCore {
     param(
         [Parameter(Mandatory=$true)][string]$CommandId,
         [Parameter(Mandatory=$true)][string]$Title,
@@ -173,7 +189,7 @@ function global:Add-FfLocalHistoryEntry {
     return [pscustomobject]@{ Saved = $true; Count = $combined.Count; EntryId = $entry.Id }
 }
 
-function global:Clear-FfLocalHistory {
+function global:Clear-FfLocalHistoryCore {
     param([string]$DataPath = '')
     $paths = Get-FfLocalHistoryPaths
     $dp = if (-not [string]::IsNullOrWhiteSpace($DataPath)) { $DataPath } else { $paths.DataPath }
@@ -186,4 +202,46 @@ function global:Clear-FfLocalHistory {
     } catch {}
     Remove-Item -LiteralPath $dp -Force -ErrorAction SilentlyContinue
     return (-not [IO.File]::Exists($dp))
+}
+
+# Serialize all read-modify-write operations across assistant processes in the
+# same Windows session. The mutex is reentrant for nested calls on one thread.
+function global:Invoke-FfHistoryLocked {
+    param([string]$DataPath, [scriptblock]$Action)
+    $path = if ([string]::IsNullOrWhiteSpace($DataPath)) { (Get-FfLocalHistoryPaths).DataPath } else { $DataPath }
+    $canonical = [IO.Path]::GetFullPath($path).ToUpperInvariant()
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $key = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($canonical))).Replace('-', '') } finally { $sha.Dispose() }
+    $mutex = New-Object Threading.Mutex($false, ('Local\FfHistory-' + $key))
+    $acquired = $false
+    try {
+        try { $acquired = $mutex.WaitOne(5000) } catch [Threading.AbandonedMutexException] { $acquired = $true }
+        if (-not $acquired) { throw 'history_busy' }
+        & $Action
+    } finally {
+        if ($acquired) { $mutex.ReleaseMutex() }
+        $mutex.Dispose()
+    }
+}
+
+function global:Get-FfLocalHistoryEntries {
+    param([string]$DataPath = '', [string]$SettingsPath = '', [datetime]$NowUtc = [DateTime]::UtcNow)
+    $historyArgs = @{ DataPath = $DataPath; SettingsPath = $SettingsPath; NowUtc = $NowUtc }
+    Invoke-FfHistoryLocked -DataPath $DataPath -Action { Get-FfLocalHistoryEntriesCore @historyArgs }.GetNewClosure()
+}
+function global:Add-FfLocalHistoryEntry {
+    param([Parameter(Mandatory=$true)][string]$CommandId, [Parameter(Mandatory=$true)][string]$Title,
+        [Parameter(Mandatory=$true)][string]$AnswerText, [string]$MarkdownText = '', [string]$SourceLabel = '',
+        [string]$DataPath = '', [string]$SettingsPath = '', [datetime]$NowUtc = [DateTime]::UtcNow)
+    $historyArgs = @{ CommandId=$CommandId; Title=$Title; AnswerText=$AnswerText; MarkdownText=$MarkdownText; SourceLabel=$SourceLabel; DataPath=$DataPath; SettingsPath=$SettingsPath; NowUtc=$NowUtc }
+    Invoke-FfHistoryLocked -DataPath $DataPath -Action { Add-FfLocalHistoryEntryCore @historyArgs }.GetNewClosure()
+}
+function global:Clear-FfLocalHistory {
+    param([string]$DataPath = '')
+    Invoke-FfHistoryLocked -DataPath $DataPath -Action { Clear-FfLocalHistoryCore -DataPath $DataPath }.GetNewClosure()
+}
+function global:Save-FfLocalHistorySettings {
+    param([string]$SettingsPath = '', [string]$DataPath = '', [bool]$Enabled = $false, [int]$RetentionDays = 7)
+    $historyArgs = @{ SettingsPath=$SettingsPath; DataPath=$DataPath; Enabled=$Enabled; RetentionDays=$RetentionDays }
+    Invoke-FfHistoryLocked -DataPath $DataPath -Action { Save-FfLocalHistorySettingsCore @historyArgs }.GetNewClosure()
 }

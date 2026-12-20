@@ -1109,6 +1109,20 @@ public static class FfStdoutWakeup {
     $state.MouseHook = $mouseHook
     $poll = New-Object Windows.Forms.Timer
     $poll.Interval = 100
+    # Prune on startup and periodically while the assistant is running. Nothing
+    # is scheduled while it is closed; the next start catches up.
+    $historyRetentionTimer = New-Object Windows.Forms.Timer
+    $historyRetentionTimer.Interval = 5000
+    $historyRetentionTimer.Add_Tick({
+        $historyRetentionTimer.Interval = 3600000
+        try {
+            if (Get-Command Get-FfLocalHistoryEntries -CommandType Function -ErrorAction SilentlyContinue) {
+                $historyPaths = Get-FfLocalHistoryPaths -BaseDir $state.LocalHistoryDir
+                [void](Get-FfLocalHistoryEntries -DataPath $historyPaths.DataPath -SettingsPath $historyPaths.SettingsPath)
+            }
+        } catch { }
+    }.GetNewClosure())
+    $historyRetentionTimer.Start()
 
     $finishTrace = {
         param([string]$id, [string]$outcome, $timing, $atArrival, $atPresent)
@@ -6002,6 +6016,8 @@ public static class FfStdoutWakeup {
     $Form.Add_FormClosed({
         if ($state.UnifiedEditor) { & $state.UnifiedEditor.Dispose }
         $state.Closing = $true
+        $historyRetentionTimer.Stop()
+        $historyRetentionTimer.Dispose()
         $autoQuestionsTimer.Stop()
         $autoQuestionsTimer.Dispose()
         $state.AutoQuestionsTimer = $null
