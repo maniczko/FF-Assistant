@@ -202,10 +202,37 @@ test('FF-103: desktop-requests enforces selectedChunkIds end-to-end and fails cl
   assert.equal(events.at(-1).code, 'empty_context');
 });
 
+test('only successful manually approved requests can confirm the processed preview', async () => {
+  const { DesktopSession } = await import('../live/desktop-session.mjs');
+  const { createDesktopRequests } = await import('../capture/desktop-requests.mjs');
+  const session = new DesktopSession();
+  let fail = false;
+  const service = new ManualHintService({ session, enabled: true, cooldownMs: 0, generate: async () => { if (fail) throw Error('offline'); return 'ok'; } });
+  const events = [];
+  let desktop;
+  desktop = createDesktopRequests({
+    demo: true, session, service,
+    reader: { capture: async () => ({ ok: true, sourceId: 'source', meetingHint: 'meeting123', text: 'approved context' }), stop() {} },
+    emit: event => { events.push(event); if (event.type === 'desktop.preview') queueMicrotask(() => desktop.decide(event.approvalId, 'approve')); }
+  });
+  await desktop.run('answer-short', '11111111111111111111111111111111', { fast: false });
+  const success = events.find(event => event.type === 'hint.ready');
+  assert.equal(success.approvedContextMatches, true);
+  assert.equal(success.meeting.stability, 'confirmed_cloud_id');
+  assert.doesNotMatch(JSON.stringify(success), /approved context/);
+  events.length = 0;
+  await desktop.run('answer-short', '22222222222222222222222222222222', { fast: true });
+  assert.notEqual(events.find(event => event.type === 'hint.ready')?.approvedContextMatches, true);
+  events.length = 0; fail = true;
+  await desktop.run('answer-short', '33333333333333333333333333333333', { fast: false });
+  assert.equal(events.some(event => event.type === 'hint.ready'), false);
+});
+
 test('selected transcript chunks cannot override a smaller approved preview slice', async () => {
   const { DesktopSession } = await import('../live/desktop-session.mjs');
   const { createDesktopRequests } = await import('../capture/desktop-requests.mjs');
   const sent = [];
+  const events = [];
   const session = new DesktopSession();
   const service = new ManualHintService({ session, enabled: true, cooldownMs: 0, generate: async req => { sent.push(req.context); return 'ok'; } });
   let desktop;
@@ -213,6 +240,7 @@ test('selected transcript chunks cannot override a smaller approved preview slic
     demo: true, session, service,
     reader: { capture: async () => ({ ok: true, sourceId: 'source', text: 'safe SECRET', chunks: [{ chunkId: 'c1', speakerLabel: 'A', text: 'safe SECRET' }] }), verify: async () => ({ ok: true }), stop() {} },
     emit: event => {
+      events.push(event);
       if (event.type === 'desktop.preview') {
         const start = event.context.indexOf('safe');
         queueMicrotask(() => desktop.decide(event.approvalId, 'approve', { start, end: start + 4 }));
@@ -221,6 +249,9 @@ test('selected transcript chunks cannot override a smaller approved preview slic
   });
   await desktop.run('answer-short', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', { fast: false, selectedChunkIds: ['c1'] });
   assert.deepEqual(sent, ['safe']);
+  const ready = events.find(event => event.type === 'hint.ready');
+  assert.equal(ready.approvedContextMatches, true);
+  assert.equal(JSON.stringify(ready).includes('SECRET'), false);
   await desktop.rerun('answer-short', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb');
   assert.deepEqual(sent, ['safe', 'safe']);
 });

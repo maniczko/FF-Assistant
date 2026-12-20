@@ -601,6 +601,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
       const memoryContext = fast && !automatic && !finalChunkSelection.active ? buildMemoryForPrompt(contextToSend, cmd) : null;
       const deltaEmitter = createDeltaEmitter({ emit, operationId, commandId });
       let result;
+      let approvedContextMatches = false;
       try {
         result = await service.request({
           commandId,
@@ -612,6 +613,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
           ...(memoryContext ? { memoryContext } : {}),
           latency,
           signal,
+          ...(!fast && !automatic ? { onProcessedContext: processed => { approvedContextMatches = processed === contextToSend; } } : {}),
           onAccepted: data => {
             if (!demo) latency.api_attempts = 1;
             emit({type:'hint.started',...data,operationId});
@@ -634,7 +636,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         recordExchange({ commandId, instruction: adHocInstruction || cmd.title, hint: result.hint, sourceKind: 'fireflies', meetingId: idInfo.meetingId });
       }
       const notice = (captured.notices ?? []).find(code => NOTICES.has(code));
-      emit({...result.hint,operationId,capturedAt:capTimestamp,meeting:meetingSummary,...(memStats ? { memoryStats: memStats } : {}),...(memoryContext ? { usedMeetingMemory: true } : {}),...(notice ? {notice} : {}),latency:buildWorkerLatency(latency,{operationId,started,extra:safeDiag(captured.diag)?{diag:safeDiag(captured.diag)}:null})});
+      emit({...result.hint,operationId,capturedAt:capTimestamp,meeting:meetingSummary,...(approvedContextMatches ? {approvedContextMatches:true} : {}),...(memStats ? { memoryStats: memStats } : {}),...(memoryContext ? { usedMeetingMemory: true } : {}),...(notice ? {notice} : {}),latency:buildWorkerLatency(latency,{operationId,started,extra:safeDiag(captured.diag)?{diag:safeDiag(captured.diag)}:null})});
     } catch {
       error(signal.aborted ? 'cancelled' : 'command_failed');
     } finally {

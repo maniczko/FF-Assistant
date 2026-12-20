@@ -46,6 +46,23 @@ try {
         }
     } finally { $dlgRev.Close() }
 
+    # Only the matching successful request and confirmed recording may advance state.
+    $pending = [pscustomobject]@{ OperationId = 'op1'; Text = 'zatwierdzony fragment' }
+    $ready = [pscustomobject]@{ type = 'hint.ready'; operationId = 'op1'; approvedContextMatches = $true; meeting = [pscustomobject]@{ id = 'ff-12345678'; stability = 'confirmed_cloud_id' } }
+    $committed = Resolve-FfApprovedDeltaState -Pending $pending -Hint $ready
+    if ($committed.Transcript -cne $pending.Text -or $committed.MeetingId -cne 'ff-12345678') { throw 'FF-063: confirmed successful text was not committed.' }
+    $different = Get-FirefliesDeltaReview -CurrentText 'nowe spotkanie' -MeetingId 'ff-abcdefgh' -PreviousState $committed -SourceVerified $true
+    if ($different.Status -cne 'MEETING_CHANGED' -or $different.ProcessedText) { throw 'FF-063: prior meeting was exposed in a new meeting.' }
+    $ready.operationId = 'other'
+    if ($null -ne (Resolve-FfApprovedDeltaState -Pending $pending -Hint $ready)) { throw 'FF-063: another operation committed the preview.' }
+    $ready.operationId = 'op1'; $ready.approvedContextMatches = $false
+    if ($null -ne (Resolve-FfApprovedDeltaState -Pending $pending -Hint $ready)) { throw 'FF-063: mismatched processed text was committed.' }
+    $ready.approvedContextMatches = $true; $ready.type = 'desktop.error'
+    if ($null -ne (Resolve-FfApprovedDeltaState -Pending $pending -Hint $ready)) { throw 'FF-063: failed request committed the preview.' }
+    $ready.type = 'hint.ready'
+    $ready.approvedContextMatches = $true; $ready.meeting.stability = 'session_scoped'
+    if ($null -ne (Resolve-FfApprovedDeltaState -Pending $pending -Hint $ready)) { throw 'FF-063: unverified meeting was committed.' }
+
     # FF-069 / FF-135: Quality Dashboard summary & WPF dialog period switcher
     $samples = @(
         [pscustomobject]@{ outcome = 'shown'; recorded_at_utc = $now.ToString('o'); capture_ms = 80; generation_ms = 390; card_paint_ms = 5.5; click_to_widget_ms = 500; app_working_set_mb = 75; worker_working_set_mb = 42 },

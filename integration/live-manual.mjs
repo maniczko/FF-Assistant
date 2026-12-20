@@ -284,7 +284,7 @@ const service=new ManualHintService({session,generate,enabled:true,maxRequests:m
 const desktop = modeDesktop ? createDesktopRequests({session,service,emit,meetingIdentity,demo:modeDesktopDemo,confirmBoundaries:!modeDesktopDemo,commandRegistry,notionService,meetingMemory,
   prewarmAi: !technical && modeDesktop && !modeDesktopDemo ? (() => generate?.prewarm?.()) : null,
   reader:modeDesktopDemo ? {
-    capture:async()=>({ok:true,sourceId:'desktop-demo',text:'Testowe wdrożenie jest gotowe.\nJakie są następne kroki?'}),
+    capture:async()=>({ok:true,sourceId:'desktop-demo',...(process.env.FF_TEST_DEMO_MEETING === '1' ? {meetingHint:'test-meeting-123'} : {}),text:'Testowe wdrożenie jest gotowe.\nJakie są następne kroki?'}),
     stop() {}
   } : (desktopReader = !technical && process.env.FF_CAPTURE_ENGINE === 'p08-clipboard' ? createWindowsTextReader() : createDesktopReader())}) : null;
 let automatic = null;

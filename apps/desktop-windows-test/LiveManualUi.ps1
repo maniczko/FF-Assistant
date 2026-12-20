@@ -211,6 +211,7 @@ function global:Register-FfLiveManualUi {
         AwaitingExplicitResume = $false
         LocalHistoryDir = (Join-Path $(if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { [IO.Path]::GetTempPath() }) $(if ($isDesktop) { 'FfAssistant-P0' } else { 'FfAssistant-Preview' }))
         LastCommittedDeltaState = $null
+        PendingApprovedDelta = $null
         InvokeFixFn = $null
         MaybeAutoEnsureFirefliesFn = $null
         GetFirefliesDiagFn = $null
@@ -1388,6 +1389,7 @@ public static class FfStdoutWakeup {
         $state.LastMemoryStats = $null
         $state.LastMemoryLines = @()
         $state.LastCommittedDeltaState = $null
+        $state.PendingApprovedDelta = $null
         $state.AutoMemoryEnabled = $false
         $state.LastExternalWindowTitle = ''
         $state.ActiveMeetingWindowTitle = ''
@@ -2051,6 +2053,7 @@ public static class FfStdoutWakeup {
         $state.LastMemoryStats = $null
         $state.LastMemoryLines = @()
         $state.LastCommittedDeltaState = $null
+        $state.PendingApprovedDelta = $null
         $state.AutoMemoryEnabled = $false
         $state.LastExternalWindowTitle = ''
         $state.ActiveMeetingWindowTitle = ''
@@ -3427,12 +3430,18 @@ public static class FfStdoutWakeup {
 
     $approve.Add_Click({
         $id = $state.ApprovalId
+        $approvedText = if ($null -ne $state.PreviewSlice) {
+            $start = [int]$state.PreviewSlice.start
+            $end = [int]$state.PreviewSlice.end
+            $state.FullCapturedPreview.Substring($start, $end - $start)
+        } else { [string]$state.FullCapturedPreview }
         $approveCmd = if ($null -ne $state.PreviewSlice) {
             'decide ' + $id + ' approve ' + [string]$state.PreviewSlice.start + ':' + [string]$state.PreviewSlice.end
         } else {
             'decide ' + $id + ' approve'
         }
         if ($id -and (& $sendCommand $approveCmd)) {
+            $state.PendingApprovedDelta = [pscustomobject]@{ OperationId = [string]$state.DesktopRequest; Text = $approvedText }
             $state.ApprovalId = ''
             $state.FullCapturedPreview = ''
             $state.PreviewSlice = $null
@@ -3446,6 +3455,7 @@ public static class FfStdoutWakeup {
     }.GetNewClosure())
     $btnCancel.Add_Click({
         $state.LastAskUtc = [DateTime]::MinValue
+        $state.PendingApprovedDelta = $null
         if ($isDesktop -and $state.DesktopRequest -and (& $sendCommand 'cancel')) {
             $state.CancelRequested = $true
             $state.ApprovalId = ''
@@ -3735,6 +3745,8 @@ public static class FfStdoutWakeup {
                         [void](& $sendCommand ('boundary ' + $msg.boundaryId + ' ' + $answer))
                     }
                 } elseif ($isDesktop -and $msg.type -eq 'desktop.newMeeting') {
+                    $state.LastCommittedDeltaState = $null
+                    $state.PendingApprovedDelta = $null
                     if ($state.AutoToken) { $state.AutoToken = ''; $state.AutoPaused = $true; [void](& $sendCommand 'auto-stop') }
                     if ($state.ClearAutoResult) { & $state.ClearAutoResult $false }
                     & $clearAnswerHistory
@@ -3796,6 +3808,7 @@ public static class FfStdoutWakeup {
                     }
                 } elseif ($isDesktop -and $msg.type -eq 'desktop.error') {
                     if ($state.DesktopRequest -and $msg.operationId -ceq $state.DesktopRequest) {
+                        $state.PendingApprovedDelta = $null
                         $autoError = $state.AutoQuestionsOperation -and $state.AutoQuestionsOperation -ceq [string]$msg.operationId
                         if ($autoError) {
                             $state.AutoQuestionsEnabled = $false
@@ -4033,6 +4046,11 @@ public static class FfStdoutWakeup {
                         $btnCancel.Enabled = $false
                         $Status.Text = 'LIVE: anulowana odpowiedź została odrzucona.'
                     } elseif (-not $state.Stopping -and $state.Connected) {
+                        if ($isDesktop -and $state.PendingApprovedDelta) {
+                            $committedDelta = Resolve-FfApprovedDeltaState -Pending $state.PendingApprovedDelta -Hint $msg
+                            if ($null -ne $committedDelta) { $state.LastCommittedDeltaState = $committedDelta }
+                            $state.PendingApprovedDelta = $null
+                        }
                         & $resetStream
                         $state.LastBusyNoticeKey = ''
                         $state.ActiveHint = $false
@@ -4613,6 +4631,7 @@ public static class FfStdoutWakeup {
         $state.LastMemoryStats = $null
         $state.LastMemoryLines = @()
         $state.LastCommittedDeltaState = $null
+        $state.PendingApprovedDelta = $null
         $state.AutoMemoryEnabled = $false
         $state.LastExternalWindowTitle = ''
         $state.ActiveMeetingWindowTitle = ''
@@ -6042,6 +6061,7 @@ public static class FfStdoutWakeup {
         $state.LastMemoryStats = $null
         $state.LastMemoryLines = @()
         $state.LastCommittedDeltaState = $null
+        $state.PendingApprovedDelta = $null
         $state.AutoMemoryEnabled = $false
         $state.LastExternalWindowTitle = ''
         $state.ActiveMeetingWindowTitle = ''

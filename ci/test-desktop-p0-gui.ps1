@@ -12,6 +12,8 @@ $preview.Multiline = $true
 $preview.ReadOnly = $true
 $preview.SetBounds(20,130,640,250)
 $form.Controls.AddRange(@($status,$preview))
+$priorDemoMeeting = $env:FF_TEST_DEMO_MEETING
+$env:FF_TEST_DEMO_MEETING = '1'
 function Wait-ForUi([scriptblock]$condition, [string]$step = '') {
     $until = [DateTime]::UtcNow.AddSeconds(10)
     do {
@@ -54,10 +56,16 @@ try {
     $cancel.PerformClick()
     Wait-ForUi {$hint.Enabled} 'cancel-1'
     if ($preview.Text -or $wpf.Context.Controls.CopyBtn.IsEnabled) { throw 'Stale data after cancellation.' }
+    $afterCancel = & $form.Tag.OpenDeltaReview -CurrentText 'Testowe wdrożenie jest gotowe.' -MeetingId 'ff-test-meeting-123' -SourceVerified $true
+    try { if ($afterCancel.Review.Status -ne 'FIRST_REQUIRES_REVIEW') { throw 'Cancelled preview was committed.' } } finally { $afterCancel.Window.Close() }
     $hint.PerformClick()
     Wait-ForUi {$approve.Enabled} 'preview-2'
+    $approvedPreview = $preview.Text.Replace("`r`n", "`n")
     $approve.PerformClick()
     Wait-ForUi { (& $wpf.IsShown) -and $wpf.Context.Controls.CopyBtn.IsEnabled } 'approve-2'
+    $afterSuccess = & $form.Tag.OpenDeltaReview -CurrentText $approvedPreview -MeetingId 'ff-test-meeting-123' -SourceVerified $true
+    try { if ($afterSuccess.Review.Status -ne 'NO_NEW_TEXT' -or $afterSuccess.Review.ProcessedText -cne $approvedPreview) { throw 'Successful approved preview was not committed exactly.' } } finally { $afterSuccess.Window.Close() }
+    Write-Output 'PASS: approved delta state and cancellation.'
     if ($preview.Text) { throw 'Review text was not cleared.' }
     # 2. Fast mode flow: 1 click skips approval and displays WPF notification immediately
     Start-Sleep -Milliseconds 1300
@@ -92,8 +100,12 @@ try {
     if ($preview.Text -cne $fullOrig -or $restoreBtn.Enabled) { throw 'Restore original failed.' }
     $preview.Select($qPos, $fullOrig.Length - $qPos)
     $sliceBtn.PerformClick()
+    $approvedSlice = $preview.Text.Replace("`r`n", "`n")
     $approve.PerformClick()
     Wait-ForUi { (& $wpf.IsShown) -and $wpf.Context.Controls.CopyBtn.IsEnabled } 'approve-slice'
+    $afterSlice = & $form.Tag.OpenDeltaReview -CurrentText $approvedSlice -MeetingId 'ff-test-meeting-123' -SourceVerified $true
+    try { if ($afterSlice.Review.Status -ne 'NO_NEW_TEXT' -or $afterSlice.Review.ProcessedText -cne $approvedSlice) { throw 'Approved slice was not committed exactly.' } } finally { $afterSlice.Window.Close() }
+    Write-Output 'PASS: approved slice committed exactly.'
     if ($wpf.Context.Controls.SourceText.Text -notmatch '^Nowy odczyt [0-9]{2}:[0-9]{2}:[0-9]{2}') { throw 'Missing fresh capture time.' }
 
     # Open WPF Full Result viewer and test Markdown table + Plain Text conversion + copy buttons
@@ -764,4 +776,4 @@ try {
     }
 
     'PASS: Desktop WPF Fireflies main window, preview/slice, fast mode, rerun pill, DPI layout, WPF card, G09 copy guard, FF-087 lock wipe, FF-061 ConversationState, FF-021 debounce, FF-029 DPAPI, FF-038 edit, tray minimize/restore, preview auto-restore, readiness diodes/fix actions, card ad-hoc prompt, card +Notion ambiguous picker, action hotkeys Q/K/R/P/F/V, RAM history nav, rich Markdown formatting, FF-056 Emotion, Krok 1 Follow-up + Clipboard Assist + Window Context, and Krok 2 Running Context Timeline + Silent Auto-Buffer + WrapUp Refine + Budget Renew verified.'
-} finally { $form.Close(); $form.Dispose() }
+} finally { $form.Close(); $form.Dispose(); $env:FF_TEST_DEMO_MEETING = $priorDemoMeeting }
