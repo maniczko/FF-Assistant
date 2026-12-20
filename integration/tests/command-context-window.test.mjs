@@ -126,6 +126,80 @@ test('FF-103: explicit selectedChunkIds selects strictly requested chunks and fa
   assert.match(seenContext, /drugi/); assert.doesNotMatch(seenContext, /pierwszy|trzeci/);
   assert.equal((await service.request({ selectedChunkIds: ['does-not-exist'] })).code, 'empty_context');
   assert.equal((await service.request({ selectedChunkIds: [] })).code, 'empty_context');
+  assert.equal((await service.request({ selectedChunkIds: ['c1', 'missing'] })).code, 'empty_context');
+
+  // Fail closed when selected chunks lack .text (never retain unselected snapshot.text)
+  const textlessSnap = boundLiveContext({
+    meetingId: 'm-desktop',
+    text: 'UNSELECTED_SECRET',
+    chunks: [{ chunkId: 'a', revision: 1 }]
+  }, 60, ['a']);
+  assert.equal(textlessSnap.invalidChunkSelection, true);
+  assert.deepEqual(textlessSnap.chunks, []);
+  assert.equal(textlessSnap.text, '');
+
+  const partialSnap = boundLiveContext({
+    meetingId: 'm-partial',
+    text: 'pierwszy',
+    chunks: [{ chunkId: 'c1', text: 'pierwszy' }]
+  }, 60, ['c1', 'missing']);
+  assert.equal(partialSnap.invalidChunkSelection, true);
+  assert.equal(partialSnap.text, '');
+});
+
+test('FF-103: desktop-requests enforces selectedChunkIds end-to-end and fails closed without leaking', async () => {
+  const { DesktopSession } = await import('../live/desktop-session.mjs');
+  const { createDesktopRequests } = await import('../capture/desktop-requests.mjs');
+  const sentContexts = [];
+  const events = [];
+  const session = new DesktopSession();
+  const service = new ManualHintService({
+    session,
+    enabled: true,
+    cooldownMs: 0,
+    generate: async req => { sentContexts.push(req.context); return 'Odpowiedź OK'; }
+  });
+  let currentCapture = {
+    ok: true,
+    sourceId: 'src-1',
+    meetingHint: 'm-e2e',
+    capturedAt: 1000,
+    text: 'sekret pierwszy\ndrugi fragment\nsekret trzeci',
+    chunks: [
+      { chunkId: 'c1', speakerLabel: 'A', text: 'sekret pierwszy' },
+      { chunkId: 'c2', speakerLabel: 'B', text: 'drugi fragment' },
+      { chunkId: 'c3', speakerLabel: 'C', text: 'sekret trzeci' }
+    ]
+  };
+  const desktop = createDesktopRequests({
+    reader: { capture: async () => currentCapture, verify: async () => ({ ok: true }) },
+    session,
+    service,
+    emit: e => events.push(e)
+  });
+
+  await desktop.run('answer-short', '11111111111111111111111111111111', { fast: true, selectedChunkIds: ['c2'] });
+  assert.equal(sentContexts.length, 1);
+  assert.match(sentContexts[0], /drugi fragment/);
+  assert.doesNotMatch(sentContexts[0], /sekret pierwszy|sekret trzeci/);
+
+  await desktop.run('answer-short', '22222222222222222222222222222222', { fast: true, selectedChunkIds: ['c1', 'missing'] });
+  assert.equal(sentContexts.length, 1);
+  assert.equal(events.at(-1).type, 'desktop.error');
+  assert.equal(events.at(-1).code, 'empty_context');
+
+  currentCapture = {
+    ok: true,
+    sourceId: 'src-1',
+    meetingHint: 'm-e2e',
+    capturedAt: 2000,
+    text: 'UNSELECTED_DESKTOP_TEXT',
+    chunks: [{ chunkId: 'desktop', revision: 1 }]
+  };
+  await desktop.run('answer-short', '33333333333333333333333333333333', { fast: true, selectedChunkIds: ['desktop'] });
+  assert.equal(sentContexts.length, 1);
+  assert.equal(events.at(-1).type, 'desktop.error');
+  assert.equal(events.at(-1).code, 'empty_context');
 });
 
 test('FF-067: filterCommands filters by workProfile, category, and favorites while sorting favorites first', () => {

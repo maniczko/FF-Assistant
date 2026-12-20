@@ -109,7 +109,10 @@ export async function runModelLengthBenchmark({
   inputSizes = Object.keys(ANONYMIZED_INPUT_FIXTURES),
   iterations = 5,
   runner = null,
-  mode = 'offline_simulation'
+  mode = 'offline_simulation',
+  allowPaidLive = false,
+  qualityEvaluator = null,
+  now = () => Date.now()
 } = {}) {
   if (!Array.isArray(pricingEntries) || pricingEntries.length === 0) {
     throw Error('pricing_entries_required');
@@ -120,12 +123,25 @@ export async function runModelLengthBenchmark({
   if (!['offline_simulation', 'openai_live'].includes(mode)) {
     throw RangeError('invalid_benchmark_mode');
   }
-  const execFn = runner || createOfflineSimulationRunner();
+  if (mode === 'openai_live' && (typeof runner !== 'function' || allowPaidLive !== true)) {
+    throw Error('live_benchmark_requires_real_runner_and_consent');
+  }
+  const execFn = mode === 'openai_live' ? runner : (runner || createOfflineSimulationRunner());
+  const nowMs = now();
+  const measurementOrigin = mode === 'openai_live' ? 'external_runner_live' : 'offline_simulation';
   const rows = [];
 
   for (const pricing of pricingEntries) {
-    if (!Number.isFinite(pricing.inputUsdPerMillionTokens) || !Number.isFinite(pricing.outputUsdPerMillionTokens)) {
+    if (!Number.isFinite(pricing.inputUsdPerMillionTokens) || pricing.inputUsdPerMillionTokens < 0 ||
+        !Number.isFinite(pricing.outputUsdPerMillionTokens) || pricing.outputUsdPerMillionTokens < 0) {
       throw Error(`invalid_pricing_${pricing.modelId}`);
+    }
+    const validUntilStr = String(pricing.validUntil || '').trim();
+    const validUntilMs = validUntilStr
+      ? Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(validUntilStr) ? `${validUntilStr}T23:59:59Z` : validUntilStr)
+      : NaN;
+    if (!Number.isFinite(validUntilMs) || validUntilMs < nowMs) {
+      throw Error(`expired_or_invalid_pricing_${pricing.modelId}`);
     }
     for (const commandId of commandIds) {
       const command = getCommand(commandId);
@@ -137,7 +153,8 @@ export async function runModelLengthBenchmark({
         let sumIn = 0;
         let sumOut = 0;
         let sumReason = 0;
-        let qualityOk = 0;
+        let formatOk = 0;
+        let semanticOk = 0;
 
         for (let i = 0; i < iterations; i++) {
           const started = performance.now();
@@ -150,7 +167,10 @@ export async function runModelLengthBenchmark({
           const reasonTok = Number(res?.usage?.output_tokens_details?.reasoning_tokens ?? 0);
           const txt = String(res?.text || '').trim();
           const ok = txt.length > 0 && txt.length <= (command.maxAnswerChars || 4000) && !/SYSTEM_PROMPT|sk-proj-/i.test(txt);
-          if (ok) qualityOk++;
+          if (ok) formatOk++;
+          if (typeof qualityEvaluator === 'function' && qualityEvaluator({ modelId: pricing.modelId, command, fixture, text: txt })) {
+            semanticOk++;
+          }
           totalSamples.push(totalMs);
           ttftSamples.push(ttftMs);
           sumIn += inTok;
@@ -167,6 +187,8 @@ export async function runModelLengthBenchmark({
 
         rows.push(Object.freeze({
           mode,
+          measurementOrigin,
+          isLiveMeasurement: mode === 'openai_live',
           modelId: pricing.modelId,
           commandId: command.id,
           commandProfile: command.profile,
@@ -182,16 +204,21 @@ export async function runModelLengthBenchmark({
           avgReasoningTokens: avgReason,
           estimatedUsdPerCall: Math.round(estUsd * 1_000_000) / 1_000_000,
           estimatedUsdPer100Calls: Math.round(estUsd * 100 * 10000) / 10000,
-          qualityPassCount: qualityOk,
-          qualityPassRate: Math.round((qualityOk / iterations) * 1000) / 1000
+          formatComplianceCount: formatOk,
+          formatComplianceRate: Math.round((formatOk / iterations) * 1000) / 1000,
+          semanticQualityEvaluated: typeof qualityEvaluator === 'function',
+          semanticQualityPassRate: typeof qualityEvaluator === 'function' ? Math.round((semanticOk / iterations) * 1000) / 1000 : null
         }));
       }
     }
   }
 
   return Object.freeze({
-    schemaVersion: 1,
+    schemaVersion: 2,
     mode,
+    measurementOrigin,
+    isLiveMeasurement: mode === 'openai_live',
+    semanticQualityEvaluated: typeof qualityEvaluator === 'function',
     autoSwitchApplied: false,
     recommendationPolicy: 'manual_decision_only',
     anonymizedFixturesOnly: true,
@@ -200,14 +227,19 @@ export async function runModelLengthBenchmark({
 }
 
 export function formatModelBenchmarkMarkdown(report) {
+  const disclaimer = report.isLiveMeasurement
+    ? 'Pomiar zewnętrznego runnera live (wynik zależy od użytego qualityEvaluator).'
+    : 'Uwaga: tryb offline_simulation mierzy wyłącznie zgodność formatu i budżetu znaków; NIE mierzy semantycznej jakości OpenAI ani rzeczywistego TTFT.';
   const lines = [
-    `Tryb: \`${report.mode}\` | autoSwitchApplied: \`${report.autoSwitchApplied}\` | policy: \`${report.recommendationPolicy}\``,
+    `Tryb: \`${report.mode}\` (\`${report.measurementOrigin}\`) | autoSwitchApplied: \`${report.autoSwitchApplied}\` | policy: \`${report.recommendationPolicy}\``,
+    disclaimer,
     '',
-    '| Model | Komenda | Wejście (znaki) | n | p50 (ms) | p95 (ms) | TTFT p50 | Tokeny in/out | Koszt USD / 100 wyw. | Jakość |',
-    '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |'
+    '| Model | Komenda | Wejście (znaki) | n | p50 (ms) | p95 (ms) | TTFT p50 | Tokeny in/out | Koszt USD / 100 wyw. | Zgodność formatu | Jakość semantyczna |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |'
   ];
   for (const r of report.rows) {
-    lines.push(`| ${r.modelId} | ${r.commandId} (${r.commandProfile}) | ${r.inputSize} (${r.inputChars}) | ${r.iterations} | ${r.p50Ms} | ${r.p95Ms} | ${r.ttftP50Ms} | ${r.avgInputTokens}/${r.avgOutputTokens} | $${r.estimatedUsdPer100Calls.toFixed(4)} | ${Math.round(r.qualityPassRate * 100)}% |`);
+    const semLabel = r.semanticQualityEvaluated ? `${Math.round(r.semanticQualityPassRate * 100)}%` : 'nieoceniana';
+    lines.push(`| ${r.modelId} | ${r.commandId} (${r.commandProfile}) | ${r.inputSize} (${r.inputChars}) | ${r.iterations} | ${r.p50Ms} | ${r.p95Ms} | ${r.ttftP50Ms} | ${r.avgInputTokens}/${r.avgOutputTokens} | $${r.estimatedUsdPer100Calls.toFixed(4)} | ${Math.round(r.formatComplianceRate * 100)}% | ${semLabel} |`);
   }
   return lines.join('\n');
 }
