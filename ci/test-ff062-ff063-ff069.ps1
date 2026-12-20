@@ -62,6 +62,25 @@ try {
         }
     } finally { $qd.Window.Close() }
 
+    # A failed, missing or throwing history callback must not report deletion.
+    foreach ($case in @('false', 'missing', 'throw', 'true')) {
+        $clearCallback = switch ($case) {
+            'false' { { return $false } }
+            'throw' { { throw 'test failure' } }
+            'true' { { return $true } }
+            default { $null }
+        }
+        $dialog = Show-FfWpfQualityDashboardDialog -Samples @() -OnClearHistory $clearCallback -PassThru
+        try {
+            $dialog.ClearHistoryBtn.RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Button]::ClickEvent)))
+            if ($case -eq 'true') {
+                if ($dialog.HistoryInfo.Text -notmatch '^Usuni') { throw 'FF-062: successful deletion was not reported.' }
+            } elseif ($dialog.HistoryInfo.Text -notmatch '^Nie potwierdzono') {
+                throw "FF-062: unconfirmed deletion reported as successful ($case)."
+            }
+        } finally { $dialog.Window.Close() }
+    }
+
     Write-Output 'PASS: FF-062 DPAPI History + Retention, FF-063 Delta Review, and FF-069/135 Quality Dashboard verified.'
 } finally {
     if (Test-Path $tmpDir) { Remove-Item $tmpDir -Recurse -Force -ErrorAction SilentlyContinue }
