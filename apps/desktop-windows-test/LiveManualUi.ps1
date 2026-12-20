@@ -47,6 +47,7 @@ function global:Register-FfLiveManualUi {
     $isOpenAITest = [bool]$OpenAITest
     $isDesktop = [bool]$DesktopMode
     $technical = ($DesktopMode -eq 'Live' -and $env:FF_P0_TECHNICAL -eq '1')
+    $defaultFastMode = ($isDesktop -and $DesktopMode -eq 'Live' -and -not $technical)
     if ($isDesktop -and ($isLive -or $isOpenAITest -or !$DesktopPreview)) { throw 'Invalid Desktop configuration.' }
     if ($isLive -and $isOpenAITest) { throw 'Choose one test mode.' }
     $measure = $env:FF_LATENCY -eq '1' -or $null -ne $LatencySamples
@@ -93,7 +94,7 @@ function global:Register-FfLiveManualUi {
         DesktopRequest = ''
         ApprovalId = ''
         HasCapturedContext = $false
-        FastModeConsented = $false
+        FastModeConsented = $defaultFastMode
         AutoBaselineToken = ''
         AutoToken = ''
         AutoPaused = $false
@@ -645,7 +646,7 @@ public static class FfStdoutWakeup {
     $chkFastMode.Anchor = 'Top, Left'
     $chkFastMode.ForeColor = [Drawing.Color]::FromArgb(215,205,245)
     $chkFastMode.Font = New-Object Drawing.Font('Segoe UI',8.5)
-    $chkFastMode.Checked = $false
+    $chkFastMode.Checked = $defaultFastMode
     $chkFastMode.Enabled = -not $technical
     $chkFastMode.Visible = $isDesktop
     if ($isDesktop) { $Form.Controls.Add($chkFastMode) }
@@ -1281,8 +1282,12 @@ public static class FfStdoutWakeup {
 
     $terminate = {
         param([string]$why = 'stopped')
-        $state.FastModeConsented = $false
-        if ($DesktopMode -eq 'Live') { $chkFastMode.Checked = $false }
+        if (-not $defaultFastMode) {
+            $state.FastModeConsented = $false
+            if ($DesktopMode -eq 'Live') { $chkFastMode.Checked = $false }
+        } else {
+            $state.FastModeConsented = [bool]$chkFastMode.Checked
+        }
         & $clearAnswerHistory
         $state.AutoQuestionsEnabled = $false
         $state.AutoQuestionsOperation = ''
@@ -3671,7 +3676,11 @@ public static class FfStdoutWakeup {
                     & $wpfNotice.SetAdHocNotion $false
                     & $wpfNotice.SetNotionCandidates @()
                     $state.LastAdHocInstruction = ''; $state.LastAdHocUseNotion = $false
-                    $state.FastModeConsented = $false; $chkFastMode.Checked = $false
+                    if (-not $defaultFastMode) {
+                        $state.FastModeConsented = $false; $chkFastMode.Checked = $false
+                    } else {
+                        $state.FastModeConsented = [bool]$chkFastMode.Checked
+                    }
                     $state.AutoQuestionsEnabled = $false
                     if ($state.AutoQuestionsTimer) { $state.AutoQuestionsTimer.Stop() }
                     if ($state.FullForm -and -not $state.FullForm.IsDisposed) { & $state.FullForm.Close; $state.FullForm = $null }
@@ -4425,8 +4434,12 @@ public static class FfStdoutWakeup {
     }.GetNewClosure())
     $handleSessionLock = {
         if ($state.AutoToken) { $state.AutoToken = ''; $state.AutoPaused = $true; [void](& $sendCommand 'auto-stop') }
-        $state.FastModeConsented = $false
-        if ($DesktopMode -eq 'Live') { $chkFastMode.Checked = $false }
+        if (-not $defaultFastMode) {
+            $state.FastModeConsented = $false
+            if ($DesktopMode -eq 'Live') { $chkFastMode.Checked = $false }
+        } else {
+            $state.FastModeConsented = [bool]$chkFastMode.Checked
+        }
         if ($state.Connected -or $state.AwaitingConnection -or $null -ne $state.Process) {
             $state.ResumeOnUnlock = $true
         }
@@ -5550,6 +5563,7 @@ public static class FfStdoutWakeup {
                 param([bool]$checked)
                 if ($fTechnical) { $fFast.Checked = $false; $fStatus.Text = 'Odbiór P0 wymaga podglądu.'; return }
                 if (-not $checked) { $fState.FastModeConsented = $false }
+                elseif ($fDesktopMode -eq 'Live') { $fState.FastModeConsented = $true }
                 if ($fIsDesktop -and $fFast.Checked -ne $checked) { $fFast.Checked = $checked }
             }.GetNewClosure()) -OnSlice ({
                 param([int]$selStart, [int]$selLen)

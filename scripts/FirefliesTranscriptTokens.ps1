@@ -66,7 +66,7 @@ function Get-FfTranscriptSurface {
             if ((Test-FfInChain $copyChain $node) -and ($compactLiveView -or (Test-FfInChain $tabChain $node))) { $panel = $node }
         }
         if ($null -eq $panel) { return @{ ok = $false; code = 'source_unconfirmed'; diag = 'v2:panel' } }
-        return @{ ok = $true; diag = 'v2:surface'; panel = $panel; stop = $stops[0]; copy = $copy[0]; search = $search[0] }
+        return @{ ok = $true; diag = 'v2:surface'; panel = $panel; stop = $stops[0]; copy = $copy[0]; search = $search[0]; searchChain = $searchChain; copyChain = $copyChain }
     } catch {
         return @{ ok = $false; code = 'capture_unavailable'; diag = 'v2:error' }
     }
@@ -99,12 +99,19 @@ function Get-FfTranscriptTokens {
         $panel = $surface.panel
         $root = $panel; $rootKind = 'panel'
         $scrollers = @()
-        if ($null -ne $surface.search -and $null -ne $surface.copy) {
+        $sChain = $surface.searchChain
+        $cChain = $surface.copyChain
+        if (($null -eq $sChain -or $null -eq $cChain) -and $null -ne $surface.search -and $null -ne $surface.copy) {
             $walker = [System.Windows.Automation.TreeWalker]::RawViewWalker
-            $searchChain = Get-FfAncestorChain $surface.search $walker $panel
-            $copyChain = Get-FfAncestorChain $surface.copy $walker $panel
-            foreach ($node in $searchChain) {
-                if (-not (Test-FfInChain $copyChain $node)) { continue }
+            $sChain = Get-FfAncestorChain $surface.search $walker $panel
+            $cChain = Get-FfAncestorChain $surface.copy $walker $panel
+        }
+        if ($null -ne $sChain -and $null -ne $cChain) {
+            foreach ($node in $sChain) {
+                if (-not (Test-FfInChain $cChain $node)) {
+                    if ($node.Equals($panel)) { break }
+                    continue
+                }
                 $candScrollers = @($node.FindAll($scope::Descendants, $script:FfTokScrollCond))
                 if ($candScrollers.Count -eq 1) { $scrollers = $candScrollers; break }
                 if ($candScrollers.Count -gt 1) {
