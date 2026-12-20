@@ -26,7 +26,9 @@ const error = (code, jobId = null, extra = null) => Object.freeze({
 
 const AI_DIAGNOSTICS = new Set([
   'incomplete_response', 'oversized_response', 'invalid_answer', 'openai_request_failed',
-  'ECONNRESET', 'ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ETIMEDOUT', 'ERR_STREAM_PREMATURE_CLOSE'
+  'empty_answer', 'short_answer_too_long', 'full_answer_too_long',
+  'http_400', 'http_404', 'http_500', 'http_502', 'http_503', 'http_504',
+  'ECONNRESET', 'ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ETIMEDOUT', 'EPIPE', 'UND_ERR_SOCKET', 'ERR_STREAM_PREMATURE_CLOSE'
 ]);
 
 export class ManualHintService {
@@ -408,8 +410,16 @@ export class ManualHintService {
         : job.stale ? 'stale_context'
         : toAiErrorCode(cause?.message);
       if (code === 'ai_unavailable' && latency) {
-        const detail = AI_DIAGNOSTICS.has(cause?.message) ? cause.message : cause?.code;
+        const httpDetail = cause?.message === 'openai_request_failed' && Number.isInteger(cause?.status) && cause.status > 0
+          ? `http_${cause.status}`
+          : '';
+        const detail = AI_DIAGNOSTICS.has(httpDetail)
+          ? httpDetail
+          : (AI_DIAGNOSTICS.has(cause?.message) ? cause.message : cause?.code);
         latency.ai_diag = AI_DIAGNOSTICS.has(detail) ? detail : 'other_error';
+        if (Number.isInteger(cause?.streamedChars) && cause.streamedChars > 0) {
+          latency.streamed_chars = cause.streamedChars;
+        }
       }
       return error(code, jobId);
     } finally {

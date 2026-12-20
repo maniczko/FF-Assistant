@@ -167,6 +167,9 @@ if ($OpenAITest) {
 }
 if ($DesktopMode) {
  if ($DesktopMode -eq 'Live') {
+  if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable('FF_CAPTURE_DIAG_LOG', 'Process')) -and $env:LOCALAPPDATA) {
+   [Environment]::SetEnvironmentVariable('FF_CAPTURE_DIAG_LOG', (Join-Path (Join-Path $env:LOCALAPPDATA 'FfAssistant-P0') 'fireflies-capture-diag.jsonl'), 'Process')
+  }
   foreach ($name in @('OPENAI_API_KEY','FF_LIVE_BUDGET_FILE','FF_OPENAI_MODEL')) {
    if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name,'Process'))) {
     $value=[Environment]::GetEnvironmentVariable($name,'User')

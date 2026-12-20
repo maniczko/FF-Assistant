@@ -68,3 +68,14 @@ test('rows rendered differently from the newest one fail closed (speech mistaken
   assert.deepEqual(segmentTranscriptTokens(['Speaker 1', DOT, '03:14', 'Raz', 'S', 'Speaker 2', DOT, '03:22', 'Dwa']),
     [['Speaker 1', '03:14', 'Raz'], ['Speaker 2', '03:22', 'Dwa']]);
 });
+
+test('Fireflies 2.1.2 mixed profile photo (no initial text) and fallback initial speaker rows parse cleanly', () => {
+  const rows = segmentTranscriptTokens([
+    'Anna Kowalska', '00:12', 'Czy mozemy przejsc do harmonogramu?',
+    'G', 'Gosc Zewnetrzny', '00:18', 'Tak, jestesmy gotowi na wdrozenie.'
+  ]);
+  assert.deepEqual(rows, [
+    ['Anna Kowalska', '00:12', 'Czy mozemy przejsc do harmonogramu?'],
+    ['Gosc Zewnetrzny', '00:18', 'Tak, jestesmy gotowi na wdrozenie.']
+  ]);
+});

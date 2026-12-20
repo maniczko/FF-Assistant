@@ -54,7 +54,7 @@ function Get-FfTranscriptSurface {
                     return @{ ok = $false; code = 'source_changed'; diag = 'v2:panel' }
                 }
             }
-            return @{ ok = $true; diag = 'v2:surface'; panel = $ExpectedPanel; stop = $stops[0]; copy = $copy[0] }
+            return @{ ok = $true; diag = 'v2:surface'; panel = $ExpectedPanel; stop = $stops[0]; copy = $copy[0]; search = $search[0] }
         }
         $searchChain = Get-FfAncestorChain $search[0] $walker $Window
         $copyChain = Get-FfAncestorChain $copy[0] $walker $Window
@@ -66,7 +66,7 @@ function Get-FfTranscriptSurface {
             if ((Test-FfInChain $copyChain $node) -and ($compactLiveView -or (Test-FfInChain $tabChain $node))) { $panel = $node }
         }
         if ($null -eq $panel) { return @{ ok = $false; code = 'source_unconfirmed'; diag = 'v2:panel' } }
-        return @{ ok = $true; diag = 'v2:surface'; panel = $panel; stop = $stops[0]; copy = $copy[0] }
+        return @{ ok = $true; diag = 'v2:surface'; panel = $panel; stop = $stops[0]; copy = $copy[0]; search = $search[0]; searchChain = $searchChain; copyChain = $copyChain }
     } catch {
         return @{ ok = $false; code = 'capture_unavailable'; diag = 'v2:error' }
     }
@@ -94,12 +94,43 @@ function Get-FfTranscriptTokens {
         if ($ExpectedRecordingId -and $sourceId -ne $ExpectedRecordingId) {
             return @{ ok = $false; code = 'source_changed'; diag = 'v2:changed' }
         }
-        # Prefer a single scrollable list inside the panel: it excludes the toolbar and footer notes.
+        # Prefer a single scrollable list scoped to the narrowest Search+Copy container inside the
+        # panel; in Fireflies.ai 2.1.2 RootView holds 10 scrollers while the transcript root holds 1.
         $panel = $surface.panel
         $root = $panel; $rootKind = 'panel'
-        $scrollers = @($panel.FindAll($scope::Descendants, $script:FfTokScrollCond))
+        $scrollers = @()
+        $sChain = $surface.searchChain
+        $cChain = $surface.copyChain
+        if (($null -eq $sChain -or $null -eq $cChain) -and $null -ne $surface.search -and $null -ne $surface.copy) {
+            $walker = [System.Windows.Automation.TreeWalker]::RawViewWalker
+            $sChain = Get-FfAncestorChain $surface.search $walker $panel
+            $cChain = Get-FfAncestorChain $surface.copy $walker $panel
+        }
+        if ($null -ne $sChain -and $null -ne $cChain) {
+            foreach ($node in $sChain) {
+                if (-not (Test-FfInChain $cChain $node)) {
+                    if ($node.Equals($panel)) { break }
+                    continue
+                }
+                $candScrollers = @($node.FindAll($scope::Descendants, $script:FfTokScrollCond))
+                if ($candScrollers.Count -eq 1) { $scrollers = $candScrollers; break }
+                if ($candScrollers.Count -gt 1) {
+                    $scrollers = $candScrollers
+                    $root = $node
+                    break
+                }
+                if ($node.Equals($panel)) { break }
+            }
+        }
+        if ($scrollers.Count -eq 0) {
+            $scrollers = @($panel.FindAll($scope::Descendants, $script:FfTokScrollCond))
+        }
         if ($scrollers.Count -eq 1) { $root = $scrollers[0]; $rootKind = 'scroll' }
-        elseif ($scrollers.Count -gt 1) { $rootKind = 'panel_multi_scroll' }
+        elseif ($scrollers.Count -gt 1) {
+            $visScrollers = @($scrollers | Where-Object { try { -not [bool]$_.Current.IsOffscreen } catch { $false } })
+            if ($visScrollers.Count -eq 1) { $root = $visScrollers[0]; $rootKind = 'scroll' }
+            else { $rootKind = 'panel_multi_scroll' }
+        }
 
         $found = $null
         $activation = $script:FfTokCacheReq.Activate()

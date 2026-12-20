@@ -55,6 +55,7 @@ function global:Register-FfLiveManualUi {
     $isOpenAITest = [bool]$OpenAITest
     $isDesktop = [bool]$DesktopMode
     $technical = ($DesktopMode -eq 'Live' -and $env:FF_P0_TECHNICAL -eq '1')
+    $defaultFastMode = ($isDesktop -and $DesktopMode -eq 'Live' -and -not $technical)
     if ($isDesktop -and ($isLive -or $isOpenAITest -or !$DesktopPreview)) { throw 'Invalid Desktop configuration.' }
     if ($isLive -and $isOpenAITest) { throw 'Choose one test mode.' }
     $measure = $env:FF_LATENCY -eq '1' -or $null -ne $LatencySamples
@@ -101,7 +102,7 @@ function global:Register-FfLiveManualUi {
         DesktopRequest = ''
         ApprovalId = ''
         HasCapturedContext = $false
-        FastModeConsented = $false
+        FastModeConsented = $defaultFastMode
         AutoBaselineToken = ''
         AutoToken = ''
         AutoPaused = $false
@@ -669,7 +670,7 @@ public static class FfStdoutWakeup {
     $chkFastMode.Anchor = 'Top, Left'
     $chkFastMode.ForeColor = [Drawing.Color]::FromArgb(215,205,245)
     $chkFastMode.Font = New-Object Drawing.Font('Segoe UI',8.5)
-    $chkFastMode.Checked = $false
+    $chkFastMode.Checked = $defaultFastMode
     $chkFastMode.Enabled = -not $technical
     $chkFastMode.Visible = $isDesktop
     if ($isDesktop) { $Form.Controls.Add($chkFastMode) }
@@ -1347,8 +1348,12 @@ public static class FfStdoutWakeup {
 
     $terminate = {
         param([string]$why = 'stopped')
-        $state.FastModeConsented = $false
-        if ($DesktopMode -eq 'Live') { $chkFastMode.Checked = $false }
+        if (-not $defaultFastMode) {
+            $state.FastModeConsented = $false
+            if ($DesktopMode -eq 'Live') { $chkFastMode.Checked = $false }
+        } else {
+            $state.FastModeConsented = [bool]$chkFastMode.Checked
+        }
         & $clearAnswerHistory
         $state.AutoQuestionsEnabled = $false
         $state.AutoQuestionsOperation = ''
@@ -3788,7 +3793,11 @@ public static class FfStdoutWakeup {
                     & $wpfNotice.SetAdHocNotion $false
                     & $wpfNotice.SetNotionCandidates @()
                     $state.LastAdHocInstruction = ''; $state.LastAdHocUseNotion = $false
-                    $state.FastModeConsented = $false; $chkFastMode.Checked = $false
+                    if (-not $defaultFastMode) {
+                        $state.FastModeConsented = $false; $chkFastMode.Checked = $false
+                    } else {
+                        $state.FastModeConsented = [bool]$chkFastMode.Checked
+                    }
                     $state.AutoQuestionsEnabled = $false
                     if ($state.AutoQuestionsTimer) { $state.AutoQuestionsTimer.Stop() }
                     if ($state.FullForm -and -not $state.FullForm.IsDisposed) { & $state.FullForm.Close; $state.FullForm = $null }
@@ -3940,14 +3949,18 @@ public static class FfStdoutWakeup {
                             $state.ActiveFixActionLabel = if ($fix) { [string]$fix.Label } else { '' }
                             if ($code -eq 'no_active_recording') {
                                 if ($diagTag -match '^obs:live_panel_closed(?:[,;]|$)') {
-                                    $message = 'Fireflies nagrywa aktywne spotkanie, ale panel podglądu (Live Assist / View Notes) jest zamknięty. Kliknij „Otwórz panel Live w Fireflies” lub przycisk „View Notes” w Fireflies i ponów odczyt.'
+                                    $message = 'Fireflies nagrywa aktywne spotkanie, ale panel podglądu (Live Assist / View Notes) jest zamknięty. Kliknij „Otwórz panel Live w Fireflies” lub przycisk „Open Fireflies” / „View Notes” w Fireflies i ponów odczyt.'
+                                } elseif ($diagTag -match '^obs:recording_paused(?:[,;]|$)') {
+                                    $message = 'Nagranie w Fireflies jest wstrzymane. Wznów nagrywanie przyciskiem „Resume” w Fireflies i ponów odczyt.'
                                 } elseif ([string]::IsNullOrWhiteSpace($state.ActiveFixActionId)) {
                                     $message = if ($diagTag -match '^obs:no_stop_button(?:[,;]|$)') {
-                                        'Okno Fireflies nie pokazuje aktywnego „Stop recording”. Rozpocznij nagranie lub rozwiń panel Transcript.'
+                                        'Okno Fireflies nie pokazuje aktywnego przycisku nagrywania („Recording” / „Stop recording”). Rozpocznij nagranie lub rozwiń panel Transcript.'
                                     } else {
                                         'Fireflies działa z obsługą odczytu, ale nie wykryto aktywnego nagrania. Rozpocznij nagranie i spróbuj ponownie.'
                                     }
                                 }
+                            } elseif ($code -eq 'source_unconfirmed' -and $diagTag -match 'empty_copy_disabled') {
+                                $message = 'Transkrypcja w Fireflies jest jeszcze pusta — poczekaj na pierwsze zdania rozmowy i ponów odczyt.'
                             }
                             if ($state.LastAdHocUseNotion -and $state.LastAdHocInstruction -and $code -in @('fireflies_not_running','no_active_recording','transcript_closed','transcript_tab_required','capture_unavailable','capture_timeout','source_unconfirmed','panel_state_unknown','expand_failed','tab_switch_failed')) {
                                 $state.ActiveFixActionId = 'retry_adhoc_notion_only'
@@ -4618,8 +4631,12 @@ public static class FfStdoutWakeup {
     }.GetNewClosure())
     $handleSessionLock = {
         if ($state.AutoToken) { $state.AutoToken = ''; $state.AutoPaused = $true; [void](& $sendCommand 'auto-stop') }
-        $state.FastModeConsented = $false
-        if ($DesktopMode -eq 'Live') { $chkFastMode.Checked = $false }
+        if (-not $defaultFastMode) {
+            $state.FastModeConsented = $false
+            if ($DesktopMode -eq 'Live') { $chkFastMode.Checked = $false }
+        } else {
+            $state.FastModeConsented = [bool]$chkFastMode.Checked
+        }
         if ($state.Connected -or $state.AwaitingConnection -or $null -ne $state.Process) {
             $state.ResumeOnUnlock = $true
         }
@@ -5021,6 +5038,9 @@ public static class FfStdoutWakeup {
                 if ($_ -eq 'no_active_recording' -and $DiagTag -match '^obs:live_panel_closed(?:[,;]|$)') {
                     return [pscustomobject]@{ Id = 'open_fireflies_live'; Label = 'Otwórz panel Live w Fireflies' }
                 }
+                if ($_ -eq 'no_active_recording' -and $DiagTag -match '^obs:recording_paused(?:[,;]|$)') {
+                    return [pscustomobject]@{ Id = ''; Label = '' }
+                }
                 if ($_ -eq 'no_active_recording' -and $null -ne $state.GetFirefliesDiagFn) {
                     $ffDiag = & $state.GetFirefliesDiagFn -Force:$false
                     if ($null -ne $ffDiag -and [string]$ffDiag.Level -eq 'ok') {
@@ -5376,7 +5396,7 @@ public static class FfStdoutWakeup {
                     return
                 }
                 $escapedUia = $uiaCommon.Replace("'", "''")
-                $openScript = "`$ErrorActionPreference='Stop'; . '$escapedUia'; `$r = Invoke-FfOpenLiveSurface -ProcessIds @(Get-FfProcessIds); if (-not `$r.ok) { exit 2 }"
+                $openScript = "`$ErrorActionPreference='Stop'; . '$escapedUia'; `$r = Invoke-FfOpenLiveSurface -ProcessIds @(Get-FfProcessIds) -TimeoutMs 4500; if (-not `$r.ok) { if (`$r.code -eq 'recording_paused') { exit 3 }; exit 2 }"
                 $b64Open = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($openScript))
                 try {
                     $psiOpen = New-Object Diagnostics.ProcessStartInfo
@@ -5415,8 +5435,10 @@ public static class FfStdoutWakeup {
                             if ($hadOpenCard -and $null -ne $fxNoticeRef -and (& $fxNoticeRef.IsShown)) {
                                 & $fxPresentRef 'FF Assistant' 'Otwarto panel Live w Fireflies. Kliknij ponownie „Pobierz aktualny fragment” lub wyślij polecenie.' 'Fireflies Desktop' $false $false $false ($fxStRef.LastCommandId) $fxStRef.HasCapturedContext $false @() @() '' ''
                             }
+                        } elseif ($ec -eq 3) {
+                            $fxLblSt.Text = 'Nagranie w Fireflies jest wstrzymane — kliknij „Resume” w Fireflies.'
                         } else {
-                            $fxLblSt.Text = 'Nie udało się automatycznie otworzyć panelu Live — kliknij „View Notes” w Fireflies.'
+                            $fxLblSt.Text = 'Nie udało się automatycznie otworzyć panelu Live — kliknij „Open Fireflies” / „View Notes” w Fireflies.'
                         }
                         if ($null -ne $fxStRef.SyncWpfMainFn) { & $fxStRef.SyncWpfMainFn }
                     }.GetNewClosure())
@@ -5805,6 +5827,7 @@ public static class FfStdoutWakeup {
                 param([bool]$checked)
                 if ($fTechnical) { $fFast.Checked = $false; $fStatus.Text = 'Odbiór P0 wymaga podglądu.'; return }
                 if (-not $checked) { $fState.FastModeConsented = $false }
+                elseif ($fDesktopMode -eq 'Live') { $fState.FastModeConsented = $true }
                 if ($fIsDesktop -and $fFast.Checked -ne $checked) { $fFast.Checked = $checked }
             }.GetNewClosure()) -OnSlice ({
                 param([int]$selStart, [int]$selLen)

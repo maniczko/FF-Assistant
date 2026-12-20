@@ -98,7 +98,7 @@ function deferred() {
  */
 export function createRecoverableReader({spawnWorker, spawnRestorer, journal, validate,
   timeoutMs = 15000, graceMs = 3000, restoreTimeoutMs = 8000, verifyTimeoutMs = 5000,
-  preserveUnrestored = false, allowClipboard = false, newOp = () => randomBytes(16).toString('hex'), now = () => Date.now()} = {}) {
+  preserveUnrestored = false, allowClipboard = false, onTelemetry = null, newOp = () => randomBytes(16).toString('hex'), now = () => Date.now()} = {}) {
   if (typeof spawnWorker !== 'function' || typeof spawnRestorer !== 'function' || !journal || typeof validate !== 'function') {
     throw Error('invalid_reader_configuration');
   }
@@ -271,6 +271,18 @@ export function createRecoverableReader({spawnWorker, spawnRestorer, journal, va
         const result = await settle(j, primary, workerResult);
         if (startDiag) result.diag = startDiag;
         if (job === j) job = null;
+        if (typeof onTelemetry === 'function') {
+          try {
+            onTelemetry({
+              kind: 'capture',
+              ok: Boolean(result?.ok),
+              code: result?.code ?? null,
+              diag: result?.diag ?? null,
+              timing: result?.timing ?? null,
+              meta: workerResult?.meta ?? null
+            });
+          } catch { /* diagnostics must never fail capture */ }
+        }
         done.resolve();
         resolve(result);
       };
@@ -389,6 +401,11 @@ export function createRecoverableReader({spawnWorker, spawnRestorer, journal, va
         clearTimeout(timer);
         signal?.removeEventListener('abort', onAbort);
         if (job === j) job = null;
+        if (typeof onTelemetry === 'function') {
+          try {
+            onTelemetry({ kind: 'verify', ok: Boolean(result?.ok), code: result?.code ?? null });
+          } catch { /* diagnostics must never fail verify */ }
+        }
         done.resolve();
         resolve(result);
       };

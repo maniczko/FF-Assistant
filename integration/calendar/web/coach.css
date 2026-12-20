@@ -481,7 +481,7 @@ details:not([open]) .sd-summary {
 .score-mid { color: var(--warn); }
 .score-low { color: var(--bad); }
 /* FF-255: reading score prompter */
-.score-line { font-size: 1.15rem; line-height: 2; margin: 0 0 8px; }
+.score-line { font-size: 20px; line-height: 1.5; margin: 0 0 8px; }
 .score-mark { color: var(--accent, #2563eb); font-weight: 700; }
 
 .nav-link {

@@ -8,12 +8,14 @@ try {
         [Console]::Out.WriteLine('{"ok":false,"code":"fireflies_not_running"}')
         exit 0
     }
-    $res = Invoke-FfOpenLiveSurface -ProcessIds $ids -TimeoutMs 4000
+    $res = Invoke-FfOpenLiveSurface -ProcessIds $ids -TimeoutMs 4500
     $payload = [ordered]@{
         ok = [bool]$res.ok
         code = $(if ($res.code) { [string]$res.code } else { $null })
-    } | ConvertTo-Json -Compress
-    [Console]::Out.WriteLine($payload)
+    }
+    if ($null -ne $res.meta) { $payload.meta = $res.meta }
+    $json = $payload | ConvertTo-Json -Compress -Depth 6
+    [Console]::Out.WriteLine($json)
 } catch {
     [Console]::Out.WriteLine('{"ok":false,"code":"open_failed"}')
 }
