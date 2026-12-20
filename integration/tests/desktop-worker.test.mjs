@@ -714,6 +714,85 @@ test('manual request auto-opens Fireflies Live pill on obs:live_panel_closed whi
   assert.equal(failErr?.diag, 'obs:live_panel_closed,windows=2');
 });
 
+test('captureWithAutoOpen handles docked Open Fireflies pill (dock=open_fireflies) for manual requests only', async () => {
+  const dockDiag = 'obs:live_panel_closed,dock=open_fireflies,sz=1434x153,w=1,b=2,sr=0,n=0,t=0';
+
+  const sessionManual = new DesktopSession();
+  const manualEvents = [];
+  let manualAttempt = 0;
+  let manualOpenCalls = 0;
+  const desktopManual = createDesktopRequests({
+    reader: {
+      async capture({ onCaptured } = {}) {
+        manualAttempt++;
+        if (manualAttempt === 1) {
+          return { ok: false, code: 'no_active_recording', diag: dockDiag };
+        }
+        const frame = {
+          ok: true,
+          sourceId: 'rec-dock-open',
+          capturedAt: Date.now(),
+          text: 'Potwierdzam uruchomienie Live Assist z dokowanej pastylki.',
+          diag: 'v2:ok,root=live',
+          notices: []
+        };
+        onCaptured?.(frame);
+        return frame;
+      },
+      async openLiveSurface() {
+        manualOpenCalls++;
+        return { ok: true, code: null };
+      },
+      async stop() {}
+    },
+    session: sessionManual,
+    service: new ManualHintService({
+      session: sessionManual,
+      enabled: true,
+      cooldownMs: 0,
+      generate: async ({ context }) => `Odpowiedz: ${context}`
+    }),
+    emit: ev => manualEvents.push(ev)
+  });
+
+  await desktopManual.run('answer-short', '1'.repeat(32), { fast: true, automatic: false });
+  assert.equal(manualOpenCalls, 1);
+  assert.equal(manualAttempt, 2);
+  const ready = manualEvents.find(e => e.type === 'hint.ready');
+  assert.ok(ready);
+  assert.match(ready.latency?.diag || '', /auto_open_live=1/);
+
+  const sessionAuto = new DesktopSession();
+  const autoEvents = [];
+  let autoOpenCalls = 0;
+  const desktopAuto = createDesktopRequests({
+    reader: {
+      async capture() {
+        return { ok: false, code: 'no_active_recording', diag: dockDiag };
+      },
+      async openLiveSurface() {
+        autoOpenCalls++;
+        return { ok: true, code: null };
+      },
+      async stop() {}
+    },
+    session: sessionAuto,
+    service: new ManualHintService({
+      session: sessionAuto,
+      enabled: true,
+      cooldownMs: 0,
+      generate: async () => 'unused'
+    }),
+    emit: ev => autoEvents.push(ev)
+  });
+
+  await desktopAuto.run('suggest-questions', '2'.repeat(32), { fast: true, automatic: true });
+  assert.equal(autoOpenCalls, 0);
+  const autoErr = autoEvents.find(e => e.type === 'desktop.error');
+  assert.equal(autoErr?.code, 'no_active_recording');
+  assert.equal(autoErr?.diag, dockDiag);
+});
+
 test('createDesktopReader.openLiveSurface spawns Open-FirefliesLiveSurface.ps1 without secrets and handles abort', async () => {
   let seenArgs = null;
   let seenEnv = null;
