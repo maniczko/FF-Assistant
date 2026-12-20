@@ -141,7 +141,14 @@ export function createPersistentHttpsTransport({
   }
 
   function fetchFn(url, init = {}) {
-    return new Promise((resolve, reject) => {
+    const parsed = new URL(url);
+    const bodyStr = typeof init.body === 'string' ? init.body : '';
+    const baseHeaders = { ...(init.headers || {}), Connection: 'keep-alive' };
+    if (bodyStr && !baseHeaders['Content-Length'] && !baseHeaders['content-length']) {
+      baseHeaders['Content-Length'] = String(Buffer.byteLength(bodyStr, 'utf8'));
+    }
+
+    const sendOnce = allowReusedRetry => new Promise((resolve, reject) => {
       if (closed) { reject(Error('openai_request_failed')); return; }
       evictStaleSockets();
       const signal = init.signal;
@@ -151,12 +158,7 @@ export function createPersistentHttpsTransport({
         reject(abortErr);
         return;
       }
-      const parsed = new URL(url);
-      const bodyStr = typeof init.body === 'string' ? init.body : '';
-      const headers = { ...(init.headers || {}), Connection: 'keep-alive' };
-      if (bodyStr && !headers['Content-Length'] && !headers['content-length']) {
-        headers['Content-Length'] = String(Buffer.byteLength(bodyStr, 'utf8'));
-      }
+      const headers = { ...baseHeaders };
       let settled = false;
       const req = httpsImpl.request({
         protocol: parsed.protocol,
@@ -229,6 +231,11 @@ export function createPersistentHttpsTransport({
         signal?.removeEventListener('abort', onAbort);
         if (settled) return;
         settled = true;
+        if (allowReusedRetry && req.reusedSocket && !signal?.aborted &&
+            (err?.code === 'ECONNRESET' || err?.code === 'EPIPE' || err?.code === 'ERR_STREAM_PREMATURE_CLOSE')) {
+          sendOnce(false).then(resolve, reject);
+          return;
+        }
         reject(err);
       });
       req.on('response', () => {
@@ -237,6 +244,8 @@ export function createPersistentHttpsTransport({
       if (bodyStr) req.write(bodyStr, 'utf8');
       req.end();
     });
+
+    return sendOnce(true);
   }
 
   function hasFreeKeepAliveSocket(maxIdleAgeMs = null) {
@@ -536,11 +545,22 @@ async function readSseResponse(response, { signal, timeoutSignal, userSignal, id
       const delta = evt.delta;
       if (typeof delta !== 'string' || !delta) return false;
       if (delta.includes('\0')) throw Error('invalid_answer');
-      accText += delta;
-      if (accText.length > maxTextChars) {
+      if (accText.length + delta.length > maxTextChars) {
+        if (accText.length >= 100) {
+          const room = maxTextChars - accText.length;
+          if (room > 0) {
+            const clipped = delta.slice(0, room);
+            accText += clipped;
+            if (typeof onDelta === 'function' && clipped) onDelta({ delta: clipped, text: accText });
+          }
+          completedResp = { usage: null };
+          completedSeen = true;
+          return true;
+        }
         idleController.abort();
         throw Error('oversized_response');
       }
+      accText += delta;
       if (firstTokenMs === null) {
         firstTokenMs = performance.now() - reqStarted;
         if (timings && typeof timings === 'object') timings.ttft_ms = firstTokenMs;
@@ -548,14 +568,23 @@ async function readSseResponse(response, { signal, timeoutSignal, userSignal, id
       if (typeof onDelta === 'function') onDelta({ delta, text: accText });
       return false;
     }
-    if (evtType === 'response.completed' || evtType === 'response.done') {
+    if (evtType === 'response.completed' || evtType === 'response.done' || evtType === 'response.incomplete') {
       const resp = evt.response ?? evt;
-      if (resp?.status && resp.status !== 'completed') throw Error('incomplete_response');
+      const reason = String(resp?.incomplete_details?.reason || '');
+      const statusVal = String(resp?.status || (evtType === 'response.incomplete' ? 'incomplete' : ''));
+      if (statusVal && statusVal !== 'completed') {
+        const partial = (outputText(resp) || accText).trim();
+        if (reason === 'max_output_tokens' && partial.length > 0) {
+          completedResp = resp;
+          completedSeen = true;
+          return true;
+        }
+        throw Error('incomplete_response');
+      }
       completedResp = resp;
       completedSeen = true;
       return true;
     }
-    if (evtType === 'response.incomplete') throw Error('incomplete_response');
     if (evtType === 'response.failed' || evtType === 'error') {
       throw Error(mapSseFailureCode(evt));
     }
@@ -601,6 +630,9 @@ async function readSseResponse(response, { signal, timeoutSignal, userSignal, id
     return { answer: (outputText(completedResp) || accText).trim(), usage: completedResp?.usage ?? null };
   } catch (err) {
     if (!completedSeen && (idleTimedOut || (timeoutSignal?.aborted && !userSignal?.aborted))) throw Error('openai_timeout');
+    if (accText.length > 0 && err && typeof err === 'object' && !Object.isFrozen(err)) {
+      err.streamedChars = accText.length;
+    }
     throw err;
   } finally {
     if (idleTimer) clearTimeout(idleTimer);
@@ -793,7 +825,9 @@ export function createOpenAIHintGenerator({apiKey, model='gpt-5.4-mini', fetchIm
     if (!response?.ok) {
       if (response?.status === 401 || response?.status === 403) throw Error('openai_unauthorized');
       if (response?.status === 429) throw Error(await rateLimitErrorCode(response));
-      throw Error('openai_request_failed');
+      const reqErr = Error('openai_request_failed');
+      reqErr.status = Number.isInteger(response?.status) ? response.status : 0;
+      throw reqErr;
     }
     const contentType = String(response.headers?.get?.('content-type') || '');
     let answer = '';
@@ -880,7 +914,9 @@ export function createOpenAIHintGenerator({apiKey, model='gpt-5.4-mini', fetchIm
     if (!res?.ok) {
       if (res?.status === 401 || res?.status === 403) throw Error('openai_unauthorized');
       if (res?.status === 429) throw Error(await rateLimitErrorCode(res));
-      throw Error('openai_request_failed');
+      const reqErr = Error('openai_request_failed');
+      reqErr.status = Number.isInteger(res?.status) ? res.status : 0;
+      throw reqErr;
     }
     let payload;
     try { payload = await res.text(); }
