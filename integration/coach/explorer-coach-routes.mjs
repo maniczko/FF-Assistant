@@ -853,6 +853,9 @@ export function createCoachApiHandler({
         pendingBatchJobs: orchestrator && typeof orchestrator.listQueuedBatchJobs === 'function'
           ? orchestrator.listQueuedBatchJobs({ profileId })
           : [],
+        interruptedJobs: orchestrator && typeof orchestrator.listInterruptedJobs === 'function'
+          ? orchestrator.listInterruptedJobs({ profileId })
+          : [],
         coachSettings: {
           customAudioDirs: settings.customAudioDirs,
           detectedAudioDirs: resolvedDirs,
@@ -1260,6 +1263,17 @@ export function createCoachApiHandler({
           ? orchestrator.listQueuedBatchJobs({ profileId })
           : []
       };
+    }
+
+    if (action === 'resume_coach_job' || action === 'discard_coach_job') {
+      if (!orchestrator) throw Error('orchestrator_not_attached');
+      const jobId = String(args.jobId || '').trim();
+      if (!orchestrator.listInterruptedJobs({ profileId }).some(j => j.jobId === jobId)) throw Error('interrupted_job_not_found');
+      if (action === 'discard_coach_job') {
+        orchestrator.discardJob({ jobId });
+        return { ok: true };
+      }
+      return { ok: true, result: await orchestrator.resumeJob({ jobId }) };
     }
 
     if (action === 'poll_coach_batch') {

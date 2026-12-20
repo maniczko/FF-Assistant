@@ -157,11 +157,18 @@ export class CoachProfileVault {
     return { deletedCount };
   }
 
+  deleteEncryptedRecord({ profileId, kind = 'reports', recordId }) {
+    const norm = normalizeProfileId(profileId);
+    if (!norm) throw Error(`invalid_profile:${profileId}`);
+    const safeFile = `${String(recordId).replace(/[^a-zA-Z0-9._-]/g, '_')}.enc.json`;
+    fs.rmSync(path.join(this._profileDir(norm), kind, safeFile), { force: true });
+  }
+
   deleteMeetingData({ profileId, meetingId }) {
     const norm = normalizeProfileId(profileId);
     if (!norm) throw Error(`invalid_profile:${profileId}`);
     let removed = 0;
-    for (const kind of ['reports', 'transcripts', 'audio']) {
+    for (const kind of ['reports', 'transcripts', 'audio', 'jobs']) {
       const dir = path.join(this._profileDir(norm), kind);
       if (!fs.existsSync(dir)) continue;
       const prefix = String(meetingId).replace(/[^a-zA-Z0-9._-]/g, '_');
