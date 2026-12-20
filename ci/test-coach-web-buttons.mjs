@@ -53,24 +53,41 @@ try {
   });
 
   const coachUrl = baseUrl.replace('/#', '/coach-ui#');
-  const cdpPort = 9340 + Math.floor(Math.random() * 500);
   edgeProc = spawn(edgePath, [
     '--headless=new',
     '--disable-gpu',
     '--window-size=1280,720',
-    `--remote-debugging-port=${cdpPort}`,
+    '--remote-debugging-port=0',
     `--user-data-dir=${userDataDir}`,
     coachUrl,
   ], { stdio: 'ignore' });
 
   let targets = [];
+  let cdpPort = null;
   const cdpDeadline = Date.now() + 10000;
   while (Date.now() < cdpDeadline) {
     try {
+      if (!cdpPort) {
+        const activePortPath = path.join(userDataDir, 'DevToolsActivePort');
+        if (fs.existsSync(activePortPath)) {
+          const port = Number(fs.readFileSync(activePortPath, 'utf8').split(/\r?\n/, 1)[0]);
+          if (Number.isInteger(port) && port > 0 && port <= 65535) cdpPort = port;
+        }
+      }
+      if (!cdpPort) {
+        await new Promise((r) => setTimeout(r, 200));
+        continue;
+      }
       const res = await fetch(`http://127.0.0.1:${cdpPort}/json/list`);
       if (res.ok) {
         const list = await res.json();
-        const hit = list.find((item) => item.type === 'page' && String(item.url || '').includes('127.0.0.1'));
+        const expected = new URL(coachUrl);
+        const hit = list.find((item) => {
+          try {
+            const actual = new URL(item.url);
+            return item.type === 'page' && actual.origin === expected.origin && actual.pathname === expected.pathname;
+          } catch { return false; }
+        });
         if (hit?.webSocketDebuggerUrl) {
           targets = [hit];
           break;
@@ -131,6 +148,8 @@ try {
     if (cnt >= 11) break;
     await new Promise((r) => setTimeout(r, 120));
   }
+  const navState = await evalJs(`({ count: document.querySelectorAll('#coachNav [data-view]').length, path: location.pathname, readyState: document.readyState, title: document.title })`);
+  assert.ok(navState.count >= 11, `Coach navigation did not become ready: ${JSON.stringify(navState)}; exceptions=${exceptions.length}, consoleErrors=${consoleErrors.length}`);
   // The target can be attached while Edge's first load is still committing, and the emulation set
   // above is then sometimes lost; make sure the page sees motion allowed before checking fades.
   const motionDeadline = Date.now() + 3000;

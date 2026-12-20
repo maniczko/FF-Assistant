@@ -278,6 +278,11 @@ test('Voice Coach MP3 WMF fallback & zero-cost analyze_ab_practice route compare
   const recId = vault.listProfileRecordIds({ profileId: 'prywatne', kind: 'reports' })[0];
   assert.ok(recId, 'Saved report recordId exists in Vault');
   const stored = vault.readEncryptedRecord({ profileId: 'prywatne', kind: 'reports', recordId: recId });
+  assert.equal(stored.report.analysisProvider, 'mock_offline');
+  assert.equal(stored.report.voiceCoach.objectiveMeasurements.paceWpm, null);
+  assert.equal(stored.report.voiceCoach.objectiveMeasurements.pitchMeanHz, null);
+  assert.equal(stored.report.voiceCoach.subjectiveObservations.dictionScore, null);
+  assert.equal(stored.report.voiceCoach.subjectiveObservations.intonationScore, null);
   assert.ok(stored.report.voiceCoach.objectiveMeasurements.pitchStdDevHz > 20, 'MP3 transcoded via mediaConvertFn yields real F0 modulation metrics');
 
   const practiceWav = path.join(dir, 'practice-b.wav');
@@ -290,6 +295,7 @@ test('Voice Coach MP3 WMF fallback & zero-cost analyze_ab_practice route compare
     wavPath: practiceWav
   });
   assert.equal(abRes.ok, true);
+  assert.match(abRes.comparisonWarning, /Warunki i źródła/);
   assert.ok(abRes.practice.pitchMeanHz > 100);
   assert.ok(abRes.comparison && abRes.comparison.deltas);
 });
