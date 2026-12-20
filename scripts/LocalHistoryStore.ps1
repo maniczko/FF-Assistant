@@ -125,7 +125,8 @@ function global:Get-FfLocalHistoryEntriesCore {
         $plainBytes = [System.Security.Cryptography.ProtectedData]::Unprotect($cipher, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)
         $json = [Text.Encoding]::UTF8.GetString($plainBytes)
         [Array]::Clear($plainBytes, 0, $plainBytes.Length)
-        $parsed = @(ConvertFrom-Json -InputObject $json -ErrorAction Stop)
+        $parsed = ConvertFrom-Json -InputObject $json -ErrorAction Stop
+        $parsed = @($parsed)
         $kept = @(Select-FfRetainedHistoryEntries -Entries $parsed -RetentionDays $settings.RetentionDays -NowUtc $NowUtc)
         if ($kept.Count -ne $parsed.Count) {
             $updatedJson = ConvertTo-Json -InputObject @($kept) -Depth 4
