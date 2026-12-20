@@ -3137,7 +3137,7 @@ function global:Show-FfWpfQualityDashboardDialog {
     $histTb = $win.FindName('QdHistoryInfo')
     $closeBtn = $win.FindName('QdCloseBtn')
 
-    $histLabelOn = 'Historia DPAPI: wl' + [char]0x0105 + 'czona (retencja ' + $LocalHistoryRetentionDays + ' dni)'
+    $histLabelOn = 'Historia lokalna: w' + [char]0x0142 + [char]0x0105 + 'czona (' + $LocalHistoryRetentionDays + ' dni; starsze wpisy usuwane przy kolejnym zapisie)'
     $histLabelOff = 'Historia lokalna: wy' + [char]0x0142 + [char]0x0105 + 'czona domy' + [char]0x015B + 'lnie'
     $histTb.Text = if ($LocalHistoryEnabled) { $histLabelOn } else { $histLabelOff }
 
