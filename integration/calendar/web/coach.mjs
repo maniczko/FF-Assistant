@@ -475,6 +475,8 @@ function formatCoachError(raw) {
     gdrive_rate_limited: 'Google Drive chwilowo ograniczył zapytania — spróbuj za chwilę.',
     audio_processing_failed: 'Nie udało się przekonwertować pliku audio (WMF/WAV). Sprawdź plik lub użyj trybu „Tylko tekst”.',
     speaker_specific_audio_required: 'Nagranie zawiera kilka osób. Przed analizą wybierz i wyodrębnij głos właściwego mówcy albo użyj trybu „Tylko tekst”.',
+    speaker_selection_required: 'Wybierz swoją etykietę mówcy w bibliotece nagrań przed uruchomieniem raportu.',
+    speaker_selection_invalid: 'Wybranej etykiety mówcy nie znaleziono w transkrypcji. Odśwież listę i wybierz ponownie.',
     speaker_overlap_requires_manual_review: 'Wypowiedzi mówców nakładają się. Wybierz inny fragment lub użyj trybu „Tylko tekst”.',
     fireflies_key_missing: 'Brak klucza API Fireflies Pro — uzupełnij go w głównym oknie FF Assistant.',
     fireflies_transcript_not_found: 'Nie znaleziono wybranej transkrypcji w Fireflies Pro.',
@@ -2309,8 +2311,11 @@ function renderAudioLibrary(data, body) {
         const srcTag = s.driveMp3 ? ` · MP3 z Drive (${s.driveMp3.sizeMiB} MB)` : ' · Tylko tekst (Fireflies)';
         pickedTitle.textContent = `WYBRANO: ${s.title} (${s.durationMinutes} min, ${s.sentenceCount} zdań${srcTag})`;
         spkPicker.replaceChildren();
-        const entries = Object.entries(s.speakerSeconds || {});
-        for (const [name, sec] of (entries.length ? entries : [['Speaker 1', s.durationMinutes * 60]])) {
+        const promptOption = el('option', 'Wybierz swoją etykietę mówcy');
+        promptOption.value = ''; promptOption.disabled = true; promptOption.selected = true;
+        spkPicker.append(promptOption);
+        const entries = Object.entries(s.speakerSeconds || {}).filter(([name]) => name.trim() && name.trim().toLowerCase() !== 'unknown');
+        for (const [name, sec] of entries) {
           const o = el('option', `${name} (${(sec / 60).toFixed(1)} min)`);
           o.value = name;
           spkPicker.append(o);
@@ -2354,6 +2359,11 @@ function renderAudioLibrary(data, body) {
 
   ffEstBtn.onclick = async () => {
     if (!pickedSession) return;
+    if (!spkPicker.value) {
+      ffEstBox.className = 'quote-box status-error';
+      ffEstBox.textContent = 'Wybierz swoją etykietę mówcy przed oszacowaniem kosztu.';
+      return;
+    }
     const spkSec = pickedSession.speakerSeconds?.[spkPicker.value] || (pickedSession.durationMinutes * 60 * 0.35);
     const hasAudio = Boolean(pickedSession.driveMp3) && modePicker.value !== 'text_only';
     try {
@@ -2376,6 +2386,11 @@ function renderAudioLibrary(data, body) {
 
   ffRunBtn.onclick = async () => {
     if (!pickedSession) return;
+    if (!spkPicker.value) {
+      ffEstBox.className = 'quote-box status-error';
+      ffEstBox.textContent = 'Wybierz swoją etykietę mówcy. Jeśli nie ma etykiet, analiza osobista jest wstrzymana.';
+      return;
+    }
     ffRunBtn.disabled = true;
     ffEstBtn.disabled = true;
     const origLabel = ffRunBtn.textContent;
@@ -2397,7 +2412,8 @@ function renderAudioLibrary(data, body) {
         profileId: $('profileSelect').value,
         transcriptId: pickedSession.id,
         driveFileId: pickedSession.driveMp3?.id || null,
-        userSpeaker: spkPicker.value || 'Speaker 1',
+        userSpeaker: spkPicker.value,
+        speakerConfirmed: true,
         mode: modePicker.value === 'text_only' ? 'text_only' : 'auto',
         executionMode: ffExecPicker.value === 'batch' ? 'batch' : 'sync',
         recordingConsent: ffRecChk.checked,
@@ -2421,7 +2437,7 @@ function renderAudioLibrary(data, body) {
         }
         void loadView('dashboard');
       } else {
-        const why = res.result?.reason || res.result?.status || 'nieznany_powód';
+        const why = res.reason || res.result?.reason || res.result?.status || 'nieznany_powód';
         const hint = why === 'recording_consent_required' || why === 'cloud_ai_authorization_required'
           ? 'Zaznacz oba checkboxy zgód powyżej i uruchom ponownie.'
           : formatCoachError(why);
@@ -3470,7 +3486,7 @@ $('streamDeckGrid').addEventListener('click', async evt => {
       const extra = res.status ? ` (${res.status})` : '';
       showToast(`Stream Deck: ${btn.dataset.sd}${extra}`);
     } else {
-      showToast(`Stream Deck wstrzymany: ${res.reason || 'wymagana zgoda w Settings'}`);
+      showToast(`Stream Deck wstrzymany: ${formatCoachError(res.reason || 'wymagana zgoda w Settings')}`);
     }
     if (res.routedView) await loadView(res.routedView);
   } catch (err) {

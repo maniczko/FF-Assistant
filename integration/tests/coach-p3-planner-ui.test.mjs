@@ -406,6 +406,7 @@ test('FF-220 / FF-236 / FF-213: pairs Fireflies + Drive timestamps, slices Speak
       transcriptId: 'ff-dec09',
       driveFileId: 'drv-1',
       userSpeaker: 'Speaker 1',
+      speakerConfirmed: true,
       recordingConsent: true,
       cloudAiAuthorized: true
     });

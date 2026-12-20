@@ -1184,8 +1184,15 @@ export function createCoachApiHandler({
       const transcriptId = String(args.transcriptId || '').trim();
       if (!transcriptId) throw Error('fireflies_transcript_id_required');
       if (!ffKey) throw Error('fireflies_key_missing');
+      const selectedSpeaker = String(args.userSpeaker || '').trim();
+      if (args.speakerConfirmed !== true || !selectedSpeaker || selectedSpeaker.toLowerCase() === 'unknown') {
+        return { ok: false, reason: 'speaker_selection_required' };
+      }
 
       const detail = await fetchFirefliesTranscriptDetail({ transcriptId, apiKey: ffKey, fetchImpl });
+      const speakerExists = detail.sentences.some(s =>
+        String(s?.speaker_name || '').trim().toLowerCase() === selectedSpeaker.toLowerCase());
+      if (!speakerExists) return { ok: false, reason: 'speaker_selection_invalid' };
       const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ff-coach-ui-run-'));
       let audioFilePath = null;
       let slicedDurationMin = null;
@@ -1212,7 +1219,7 @@ export function createCoachApiHandler({
               wavPath,
               outWavPath: spkWavPath,
               sentences: detail.sentences,
-              userSpeaker: String(args.userSpeaker || 'Speaker 1')
+              userSpeaker: selectedSpeaker
             });
             audioFilePath = sliced.outWavPath;
             slicedDurationMin = Number((sliced.slicedDurationMs / 60_000).toFixed(2));
@@ -1244,7 +1251,7 @@ export function createCoachApiHandler({
           audioFilePath,
           spanMappings,
           transcriptText: detail.transcriptText,
-          userSpeaker: String(args.userSpeaker || 'Speaker 1'),
+          userSpeaker: selectedSpeaker,
           language: args.language === 'en' ? 'en' : 'pl',
           mode: audioFilePath ? 'audio_plus_transcript' : 'text_only',
           executionMode: args.executionMode === 'batch' ? 'batch' : 'sync'
@@ -1477,12 +1484,17 @@ export function createCoachApiHandler({
             routedView: 'audio_library'
           };
         }
+        if (args.speakerConfirmed !== true || !String(args.userSpeaker || '').trim()) {
+          return { ok: false, streamDeckAction: sdAction, reason: 'speaker_selection_required',
+            candidateSession: candidate, routedView: 'audio_library' };
+        }
         return handleCoachRequest({
           action: 'analyze_fireflies_session',
           profileId,
           transcriptId: candidate.id,
           driveFileId: candidate.driveMp3?.id || null,
-          userSpeaker: String(args.userSpeaker || Object.keys(candidate.speakerSeconds || {})[0] || 'Speaker 1'),
+          userSpeaker: String(args.userSpeaker),
+          speakerConfirmed: true,
           recordingConsent: true,
           cloudAiAuthorized: true,
           mode: candidate.driveMp3 ? 'audio_plus_transcript' : 'text_only'
