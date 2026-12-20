@@ -163,7 +163,7 @@ export const COMMANDS = Object.freeze({
     language: 'fr',
     style: 'plain',
     dualOutput: false,
-    maxOutputTokens: 900,
+    maxOutputTokens: 1500,
     maxAnswerChars: 3500,
     maxContextChars: 10000
   }),

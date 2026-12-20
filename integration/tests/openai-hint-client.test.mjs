@@ -744,4 +744,68 @@ test('Pakiet 1A: prewarm refreshes idle sockets >=25s, completedSeen beats idle 
     fetchImpl: async () => fakeResponse('a'.repeat(3600))
   });
   await assert.rejects(() => cappedFn({ context: 'Long English sentence', commandId: 'translate-fr', wantDual: true }), /invalid_answer/);
+
+  // Streaming response.incomplete with reason=max_output_tokens preserves already streamed text cleanly
+  const maxTokSse = createOpenAIHintGenerator({
+    apiKey: 'test-key',
+    returnUsage: true,
+    fetchImpl: async () => sseResponseFromChunks([
+      'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"Bonjour, voici la traduction."}\n\n',
+      'event: response.incomplete\ndata: {"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":50,"output_tokens":900}}}\n\n'
+    ])
+  });
+  const maxTokRes = await maxTokSse({ context: 'Czesc', commandId: 'translate-fr', wantDual: true, onDelta: () => {} });
+  assert.equal(maxTokRes.text, 'Bonjour, voici la traduction.');
+  assert.deepEqual(maxTokRes.usage, { input_tokens: 50, output_tokens: 900 });
+
+  // Streaming past maxAnswerChars on translate-fr preserves up to 3500 chars instead of dropping the answer
+  const longStreamSse = createOpenAIHintGenerator({
+    apiKey: 'test-key',
+    dualOutput: true,
+    fetchImpl: async () => sseResponseFromChunks([
+      'event: response.output_text.delta\ndata: ' + JSON.stringify({ delta: 'B'.repeat(200) }) + '\n\n',
+      'event: response.output_text.delta\ndata: ' + JSON.stringify({ delta: 'C'.repeat(3400) }) + '\n\n'
+    ])
+  });
+  const longStreamRes = await longStreamSse({ context: 'Long dialogue', commandId: 'translate-fr', wantDual: true, onDelta: () => {} });
+  assert.equal(longStreamRes.text.length, 3500);
+
+  // Reused keep-alive socket ECONNRESET before headers retries once on a fresh socket
+  let reqAttempts = 0;
+  const retryAgent = new EventEmitter();
+  retryAgent.freeSockets = {};
+  retryAgent.destroy = () => {};
+  const retryTransport = createPersistentHttpsTransport({
+    agent: retryAgent,
+    httpsImpl: {
+      request: (_opts, cb) => {
+        reqAttempts++;
+        const req = new EventEmitter();
+        req.reusedSocket = reqAttempts === 1;
+        req.destroy = () => {};
+        req.write = () => {};
+        req.end = () => {
+          queueMicrotask(() => {
+            if (reqAttempts === 1) {
+              const e = Error('socket hang up');
+              e.code = 'ECONNRESET';
+              req.emit('error', e);
+            } else {
+              const res = new EventEmitter();
+              res.statusCode = 200;
+              res.headers = { 'content-type': 'application/json' };
+              cb(res);
+              res.emit('data', Buffer.from(JSON.stringify({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: 'OK' }] }] })));
+              res.emit('end');
+            }
+          });
+        };
+        return req;
+      }
+    }
+  });
+  const retryRes = await retryTransport.fetchFn('https://api.openai.com/v1/responses', { method: 'POST', body: '{}' });
+  assert.equal(reqAttempts, 2);
+  assert.equal(retryRes.ok, true);
+  retryTransport.close();
 });

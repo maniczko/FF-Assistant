@@ -175,6 +175,43 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     return { meetingTitle, attendees };
   }
 
+  function recordAiErrorDiag(code, latencyObj, cleanDiag, startedAt) {
+    if (!code || !/^ai_|^command_failed$/.test(code)) return;
+    try {
+      reader?.writeDiag?.({
+        kind: 'ai_error',
+        ok: false,
+        code,
+        diag: typeof latencyObj?.ai_diag === 'string' && latencyObj.ai_diag ? latencyObj.ai_diag : (cleanDiag || undefined),
+        timing: {
+          api_attempts: Number.isInteger(latencyObj?.api_attempts) ? latencyObj.api_attempts : 0,
+          capture_ms: Math.round((latencyObj?.capture_ms || 0) * 100) / 100,
+          generation_ms: typeof latencyObj?.generation_ms === 'number' ? Math.round(latencyObj.generation_ms * 100) / 100 : 0,
+          headers_ms: typeof latencyObj?.headers_ms === 'number' ? Math.round(latencyObj.headers_ms * 100) / 100 : 0,
+          ttft_ms: typeof latencyObj?.ttft_ms === 'number' ? Math.round(latencyObj.ttft_ms * 100) / 100 : 0,
+          worker_ms: Math.round((performance.now() - startedAt) * 100) / 100,
+          ...(Number.isInteger(latencyObj?.streamed_chars) ? { streamed_chars: latencyObj.streamed_chars } : {})
+        }
+      });
+    } catch {}
+  }
+
+  function createErrorEmitter(operationId, latencyObj, startedAt, includeReusable = false) {
+    return (code, jobId, diag) => {
+      const cleanDiag = safeDiag(diag);
+      recordAiErrorDiag(code, latencyObj, cleanDiag, startedAt);
+      emit({
+        type: 'desktop.error',
+        operationId,
+        code,
+        jobId,
+        ...(includeReusable ? { reusableContext: Boolean(lastCaptured) } : {}),
+        ...(cleanDiag ? { diag: cleanDiag } : {}),
+        latency: { ...latencyObj, operationId, worker_ms: performance.now() - startedAt }
+      });
+    };
+  }
+
   async function resolvePrecomputedNotion({
     operationId,
     transcriptText = '',
@@ -317,10 +354,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     const {signal} = job.controller;
     const started = performance.now();
     const latency = {started,api_attempts:0};
-    const error = (code, jobId, diag) => {
-      const cleanDiag = safeDiag(diag);
-      emit({type:'desktop.error',operationId,code,jobId,...(cleanDiag ? {diag:cleanDiag} : {}),latency:{...latency,operationId,worker_ms:performance.now()-started}});
-    };
+    const error = createErrorEmitter(operationId, latency, started, false);
     const openPreviewGate = (previewText, notices, notionMeta = null) =>
       requestPrivacyApproval({ job, signal, operationId, commandId, previewText, notices, notionMeta });
 
@@ -601,10 +635,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     const {signal} = job.controller;
     const started = performance.now();
     const latency = {started,api_attempts:0,capture_ms:0};
-    const error = (code, jobId, diag) => {
-      const cleanDiag = safeDiag(diag);
-      emit({type:'desktop.error',operationId,code,jobId,reusableContext:Boolean(lastCaptured),...(cleanDiag ? {diag:cleanDiag} : {}),latency:{...latency,operationId,worker_ms:performance.now()-started}});
-    };
+    const error = createErrorEmitter(operationId, latency, started, true);
     try {
       const cmd = resolveDesktopCommand(commandId, commandRegistry, { adHocInstruction, roleOverride, useNotion });
       if (!lastCaptured || !lastCaptured.text) return error('empty_context');
@@ -679,10 +710,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     const {signal} = job.controller;
     const started = performance.now();
     const latency = {started,api_attempts:0,capture_ms:0};
-    const error = (code, jobId, diag) => {
-      const cleanDiag = safeDiag(diag);
-      emit({type:'desktop.error',operationId,code,jobId,reusableContext:Boolean(lastCaptured),...(cleanDiag ? {diag:cleanDiag} : {}),latency:{...latency,operationId,worker_ms:performance.now()-started}});
-    };
+    const error = createErrorEmitter(operationId, latency, started, true);
     try {
       const cmd = resolveDesktopCommand(commandId, commandRegistry, { adHocInstruction, roleOverride, useNotion: true });
       if (!notionService) return error('notion_unavailable');
@@ -748,10 +776,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     const {signal} = job.controller;
     const started = performance.now();
     const latency = {started,api_attempts:0,capture_ms:0};
-    const error = (code, jobId, diag) => {
-      const cleanDiag = safeDiag(diag);
-      emit({type:'desktop.error',operationId,code,jobId,reusableContext:Boolean(lastCaptured),...(cleanDiag ? {diag:cleanDiag} : {}),latency:{...latency,operationId,worker_ms:performance.now()-started}});
-    };
+    const error = createErrorEmitter(operationId, latency, started, true);
     try {
       if (!lastExchange || !lastExchange.fullText) return error('empty_context');
       if (lastExchange.sourceKind === 'fireflies' && !demo) {
@@ -832,10 +857,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     const {signal} = job.controller;
     const started = performance.now();
     const latency = {started,api_attempts:0,capture_ms:0};
-    const error = (code, jobId, diag) => {
-      const cleanDiag = safeDiag(diag);
-      emit({type:'desktop.error',operationId,code,jobId,reusableContext:Boolean(lastCaptured),...(cleanDiag ? {diag:cleanDiag} : {}),latency:{...latency,operationId,worker_ms:performance.now()-started}});
-    };
+    const error = createErrorEmitter(operationId, latency, started, true);
     try {
       const rawText = typeof text === 'string' ? text.replace(/\0/g, '').trim() : '';
       if (!rawText) return error('empty_context');
@@ -923,10 +945,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     const {signal} = job.controller;
     const started = performance.now();
     const latency = {started,api_attempts:0,capture_ms:0};
-    const error = (code, jobId, diag) => {
-      const cleanDiag = safeDiag(diag);
-      emit({type:'desktop.error',operationId,code,jobId,reusableContext:Boolean(lastCaptured),...(cleanDiag ? {diag:cleanDiag} : {}),latency:{...latency,operationId,worker_ms:performance.now()-started}});
-    };
+    const error = createErrorEmitter(operationId, latency, started, true);
     try {
       const cleanModel = typeof modelOverride === 'string' && /^[a-zA-Z0-9._-]{3,60}$/.test(modelOverride.trim())
         ? modelOverride.trim()

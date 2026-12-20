@@ -55,7 +55,7 @@ function sanitizeMeta(meta) {
   return {pidCount, winCount, windows};
 }
 
-function createDiagWriter(logPath) {
+export function createDiagWriter(logPath) {
   const path = typeof logPath === 'string' ? logPath.trim() : '';
   if (!path) return () => {};
   let writes = 0;
@@ -195,5 +195,5 @@ export function createDesktopReader({env = process.env, spawnProcess = spawn, pr
     });
   }
 
-  return {...recoverable, openLiveSurface};
+  return {...recoverable, openLiveSurface, writeDiag};
 }
