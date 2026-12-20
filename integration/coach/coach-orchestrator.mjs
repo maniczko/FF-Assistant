@@ -963,8 +963,8 @@ export class CoachOrchestrator {
     }
 
     const rawVc = structuredClone(fetched.rawReport?.voiceCoach || {
-      status: 'evaluated',
-      subjectiveObservations: { dictionScore: 3.5, intonationScore: 3.5, sentenceEndingsQualityScore: 3.5, notes: [] }
+      status: 'not_evaluated',
+      subjectiveObservations: null
     });
     if (Array.isArray(st.spanMappings) && st.spanMappings.length && Array.isArray(rawVc?.subjectiveObservations?.notes)) {
       rawVc.subjectiveObservations.notes = remapSlicedNotesToOriginal(rawVc.subjectiveObservations.notes, st.spanMappings);
