@@ -343,3 +343,15 @@ test('Fireflies UIA discovery uses FindFirst fast-path and live-manual keeps des
   assert.match(requestsJs, /!automatic[\s\S]{0,160}obs:live_panel_closed[\s\S]{0,160}openLiveSurface/);
   assert.match(ui, /\$msg\.type -eq 'desktop\.stage'/);
 });
+
+test('Fireflies collapsed Open Fireflies dock pill reports live_panel_closed passively and expands via Open Fireflies UIA button', () => {
+  assert.match(common, /\$script:FfOpenFirefliesBtnCond\b[\s\S]{0,220}NameProperty,\s*'Open Fireflies'/);
+  assert.match(common, /\$script:FfHideRecordingBtnCond\b[\s\S]{0,180}NameProperty,\s*'Hide\. Recording continues'/);
+  assert.match(common, /function Test-FfDockedOpenFirefliesPill[\s\S]{0,360}FfOpenFirefliesBtnCond[\s\S]{0,220}FfHideRecordingBtnCond/);
+  assert.match(common, /if \(Test-FfDockedOpenFirefliesPill -Window \$window\)[\s\S]{0,220}dock=open_fireflies[\s\S]{0,250}detail = 'live_panel_closed'/);
+  assert.match(common, /function Invoke-FfOpenLiveSurface[\s\S]{0,900}Test-FfDockedOpenFirefliesPill -Window \$existing\[0\][\s\S]{0,320}\$script:FfOpenFirefliesBtnCond[\s\S]{0,320}\$openedFromDock = \$true/);
+  assert.match(common, /if \(\$openedFromDock\)[\s\S]{0,360}FindFirst\(\$script:FfScope::Descendants,\s*\$script:FfStopEnabledCond\)[\s\S]{0,180}code = 'open_failed'/);
+  assert.doesNotMatch(worker, /Invoke-FfOpenLiveSurface/);
+  assert.doesNotMatch(restorer, /Invoke-FfOpenLiveSurface/);
+  assert.match(ui, /\^obs:live_panel_closed\(\?:\[,;\]\|\$\)/);
+});

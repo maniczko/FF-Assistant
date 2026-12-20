@@ -136,6 +136,15 @@ $script:FfShowControlsBtnCond = [System.Windows.Automation.AndCondition]::new(
     [System.Windows.Automation.PropertyCondition]::new($script:FfAE::NameProperty, 'Show meeting controls'),
     [System.Windows.Automation.PropertyCondition]::new($script:FfAE::ControlTypeProperty, $script:FfCT::Button)
 )
+$script:FfOpenFirefliesBtnCond = [System.Windows.Automation.AndCondition]::new([System.Windows.Automation.Condition[]]@(
+    [System.Windows.Automation.PropertyCondition]::new($script:FfAE::NameProperty, 'Open Fireflies'),
+    [System.Windows.Automation.PropertyCondition]::new($script:FfAE::ControlTypeProperty, $script:FfCT::Button),
+    [System.Windows.Automation.PropertyCondition]::new($script:FfAE::IsEnabledProperty, $true)
+))
+$script:FfHideRecordingBtnCond = [System.Windows.Automation.AndCondition]::new(
+    [System.Windows.Automation.PropertyCondition]::new($script:FfAE::NameProperty, 'Hide. Recording continues'),
+    [System.Windows.Automation.PropertyCondition]::new($script:FfAE::ControlTypeProperty, $script:FfCT::Button)
+)
 $script:FfBtnCond = [System.Windows.Automation.PropertyCondition]::new($script:FfAE::ControlTypeProperty, $script:FfCT::Button)
 $script:FfLiveTagCond = [System.Windows.Automation.PropertyCondition]::new($script:FfAE::NameProperty, 'LIVE')
 $script:FfDocCond = [System.Windows.Automation.PropertyCondition]::new($script:FfAE::ControlTypeProperty, $script:FfCT::Document)
@@ -585,7 +594,13 @@ function Get-FfObservation {
         if ($fallback.stops.Count) { $buckets = $fallback }
     }
     $stops = $buckets.stops
-    if (!$stops.Count) { return @{ok = $false; code = 'no_active_recording'; detail = 'no_stop_button'; probe = $(if ($SkipMissingProbe) { '' } else { (Get-FfStopMissingProbe -Window $window -ProcessIds $ProcessIds) }) } }
+    if (!$stops.Count) {
+        if (Test-FfDockedOpenFirefliesPill -Window $window) {
+            $dockProbe = $(if ($SkipMissingProbe) { 'dock=open_fireflies' } else { 'dock=open_fireflies,' + (Get-FfStopMissingProbe -Window $window -ProcessIds $ProcessIds) })
+            return @{ok = $false; code = 'no_active_recording'; detail = 'live_panel_closed'; probe = $dockProbe }
+        }
+        return @{ok = $false; code = 'no_active_recording'; detail = 'no_stop_button'; probe = $(if ($SkipMissingProbe) { '' } else { (Get-FfStopMissingProbe -Window $window -ProcessIds $ProcessIds) }) }
+    }
     if ($stops.Count -gt 1) { return @{ok = $false; code = 'multiple_controls' } }
     if (!$stops[0].Current.IsEnabled) { return @{ok = $false; code = 'no_active_recording'; detail = 'stop_disabled' } }
     $transcript = $buckets.transcript
@@ -930,51 +945,81 @@ function Restore-FfState {
     }
 }
 
+# Detects Fireflies right-edge collapsed Live Assist dock pill (`Open Fireflies` + `Hide. Recording continues`).
+function Test-FfDockedOpenFirefliesPill {
+    param($Window)
+    if ($null -eq $Window) { return $false }
+    try {
+        $openBtn = $Window.FindFirst($script:FfScope::Descendants, $script:FfOpenFirefliesBtnCond)
+        if ($null -eq $openBtn) { return $false }
+        $hideBtn = $Window.FindFirst($script:FfScope::Descendants, $script:FfHideRecordingBtnCond)
+        return ($null -ne $hideBtn)
+    } catch { return $false }
+}
+
 # Explicit user fix action helper only (never called automatically by capture/restore workers):
-# invokes Fireflies 2.0.13 live surface launchers ('Show meeting controls', toolbar timer badge,
-# or 'View Notes') via UIA InvokePattern so Live Assist opens without cursor movement.
+# invokes Fireflies 2.0.13 live surface launchers ('Open Fireflies' docked pill, 'Show meeting controls',
+# toolbar timer badge, or 'View Notes') via UIA InvokePattern so Live Assist opens without cursor movement.
 function Invoke-FfOpenLiveSurface {
     param([int[]]$ProcessIds, [int]$TimeoutMs = 3500)
     if (!$ProcessIds.Count) { return @{ ok = $false; code = 'fireflies_not_running' } }
     $existing = @(Get-FfLiveAssistWindows -ProcessIds $ProcessIds)
-    if ($existing.Count -eq 1) { return @{ ok = $true; code = $null } }
-    $wins = @($script:FfAE::RootElement.FindAll($script:FfScope::Children, [System.Windows.Automation.Condition]::TrueCondition) | Where-Object {
-        $_.Current.ProcessId -in $ProcessIds
-    })
-    $smallWins = @()
-    $mainWins = @()
-    foreach ($w in $wins) {
-        $wTitle = ''
-        try { $wTitle = [string]$w.Current.Name } catch { $wTitle = '' }
-        if ($wTitle -eq 'Fireflies.ai') { $mainWins += $w } else { $smallWins += $w }
-    }
     $invoked = $false
-    foreach ($w in $smallWins) {
+    $openedFromDock = $false
+    if ($existing.Count -eq 1) {
         try {
-            $btn = $w.FindFirst($script:FfScope::Descendants, $script:FfShowControlsBtnCond)
-            if ($null -ne $btn -and (Invoke-FfElement $btn)) {
-                $invoked = $true
-                break
+            if ($null -ne $existing[0].FindFirst($script:FfScope::Descendants, $script:FfStopEnabledCond)) {
+                return @{ ok = $true; code = $null }
             }
         } catch { }
+        if (Test-FfDockedOpenFirefliesPill -Window $existing[0]) {
+            try {
+                $openBtn = $existing[0].FindFirst($script:FfScope::Descendants, $script:FfOpenFirefliesBtnCond)
+                if ($null -ne $openBtn -and (Invoke-FfElement $openBtn)) {
+                    $invoked = $true
+                    $openedFromDock = $true
+                }
+            } catch { }
+        }
     }
     if (-not $invoked) {
-        foreach ($w in $mainWins) {
+        $wins = @($script:FfAE::RootElement.FindAll($script:FfScope::Children, [System.Windows.Automation.Condition]::TrueCondition) | Where-Object {
+            $_.Current.ProcessId -in $ProcessIds
+        })
+        $smallWins = @()
+        $mainWins = @()
+        foreach ($w in $wins) {
+            $wTitle = ''
+            try { $wTitle = [string]$w.Current.Name } catch { $wTitle = '' }
+            if ($wTitle -eq 'Fireflies.ai') { $mainWins += $w } else { $smallWins += $w }
+        }
+        foreach ($w in $smallWins) {
             try {
                 $btn = $w.FindFirst($script:FfScope::Descendants, $script:FfShowControlsBtnCond)
                 if ($null -ne $btn -and (Invoke-FfElement $btn)) {
                     $invoked = $true
                     break
                 }
-                $mainLive = Find-FfMainOpenLiveState -Window $w
-                foreach ($cand in $mainLive.targets) {
-                    if ($null -ne $cand -and (Invoke-FfElement $cand)) {
+            } catch { }
+        }
+        if (-not $invoked) {
+            foreach ($w in $mainWins) {
+                try {
+                    $btn = $w.FindFirst($script:FfScope::Descendants, $script:FfShowControlsBtnCond)
+                    if ($null -ne $btn -and (Invoke-FfElement $btn)) {
                         $invoked = $true
                         break
                     }
-                }
-                if ($invoked) { break }
-            } catch { }
+                    $mainLive = Find-FfMainOpenLiveState -Window $w
+                    foreach ($cand in $mainLive.targets) {
+                        if ($null -ne $cand -and (Invoke-FfElement $cand)) {
+                            $invoked = $true
+                            break
+                        }
+                    }
+                    if ($invoked) { break }
+                } catch { }
+            }
         }
     }
     if (-not $invoked) { return @{ ok = $false; code = 'no_active_recording' } }
@@ -990,12 +1035,22 @@ function Invoke-FfOpenLiveSurface {
                     return @{ ok = $true; code = $null }
                 }
             } catch { }
-            if (([DateTime]::UtcNow - $sawWindowAt).TotalMilliseconds -ge 900) {
+            if (-not $openedFromDock -and ([DateTime]::UtcNow - $sawWindowAt).TotalMilliseconds -ge 900) {
                 return @{ ok = $true; code = $null }
             }
         }
     }
     $finalLive = @(Get-FfLiveAssistWindows -ProcessIds $ProcessIds)
+    if ($openedFromDock) {
+        if ($finalLive.Count -eq 1) {
+            try {
+                if ($null -ne $finalLive[0].FindFirst($script:FfScope::Descendants, $script:FfStopEnabledCond)) {
+                    return @{ ok = $true; code = $null }
+                }
+            } catch { }
+        }
+        return @{ ok = $false; code = 'open_failed' }
+    }
     if ($finalLive.Count -eq 1) { return @{ ok = $true; code = $null } }
     return @{ ok = $false; code = 'no_active_recording' }
 }
