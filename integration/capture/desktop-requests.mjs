@@ -509,6 +509,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         frameMeetingTitle: frameTitle
       });
       let contextToSend = context;
+      let approvalSliced = false;
       let precomputedNotionContext = null;
       let notionPreviewMeta = null;
       if (fast && cmd.useNotion && notionService && fastNotionPromise) {
@@ -546,6 +547,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         if (signal.aborted) return error('cancelled');
         if (!approval.approved) return error('privacy_denied');
         contextToSend = approval.context;
+        approvalSliced = Boolean(approval.sliced);
         if (approval.sliced && cmd.useNotion && notionService) {
           const sliceRes = await resolvePrecomputedNotion({
             operationId,
@@ -585,7 +587,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
           }
         }
       }
-      const activeChunks = finalChunkSelection.active ? finalChunkSelection.chunks : (Array.isArray(captured.chunks) ? captured.chunks : early?.chunks ?? null);
+      const activeChunks = approvalSliced ? null : (finalChunkSelection.active ? finalChunkSelection.chunks : (Array.isArray(captured.chunks) ? captured.chunks : early?.chunks ?? null));
       if (!session.update(contextToSend, { meetingId: idInfo.meetingId, epoch: idInfo.epoch, ...(activeChunks ? { chunks: activeChunks } : {}) })) return error('empty_context');
       const memStats = meetingMemory
         ? meetingMemory.ingestCapture({
@@ -603,7 +605,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         result = await service.request({
           commandId,
           ...(commandId === 'adhoc' || roleOverride || useNotion !== null ? {commandOverride: cmd} : {}),
-          ...(hasSelectedChunks ? { selectedChunkIds } : {}),
+          ...(hasSelectedChunks && !approvalSliced ? { selectedChunkIds } : {}),
           precomputedNotionContext,
           meetingTitle: notionHints.meetingTitle,
           attendees: notionHints.attendees,
