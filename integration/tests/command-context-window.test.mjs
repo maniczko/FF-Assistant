@@ -202,6 +202,29 @@ test('FF-103: desktop-requests enforces selectedChunkIds end-to-end and fails cl
   assert.equal(events.at(-1).code, 'empty_context');
 });
 
+test('selected transcript chunks cannot override a smaller approved preview slice', async () => {
+  const { DesktopSession } = await import('../live/desktop-session.mjs');
+  const { createDesktopRequests } = await import('../capture/desktop-requests.mjs');
+  const sent = [];
+  const session = new DesktopSession();
+  const service = new ManualHintService({ session, enabled: true, cooldownMs: 0, generate: async req => { sent.push(req.context); return 'ok'; } });
+  let desktop;
+  desktop = createDesktopRequests({
+    demo: true, session, service,
+    reader: { capture: async () => ({ ok: true, sourceId: 'source', text: 'safe SECRET', chunks: [{ chunkId: 'c1', speakerLabel: 'A', text: 'safe SECRET' }] }), verify: async () => ({ ok: true }), stop() {} },
+    emit: event => {
+      if (event.type === 'desktop.preview') {
+        const start = event.context.indexOf('safe');
+        queueMicrotask(() => desktop.decide(event.approvalId, 'approve', { start, end: start + 4 }));
+      }
+    }
+  });
+  await desktop.run('answer-short', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', { fast: false, selectedChunkIds: ['c1'] });
+  assert.deepEqual(sent, ['safe']);
+  await desktop.rerun('answer-short', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb');
+  assert.deepEqual(sent, ['safe', 'safe']);
+});
+
 test('FF-067: filterCommands filters by workProfile, category, and favorites while sorting favorites first', () => {
   const reg = createCommandRegistry([
     cmd(60, { Id: 'p-sales', Name: 'Oferta', WorkProfile: 'sales', Category: 'podsumowanie', Favorite: false }),
