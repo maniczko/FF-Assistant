@@ -71,6 +71,15 @@ test('FF-254 AC: detects normative, inflection, accusative, numeral and lexical 
   assert.equal(bw['tak naprawdę'], 2);
 });
 
+test('FF-282: orthographic spacing is not classified as a pronunciation error', () => {
+  const r = analyzePolishOrthophony({ transcriptText: 'Iwo 00:01: Wogóle napewno poprostu to zrobimy. Włanczam projekt.', userSpeaker: 'Iwo' });
+  assert.ok(!r.findings.some(f => /^(wogóle|napewno|poprostu)$/i.test(f.wrongForm)));
+  const finding = r.findings.find(f => f.wrongForm.toLowerCase() === 'włanczam');
+  assert.equal(finding.category, 'lexical_form');
+  assert.equal(finding.evidence, 'transcript');
+  assert.match(finding.rule, /nie potwierdza wymowy/);
+});
+
 test('FF-254: correct Polish is not flagged (instrumental tą, tą się, półtora roku, dwie osoby, ilość wody)', () => {
   const r = analyzePolishOrthophony({ transcriptText: CORRECT_TRANSCRIPT, userSpeaker: 'Iwo' });
   assert.deepEqual(r.findings.map(f => f.wrongForm), []);
@@ -145,8 +154,10 @@ test('FF-254: training planner turns detected habits into diction cards in the d
   planner.ingestReport({ profileId: 'prywatne', report });
   const plan = planner.getDueDailyPlan({ profileId: 'prywatne', maxMinutes: 30 });
   const diction = plan.exercises.filter(e => e.category === 'diction');
-  assert.ok(diction.length >= 3, `diction cards: ${diction.length}`);
-  assert.ok(diction.some(c => c.referenceAnswer === report.polishCoach.orthophony.findings[0].correctedForm));
+  assert.ok(diction.length >= 1, `diction cards: ${diction.length}`);
+  const languageCards = plan.exercises.filter(e => e.category === 'polish_language');
+  assert.ok(languageCards.some(c => c.referenceAnswer === report.polishCoach.orthophony.findings[0].correctedForm));
+  assert.ok(!diction.some(c => c.referenceAnswer === report.polishCoach.orthophony.findings[0].correctedForm));
   assert.deepEqual(buildArticulationCards(null), []);
 });
 

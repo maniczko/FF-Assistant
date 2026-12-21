@@ -1,4 +1,4 @@
-#requires -Version 5.1
+﻿#requires -Version 5.1
 # Fireflies-inspired modern WPF notification overlay (PowerShell 5.1 STA, ASCII-only source).
 # Visual design: dark frosted card, subtle purple accent, formatted bullet/bold text,
 # quick-command switch pills, auto-hide paused on hover, zero focus stealing (WS_EX_NOACTIVATE).
@@ -1491,8 +1491,9 @@ function global:Set-FfWpfFormattedBody {
 }
 
 function global:Get-FfSystemDpiScale {
+    param([IntPtr]$Handle = [IntPtr]::Zero)
     try {
-        $g = [System.Drawing.Graphics]::FromHwnd([IntPtr]::Zero)
+        $g = [System.Drawing.Graphics]::FromHwnd($Handle)
         try { return [Math]::Max(1.0, [double]$g.DpiX / 96.0) } finally { $g.Dispose() }
     } catch {}
     return 1.0
@@ -1503,18 +1504,33 @@ function global:Set-FfWpfClampWindowToScreen {
         [Parameter(Mandatory=$true)][System.Windows.Window]$Window,
         [double]$MinW = 460,
         [double]$MinH = 340,
-        $OwnerWindow = $null
+        $OwnerWindow = $null,
+        $OverrideWorkingArea = $null,
+        [double]$OverrideDpiScale = 0
     )
     try {
-        $dpiScale = Get-FfSystemDpiScale
+        $targetHwnd = [IntPtr]::Zero
         $screen = $null
         if ($null -ne $OwnerWindow) {
             try {
                 if ($OwnerWindow -is [System.Windows.Forms.Control] -and $OwnerWindow.IsHandleCreated) {
+                    $targetHwnd = $OwnerWindow.Handle
                     $screen = [Windows.Forms.Screen]::FromControl($OwnerWindow)
                 } elseif ($OwnerWindow -is [System.Windows.Window]) {
                     $h = (New-Object System.Windows.Interop.WindowInteropHelper($OwnerWindow)).Handle
-                    if ($h -ne [IntPtr]::Zero) { $screen = [Windows.Forms.Screen]::FromHandle($h) }
+                    if ($h -ne [IntPtr]::Zero) {
+                        $targetHwnd = $h
+                        $screen = [Windows.Forms.Screen]::FromHandle($h)
+                    }
+                }
+            } catch {}
+        }
+        if ($targetHwnd -eq [IntPtr]::Zero) {
+            try {
+                $wh = (New-Object System.Windows.Interop.WindowInteropHelper($Window)).Handle
+                if ($wh -ne [IntPtr]::Zero) {
+                    $targetHwnd = $wh
+                    if ($null -eq $screen) { $screen = [Windows.Forms.Screen]::FromHandle($wh) }
                 }
             } catch {}
         }
@@ -1522,13 +1538,30 @@ function global:Set-FfWpfClampWindowToScreen {
             try { $screen = [Windows.Forms.Screen]::FromPoint([Windows.Forms.Cursor]::Position) } catch {}
         }
         if ($null -eq $screen) { $screen = [Windows.Forms.Screen]::PrimaryScreen }
-        $wa = $screen.WorkingArea
+        $dpiScale = if ($OverrideDpiScale -ge 1.0) { $OverrideDpiScale } else { Get-FfSystemDpiScale -Handle $targetHwnd }
+        $wa = if ($null -ne $OverrideWorkingArea) { $OverrideWorkingArea } else { $screen.WorkingArea }
+        $waL = [double]$wa.Left / $dpiScale
+        $waT = [double]$wa.Top / $dpiScale
+        $waR = [double]$wa.Right / $dpiScale
+        $waB = [double]$wa.Bottom / $dpiScale
         $waW = [double]$wa.Width / $dpiScale
         $waH = [double]$wa.Height / $dpiScale
-        if ($Window.MinWidth -gt ($waW - 32)) { $Window.MinWidth = [Math]::Max(360, $waW - 32) }
-        if ($Window.MinHeight -gt ($waH - 40)) { $Window.MinHeight = [Math]::Max(280, $waH - 40) }
-        if ($Window.Width -gt ($waW - 40)) { $Window.Width = [Math]::Max($MinW, [Math]::Min($waW - 40, $Window.Width)) }
-        if ($Window.Height -gt ($waH - 48)) { $Window.Height = [Math]::Max($MinH, [Math]::Min($waH - 48, $Window.Height)) }
+        $maxW = [Math]::Max(320, $waW - 40)
+        $maxH = [Math]::Max(240, $waH - 48)
+        $effMinW = [Math]::Min($MinW, $maxW)
+        $effMinH = [Math]::Min($MinH, $maxH)
+        if ($Window.MinWidth -gt ($waW - 32)) { $Window.MinWidth = [Math]::Max(300, [Math]::Min($effMinW, $waW - 32)) }
+        if ($Window.MinHeight -gt ($waH - 40)) { $Window.MinHeight = [Math]::Max(220, [Math]::Min($effMinH, $waH - 40)) }
+        if (-not [double]::IsNaN($Window.Width) -and $Window.Width -gt $maxW) { $Window.Width = [Math]::Max($effMinW, $maxW) }
+        if (-not [double]::IsNaN($Window.Height) -and $Window.Height -gt $maxH) { $Window.Height = [Math]::Max($effMinH, $maxH) }
+        $curW = if (-not [double]::IsNaN($Window.Width) -and $Window.Width -gt 0) { $Window.Width } elseif ($Window.ActualWidth -gt 0) { $Window.ActualWidth } else { $effMinW }
+        $curH = if (-not [double]::IsNaN($Window.Height) -and $Window.Height -gt 0) { $Window.Height } elseif ($Window.ActualHeight -gt 0) { $Window.ActualHeight } else { $effMinH }
+        if (-not [double]::IsNaN($Window.Left)) {
+            $Window.Left = [Math]::Max($waL + 8, [Math]::Min($Window.Left, $waR - $curW - 8))
+        }
+        if (-not [double]::IsNaN($Window.Top)) {
+            $Window.Top = [Math]::Max($waT + 8, [Math]::Min($Window.Top, $waB - $curH - 8))
+        }
     } catch {}
 }
 
@@ -1815,7 +1848,7 @@ function global:New-FfWpfNotification {
             <ColumnDefinition Width="Auto"/>
           </Grid.ColumnDefinitions>
           <Grid Grid.Column="0" VerticalAlignment="Center">
-            <TextBlock x:Name="AdHocPlaceholder" Text="Zapytaj..." Foreground="#7D769D" FontSize="11.5" Margin="4,0,4,0" VerticalAlignment="Center" IsHitTestVisible="False" TextTrimming="CharacterEllipsis"/>
+            <TextBlock x:Name="AdHocPlaceholder" Text="Zapytaj..." Foreground="#A39CC2" FontSize="11.5" Margin="4,0,4,0" VerticalAlignment="Center" IsHitTestVisible="False" TextTrimming="CharacterEllipsis"/>
             <TextBox x:Name="AdHocInputBox"
                      Focusable="False"
                      IsTabStop="False"
@@ -1983,6 +2016,7 @@ function global:New-FfWpfNotification {
         Pinned = $false
         Hovered = $false
         IsBusy = $false
+        Invalidated = $false
         PlainText = ''
         LastStreamSource = ''
         AutoHideSeconds = $AutoHideSeconds
@@ -2561,6 +2595,36 @@ function global:New-FfWpfNotification {
             & $restartTimer
         }.GetNewClosure()
         Dismiss = $dismissImpl
+        Invalidate = {
+            param(
+                [string]$ReasonText = '',
+                [bool]$DismissImmediately = $true
+            )
+            if ([string]::IsNullOrWhiteSpace($ReasonText)) {
+                $ReasonText = 'Transkrypcja zmieni' + [char]0x0142 + 'a si' + [char]0x0119 + ' - poprzednia podpowied' + [char]0x017A + ' zosta' + [char]0x0142 + 'a wycofana.'
+            }
+            $ctx.IsBusy = $false
+            $ctx.PlainText = ''
+            $ctx.Pinned = $false
+            $ctx.Invalidated = $true
+            Set-FfWpfBtnIconText -Button $pinBtn -IconName 'pin' -Text $txtPin -IconHex '#B5AECB' -IconSize 11.5
+            $pinBtn.Foreground = New-FfWpfBrush '#B5AECB'
+            $copyBtn.IsEnabled = $false
+            $fullBtn.IsEnabled = $false
+            $copiedBadge.Visibility = [System.Windows.Visibility]::Collapsed
+            if ($null -ne $adHocFollowUpToggle) {
+                $ctx.FollowUpAvailable = $false
+                $ctx.FollowUpForAdHoc = $false
+                $adHocFollowUpToggle.IsEnabled = $false
+                $adHocFollowUpToggle.Visibility = [System.Windows.Visibility]::Collapsed
+            }
+            $notionSourcesPanel.Children.Clear()
+            $titleText.Text = 'FF Assistant'
+            & $setCardSource ''
+            Set-FfWpfFormattedBody -Panel $bodyPanel -Text $ReasonText
+            $timer.Stop()
+            if ($DismissImmediately) { & $dismissImpl }
+        }.GetNewClosure()
         SetAutoPaused = {
             param([bool]$Paused)
             if ($null -ne $autoPauseBtn) {
@@ -2608,6 +2672,7 @@ function global:New-FfWpfNotification {
                 [string]$ErrorActionLabel = ''
             )
             $ctx.IsBusy = $Busy
+            $ctx.Invalidated = $false
             if ($null -ne $autoControls) {
                 $autoControls.Visibility = if ($Source -ceq 'Automatyczna sugestia' -and $OnAutoAction) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
             }
@@ -2709,6 +2774,7 @@ function global:New-FfWpfNotification {
                 $bodyPanel.Children[0] -is [System.Windows.Controls.TextBlock] -and
                 [string]$bodyPanel.Children[0].Tag -ceq 'stream')
             $ctx.IsBusy = $true
+            $ctx.Invalidated = $false
             if ($null -ne $autoControls) { $autoControls.Visibility = [System.Windows.Visibility]::Collapsed }
             $ctx.PlainText = $Body
             if ($alreadyStreaming) {
@@ -2921,6 +2987,7 @@ function global:New-FfWpfMainSurface {
         [scriptblock]$OnSuggestions,
         [scriptblock]$OnToggleFast,
         [scriptblock]$OnSlice,
+        [scriptblock]$OnComparePreview,
         [scriptblock]$OnRestoreSlice,
         [scriptblock]$OnApprove,
         [scriptblock]$OnExport,
@@ -3034,7 +3101,7 @@ function global:New-FfWpfMainSurface {
               <Trigger Property="IsEnabled" Value="False">
                 <Setter TargetName="bd" Property="Background" Value="#EFEFF4"/>
                 <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource FfMainLine}"/>
-                <Setter Property="Foreground" Value="#6B6B80"/>
+                <Setter Property="Foreground" Value="#55556A"/>
                 <Setter Property="Cursor" Value="Arrow"/>
               </Trigger>
             </ControlTemplate.Triggers>
@@ -3212,7 +3279,15 @@ function global:New-FfWpfMainSurface {
 
               <Border Style="{StaticResource FfMainCard}" Margin="0,0,0,12" Padding="14,12,6,6">
                 <StackPanel>
-                  <TextBlock x:Name="CmdSectionLabel" Style="{StaticResource FfMainHeading}" Text="Szybkie polecenia" Margin="0,0,8,0"/>
+                  <DockPanel Margin="0,0,8,0">
+                    <TextBlock x:Name="CmdSectionLabel" Style="{StaticResource FfMainHeading}" Text="Szybkie polecenia" VerticalAlignment="Center"/>
+                    <WrapPanel HorizontalAlignment="Right" VerticalAlignment="Center">
+                      <ComboBox x:Name="CmbWorkProfile" MinWidth="112" MinHeight="28" FontSize="11.5" Margin="0,0,4,2" AutomationProperties.Name="Aktywny profil pracy" ToolTip="Filtruj polecenia wed&#x0142;ug profilu pracy"/>
+                      <ComboBox x:Name="CmbCategoryFilter" MinWidth="96" MinHeight="28" FontSize="11.5" Margin="0,0,4,2" AutomationProperties.Name="Filtr kategorii polece&#x0144;" ToolTip="Filtruj polecenia wed&#x0142;ug kategorii"/>
+                      <Button x:Name="BtnFavFilter" Style="{StaticResource FfSecondaryBtn}" Content="&#x2605; Ulubione" MinHeight="28" Padding="8,3" Margin="0,0,4,2" AutomationProperties.Name="Tylko ulubione polecenia"/>
+                      <Button x:Name="BtnQuickMenu" Style="{StaticResource FfSecondaryBtn}" Content="Szybkie menu" MinHeight="28" Padding="8,3" Margin="0,0,0,2" AutomationProperties.Name="Szybkie menu komend"/>
+                    </WrapPanel>
+                  </DockPanel>
                   <TextBlock x:Name="ActiveCmdHint" AutomationProperties.LiveSetting="Polite" Foreground="{StaticResource FfMainMuted}" FontSize="12" TextTrimming="CharacterEllipsis" Margin="0,3,8,8"/>
                   <UniformGrid x:Name="CommandPillsPanel" Columns="2"/>
                 </StackPanel>
@@ -3256,6 +3331,7 @@ function global:New-FfWpfMainSurface {
                            SelectionBrush="#6A3DE8" Padding="8" FontSize="13.5"/>
                   <WrapPanel Margin="0,10,-6,-6">
                     <Button x:Name="BtnSlice" Style="{StaticResource FfSecondaryBtn}" Content="Wyslij zaznaczenie" Margin="0,0,6,6" IsEnabled="False"/>
+                    <Button x:Name="BtnComparePreview" Style="{StaticResource FfSecondaryBtn}" Content="Porownaj fragment" Margin="0,0,6,6" IsEnabled="False"/>
                     <Button x:Name="BtnRestoreSlice" Style="{StaticResource FfSecondaryBtn}" Content="Calosc" Margin="0,0,6,6" IsEnabled="False"/>
                     <Button x:Name="BtnApprove" Style="{StaticResource FfPrimaryBtn}" Content="Wyslij do OpenAI" Margin="0,0,6,6" IsEnabled="False"/>
                   </WrapPanel>
@@ -3533,6 +3609,10 @@ function global:New-FfWpfMainSurface {
     $diagBudgetText = $root.FindName('DiagBudgetText')
     $btnSession = $root.FindName('BtnSessionToggle')
     $cmdSectionLabel = $root.FindName('CmdSectionLabel')
+    $cmbWorkProfile = $root.FindName('CmbWorkProfile')
+    $cmbCategoryFilter = $root.FindName('CmbCategoryFilter')
+    $btnFavFilter = $root.FindName('BtnFavFilter')
+    $btnQuickMenu = $root.FindName('BtnQuickMenu')
     $activeCmdHint = $root.FindName('ActiveCmdHint')
     $privacyModeText = $root.FindName('PrivacyModeText')
     $settings = $root.FindName('SessionSettings')
@@ -3606,6 +3686,7 @@ function global:New-FfWpfMainSurface {
     $previewTip = $root.FindName('PreviewTip')
     $previewBox = $root.FindName('PreviewTextBox')
     $btnSlice = $root.FindName('BtnSlice')
+    $btnComparePreview = $root.FindName('BtnComparePreview')
     $btnRestoreSlice = $root.FindName('BtnRestoreSlice')
     $btnApprove = $root.FindName('BtnApprove')
     $footerDot = $root.FindName('FooterDot')
@@ -3706,6 +3787,7 @@ function global:New-FfWpfMainSurface {
     $previewHeader.Text = 'Podgl' + [char]0x0105 + 'd pobranej transkrypcji'
     $previewTip.Text = 'Zaznacz tekst, aby wys' + [char]0x0142 + 'a' + [char]0x0107 + ' tylko wycinek'
     Set-FfWpfBtnIconText -Button $btnSlice -IconName 'copy' -Text ('Wy' + [char]0x015B + 'lij zaznaczenie') -UseButtonForeground -IconSize 12
+    $btnComparePreview.Content = 'Por' + [char]0x00F3 + 'wnaj fragment'
     Set-FfWpfBtnIconText -Button $btnRestoreSlice -IconName 'undo' -Text ('Ca' + [char]0x0142 + 'o' + [char]0x015B + [char]0x0107) -UseButtonForeground -IconSize 12
     Set-FfWpfBtnIconText -Button $btnApprove -IconName 'send' -Text $ApproveLabel -UseButtonForeground -IconSize 12.5
     Set-FfWpfBtnIconText -Button $btnExport -IconName 'folder' -Text 'Eksportuj pomiary' -UseButtonForeground -IconSize 12
@@ -3720,8 +3802,13 @@ function global:New-FfWpfMainSurface {
         Busy = $false
         FastMode = $false
         StartLabel = $StartLabel
+        AllCommands = @()
         Commands = @()
         ActiveCommandId = ''
+        WorkProfile = 'all'
+        CategoryFilter = 'all'
+        FavoritesOnly = $false
+        SuppressFilterEvents = $false
         SuppressToggle = $false
         ForcePreview = $false
         LastConnected = $null
@@ -3813,9 +3900,78 @@ function global:New-FfWpfMainSurface {
         $resultsLocation.Text = 'Odpowied' + [char]0x017A + ' pojawia si' + [char]0x0119 + ' na karcie lub w oknie wyniku, zgodnie z ustawieniami polecenia.'
     }.GetNewClosure()
 
+    $syncFilterCombos = {
+        param([object[]]$AllDefs)
+        if ($null -eq $cmbWorkProfile -or $null -eq $cmbCategoryFilter) { return }
+        $ctx.SuppressFilterEvents = $true
+        try {
+            $wps = New-Object System.Collections.ArrayList
+            $cats = New-Object System.Collections.ArrayList
+            $wpSeen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+            $catSeen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+            foreach ($sWp in @('all', 'meeting', 'sales', 'delivery', 'executive')) { if ($wpSeen.Add($sWp)) { [void]$wps.Add($sWp) } }
+            $catOgolne = 'og' + [char]0x00F3 + 'lne'
+            $catJezyk = 'j' + [char]0x0119 + 'zyk'
+            foreach ($sCat in @('all', $catOgolne, 'podsumowanie', 'ryzyko', $catJezyk, 'notion', 'ton')) { if ($catSeen.Add($sCat)) { [void]$cats.Add($sCat) } }
+            foreach ($d in @($AllDefs)) {
+                if ($null -eq $d) { continue }
+                if ($d.PSObject.Properties['WorkProfile'] -and -not [string]::IsNullOrWhiteSpace([string]$d.WorkProfile)) {
+                    $w = ([string]$d.WorkProfile).Trim(); if ($wpSeen.Add($w)) { [void]$wps.Add($w) }
+                }
+                if ($d.PSObject.Properties['Category'] -and -not [string]::IsNullOrWhiteSpace([string]$d.Category)) {
+                    $c = ([string]$d.Category).Trim(); if ($catSeen.Add($c)) { [void]$cats.Add($c) }
+                }
+            }
+            $cmbWorkProfile.Items.Clear()
+            foreach ($w in $wps) {
+                $it = New-Object Windows.Controls.ComboBoxItem
+                $it.Tag = $w
+                $it.Content = if ($w -ieq 'all') { 'Profil: wszystkie' } else { $w }
+                [void]$cmbWorkProfile.Items.Add($it)
+            }
+            $wpSel = 0
+            for ($wi = 0; $wi -lt $cmbWorkProfile.Items.Count; $wi++) {
+                if ([string]$cmbWorkProfile.Items[$wi].Tag -ieq $ctx.WorkProfile) { $wpSel = $wi; break }
+            }
+            $cmbWorkProfile.SelectedIndex = $wpSel
+
+            $cmbCategoryFilter.Items.Clear()
+            foreach ($c in $cats) {
+                $it = New-Object Windows.Controls.ComboBoxItem
+                $it.Tag = $c
+                $it.Content = if ($c -ieq 'all') { 'Kat.: wszystkie' } else { $c }
+                [void]$cmbCategoryFilter.Items.Add($it)
+            }
+            $catSel = 0
+            for ($ci = 0; $ci -lt $cmbCategoryFilter.Items.Count; $ci++) {
+                if ([string]$cmbCategoryFilter.Items[$ci].Tag -ieq $ctx.CategoryFilter) { $catSel = $ci; break }
+            }
+            $cmbCategoryFilter.SelectedIndex = $catSel
+        } finally {
+            $ctx.SuppressFilterEvents = $false
+        }
+    }.GetNewClosure()
+
     $renderCommands = {
         param([object[]]$CommandDefs, [string]$ActiveId)
-        $ctx.Commands = @($CommandDefs)
+        $ctx.AllCommands = @($CommandDefs)
+        & $syncFilterCombos $ctx.AllCommands
+        $wpF = ([string]$ctx.WorkProfile).ToLowerInvariant()
+        $catF = ([string]$ctx.CategoryFilter).ToLowerInvariant()
+        $favOnly = [bool]$ctx.FavoritesOnly
+        $favList = New-Object System.Collections.ArrayList
+        $normList = New-Object System.Collections.ArrayList
+        foreach ($d in $ctx.AllCommands) {
+            if ($null -eq $d) { continue }
+            $dWp = if ($d.PSObject.Properties['WorkProfile'] -and [string]$d.WorkProfile) { ([string]$d.WorkProfile).Trim().ToLowerInvariant() } else { 'all' }
+            $dCat = if ($d.PSObject.Properties['Category'] -and [string]$d.Category) { ([string]$d.Category).Trim().ToLowerInvariant() } else { ('og' + [char]0x00F3 + 'lne') }
+            $isFav = if ($d.PSObject.Properties['Favorite']) { [bool]$d.Favorite } else { $false }
+            if ($wpF -ne 'all' -and $dWp -ne 'all' -and $dWp -ne $wpF) { continue }
+            if ($catF -ne 'all' -and $dCat -ne $catF) { continue }
+            if ($favOnly -and -not $isFav) { continue }
+            if ($isFav) { [void]$favList.Add($d) } else { [void]$normList.Add($d) }
+        }
+        $ctx.Commands = @($favList.ToArray() + $normList.ToArray())
         $ctx.ActiveCommandId = $ActiveId
         $focusedElement = [Windows.Input.Keyboard]::FocusedElement
         $focusedId = if ($pillsPanel.IsKeyboardFocusWithin -and $focusedElement -is [Windows.Controls.Button]) { [string]$focusedElement.Tag } else { '' }
@@ -3889,6 +4045,71 @@ function global:New-FfWpfMainSurface {
         $activeCmdHint.Text = $selectedLabel
         $activeCmdHint.ToolTip = if ($selectedLabel) { $selectedLabel } else { $null }
     }.GetNewClosure()
+
+    if ($null -ne $cmbWorkProfile) {
+        $cmbWorkProfile.Add_SelectionChanged({
+            if ($ctx.SuppressFilterEvents) { return }
+            $sel = $cmbWorkProfile.SelectedItem
+            $ctx.WorkProfile = if ($sel -is [Windows.Controls.ComboBoxItem] -and $null -ne $sel.Tag) { [string]$sel.Tag } else { 'all' }
+            & $renderCommands $ctx.AllCommands $ctx.ActiveCommandId
+        }.GetNewClosure())
+    }
+    if ($null -ne $cmbCategoryFilter) {
+        $cmbCategoryFilter.Add_SelectionChanged({
+            if ($ctx.SuppressFilterEvents) { return }
+            $sel = $cmbCategoryFilter.SelectedItem
+            $ctx.CategoryFilter = if ($sel -is [Windows.Controls.ComboBoxItem] -and $null -ne $sel.Tag) { [string]$sel.Tag } else { 'all' }
+            & $renderCommands $ctx.AllCommands $ctx.ActiveCommandId
+        }.GetNewClosure())
+    }
+    if ($null -ne $btnFavFilter) {
+        $btnFavFilter.Add_Click({
+            $ctx.FavoritesOnly = -not [bool]$ctx.FavoritesOnly
+            if ($ctx.FavoritesOnly) {
+                $btnFavFilter.Background = New-FfWpfBrush '#F4F1FF'
+                $btnFavFilter.BorderBrush = New-FfWpfBrush '#6A3DE8'
+                $btnFavFilter.Foreground = New-FfWpfBrush '#5830C7'
+            } else {
+                $btnFavFilter.ClearValue([Windows.Controls.Control]::BackgroundProperty)
+                $btnFavFilter.ClearValue([Windows.Controls.Control]::BorderBrushProperty)
+                $btnFavFilter.ClearValue([Windows.Controls.Control]::ForegroundProperty)
+            }
+            & $renderCommands $ctx.AllCommands $ctx.ActiveCommandId
+        }.GetNewClosure())
+    }
+    if ($null -ne $btnQuickMenu) {
+        $qmCbSelect = $OnSelectCommand
+        $btnQuickMenu.Add_Click({
+            $menu = New-Object Windows.Controls.ContextMenu
+            $items = @($ctx.Commands)
+            if ($items.Count -eq 0) {
+                $emptyItem = New-Object Windows.Controls.MenuItem
+                $emptyItem.Header = 'Brak polece' + [char]0x0144 + ' dla bie' + [char]0x017C + [char]0x0105 + 'cych filtr' + [char]0x00F3 + 'w'
+                $emptyItem.IsEnabled = $false
+                [void]$menu.Items.Add($emptyItem)
+            } else {
+                $miIdx = 0
+                foreach ($cmd in $items) {
+                    $mItem = New-Object Windows.Controls.MenuItem
+                    $star = if ($cmd.PSObject.Properties['Favorite'] -and [bool]$cmd.Favorite) { [string][char]0x2605 + ' ' } else { '' }
+                    $sc = if ($cmd.PSObject.Properties['Shortcut'] -and [string]$cmd.Shortcut) { ' [' + [string]$cmd.Shortcut + ']' } else { '' }
+                    $cat = if ($cmd.PSObject.Properties['Category'] -and [string]$cmd.Category) { (' ' + [char]0x00B7 + ' ' + [string]$cmd.Category) } else { '' }
+                    $mItem.Header = $star + [string]$cmd.Name + $cat + $sc
+                    $mItem.Tag = [string]$cmd.Id
+                    $cId = [string]$cmd.Id
+                    $cIdx = $miIdx
+                    $mItem.Add_Click({
+                        if ($qmCbSelect) { & $qmCbSelect $cIdx $cId }
+                    }.GetNewClosure())
+                    [void]$menu.Items.Add($mItem)
+                    $miIdx++
+                }
+            }
+            $btnQuickMenu.ContextMenu = $menu
+            $menu.PlacementTarget = $btnQuickMenu
+            $menu.IsOpen = $true
+        }.GetNewClosure())
+    }
 
     $revealPreview = [Action]({
         $ctx.PendingPreviewReveal = $null
@@ -4028,6 +4249,7 @@ function global:New-FfWpfMainSurface {
         $btnCancel.IsEnabled = $CancelEnabled
         $btnApprove.IsEnabled = $ApproveEnabled
         $btnSlice.IsEnabled = $SliceEnabled
+        $btnComparePreview.IsEnabled = $ApproveEnabled
         $btnRestoreSlice.IsEnabled = $RestoreEnabled
 
         $ctx.SuppressToggle = $true
@@ -4206,6 +4428,7 @@ function global:New-FfWpfMainSurface {
     $btnSlice.Add_Click({
         if ($OnSlice) { & $OnSlice ([int]$previewBox.SelectionStart) ([int]$previewBox.SelectionLength) }
     }.GetNewClosure())
+    $btnComparePreview.Add_Click({ if ($OnComparePreview) { & $OnComparePreview } }.GetNewClosure())
     $btnRestoreSlice.Add_Click({ if ($OnRestoreSlice) { & $OnRestoreSlice } }.GetNewClosure())
     $btnApprove.Add_Click({ if ($OnApprove) { & $OnApprove } }.GetNewClosure())
     $btnExport.Add_Click({ if ($OnExport) { & $OnExport } }.GetNewClosure())
@@ -4253,12 +4476,17 @@ function global:New-FfWpfMainSurface {
             DiagBudgetText = $diagBudgetText
             BtnFooterFix = $btnFooterFix
             ToggleFast = $toggleFast
+            WorkProfileCombo = $cmbWorkProfile
+            CategoryFilterCombo = $cmbCategoryFilter
+            FavFilterBtn = $btnFavFilter
+            QuickMenuBtn = $btnQuickMenu
             CommandPills = $pillsPanel
             ShortcutsPanel = $null
             ReadyCard = $readyCard
             PreviewCard = $previewCard
             PreviewBox = $previewBox
             BtnSlice = $btnSlice
+            BtnComparePreview = $btnComparePreview
             BtnRestoreSlice = $btnRestoreSlice
             BtnApprove = $btnApprove
             FooterStatus = $footerStatus

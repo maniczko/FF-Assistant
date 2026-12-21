@@ -60,9 +60,62 @@ function global:New-FfEmbeddedCalendar {
     $state = [pscustomobject]@{ Process = $null; ReadTask = $null; InitTask = $null; Origin = ''; Session = ''; Url = ''; TargetMode = 'calendar'; Started = $false; NavigationBegun = $false; NavigationBlocked = $false; PageLoaded = $false; Error = ''; Deadline = [DateTime]::MinValue }
     $grid = New-Object Windows.Controls.Grid
     $browser = New-Object Microsoft.Web.WebView2.Wpf.WebView2
+    try {
+        Add-Type -AssemblyName System.Drawing -ErrorAction SilentlyContinue
+        $browser.DefaultBackgroundColor = [System.Drawing.Color]::FromArgb(255, 244, 244, 248)
+    } catch {}
     $props = New-Object Microsoft.Web.WebView2.Wpf.CoreWebView2CreationProperties
     $props.UserDataFolder = Join-Path $env:LOCALAPPDATA 'FfAssistant-P0\CalendarEmbedded'
     $browser.CreationProperties = $props
+
+    $errorCard = New-Object Windows.Controls.Border
+    $errorCard.Background = [Windows.Media.BrushConverter]::new().ConvertFromString('#FFFFFF')
+    $errorCard.BorderBrush = [Windows.Media.BrushConverter]::new().ConvertFromString('#FCA5A5')
+    $errorCard.BorderThickness = [Windows.Thickness]::new(1)
+    $errorCard.CornerRadius = [Windows.CornerRadius]::new(10)
+    $errorCard.Padding = [Windows.Thickness]::new(18)
+    $errorCard.Margin = [Windows.Thickness]::new(24)
+    $errorCard.VerticalAlignment = [Windows.VerticalAlignment]::Center
+    $errorCard.HorizontalAlignment = [Windows.HorizontalAlignment]::Center
+    $errorCard.MaxWidth = 460
+    $errorCard.Visibility = [Windows.Visibility]::Collapsed
+    $errStack = New-Object Windows.Controls.StackPanel
+    $errTitle = New-Object Windows.Controls.TextBlock
+    $errTitle.Text = ('Widok osadzony nie za' + [char]0x0142 + 'adowa' + [char]0x0142 + ' si' + [char]0x0119 + ' poprawnie.')
+    $errTitle.FontSize = 15
+    $errTitle.FontWeight = [Windows.FontWeights]::SemiBold
+    $errTitle.Foreground = [Windows.Media.BrushConverter]::new().ConvertFromString('#14141C')
+    $errTitle.Margin = [Windows.Thickness]::new(0, 0, 0, 6)
+    $errMsgTb = New-Object Windows.Controls.TextBlock
+    $errMsgTb.Text = ''
+    $errMsgTb.FontSize = 12.5
+    $errMsgTb.Foreground = [Windows.Media.BrushConverter]::new().ConvertFromString('#55556A')
+    $errMsgTb.TextWrapping = [Windows.TextWrapping]::Wrap
+    $errMsgTb.Margin = [Windows.Thickness]::new(0, 0, 0, 12)
+    $errBtns = New-Object Windows.Controls.WrapPanel
+    $btnRetryWeb = New-Object Windows.Controls.Button
+    $btnRetryWeb.Content = ('Spr' + [char]0x00F3 + 'buj ponownie')
+    $btnRetryWeb.Padding = [Windows.Thickness]::new(12, 6, 12, 6)
+    $btnRetryWeb.Margin = [Windows.Thickness]::new(0, 0, 8, 0)
+    $btnOpenBrowser = New-Object Windows.Controls.Button
+    $btnOpenBrowser.Content = ('Otw' + [char]0x00F3 + 'rz w przegl' + [char]0x0105 + 'darce')
+    $btnOpenBrowser.Padding = [Windows.Thickness]::new(12, 6, 12, 6)
+    $btnOpenBrowser.Visibility = [Windows.Visibility]::Collapsed
+    [void]$errBtns.Children.Add($btnRetryWeb)
+    [void]$errBtns.Children.Add($btnOpenBrowser)
+    [void]$errStack.Children.Add($errTitle)
+    [void]$errStack.Children.Add($errMsgTb)
+    [void]$errStack.Children.Add($errBtns)
+    $errorCard.Child = $errStack
+
+    $showWebError = {
+        param([string]$msg)
+        $errMsgTb.Text = $msg
+        $btnOpenBrowser.Visibility = if ($state.Url) { [Windows.Visibility]::Visible } else { [Windows.Visibility]::Collapsed }
+        $browser.Visibility = [Windows.Visibility]::Collapsed
+        $errorCard.Visibility = [Windows.Visibility]::Visible
+    }.GetNewClosure()
+
     $browser.Add_NavigationStarting({
         param($sender, $eventArgs)
         $null = $sender
@@ -77,9 +130,16 @@ function global:New-FfEmbeddedCalendar {
         param($sender, $eventArgs)
         $null = $sender
         $state.PageLoaded = [bool]$eventArgs.IsSuccess
-        if (-not $eventArgs.IsSuccess) { $state.Error = 'Nie udalo sie zaladowac strony kalendarza.' }
+        if ($eventArgs.IsSuccess) {
+            $errorCard.Visibility = [Windows.Visibility]::Collapsed
+            $browser.Visibility = [Windows.Visibility]::Visible
+        } else {
+            $state.Error = 'Nie udalo sie zaladowac strony kalendarza.'
+            & $showWebError 'Sprawdz, czy lokalny serwer WebView2 uruchomil sie poprawnie.'
+        }
     }.GetNewClosure())
     [void]$grid.Children.Add($browser)
+    [void]$grid.Children.Add($errorCard)
     $timer = New-Object Windows.Threading.DispatcherTimer
     $timer.Interval = [TimeSpan]::FromMilliseconds(100)
     $timer.Add_Tick({
@@ -110,12 +170,15 @@ function global:New-FfEmbeddedCalendar {
             if ($state.PageLoaded) { $timer.Stop() }
         } catch {
             $timer.Stop(); $state.Error = [string]$_.Exception.Message
+            & $showWebError ([string]$_.Exception.Message)
             if ($OnError) { & $OnError 'Nie udalo sie uruchomic widoku w aplikacji.' }
         }
     }.GetNewClosure())
     $navigate = {
         param([ValidateSet('calendar','coach')][string]$Mode = 'calendar')
         $state.TargetMode = $Mode
+        $errorCard.Visibility = [Windows.Visibility]::Collapsed
+        $browser.Visibility = [Windows.Visibility]::Visible
         if ($state.Started -and $browser.CoreWebView2 -and $state.Origin -and $state.Session) {
             $ts = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
             $targetUrl = if ($Mode -eq 'coach') { "$($state.Origin)/coach-ui?embedded=1&ts=$ts#$($state.Session)" } else { "$($state.Origin)/?embedded=1&ts=$ts#$($state.Session)" }
@@ -123,7 +186,19 @@ function global:New-FfEmbeddedCalendar {
             $browser.CoreWebView2.Navigate($targetUrl)
             return
         }
-        if ($state.ReadTask) { return }
+        if ($state.ReadTask -and -not $state.Error) { return }
+        if ($state.Error) {
+            $state.Error = ''
+            $state.ReadTask = $null
+            $state.InitTask = $null
+            $state.Origin = ''
+            $state.Started = $false
+            if ($state.Process) {
+                try { if (-not $state.Process.HasExited) { $state.Process.Kill() } } catch {}
+                try { $state.Process.Dispose() } catch {}
+                $state.Process = $null
+            }
+        }
         . (Join-Path $Root 'scripts\ApiSecretStore.ps1')
         $psi = New-Object Diagnostics.ProcessStartInfo
         $psi.FileName = (Get-Command node.exe -CommandType Application | Select-Object -First 1).Source
@@ -148,6 +223,24 @@ function global:New-FfEmbeddedCalendar {
         $timer.Start()
     }.GetNewClosure()
     $start = { & $navigate 'calendar' }.GetNewClosure()
+    $btnRetryWeb.Add_Click({
+        $state.Error = ''
+        $state.ReadTask = $null
+        $state.InitTask = $null
+        $state.Origin = ''
+        $state.Started = $false
+        if ($state.Process) {
+            try { if (-not $state.Process.HasExited) { $state.Process.Kill() } } catch {}
+            try { $state.Process.Dispose() } catch {}
+            $state.Process = $null
+        }
+        & $navigate $state.TargetMode
+    }.GetNewClosure())
+    $btnOpenBrowser.Add_Click({
+        if ($state.Url -and $state.Url -match '^http://127\.0\.0\.1:[0-9]+/') {
+            try { Start-Process $state.Url | Out-Null } catch {}
+        }
+    }.GetNewClosure())
     $dispose = {
         $timer.Stop()
         $browser.Dispose()

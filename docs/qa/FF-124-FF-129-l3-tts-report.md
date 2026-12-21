@@ -1,0 +1,12 @@
+# Raport L3 Voice TTS Audio Pipeline (`FF-123` + `FF-128` → `FF-124`, `FF-126`, `FF-127`, `FF-129`)
+
+## 1. Zakres zrealizowany w kodzie
+- **`FF-123` (`audio-output-store.mjs`, `Get-FfAudioOutputs.ps1`, `WpfAudioSettingsCard.ps1`):** trwały zapis wybranego wyjścia audio w `%LOCALAPPDATA%\FfAssistant-P0\audio-output.json`, jawne odświeżanie wyjść Windows (`IMMDeviceEnumerator`) z zachowaniem fail-closed po odłączeniu (`output_disconnected`, brak fallbacku na głośniki) oraz sygnał testowy przez WASAPI bez dostępu do mikrofonu.
+- **`FF-128` (`audio-playback-gate.mjs` + `audio-output-store.mjs`):** automatyczny tryb audio jest domyślnie wyłączony na początku każdej sesji i nigdy nie zapisuje się jako aktywny między restartami (`automaticOptIn = false`).
+- **`FF-124` (`openai-tts-client.mjs`, `audio-tts-service.mjs`, `Invoke-FfAudioPlayer.ps1`):** strumieniowe pobieranie PCM `24000 Hz / 16-bit mono` z `/v1/audio/speech` (`gpt-4o-mini-tts`) oraz natychmiastowe odtwarzanie ramka-po-ramce przez Windows WASAPI (`IAudioClient` + `IAudioRenderClient` + `AUTOCONVERTPCM`), kolejka maks. `1`, przerywanie `<100 ms` (`IAudioClient.Stop/Reset`).
+- **`FF-126` (`audio-routing-guard.mjs`, `Get-FfAudioOutputs.ps1`):** klasyfikacja urządzeń (`safe_headphones` vs `caution_speakers` vs `blocked_virtual_loopback` oraz skan urządzeń przechwytywania dla wirtualnych kabli / `Stereo Mix`). Zero odwołań do `eCapture` / mikrofonu w silniku audio; blokada trybu automatycznego przy głośnikach oraz całkowita blokada pętli wirtualnych.
+- **`FF-127` (`audio-ducking.mjs`, `Invoke-FfAudioPlayer.ps1`):** regulacja głośności wyłącznie na sesji `ISimpleAudioVolume` FF Assistant (bez zmiany głośności globalnej systemu), opcjonalny opt-in ducking aktywnych sesji obcych z przywracaniem w `finally` i dziennikiem odzyskiwania `audio-duck-restore.json` po awarii (bez stałego wyciszania komunikatorów).
+- **`FF-129` (`audio-latency.mjs`, `ff129-audio-latency.test.mjs`):** zbieranie etapów `source_capture_ms -> end_turn_ms -> ai_first_token_ms -> tts_first_chunk_ms -> first_audible_ms`, statystyki `p50 / p95 / max` dla >=50 prób z oznaczeniem źródła (`openai_live` vs `offline_mock`) i oceną progów `<= 3 s` / `<= 6 s`.
+
+## 2. Granice uczciwości (co wymaga testu na żywo przez użytkownika)
+- Test w `MS Teams` z drugim uczestnikiem rozmowy (`FF-126`, `LC-Q24/LC-Q25`) i odsłuch rzeczywistej mowy z kluczem API OpenAI na słuchawkach (`FF-130`) wymagają fizycznego sprawdzenia podczas prawdziwej sesji na docelowych słuchawkach użytkownika.

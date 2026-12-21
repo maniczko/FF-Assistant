@@ -26,7 +26,9 @@ const error = (code, jobId = null, extra = null) => Object.freeze({
 
 const AI_DIAGNOSTICS = new Set([
   'incomplete_response', 'oversized_response', 'invalid_answer', 'openai_request_failed',
-  'ECONNRESET', 'ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ETIMEDOUT', 'ERR_STREAM_PREMATURE_CLOSE'
+  'empty_answer', 'short_answer_too_long', 'full_answer_too_long',
+  'http_400', 'http_404', 'http_500', 'http_502', 'http_503', 'http_504',
+  'ECONNRESET', 'ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ETIMEDOUT', 'EPIPE', 'UND_ERR_SOCKET', 'ERR_STREAM_PREMATURE_CLOSE'
 ]);
 
 export class ManualHintService {
@@ -96,28 +98,51 @@ export class ManualHintService {
     this.#closed = true;
     this.cancel();
   }
-  async request({ commandId = 'answer-short', commandOverride = null, onAccepted, onDelta, latency, signal, isRerun = false, precomputedNotionContext = null, allowEmptyTranscript = false, memoryContext = null, followUpContext = null, wrapUpMode = false, meetingTitle = '', attendees = null } = {}) {
+  async request({ commandId = 'answer-short', commandOverride = null, onAccepted, onDelta, onProcessedContext, latency, signal, isRerun = false, precomputedNotionContext = null, allowEmptyTranscript = false, memoryContext = null, followUpContext = null, wrapUpMode = false, meetingTitle = '', attendees = null, selectedChunkIds = null } = {}) {
     const command = commandOverride ?? getCommand(commandId, this.#commandRegistry);
     const effectiveWindowSeconds = [30, 60, 120].includes(command.windowSeconds) ? command.windowSeconds : this.#windowSeconds;
     if (onAccepted !== undefined && typeof onAccepted !== 'function') throw TypeError('invalid_acceptance_callback');
     if (onDelta !== undefined && typeof onDelta !== 'function') throw TypeError('invalid_delta_callback');
+    if (onProcessedContext !== undefined && typeof onProcessedContext !== 'function') throw TypeError('invalid_processed_context_callback');
     if (signal?.aborted) return error('cancelled');
     if (!this.#enabled || this.#closed) return error('ai_disabled');
     if (this.#active) return error('busy');
     const now = this.#clock();
     const effectiveCooldown = isRerun ? this.#rerunCooldown : this.#cooldown;
-    if (now - this.#lastAttemptMs < effectiveCooldown) return error('cooldown');
+    const cmdCooldownMs = Number.isInteger(command.cooldownSeconds) && command.cooldownSeconds >= 0 && command.cooldownSeconds <= 300
+      ? command.cooldownSeconds * 1000
+      : null;
+    const appliedCooldown = cmdCooldownMs === null ? effectiveCooldown : Math.max(effectiveCooldown, cmdCooldownMs);
+    if (now - this.#lastAttemptMs < appliedCooldown) return error('cooldown');
     if (this.#requests >= this.#limit) return error('quota_exceeded');
     const effectiveMaxChars = Math.min(12000, Math.max(this.#maxChars, command.maxContextChars ?? this.#maxChars));
     const maxAnswerChars = command.maxAnswerChars ?? (command.profile === 'extended' ? 4000 : 500);
     const snapshotStarted = latency ? performance.now() : null;
-    const rawSource = this.#session.safeSnapshot({ windowSeconds: effectiveWindowSeconds, maxChars: effectiveMaxChars });
-    const source = rawSource.ok ? { ...rawSource, snapshot: boundLiveContext(rawSource.snapshot, effectiveWindowSeconds) } : rawSource;
+    const hasSelectedChunks = selectedChunkIds !== null && selectedChunkIds !== undefined;
+    const snapOpts = {
+      windowSeconds: hasSelectedChunks ? 24 * 3600 : effectiveWindowSeconds,
+      maxChars: hasSelectedChunks ? Math.max(effectiveMaxChars, 100_000) : effectiveMaxChars
+    };
+    const rawSource = this.#session.safeSnapshot(snapOpts);
+    const source = rawSource.ok ? { ...rawSource, snapshot: boundLiveContext(rawSource.snapshot, effectiveWindowSeconds, hasSelectedChunks ? selectedChunkIds : null) } : rawSource;
     if (latency) {
       latency.worker_to_snapshot_ms = snapshotStarted - latency.started;
       latency.snapshot_ms = performance.now() - snapshotStarted;
     }
     const hasTranscript = Boolean(source.ok && source.snapshot?.chunks?.length && source.snapshot?.text?.trim());
+    // An explicit selection must never silently become a Notion-only or follow-up request.
+    if (hasSelectedChunks && !hasTranscript) return error(!source.ok ? 'not_ready' : 'empty_context');
+    // Selected chunks are reconstructed from their full text; enforce the same
+    // command limit before resolving context, reserving budget, or calling AI.
+    if (hasSelectedChunks && source.snapshot.text.length > effectiveMaxChars) return error('budget_input_too_large');
+    const reliableEndUnixMs = hasTranscript && typeof source.snapshot?.latestEndUnixMs === 'number' &&
+      Number.isFinite(source.snapshot.latestEndUnixMs) && source.snapshot.latestEndUnixMs > 0
+      ? source.snapshot.latestEndUnixMs
+      : null;
+    if (latency) {
+      latency.transcript_age_known = reliableEndUnixMs !== null;
+      latency.transcript_age_ms = reliableEndUnixMs !== null ? Math.max(0, this.#clock() - reliableEndUnixMs) : null;
+    }
     const isNotionOnly = Boolean(allowEmptyTranscript && command.useNotion && this.#notionService && !hasTranscript);
     const isFollowUpEmpty = Boolean(allowEmptyTranscript && followUpContext && !hasTranscript && !isNotionOnly);
     if (!hasTranscript && !isNotionOnly && !isFollowUpEmpty) {
@@ -148,7 +173,10 @@ export class ManualHintService {
     const sourceStillCurrent = () => {
       if (isNotionOnly || isFollowUpEmpty) return true;
       try {
-        const current = this.#session.safeSnapshot({ windowSeconds: effectiveWindowSeconds, maxChars: effectiveMaxChars });
+        const rawCurrent = this.#session.safeSnapshot(snapOpts);
+        const current = rawCurrent.ok
+          ? { ...rawCurrent, snapshot: boundLiveContext(rawCurrent.snapshot, effectiveWindowSeconds, hasSelectedChunks ? selectedChunkIds : null) }
+          : rawCurrent;
         return Boolean(current.ok && current.snapshot?.chunks?.length &&
           current.snapshot.meetingId === snapshot.meetingId && current.snapshot.epoch === snapshot.epoch &&
           current.snapshot.changeSequence === snapshot.changeSequence);
@@ -235,7 +263,8 @@ export class ManualHintService {
       meetingId: snapshot.meetingId,
       context: budgetContextText,
       modelId: command.model || undefined,
-      maxOutputTokens: Number.isInteger(command.maxOutputTokens) ? command.maxOutputTokens : undefined
+      maxOutputTokens: Number.isInteger(command.maxOutputTokens) ? command.maxOutputTokens : undefined,
+      maxCostUsd: typeof command.maxCostUsd === 'number' ? command.maxCostUsd : undefined
     }) : null;
     if (latency && this.#budgetGuard) latency.budget_reserve_ms = performance.now() - reserveStarted;
     if (allowance && !allowance.ok) return error(allowance.code);
@@ -339,6 +368,8 @@ export class ManualHintService {
         if (latency) latency.ai_diag = fullValue.includes('\0') ? 'invalid_answer' : 'full_answer_too_long';
         return error('ai_unavailable', jobId);
       }
+      // Internal callback stays in-process; raw transcript is never added to hint.ready.
+      if (onProcessedContext) { try { onProcessedContext(snapshot.text); } catch {} }
       return Object.freeze({ ok: true, hint: Object.freeze({
         schemaVersion: 1, type: 'hint.ready', jobId,
         // No raw meeting ID in the cross-process UI protocol or disk diagnostics.
@@ -379,8 +410,16 @@ export class ManualHintService {
         : job.stale ? 'stale_context'
         : toAiErrorCode(cause?.message);
       if (code === 'ai_unavailable' && latency) {
-        const detail = AI_DIAGNOSTICS.has(cause?.message) ? cause.message : cause?.code;
+        const httpDetail = cause?.message === 'openai_request_failed' && Number.isInteger(cause?.status) && cause.status > 0
+          ? `http_${cause.status}`
+          : '';
+        const detail = AI_DIAGNOSTICS.has(httpDetail)
+          ? httpDetail
+          : (AI_DIAGNOSTICS.has(cause?.message) ? cause.message : cause?.code);
         latency.ai_diag = AI_DIAGNOSTICS.has(detail) ? detail : 'other_error';
+        if (Number.isInteger(cause?.streamedChars) && cause.streamedChars > 0) {
+          latency.streamed_chars = cause.streamedChars;
+        }
       }
       return error(code, jobId);
     } finally {

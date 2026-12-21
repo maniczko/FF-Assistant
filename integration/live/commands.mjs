@@ -68,12 +68,23 @@ export function normalizeReasoningEffort(rawEffort) {
   return REASONING_EFFORTS.has(clean) ? clean : 'auto';
 }
 
+function normalizeCommandTag(raw, fallback) {
+  if (typeof raw !== 'string') return fallback;
+  const clean = raw.replace(/[\x00-\x1f\x7f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40);
+  if (!clean) return fallback;
+  const low = clean.toLowerCase();
+  if (low === 'all' || low === 'wszystkie' || low === 'wszystkie profile') return 'all';
+  return clean;
+}
+
 function freezeCommand(id, {
   title, instruction, profile, maxOutputTokens, maxAnswerChars, maxContextChars,
   outputMode = 'both', language = 'auto', style = 'plain', length = 'standard',
   triggerMode = 'manual', autoCopy = false, autoHideSeconds = 14, dualOutput = null,
   useNotion = false, notionMode = 'auto', notionLimit = 5, role = 'auto',
-  model = '', reasoningEffort = 'auto', windowSeconds = null
+  model = '', reasoningEffort = 'auto', windowSeconds = null,
+  cooldownSeconds = null, maxCostUsd = null, autoAudio = false,
+  workProfile = 'all', category = 'ogólne', favorite = false
 }) {
   const isExtended = profile === 'extended';
   const normalizedOutputMode = OUTPUT_MODES.has(outputMode) ? outputMode : 'both';
@@ -90,6 +101,10 @@ function freezeCommand(id, {
   const normalizedRole = normalizeCommandRole(role);
   const normalizedModel = typeof model === 'string' ? model.trim() : '';
   const normalizedEffort = normalizeReasoningEffort(reasoningEffort);
+  const normalizedCooldown = Number.isInteger(cooldownSeconds) && cooldownSeconds >= 0 && cooldownSeconds <= 300
+    ? cooldownSeconds : null;
+  const normalizedMaxCost = typeof maxCostUsd === 'number' && Number.isFinite(maxCostUsd) && maxCostUsd > 0 && maxCostUsd <= 5
+    ? Math.round(maxCostUsd * 10000) / 10000 : null;
   return Object.freeze({
     id,
     title,
@@ -109,6 +124,12 @@ function freezeCommand(id, {
     model: normalizedModel,
     reasoningEffort: normalizedEffort,
     ...([30, 60, 120].includes(windowSeconds) ? { windowSeconds } : {}),
+    cooldownSeconds: normalizedCooldown,
+    maxCostUsd: normalizedMaxCost,
+    autoAudio: autoAudio === true,
+    workProfile: normalizeCommandTag(workProfile, 'all'),
+    category: normalizeCommandTag(category, 'ogólne'),
+    favorite: favorite === true,
     ...(typeof dualOutput === 'boolean' ? { dualOutput } : {}),
     maxOutputTokens: maxOutputTokens ?? (isExtended ? 900 : 240),
     maxAnswerChars: maxAnswerChars ?? (isExtended ? 4000 : 500),
@@ -163,7 +184,7 @@ export const COMMANDS = Object.freeze({
     language: 'fr',
     style: 'plain',
     dualOutput: false,
-    maxOutputTokens: 900,
+    maxOutputTokens: 1500,
     maxAnswerChars: 3500,
     maxContextChars: 10000
   }),
@@ -212,6 +233,12 @@ export function createCommandRegistry(entries = []) {
     const rawModel = raw.Model ?? raw.model ?? '';
     const rawEffort = raw.ReasoningEffort ?? raw.reasoningEffort ?? 'auto';
     const rawWindow = raw.WindowSeconds ?? raw.windowSeconds ?? null;
+    const rawCooldown = raw.CooldownSeconds ?? raw.cooldownSeconds ?? null;
+    const rawMaxCost = raw.MaxCostUsd ?? raw.maxCostUsd ?? null;
+    const rawAutoAudio = raw.AutoAudio ?? raw.autoAudio ?? false;
+    const rawWorkProfile = raw.WorkProfile ?? raw.workProfile ?? 'all';
+    const rawCategory = raw.Category ?? raw.category ?? 'ogólne';
+    const rawFavorite = raw.Favorite ?? raw.favorite ?? false;
     map[id] = freezeCommand(id, {
       title, instruction, profile,
       outputMode: OUTPUT_MODES.has(rawOutput) ? rawOutput : 'both',
@@ -228,6 +255,12 @@ export function createCommandRegistry(entries = []) {
       model: typeof rawModel === 'string' ? rawModel.trim() : '',
       reasoningEffort: typeof rawEffort === 'string' ? rawEffort : 'auto',
       windowSeconds: rawWindow,
+      cooldownSeconds: rawCooldown,
+      maxCostUsd: rawMaxCost,
+      autoAudio: rawAutoAudio === true,
+      workProfile: typeof rawWorkProfile === 'string' ? rawWorkProfile : 'all',
+      category: typeof rawCategory === 'string' ? rawCategory : 'ogólne',
+      favorite: rawFavorite === true,
       ...(typeof rawDual === 'boolean'
         ? { dualOutput: rawDual }
         : (typeof COMMANDS[id]?.dualOutput === 'boolean' ? { dualOutput: COMMANDS[id].dualOutput } : {}))
@@ -276,4 +309,20 @@ export function getCommand(id, registry = COMMANDS) {
   const source = registry && typeof registry === 'object' ? registry : COMMANDS;
   if (typeof id !== 'string' || !Object.hasOwn(source, id)) throw Error('unknown_command');
   return source[id];
+}
+
+export function filterCommands(registry = COMMANDS, { workProfile = 'all', category = 'all', favoritesOnly = false } = {}) {
+  const source = registry && typeof registry === 'object' ? registry : COMMANDS;
+  const wp = normalizeCommandTag(workProfile, 'all').toLowerCase();
+  const cat = normalizeCommandTag(category, 'all').toLowerCase();
+  const list = Object.values(source).filter(cmd => {
+    if (!cmd) return false;
+    const cWp = String(cmd.workProfile || 'all').toLowerCase();
+    const cCat = String(cmd.category || 'ogólne').toLowerCase();
+    if (wp !== 'all' && cWp !== 'all' && cWp !== wp) return false;
+    if (cat !== 'all' && cCat !== cat) return false;
+    if (favoritesOnly && !cmd.favorite) return false;
+    return true;
+  });
+  return Object.freeze(list.sort((a, b) => Number(Boolean(b.favorite)) - Number(Boolean(a.favorite))));
 }

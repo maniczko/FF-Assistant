@@ -1,13 +1,37 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {createPrivacyGate} from './privacy-gate.mjs';
 import {getCommand, createAdHocCommand, normalizeCommandRole} from '../live/commands.mjs';
-import {createDeltaEmitter} from '../live/manual-hint-service.mjs';
+import { createDeltaEmitter } from '../live/manual-hint-service.mjs';
+import { boundLiveContext } from '../live/bounded-live-context.mjs';
+import { buildWorkerLatency } from '../live/latency-metrics.mjs';
 import {selectTranscriptContext} from '../live/transcript-context.mjs';
 import {isNearlyIdenticalAutoContext} from '../live/auto-context-similarity.mjs';
 import {extractSpeakersFromText, mergeSpeakerLists} from '../live/meeting-memory.mjs';
-import {createMeetingIdentityResolver} from './meeting-identity.mjs';
+import {createMeetingIdentityResolver, extractExternalMeetingId} from './meeting-identity.mjs';
 
 const NOTICES = new Set(['clipboard_not_restored', 'focus_not_restored', 'previous_state_recovered']);
+function selectRequestedChunks(frame, windowSeconds, selectedChunkIds, maxChars) {
+  if (selectedChunkIds === null || selectedChunkIds === undefined) {
+    return { active: false, ok: true, chunks: null, text: null };
+  }
+  if (!Array.isArray(selectedChunkIds) || selectedChunkIds.length === 0) {
+    return { active: true, ok: false, chunks: [], text: '' };
+  }
+  const snap = {
+    text: typeof frame?.text === 'string' ? frame.text : '',
+    chunks: Array.isArray(frame?.chunks) ? frame.chunks : []
+  };
+  const bounded = boundLiveContext(snap, windowSeconds, selectedChunkIds);
+  if (bounded.invalidChunkSelection || !Array.isArray(bounded.chunks) || bounded.chunks.length === 0 || typeof bounded.text !== 'string' || !bounded.text.trim()) {
+    return { active: true, ok: false, chunks: [], text: '' };
+  }
+  return {
+    active: true,
+    ok: true,
+    chunks: bounded.chunks,
+    text: selectTranscriptContext(bounded.text, maxChars)
+  };
+}
 const safeDiag = value => (typeof value === 'string' && /^[A-Za-z0-9_:=;,.-]{1,300}$/.test(value) ? value : null);
 const sanitizeTitle = (value, maxLen = 120) => (
   typeof value === 'string'
@@ -159,7 +183,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
       return null;
     }
     usedIds.add(operationId);
-    const job = { controller: new AbortController(), decision: null };
+    const job = { operationId, controller: new AbortController(), decision: null };
     active = job;
     return job;
   }
@@ -173,6 +197,43 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
       120
     );
     return { meetingTitle, attendees };
+  }
+
+  function recordAiErrorDiag(code, latencyObj, cleanDiag, startedAt) {
+    if (!code || !/^ai_|^command_failed$/.test(code)) return;
+    try {
+      reader?.writeDiag?.({
+        kind: 'ai_error',
+        ok: false,
+        code,
+        diag: typeof latencyObj?.ai_diag === 'string' && latencyObj.ai_diag ? latencyObj.ai_diag : (cleanDiag || undefined),
+        timing: {
+          api_attempts: Number.isInteger(latencyObj?.api_attempts) ? latencyObj.api_attempts : 0,
+          capture_ms: Math.round((latencyObj?.capture_ms || 0) * 100) / 100,
+          generation_ms: typeof latencyObj?.generation_ms === 'number' ? Math.round(latencyObj.generation_ms * 100) / 100 : 0,
+          headers_ms: typeof latencyObj?.headers_ms === 'number' ? Math.round(latencyObj.headers_ms * 100) / 100 : 0,
+          ttft_ms: typeof latencyObj?.ttft_ms === 'number' ? Math.round(latencyObj.ttft_ms * 100) / 100 : 0,
+          worker_ms: Math.round((performance.now() - startedAt) * 100) / 100,
+          ...(Number.isInteger(latencyObj?.streamed_chars) ? { streamed_chars: latencyObj.streamed_chars } : {})
+        }
+      });
+    } catch {}
+  }
+
+  function createErrorEmitter(operationId, latencyObj, startedAt, includeReusable = false) {
+    return (code, jobId, diag) => {
+      const cleanDiag = safeDiag(diag);
+      recordAiErrorDiag(code, latencyObj, cleanDiag, startedAt);
+      emit({
+        type: 'desktop.error',
+        operationId,
+        code,
+        jobId,
+        ...(includeReusable ? { reusableContext: Boolean(lastCaptured) } : {}),
+        ...(cleanDiag ? { diag: cleanDiag } : {}),
+        latency: buildWorkerLatency(latencyObj, { operationId, started: startedAt })
+      });
+    };
   }
 
   async function resolvePrecomputedNotion({
@@ -309,7 +370,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     return gate({ context: String(previewText ?? '').replaceAll('\r\n', '\n'), commandId, signal });
   }
 
-  async function run(commandId, operationId, { fast = false, adHocInstruction = null, automatic = false, roleOverride = null, useNotion = null, windowTitle = '' } = {}) {
+  async function run(commandId, operationId, { fast = false, adHocInstruction = null, automatic = false, roleOverride = null, useNotion = null, windowTitle = '', selectedChunkIds = null } = {}) {
     const job = tryAcquireOperation(operationId);
     if (!job) return;
     const previousCapture = automatic ? lastCaptured : null;
@@ -317,10 +378,13 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     const {signal} = job.controller;
     const started = performance.now();
     const latency = {started,api_attempts:0};
-    const error = (code, jobId, diag) => {
-      const cleanDiag = safeDiag(diag);
-      emit({type:'desktop.error',operationId,code,jobId,...(cleanDiag ? {diag:cleanDiag} : {}),latency:{...latency,operationId,worker_ms:performance.now()-started}});
-    };
+    const error = createErrorEmitter(operationId, latency, started, false);
+    const hasSelectedChunks = selectedChunkIds !== null && selectedChunkIds !== undefined;
+    if (hasSelectedChunks && (!Array.isArray(selectedChunkIds) || selectedChunkIds.length === 0 ||
+        selectedChunkIds.some(id => typeof id !== 'string' || !id.trim()))) {
+      active = null;
+      return error('empty_context');
+    }
     const openPreviewGate = (previewText, notices, notionMeta = null) =>
       requestPrivacyApproval({ job, signal, operationId, commandId, previewText, notices, notionMeta });
 
@@ -340,11 +404,13 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
 
       const onCaptured = frame => {
         if (!frame?.ok || early || signal.aborted) return;
+        const earlyChunks = selectRequestedChunks(frame, cmd.windowSeconds ?? 120, selectedChunkIds, maxContext);
+        if (earlyChunks.active && !earlyChunks.ok) return;
         latency.capture_ms = performance.now() - started;
         mergeTiming(latency, frame.timing);
         const contextStart = performance.now();
-        const fullContext = selectTranscriptContext(frame.text, fullContextCap);
-        const context = selectTranscriptContext(fullContext, maxContext);
+        const fullContext = earlyChunks.active ? earlyChunks.text : selectTranscriptContext(frame.text, fullContextCap);
+        const context = earlyChunks.active ? earlyChunks.text : selectTranscriptContext(fullContext, maxContext);
         latency.context_ms = performance.now() - contextStart;
         const capAt = Number.isFinite(frame.capturedAt) ? frame.capturedAt : now();
         // Wait for verified restoration before asking about an ambiguous identity.
@@ -358,6 +424,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         early = {
           context,
           fullContext,
+          chunks: earlyChunks.active ? earlyChunks.chunks : (Array.isArray(frame.chunks) ? frame.chunks : null),
           sourceId: frame.sourceId ?? null,
           meetingHint: frame.meetingHint ?? '',
           meetingTitle: sanitizeTitle(frame.meetingTitle || '', 120),
@@ -399,10 +466,21 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
       if (!early) latency.capture_ms = performance.now() - started;
       mergeTiming(latency, captured?.timing);
 
+      const finalChunkSelection = selectRequestedChunks(captured, cmd.windowSeconds ?? 120, selectedChunkIds, maxContext);
+      if (finalChunkSelection.active && !finalChunkSelection.ok) {
+        if (previewPromise) {
+          const dec = job.decision;
+          if (dec) dec.finish(null);
+          await previewPromise.catch(() => {});
+        }
+        return error('empty_context');
+      }
       const sourceMismatch = early && captured.ok && (
         (captured.sourceId && early.sourceId !== captured.sourceId) ||
         (captured.meetingHint && early.meetingHint && captured.meetingHint !== early.meetingHint) ||
-        (captured.text && selectTranscriptContext(captured.text, fullContextCap) !== early.fullContext)
+        (finalChunkSelection.active
+          ? finalChunkSelection.text !== early.context
+          : (captured.text && selectTranscriptContext(captured.text, fullContextCap) !== early.fullContext))
       );
       if (signal.aborted || !captured.ok || sourceMismatch) {
         if (previewPromise) {
@@ -414,13 +492,13 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         return error(sourceMismatch ? 'stale_context' : captured.code, undefined, captured.diag);
       }
 
-      let fullContext = early?.fullContext;
-      let context = early?.context;
+      let fullContext = finalChunkSelection.active ? finalChunkSelection.text : early?.fullContext;
+      let context = finalChunkSelection.active ? finalChunkSelection.text : early?.context;
       const capTimestamp = Number.isFinite(captured.capturedAt) ? captured.capturedAt : (early?.capturedAt ?? now());
       if (!early) {
         const contextStart = performance.now();
-        fullContext = selectTranscriptContext(captured.text, fullContextCap);
-        context = selectTranscriptContext(fullContext, maxContext);
+        fullContext = finalChunkSelection.active ? finalChunkSelection.text : selectTranscriptContext(captured.text, fullContextCap);
+        context = finalChunkSelection.active ? finalChunkSelection.text : selectTranscriptContext(fullContext, maxContext);
         latency.context_ms = performance.now() - contextStart;
       }
       const identityInput = {
@@ -465,6 +543,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         frameMeetingTitle: frameTitle
       });
       let contextToSend = context;
+      let approvalSliced = false;
       let precomputedNotionContext = null;
       let notionPreviewMeta = null;
       if (fast && cmd.useNotion && notionService && fastNotionPromise) {
@@ -498,10 +577,27 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         notionPreviewMeta = preRes.notionPreviewMeta;
       }
       if (!fast) {
+        // A compare is an explicit user action. Re-read the active source and
+        // fail closed unless recording ID, source and preview still match.
+        job.verifyPreview = async () => {
+          if (idInfo.stability !== 'confirmed_cloud_id' || !captured.sourceId) return false;
+          const current = await reader.capture({ signal, maxTokens: rawTokens, maxChars: rawChars });
+          if (!current?.ok || current.sourceId !== captured.sourceId ||
+              `ff-${extractExternalMeetingId(current.meetingHint)}` !== idInfo.meetingId ||
+              (current.restore && !['restored', 'not_needed'].includes(current.restore.panel)) ||
+              (current.effects?.clipboard && current.effects.clipboard !== 'untouched') || current.notices?.length) return false;
+          const selection = selectRequestedChunks(current, cmd.windowSeconds ?? 120, selectedChunkIds, maxContext);
+          if (!selection.ok) return false;
+          const currentFull = selection.active ? selection.text : selectTranscriptContext(current.text, fullContextCap);
+          const currentText = selection.active ? selection.text : selectTranscriptContext(currentFull, maxContext);
+          return currentText.replaceAll('\r\n', '\n') === context.replaceAll('\r\n', '\n');
+        };
+        job.previewMeetingId = idInfo.meetingId;
         const approval = await (previewPromise ?? openPreviewGate(context, captured.notices, notionPreviewMeta));
         if (signal.aborted) return error('cancelled');
         if (!approval.approved) return error('privacy_denied');
         contextToSend = approval.context;
+        approvalSliced = Boolean(approval.sliced);
         if (approval.sliced && cmd.useNotion && notionService) {
           const sliceRes = await resolvePrecomputedNotion({
             operationId,
@@ -541,29 +637,33 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
           }
         }
       }
-      if (!session.update(contextToSend, { meetingId: idInfo.meetingId, epoch: idInfo.epoch })) return error('empty_context');
+      const activeChunks = approvalSliced ? null : (finalChunkSelection.active ? finalChunkSelection.chunks : (Array.isArray(captured.chunks) ? captured.chunks : early?.chunks ?? null));
+      if (!session.update(contextToSend, { meetingId: idInfo.meetingId, epoch: idInfo.epoch, ...(activeChunks ? { chunks: activeChunks } : {}) })) return error('empty_context');
       const memStats = meetingMemory
         ? meetingMemory.ingestCapture({
             meetingId: idInfo.meetingId,
             epoch: idInfo.epoch,
-            text: fast ? fullContext : contextToSend,
+            text: (fast && !finalChunkSelection.active) ? fullContext : contextToSend,
             capturedAt: capTimestamp
           })
         : null;
       // Never append unseen meeting history to an approved preview or a selected slice.
-      const memoryContext = fast && !automatic ? buildMemoryForPrompt(contextToSend, cmd) : null;
+      const memoryContext = fast && !automatic && !finalChunkSelection.active ? buildMemoryForPrompt(contextToSend, cmd) : null;
       const deltaEmitter = createDeltaEmitter({ emit, operationId, commandId });
       let result;
+      let approvedContextMatches = false;
       try {
         result = await service.request({
           commandId,
           ...(commandId === 'adhoc' || roleOverride || useNotion !== null ? {commandOverride: cmd} : {}),
+          ...(hasSelectedChunks && !approvalSliced ? { selectedChunkIds } : {}),
           precomputedNotionContext,
           meetingTitle: notionHints.meetingTitle,
           attendees: notionHints.attendees,
           ...(memoryContext ? { memoryContext } : {}),
           latency,
           signal,
+          ...(!fast && !automatic ? { onProcessedContext: processed => { approvedContextMatches = processed === contextToSend; } } : {}),
           onAccepted: data => {
             if (!demo) latency.api_attempts = 1;
             emit({type:'hint.started',...data,operationId});
@@ -581,12 +681,12 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         return error(result.code,result.jobId);
       }
       if (automatic) lastAutoContext = {meetingId:idInfo.meetingId, text:context};
-      lastCaptured = { text: fast ? fullContext : contextToSend, sourceKind: 'fireflies', sourceId: captured.sourceId ?? early?.sourceId ?? null, ...(notionHints.meetingTitle ? { meetingTitle: notionHints.meetingTitle } : {}), meetingMeta: idInfo, capturedAt: capTimestamp };
+      lastCaptured = { text: (fast && !finalChunkSelection.active) ? fullContext : contextToSend, chunks: activeChunks, sourceKind: 'fireflies', sourceId: captured.sourceId ?? early?.sourceId ?? null, ...(notionHints.meetingTitle ? { meetingTitle: notionHints.meetingTitle } : {}), meetingMeta: idInfo, capturedAt: capTimestamp };
       if (!automatic) {
         recordExchange({ commandId, instruction: adHocInstruction || cmd.title, hint: result.hint, sourceKind: 'fireflies', meetingId: idInfo.meetingId });
       }
       const notice = (captured.notices ?? []).find(code => NOTICES.has(code));
-      emit({...result.hint,operationId,capturedAt:capTimestamp,meeting:meetingSummary,...(memStats ? { memoryStats: memStats } : {}),...(memoryContext ? { usedMeetingMemory: true } : {}),...(notice ? {notice} : {}),latency:{...latency,operationId,worker_ms:performance.now()-started,...(safeDiag(captured.diag) ? {diag:safeDiag(captured.diag)} : {})}});
+      emit({...result.hint,operationId,capturedAt:capTimestamp,meeting:meetingSummary,...(approvedContextMatches ? {approvedContextMatches:true} : {}),...(memStats ? { memoryStats: memStats } : {}),...(memoryContext ? { usedMeetingMemory: true } : {}),...(notice ? {notice} : {}),latency:buildWorkerLatency(latency,{operationId,started,extra:safeDiag(captured.diag)?{diag:safeDiag(captured.diag)}:null})});
     } catch {
       error(signal.aborted ? 'cancelled' : 'command_failed');
     } finally {
@@ -595,19 +695,19 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     }
   }
 
-  async function rerun(commandId, operationId, { adHocInstruction = null, roleOverride = null, useNotion = null, windowTitle = '' } = {}) {
+  async function rerun(commandId, operationId, { adHocInstruction = null, roleOverride = null, useNotion = null, windowTitle = '', selectedChunkIds = null } = {}) {
     const job = tryAcquireOperation(operationId);
     if (!job) return;
     const {signal} = job.controller;
     const started = performance.now();
     const latency = {started,api_attempts:0,capture_ms:0};
-    const error = (code, jobId, diag) => {
-      const cleanDiag = safeDiag(diag);
-      emit({type:'desktop.error',operationId,code,jobId,reusableContext:Boolean(lastCaptured),...(cleanDiag ? {diag:cleanDiag} : {}),latency:{...latency,operationId,worker_ms:performance.now()-started}});
-    };
+    const error = createErrorEmitter(operationId, latency, started, true);
     try {
       const cmd = resolveDesktopCommand(commandId, commandRegistry, { adHocInstruction, roleOverride, useNotion });
       if (!lastCaptured || !lastCaptured.text) return error('empty_context');
+      const hasSelectedChunks = selectedChunkIds !== null && selectedChunkIds !== undefined;
+      const rerunChunks = selectRequestedChunks(lastCaptured, cmd.windowSeconds ?? 120, selectedChunkIds, cmd.maxContextChars ?? 3000);
+      if (rerunChunks.active && !rerunChunks.ok) return error('empty_context');
       const isClipboardSource = lastCaptured.sourceKind === 'clipboard';
       const reuseWindowMs = isClipboardSource ? Math.max(maxContextAgeMs * 2, 15 * 60 * 1000) : maxContextAgeMs * 2;
       if (now() - lastCaptured.capturedAt > reuseWindowMs) {
@@ -630,10 +730,10 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
           return error(current.ok || current.code === 'source_changed' ? 'stale_context' : current.code, undefined, current.diag);
         }
       }
-      const context = selectTranscriptContext(lastCaptured.text, cmd.maxContextChars ?? 3000);
+      const context = rerunChunks.active ? rerunChunks.text : selectTranscriptContext(lastCaptured.text, cmd.maxContextChars ?? 3000);
       const rerunMeta = lastCaptured.meetingMeta;
-      if (!session.update(context, rerunMeta ? { meetingId: rerunMeta.meetingId, epoch: rerunMeta.epoch } : {})) return error('empty_context');
-      const memoryContext = isClipboardSource ? null : buildMemoryForPrompt(context, cmd);
+      if (!session.update(context, { ...(rerunMeta ? { meetingId: rerunMeta.meetingId, epoch: rerunMeta.epoch } : {}), ...(rerunChunks.active ? { chunks: rerunChunks.chunks } : {}) })) return error('empty_context');
+      const memoryContext = (isClipboardSource || rerunChunks.active) ? null : buildMemoryForPrompt(context, cmd);
       const notionHints = buildNotionHints({ text: context, windowTitle });
       const deltaEmitter = createDeltaEmitter({ emit, operationId, commandId });
       let result;
@@ -641,6 +741,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         result = await service.request({
           commandId,
           commandOverride: cmd,
+          ...(hasSelectedChunks ? { selectedChunkIds } : {}),
           meetingTitle: notionHints.meetingTitle,
           attendees: notionHints.attendees,
           ...(memoryContext ? { memoryContext } : {}),
@@ -664,7 +765,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         return error(result.code,result.jobId);
       }
       recordExchange({ commandId, instruction: adHocInstruction || cmd.title, hint: result.hint, sourceKind: isClipboardSource ? 'clipboard' : 'fireflies', meetingId: rerunMeta?.meetingId || 'desktop' });
-      emit({...result.hint,operationId,capturedAt:lastCaptured.capturedAt,reusedContext:true,...(isClipboardSource ? { externalSource: true, sourceKind: 'clipboard' } : {}),...(memoryContext ? { usedMeetingMemory: true } : {}),latency:{...latency,operationId,worker_ms:performance.now()-started}});
+      emit({...result.hint,operationId,capturedAt:lastCaptured.capturedAt,reusedContext:true,...(isClipboardSource ? { externalSource: true, sourceKind: 'clipboard' } : {}),...(memoryContext ? { usedMeetingMemory: true } : {}),latency:buildWorkerLatency(latency,{operationId,started})});
     } catch {
       error(signal.aborted ? 'cancelled' : 'command_failed');
     } finally {
@@ -679,10 +780,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     const {signal} = job.controller;
     const started = performance.now();
     const latency = {started,api_attempts:0,capture_ms:0};
-    const error = (code, jobId, diag) => {
-      const cleanDiag = safeDiag(diag);
-      emit({type:'desktop.error',operationId,code,jobId,reusableContext:Boolean(lastCaptured),...(cleanDiag ? {diag:cleanDiag} : {}),latency:{...latency,operationId,worker_ms:performance.now()-started}});
-    };
+    const error = createErrorEmitter(operationId, latency, started, true);
     try {
       const cmd = resolveDesktopCommand(commandId, commandRegistry, { adHocInstruction, roleOverride, useNotion: true });
       if (!notionService) return error('notion_unavailable');
@@ -733,7 +831,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         return error(result.code,result.jobId);
       }
       recordExchange({ commandId, instruction: adHocInstruction || cmd.title, hint: result.hint, sourceKind: 'notion', meetingId: 'notion-only' });
-      emit({...result.hint,operationId,notionOnly:true,reusableContext:Boolean(lastCaptured),latency:{...latency,operationId,worker_ms:performance.now()-started}});
+      emit({...result.hint,operationId,notionOnly:true,reusableContext:Boolean(lastCaptured),latency:buildWorkerLatency(latency,{operationId,started})});
     } catch {
       error(signal.aborted ? 'cancelled' : 'command_failed');
     } finally {
@@ -748,16 +846,14 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     const {signal} = job.controller;
     const started = performance.now();
     const latency = {started,api_attempts:0,capture_ms:0};
-    const error = (code, jobId, diag) => {
-      const cleanDiag = safeDiag(diag);
-      emit({type:'desktop.error',operationId,code,jobId,reusableContext:Boolean(lastCaptured),...(cleanDiag ? {diag:cleanDiag} : {}),latency:{...latency,operationId,worker_ms:performance.now()-started}});
-    };
+    const error = createErrorEmitter(operationId, latency, started, true);
     try {
       if (!lastExchange || !lastExchange.fullText) return error('empty_context');
       if (lastExchange.sourceKind === 'fireflies' && !demo) {
         await abortSilentRefresh(signal);
+        const followUpVerifyWindowMs = Math.max(maxContextAgeMs * 4, 0);
         if (!lastCaptured?.sourceId || lastCaptured.meetingMeta?.meetingId !== lastExchange.meetingId ||
-            now() - lastCaptured.capturedAt > maxContextAgeMs || typeof reader.verify !== 'function') return error('stale_context');
+            now() - lastCaptured.capturedAt > followUpVerifyWindowMs || typeof reader.verify !== 'function') return error('stale_context');
         const check = await reader.verify({signal,sourceId:lastCaptured.sourceId});
         if (!check?.ok || signal.aborted) return error('stale_context');
       }
@@ -816,7 +912,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         reusedContext: true,
         ...(hasSnippet ? { capturedAt: lastCaptured.capturedAt } : {}),
         ...(lastCaptured?.sourceKind === 'clipboard' ? { externalSource: true, sourceKind: 'clipboard' } : {}),
-        latency:{...latency,operationId,worker_ms:performance.now()-started}
+        latency:buildWorkerLatency(latency,{operationId,started})
       });
     } catch {
       error(signal.aborted ? 'cancelled' : 'command_failed');
@@ -832,10 +928,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     const {signal} = job.controller;
     const started = performance.now();
     const latency = {started,api_attempts:0,capture_ms:0};
-    const error = (code, jobId, diag) => {
-      const cleanDiag = safeDiag(diag);
-      emit({type:'desktop.error',operationId,code,jobId,reusableContext:Boolean(lastCaptured),...(cleanDiag ? {diag:cleanDiag} : {}),latency:{...latency,operationId,worker_ms:performance.now()-started}});
-    };
+    const error = createErrorEmitter(operationId, latency, started, true);
     try {
       const rawText = typeof text === 'string' ? text.replace(/\0/g, '').trim() : '';
       if (!rawText) return error('empty_context');
@@ -908,7 +1001,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
       const capAt = now();
       lastCaptured = { text: fast ? boundedFull : contextToSend, sourceKind: 'clipboard', sourceId: `clipboard:${hashId}`, ...(cleanWindowTitle ? { windowTitle: cleanWindowTitle } : {}), meetingMeta: { meetingId: extMeetingMeta.id, epoch: 0, stability: 'clipboard', changed: false }, capturedAt: capAt };
       recordExchange({ commandId, instruction: adHocInstruction || cmd.title, hint: result.hint, sourceKind: 'clipboard', meetingId: extMeetingMeta.id });
-      emit({...result.hint,operationId,capturedAt:capAt,externalSource:true,sourceKind,...(cleanWindowTitle ? { windowTitle: cleanWindowTitle } : {}),reusableContext:true,latency:{...latency,operationId,worker_ms:performance.now()-started}});
+      emit({...result.hint,operationId,capturedAt:capAt,externalSource:true,sourceKind,...(cleanWindowTitle ? { windowTitle: cleanWindowTitle } : {}),reusableContext:true,latency:buildWorkerLatency(latency,{operationId,started})});
     } catch {
       error(signal.aborted ? 'cancelled' : 'command_failed');
     } finally {
@@ -923,10 +1016,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     const {signal} = job.controller;
     const started = performance.now();
     const latency = {started,api_attempts:0,capture_ms:0};
-    const error = (code, jobId, diag) => {
-      const cleanDiag = safeDiag(diag);
-      emit({type:'desktop.error',operationId,code,jobId,reusableContext:Boolean(lastCaptured),...(cleanDiag ? {diag:cleanDiag} : {}),latency:{...latency,operationId,worker_ms:performance.now()-started}});
-    };
+    const error = createErrorEmitter(operationId, latency, started, true);
     try {
       const cleanModel = typeof modelOverride === 'string' && /^[a-zA-Z0-9._-]{3,60}$/.test(modelOverride.trim())
         ? modelOverride.trim()
@@ -1048,7 +1138,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         modelId: cleanModel || null,
         refined: Boolean(cleanRefine),
         stats: meetingMemory ? meetingMemory.getStats() : null,
-        latency:{...latency,operationId,worker_ms:performance.now()-started}
+        latency:buildWorkerLatency(latency,{operationId,started})
       });
     } catch {
       error(signal.aborted ? 'cancelled' : 'command_failed');
@@ -1112,6 +1202,27 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
 
   return {
     run,
+    async verifyPreview(operationId, approvalId) {
+      const job = active;
+      const unavailable = () => emit({ type: 'desktop.compareUnavailable', operationId, approvalId });
+      if (!job || job.operationId !== operationId || job.decision?.id !== approvalId ||
+          job.controller.signal.aborted || typeof job.verifyPreview !== 'function' || job.comparePending) return unavailable();
+      job.comparePending = true;
+      let verified = false;
+      try {
+        verified = await job.verifyPreview();
+        if (!verified || active !== job || job.controller.signal.aborted || job.decision?.id !== approvalId || job.pendingDecision) return unavailable();
+        emit({ type: 'desktop.compareVerified', operationId, approvalId, meetingId: job.previewMeetingId, verifiedAt: now() });
+      } catch { unavailable(); }
+      finally {
+        job.comparePending = false;
+        const deferred = job.pendingDecision;
+        job.pendingDecision = null;
+        if (deferred && active === job && !job.controller.signal.aborted && job.decision?.id === deferred.id) {
+          job.decision.finish(verified ? deferred : { id: deferred.id, action: 'deny' });
+        }
+      }
+    },
     rerun,
     runNotionOnly,
     followup,
@@ -1176,7 +1287,9 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     decide(id, action, slice = null) {
       const decision = active?.decision;
       if (decision?.id === id && ['approve','deny'].includes(action)) {
-        decision.finish({id, action, ...(slice ? {slice} : {})});
+        const answer = {id, action, ...(slice ? {slice} : {})};
+        if (active.comparePending) { if (!active.pendingDecision) active.pendingDecision = answer; }
+        else decision.finish(answer);
       }
     },
     cancel,

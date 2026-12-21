@@ -36,6 +36,12 @@ jobs:
           node-version: '22'
       - name: Node secret guard, encodings, provenance & integration suite
         run: npm test
+      - name: History retention on desktop startup
+        shell: powershell
+        run: powershell.exe -NoProfile -NonInteractive -STA -File .\ci\test-history-retention-startup.ps1
+      - name: History retention and concurrent writers
+        shell: powershell
+        run: .\ci\test-history-retention-disk.ps1
       - name: Parse all recovered and integration scripts (PowerShell 5.1)
         shell: powershell
         run: .\ci\parse-powershell.ps1
@@ -51,6 +57,9 @@ jobs:
       - name: Command Studio registry, templates, migrations & GUI
         shell: powershell
         run: .\ci\test-command-editor.ps1
+      - name: Delta comparison closes on session lock
+        shell: powershell
+        run: powershell.exe -NoProfile -NonInteractive -STA -File .\ci\test-delta-lock-isolated.ps1
       - name: Desktop P0 WinForms + WPF GUI, PrivacyGate & Emotion contracts
         shell: powershell
         run: .\ci\test-desktop-p0-gui.ps1
@@ -138,6 +147,13 @@ jobs:
           .\ci\test-premium-modal.ps1
           .\ci\test-premium-gui.ps1 -OutputDir .ci-premium-gui
           if (Test-Path .ci-premium-gui) { Remove-Item -Recurse -Force .ci-premium-gui }
+      - name: Batch 12 checks (accessibility, history, emotion, export, profiles, live settings, stale result, sleep and lock)
+        shell: powershell
+        run: |
+          foreach ($test in @('ff039-a11y-multiscreen','ff062-ff063-ff069','ff064-emotion-mockup','ff066-export-import','ff067-work-profiles','ff104-command-live-settings','ff118-ff202-ui','ff132-sleep-lock')) {
+            powershell.exe -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File ".\ci\test-$test.ps1"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
       - name: Offline Windows QA smoke
         run: |
           node ci/windows-qa.mjs --smoke --output-dir=.ci-qa-smoke

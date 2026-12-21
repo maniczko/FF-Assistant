@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "purpose": "FF-122 OpenAI streaming TTS and Realtime API cost and lifecycle comparison registry (short spoken hints; zero microphone)",
+  "currency": "USD",
+  "updatedAt": "2026-12-20",
+  "validUntil": "2027-01-19",
+  "source": "https://platform.openai.com/docs/pricing",
+  "deprecationNoticeSource": "https://platform.openai.com/docs/deprecations",
+  "audioTokensPerSpeechSecond": 25,
+  "estimatedSpeechCharsPerSecond": 14,
+  "models": [
+    {
+      "modelId": "gpt-realtime-2.1-mini",
+      "transport": "websocket_realtime",
+      "billingUnit": "per_million_tokens",
+      "textInputUsdPerMillionTokens": 0.6,
+      "audioOutputUsdPerMillionTokens": 20.0,
+      "inputUsdPerMillionChars": 0.0,
+      "deprecationStatus": "active_recommended",
+      "shutdownDate": null,
+      "notes": "Oficjalny zalecany następca legacy TTS; strumień PCM/Opus przez WebSocket/WebRTC bez daty wycofania."
+    },
+    {
+      "modelId": "gpt-4o-mini-tts",
+      "transport": "http_audio_speech",
+      "billingUnit": "per_million_tokens",
+      "textInputUsdPerMillionTokens": 0.6,
+      "audioOutputUsdPerMillionTokens": 12.0,
+      "inputUsdPerMillionChars": 0.0,
+      "deprecationStatus": "deprecated_shutdown_2027_01_06",
+      "shutdownDate": "2027-01-06",
+      "notes": "Najniższy koszt tokenowy audio/s w starszym HTTP /v1/audio/speech, ale wycofanie zapowiedziane na 2027-01-06."
+    },
+    {
+      "modelId": "tts-1",
+      "transport": "http_audio_speech",
+      "billingUnit": "per_million_chars",
+      "textInputUsdPerMillionTokens": 0.0,
+      "audioOutputUsdPerMillionTokens": 0.0,
+      "inputUsdPerMillionChars": 15.0,
+      "deprecationStatus": "deprecated_shutdown_2027_01_06",
+      "shutdownDate": "2027-01-06",
+      "notes": "Rozliczanie liniowe za znaki wejściowe ($15 / 1M znaków); wycofanie zapowiedziane na 2027-01-06."
+    },
+    {
+      "modelId": "gpt-realtime-2.1",
+      "transport": "websocket_realtime",
+      "billingUnit": "per_million_tokens",
+      "textInputUsdPerMillionTokens": 4.0,
+      "audioOutputUsdPerMillionTokens": 64.0,
+      "inputUsdPerMillionChars": 0.0,
+      "deprecationStatus": "active_flagship",
+      "shutdownDate": null,
+      "notes": "Model flagowy Realtime; ponad 3x droższy niż gpt-realtime-2.1-mini bez przewagi dla krótkich komunikatów L3."
+    }
+  ]
+}

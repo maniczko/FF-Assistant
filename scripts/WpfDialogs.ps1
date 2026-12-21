@@ -496,7 +496,11 @@ function global:New-FfWpfEmotionWindow {
     $showLowDataAlert = ($Uncertainty -eq 'wysoka') -or $InsufficientEvidence -or (@($Evidence).Count -eq 0)
     if ($showLowDataAlert) {
         $uncAlert.Visibility = [System.Windows.Visibility]::Visible
-        $uncAlertTb.Text = 'Wysoka niepewno' + [char]0x015B + [char]0x0107 + ' lub brak dostatecznych danych ' + [char]0x2014 + ' interpretuj wynik ostro' + [char]0x017C + 'nie i opieraj si' + [char]0x0119 + ' na kontek' + [char]0x015B + 'cie ca' + [char]0x0142 + 'ej rozmowy.'
+        $uncAlertTb.Text = if ($InsufficientEvidence -or (@($Evidence).Count -eq 0)) {
+            'Niewystarczaj' + [char]0x0105 + 'ce dane ' + [char]0x2014 + ' zbyt ma' + [char]0x0142 + 'o cytat' + [char]0x00F3 + 'w dowodowych, aby oceni' + [char]0x0107 + ' ton. Opieraj si' + [char]0x0119 + ' na kontek' + [char]0x015B + 'cie ca' + [char]0x0142 + 'ej rozmowy.'
+        } else {
+            'Wysoka niepewno' + [char]0x015B + [char]0x0107 + ' ' + [char]0x2014 + ' interpretuj wynik ostro' + [char]0x017C + 'nie i opieraj si' + [char]0x0119 + ' na kontek' + [char]0x015B + 'cie ca' + [char]0x0142 + 'ej rozmowy.'
+        }
     }
 
     $addSectionHeading = {
@@ -576,13 +580,22 @@ function global:New-FfWpfEmotionWindow {
         }
     }
 
-    $rewriteBox.Text = $Rewrite
-    if ([string]::IsNullOrWhiteSpace($Rewrite)) {
+    $insufficientGuard = $InsufficientEvidence -or (@($Evidence).Count -eq 0)
+    if ($insufficientGuard) {
+        # Fail closed: never offer or allow copying a model rewrite when evidence is insufficient.
+        $rewriteBox.Text = ''
+        $rewriteBox.IsReadOnly = $true
+        $rewriteBox.IsEnabled = $false
         $copyRewriteBtn.IsEnabled = $false
+    } else {
+        $rewriteBox.Text = $Rewrite
+        if ([string]::IsNullOrWhiteSpace($Rewrite)) {
+            $copyRewriteBtn.IsEnabled = $false
+        }
+        $rewriteBox.Add_TextChanged({
+            $copyRewriteBtn.IsEnabled = -not [string]::IsNullOrWhiteSpace([string]$rewriteBox.Text)
+        }.GetNewClosure())
     }
-    $rewriteBox.Add_TextChanged({
-        $copyRewriteBtn.IsEnabled = -not [string]::IsNullOrWhiteSpace([string]$rewriteBox.Text)
-    }.GetNewClosure())
 
     $stateObj = [pscustomobject]@{
         Window = $win
@@ -590,6 +603,7 @@ function global:New-FfWpfEmotionWindow {
         Controls = @{
             DisclaimerText = $disclaimerTb
             UncertaintyAlert = $uncAlert
+            UncertaintyAlertText = $uncAlertTb
             ToneValue = $toneTb
             ValenceValue = $valenceTb
             IntensityValue = $intensityTb
@@ -619,6 +633,7 @@ function global:New-FfWpfEmotionWindow {
         }
     }.GetNewClosure())
     $copyRewriteBtn.Add_Click({
+        if ($insufficientGuard) { return }
         $txt = [string]$rewriteBox.Text
         if (-not [string]::IsNullOrWhiteSpace($txt) -and $OnCopyRewrite) {
             & $OnCopyRewrite $txt
@@ -2943,6 +2958,234 @@ function global:New-FfWpfProductivityWindow {
 
     & $renderTab
     return $prState
+}
+
+function global:Get-FfLiveQualitySummary {
+    param(
+        [object[]]$Samples = @(),
+        [string]$Period = 'all',
+        [int]$AcceptedTriggers = 0,
+        [int]$SuppressedTriggers = 0,
+        [Nullable[double]]$SpentUsd = $null,
+        [Nullable[double]]$BudgetLimitUsd = $null,
+        [datetime]$NowUtc = [DateTime]::UtcNow
+    )
+    $nowUtcVal = $NowUtc.ToUniversalTime()
+    $tzWarsaw = $null
+    try { $tzWarsaw = [System.TimeZoneInfo]::FindSystemTimeZoneById('Central European Standard Time') } catch { $tzWarsaw = [System.TimeZoneInfo]::Utc }
+    $nowWarsawDate = [System.TimeZoneInfo]::ConvertTimeFromUtc($nowUtcVal, $tzWarsaw).Date
+    $hourCutoff = $nowUtcVal.AddHours(-1)
+
+    $filtered = New-Object 'System.Collections.Generic.List[object]'
+    $undated = 0
+    foreach ($s in @($Samples)) {
+        if ($null -eq $s) { continue }
+        $dt = [DateTime]::MinValue
+        $hasTs = $s.PSObject.Properties['recorded_at_utc'] -and
+            [DateTime]::TryParse([string]$s.recorded_at_utc, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind, [ref]$dt)
+        if (-not $hasTs) {
+            $undated++
+            if ($Period -eq 'all') { [void]$filtered.Add($s) }
+            continue
+        }
+        $utc = $dt.ToUniversalTime()
+        if ($Period -eq 'hour' -and $utc -lt $hourCutoff) { continue }
+        if ($Period -eq 'today') {
+            $dW = [System.TimeZoneInfo]::ConvertTimeFromUtc($utc, $tzWarsaw).Date
+            if ($dW -ne $nowWarsawDate) { continue }
+        }
+        [void]$filtered.Add($s)
+    }
+
+    $outcomes = @{ shown = 0; cancelled = 0; timeout = 0; error = 0; no_result = 0 }
+    foreach ($row in $filtered) {
+        $k = if ($row.PSObject.Properties['outcome'] -and $row.outcome) { [string]$row.outcome } else { 'no_result' }
+        if (-not $outcomes.ContainsKey($k)) { $outcomes[$k] = 0 }
+        $outcomes[$k] = [int]$outcomes[$k] + 1
+    }
+
+    $pct = {
+        param([string]$prop)
+        $vals = New-Object 'System.Collections.Generic.List[double]'
+        foreach ($row in $filtered) {
+            if ($null -eq $row.PSObject.Properties[$prop]) { continue }
+            $v = $row.$prop
+            if ($null -eq $v) { continue }
+            if ($v -is [double] -or $v -is [decimal] -or $v -is [int] -or $v -is [long]) {
+                $d = [double]$v
+                if (-not [double]::IsNaN($d) -and -not [double]::IsInfinity($d) -and $d -ge 0) { [void]$vals.Add($d) }
+            }
+        }
+        if ($vals.Count -eq 0) { return [pscustomobject]@{ n = 0; p50 = $null; p95 = $null } }
+        $arr = $vals.ToArray()
+        [Array]::Sort($arr)
+        $n = $arr.Length
+        $p50Val = if ($n % 2 -eq 1) { $arr[[int][Math]::Floor($n / 2)] } else { ($arr[($n / 2) - 1] + $arr[$n / 2]) / 2.0 }
+        $p95Idx = [Math]::Max(0, [Math]::Min($n - 1, [int][Math]::Ceiling(0.95 * $n) - 1))
+        return [pscustomobject]@{
+            n = $n
+            p50 = [Math]::Round($p50Val, 1)
+            p95 = [Math]::Round($arr[$p95Idx], 1)
+        }
+    }
+
+    $tot = $filtered.Count
+    $rate = if ($tot -gt 0) { [Math]::Round(([int]$outcomes['shown'] / [double]$tot) * 100.0, 1) } else { $null }
+    $costText = if ($null -ne $SpentUsd -and $SpentUsd -ge 0) {
+        if ($null -ne $BudgetLimitUsd -and $BudgetLimitUsd -gt 0) {
+            ('${0:F4} / ${1:F2}' -f [double]$SpentUsd, [double]$BudgetLimitUsd)
+        } else {
+            ('${0:F4}' -f [double]$SpentUsd)
+        }
+    } else {
+        'nieznany'
+    }
+
+    return [pscustomobject]@{
+        Period = $Period
+        Total = $tot
+        UndatedExcluded = if ($Period -eq 'all') { 0 } else { $undated }
+        Outcomes = $outcomes
+        SuccessRatePct = $rate
+        AcceptedTriggers = [Math]::Max($tot, $AcceptedTriggers)
+        SuppressedTriggers = [Math]::Max(0, $SuppressedTriggers)
+        CostText = $costText
+        Metrics = [ordered]@{
+            'Pobranie (capture_ms)' = (& $pct 'capture_ms')
+            'Generacja AI (generation_ms)' = (& $pct 'generation_ms')
+            'Odmalowanie karty (card_paint_ms)' = (& $pct 'card_paint_ms')
+            'Klik -> karta (click_to_widget_ms)' = (& $pct 'click_to_widget_ms')
+            'Wiek pobrania (capture_age_ms)' = (& $pct 'capture_age_ms')
+            'PAM aplikacji MB (app_working_set_mb)' = (& $pct 'app_working_set_mb')
+            'PAM workera MB (worker_working_set_mb)' = (& $pct 'worker_working_set_mb')
+        }
+    }
+}
+
+function global:Show-FfWpfQualityDashboardDialog {
+    param(
+        $OwnerForm = $null,
+        [object[]]$Samples = @(),
+        [int]$AcceptedTriggers = 0,
+        [int]$SuppressedTriggers = 0,
+        [Nullable[double]]$SpentUsd = $null,
+        [Nullable[double]]$BudgetLimitUsd = $null,
+        [bool]$LocalHistoryEnabled = $false,
+        [int]$LocalHistoryRetentionDays = 7,
+        [scriptblock]$OnClearHistory = $null,
+        [switch]$PassThru
+    )
+    Initialize-FfWpfRuntime
+    $xaml = @'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="FF Assistant - Diagnostyka jakosci i kosztow"
+        Width="700"
+        Height="560"
+        MinWidth="520"
+        MinHeight="400"
+        WindowStartupLocation="CenterScreen"
+        Background="#F7F7FA"
+        Foreground="#14141C"
+        FontFamily="Segoe UI">
+  <Grid Margin="18">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="*"/>
+      <RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+    <DockPanel Grid.Row="0" Margin="0,0,0,10">
+      <StackPanel>
+        <TextBlock Text="Pulpit jakosci, latency i budzetu (bez surowych tresci)" FontSize="16" FontWeight="SemiBold" Foreground="#14141C"/>
+        <TextBlock x:Name="QdSub" Text="" FontSize="12" Foreground="#55556A" Margin="0,2,0,0"/>
+      </StackPanel>
+      <ComboBox x:Name="QdPeriod" HorizontalAlignment="Right" VerticalAlignment="Center" MinWidth="170" Padding="8,5" FontSize="12.5" Background="#FFFFFF" BorderBrush="#D2D2DD" AutomationProperties.Name="Okres raportu">
+        <ComboBoxItem Tag="all" Content="Wszystkie probki" IsSelected="True"/>
+        <ComboBoxItem Tag="today" Content="Dzisiaj (Europa/Warszawa)"/>
+        <ComboBoxItem Tag="hour" Content="Ostatnia godzina"/>
+      </ComboBox>
+    </DockPanel>
+    <Border Grid.Row="1" Background="#FFFFFF" BorderBrush="#E4E4EC" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,10">
+      <TextBlock x:Name="QdStatsText" Text="" FontSize="12.5" Foreground="#14141C" TextWrapping="Wrap"/>
+    </Border>
+    <Border Grid.Row="2" Background="#FFFFFF" BorderBrush="#E4E4EC" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,12">
+      <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <TextBlock x:Name="QdLatencyText" Text="" FontFamily="Consolas, Segoe UI" FontSize="12" Foreground="#14141C" TextWrapping="Wrap"/>
+      </ScrollViewer>
+    </Border>
+    <DockPanel Grid.Row="3">
+      <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+        <Button x:Name="QdClearHistoryBtn" Content="Wyczysc historie lokalna" Padding="12,6" Margin="0,0,8,0" Background="#FFFFFF" BorderBrush="#D2D2DD" Cursor="Hand"/>
+        <TextBlock x:Name="QdHistoryInfo" Text="" VerticalAlignment="Center" FontSize="11.5" Foreground="#55556A"/>
+      </StackPanel>
+      <Button x:Name="QdCloseBtn" Content="Zamknij" HorizontalAlignment="Right" Padding="16,6" Background="#6A3DE8" Foreground="#FFFFFF" BorderBrush="#5830C7" Cursor="Hand"/>
+    </DockPanel>
+  </Grid>
+</Window>
+'@
+    $reader = [System.Xml.XmlReader]::Create([System.IO.StringReader]::new($xaml))
+    $win = [System.Windows.Markup.XamlReader]::Load($reader)
+    if (Get-Command Set-FfWpfDialogOwner -CommandType Function -ErrorAction SilentlyContinue) {
+        Set-FfWpfDialogOwner -Window $win -Owner $OwnerForm
+    }
+    $subTb = $win.FindName('QdSub')
+    $periodCb = $win.FindName('QdPeriod')
+    $statsTb = $win.FindName('QdStatsText')
+    $latTb = $win.FindName('QdLatencyText')
+    $clearBtn = $win.FindName('QdClearHistoryBtn')
+    $histTb = $win.FindName('QdHistoryInfo')
+    $closeBtn = $win.FindName('QdCloseBtn')
+
+    $histLabelOn = 'Historia lokalna: w' + [char]0x0142 + [char]0x0105 + 'czona (' + $LocalHistoryRetentionDays + ' dni; sprawdzanie po uruchomieniu i co godzin' + [char]0x0119 + ')'
+    $histLabelOff = 'Historia lokalna: wy' + [char]0x0142 + [char]0x0105 + 'czona domy' + [char]0x015B + 'lnie'
+    $histTb.Text = if ($LocalHistoryEnabled) { $histLabelOn } else { $histLabelOff }
+
+    $refreshView = {
+        $pTag = if ($null -ne $periodCb.SelectedItem -and $periodCb.SelectedItem.Tag) { [string]$periodCb.SelectedItem.Tag } else { 'all' }
+        $sum = Get-FfLiveQualitySummary -Samples $Samples -Period $pTag -AcceptedTriggers $AcceptedTriggers -SuppressedTriggers $SuppressedTriggers -SpentUsd $SpentUsd -BudgetLimitUsd $BudgetLimitUsd
+        $rateTxt = if ($null -ne $sum.SuccessRatePct) { ([string]$sum.SuccessRatePct + '%') } else { 'brak danych' }
+        $subTb.Text = ('Probki w okresie: ' + $sum.Total + '  |  Skutecznosc: ' + $rateTxt + '  |  Koszt: ' + $sum.CostText)
+        $statsTb.Text = ('Wyzwalacze przyjete: ' + $sum.AcceptedTriggers +
+            '  |  Pominiete (debounce/zajete): ' + $sum.SuppressedTriggers + "`n" +
+            'Wyniki -> Pokazane: ' + $sum.Outcomes['shown'] +
+            '  |  Anulowane: ' + $sum.Outcomes['cancelled'] +
+            '  |  Timeout: ' + $sum.Outcomes['timeout'] +
+            '  |  Bledy: ' + $sum.Outcomes['error'] +
+            '  |  Brak wyniku: ' + $sum.Outcomes['no_result'])
+        $lines = New-Object 'System.Collections.Generic.List[string]'
+        [void]$lines.Add('Metryka                                |   n |    p50 |    p95')
+        [void]$lines.Add('---------------------------------------+-----+--------+-------')
+        foreach ($entry in $sum.Metrics.GetEnumerator()) {
+            $m = $entry.Value
+            $p50s = if ($null -ne $m.p50) { [string]$m.p50 } else { '-' }
+            $p95s = if ($null -ne $m.p95) { [string]$m.p95 } else { '-' }
+            [void]$lines.Add(('{0,-38} | {1,3} | {2,6} | {3,6}' -f $entry.Key, $m.n, $p50s, $p95s))
+        }
+        $latTb.Text = ($lines.ToArray() -join "`n")
+    }.GetNewClosure()
+
+    $periodCb.Add_SelectionChanged({ & $refreshView }.GetNewClosure())
+    $clearBtn.Add_Click({
+        $cleared = $false
+        try {
+            if ($OnClearHistory) { $cleared = ((& $OnClearHistory) -eq $true) }
+        } catch { $cleared = $false }
+        $histTb.Text = if ($cleared) {
+            'Usuni' + [char]0x0119 + 'to zapis lokalnej historii.'
+        } else {
+            'Nie potwierdzono usuni' + [char]0x0119 + 'cia. Historia mo' + [char]0x017C + 'e by' + [char]0x0107 + ' pusta lub niedost' + [char]0x0119 + 'pna.'
+        }
+    }.GetNewClosure())
+    $closeBtn.Add_Click({ $win.Close() }.GetNewClosure())
+    $win.Add_PreviewKeyDown({ if ($_.Key -eq [System.Windows.Input.Key]::Escape) { $win.Close(); $_.Handled = $true } }.GetNewClosure())
+
+    & $refreshView
+    if ($PassThru) {
+        return [pscustomobject]@{ Window = $win; PeriodBox = $periodCb; StatsText = $statsTb; LatencyText = $latTb; ClearHistoryBtn = $clearBtn; HistoryInfo = $histTb; CloseBtn = $closeBtn }
+    }
+    [void]$win.ShowDialog()
+    return $null
 }
 
 $global:FfWpfDialogsLoaded = $true

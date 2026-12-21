@@ -2,6 +2,7 @@
 import { selectTranscriptContext } from './transcript-context.mjs';
 export class DesktopSession {
   #text = '';
+  #chunks = null;
   #revision = 0;
   #meetingId = 'fireflies-desktop';
   #epoch = 0;
@@ -10,7 +11,7 @@ export class DesktopSession {
   get status() { return this.#stopped ? 'stopped' : 'connected'; }
   get gapDetected() { return false; }
 
-  update(text, { meetingId = null, epoch = null } = {}) {
+  update(text, { meetingId = null, epoch = null, chunks = null } = {}) {
     if (this.#stopped || typeof text !== 'string' || !text.trim() || text.includes('\0')) {
       return false;
     }
@@ -22,6 +23,18 @@ export class DesktopSession {
     }
     // Limit the amount kept in memory and preserve the most recent context.
     this.#text = selectTranscriptContext(text, 12000);
+    if (Array.isArray(chunks)) {
+      this.#chunks = chunks
+        .filter(c => c && typeof c.chunkId === 'string' && c.chunkId.trim() && typeof c.text === 'string' && c.text.trim())
+        .map(c => ({
+          chunkId: c.chunkId.trim(),
+          text: c.text,
+          ...(typeof c.speakerLabel === 'string' && c.speakerLabel.trim() ? { speakerLabel: c.speakerLabel.trim() } : {}),
+          revision: this.#revision + 1
+        }));
+    } else {
+      this.#chunks = null;
+    }
     this.#revision++;
     return true;
   }
@@ -33,11 +46,11 @@ export class DesktopSession {
       // Uses the resolved recording/session bucket (FF-060) when identified, else conservative default.
       meetingId: this.#meetingId, epoch: this.#epoch, changeSequence: this.#revision,
       latestEndSeconds: 0, text,
-      chunks: text ? [{ chunkId: 'desktop', revision: this.#revision }] : []
+      chunks: text ? (this.#chunks ?? [{ chunkId: 'desktop', revision: this.#revision }]) : []
     } };
   }
 
   acknowledgeGap() { return false; }
-  clear() { this.#text = ''; }
-  stop() { this.#stopped = true; this.#text = ''; this.#meetingId = 'fireflies-desktop'; this.#epoch = 0; }
+  clear() { this.#text = ''; this.#chunks = null; }
+  stop() { this.#stopped = true; this.#text = ''; this.#chunks = null; this.#meetingId = 'fireflies-desktop'; this.#epoch = 0; }
 }

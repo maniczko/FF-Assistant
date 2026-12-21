@@ -140,7 +140,7 @@ function Test-FfSelectorSnapshot {
             recommendedAction = 'use_manual_copy_fallback'
         }
     }
-    $stopCount = [int]($controls.stopRecordingCount)
+    $stopCount = [int]($controls.stopRecordingCount) + $(if ($null -ne $controls.PSObject.Properties['recordingBtnCount']) { [int]$controls.recordingBtnCount } else { 0 })
     if ($stopCount -ne 1) {
         [void]$missing.Add('Stop recording')
         return [pscustomobject]@{
@@ -153,10 +153,13 @@ function Test-FfSelectorSnapshot {
     }
     $panel = [string]$Snapshot.panelState
     if ($panel -eq 'collapsed') {
-        if ([int]$controls.notesCount -ne 1) { [void]$missing.Add('Notes') }
-        if ([int]$controls.minimizeCount -lt 0) { [void]$missing.Add('Minimize') }
-        $canWake = [bool]($Snapshot.hasHoverWakeTarget -or ([int]$controls.notesToggleCapable -eq 1))
-        if (-not $canWake) { [void]$missing.Add('HoverWake/NotesToggle') }
+        $hasSidebarToggle = ($null -ne $controls.PSObject.Properties['showSidebarCount'] -and [int]$controls.showSidebarCount -eq 1)
+        if (-not $hasSidebarToggle) {
+            if ([int]$controls.notesCount -ne 1) { [void]$missing.Add('Notes') }
+            if ([int]$controls.minimizeCount -lt 0) { [void]$missing.Add('Minimize') }
+            $canWake = [bool]($Snapshot.hasHoverWakeTarget -or ([int]$controls.notesToggleCapable -eq 1))
+            if (-not $canWake) { [void]$missing.Add('HoverWake/NotesToggle') }
+        }
     } elseif ($panel -eq 'expanded') {
         $compactLive = [bool]($null -ne $Snapshot.PSObject.Properties['compactNoTabs'] -and $Snapshot.compactNoTabs)
         if (-not $compactLive -and [int]$controls.transcriptCount -ne 1) { [void]$missing.Add('Transcript') }
@@ -239,6 +242,22 @@ function Invoke-FfSelectorHealthCheck {
             snapshot = [pscustomobject]@{
                 windowCount = 1; panelState = 'expanded'; tabState = 'transcript'; compactNoTabs = $true; hasClassicRows = $false; hasScrollContainer = $true; hasHoverWakeTarget = $false
                 controls = [pscustomobject]@{ stopRecordingCount = 1; transcriptCount = 0; searchCount = 1; copyCount = 1; notesCount = 0; notesToggleCapable = 0; minimizeCount = 0 }
+            }
+        },
+        [pscustomobject]@{
+            name = 'ff-2.1.2-main-recording-transcript'
+            expectOk = $true
+            snapshot = [pscustomobject]@{
+                windowCount = 1; panelState = 'expanded'; tabState = 'transcript'; hasClassicRows = $false; hasScrollContainer = $true; hasHoverWakeTarget = $false
+                controls = [pscustomobject]@{ stopRecordingCount = 0; recordingBtnCount = 1; transcriptCount = 1; searchCount = 1; copyCount = 1; notesCount = 0; notesToggleCapable = 0; minimizeCount = 0 }
+            }
+        },
+        [pscustomobject]@{
+            name = 'ff-2.1.2-main-collapsed-sidebar'
+            expectOk = $true
+            snapshot = [pscustomobject]@{
+                windowCount = 1; panelState = 'collapsed'; tabState = 'none'; hasClassicRows = $false; hasScrollContainer = $false; hasHoverWakeTarget = $false
+                controls = [pscustomobject]@{ stopRecordingCount = 0; recordingBtnCount = 1; transcriptCount = 0; searchCount = 0; copyCount = 0; notesCount = 0; notesToggleCapable = 0; minimizeCount = 0; showSidebarCount = 1 }
             }
         },
         [pscustomobject]@{

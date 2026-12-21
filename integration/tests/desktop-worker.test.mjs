@@ -2,7 +2,9 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn,spawnSync} from 'node:child_process';
 import {createInterface} from 'node:readline';
-import {resolve} from 'node:path';
+import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join,resolve} from 'node:path';
 import {EventEmitter} from 'node:events';
 import {PassThrough} from 'node:stream';
 import {createDesktopReader} from '../capture/desktop-reader.mjs';
@@ -714,6 +716,141 @@ test('manual request auto-opens Fireflies Live pill on obs:live_panel_closed whi
   assert.equal(failErr?.diag, 'obs:live_panel_closed,windows=2');
 });
 
+test('captureWithAutoOpen handles docked Open Fireflies pill (dock=open_fireflies) for manual requests only', async () => {
+  const dockDiag = 'obs:live_panel_closed,dock=open_fireflies,sz=1434x153,w=1,b=2,sr=0,n=0,t=0';
+
+  const sessionManual = new DesktopSession();
+  const manualEvents = [];
+  let manualAttempt = 0;
+  let manualOpenCalls = 0;
+  const desktopManual = createDesktopRequests({
+    reader: {
+      async capture({ onCaptured } = {}) {
+        manualAttempt++;
+        if (manualAttempt === 1) {
+          return { ok: false, code: 'no_active_recording', diag: dockDiag };
+        }
+        const frame = {
+          ok: true,
+          sourceId: 'rec-dock-open',
+          capturedAt: Date.now(),
+          text: 'Potwierdzam uruchomienie Live Assist z dokowanej pastylki.',
+          diag: 'v2:ok,root=live',
+          notices: []
+        };
+        onCaptured?.(frame);
+        return frame;
+      },
+      async openLiveSurface() {
+        manualOpenCalls++;
+        return { ok: true, code: null };
+      },
+      async stop() {}
+    },
+    session: sessionManual,
+    service: new ManualHintService({
+      session: sessionManual,
+      enabled: true,
+      cooldownMs: 0,
+      generate: async ({ context }) => `Odpowiedz: ${context}`
+    }),
+    emit: ev => manualEvents.push(ev)
+  });
+
+  await desktopManual.run('answer-short', '1'.repeat(32), { fast: true, automatic: false });
+  assert.equal(manualOpenCalls, 1);
+  assert.equal(manualAttempt, 2);
+  const ready = manualEvents.find(e => e.type === 'hint.ready');
+  assert.ok(ready);
+  assert.match(ready.latency?.diag || '', /auto_open_live=1/);
+
+  const sessionAuto = new DesktopSession();
+  const autoEvents = [];
+  let autoOpenCalls = 0;
+  const desktopAuto = createDesktopRequests({
+    reader: {
+      async capture() {
+        return { ok: false, code: 'no_active_recording', diag: dockDiag };
+      },
+      async openLiveSurface() {
+        autoOpenCalls++;
+        return { ok: true, code: null };
+      },
+      async stop() {}
+    },
+    session: sessionAuto,
+    service: new ManualHintService({
+      session: sessionAuto,
+      enabled: true,
+      cooldownMs: 0,
+      generate: async () => 'unused'
+    }),
+    emit: ev => autoEvents.push(ev)
+  });
+
+  await desktopAuto.run('suggest-questions', '2'.repeat(32), { fast: true, automatic: true });
+  assert.equal(autoOpenCalls, 0);
+  const autoErr = autoEvents.find(e => e.type === 'desktop.error');
+  assert.equal(autoErr?.code, 'no_active_recording');
+  assert.equal(autoErr?.diag, dockDiag);
+});
+
+test('createDesktopReader writes bounded privacy-safe diagnostics to FF_CAPTURE_DIAG_LOG without leaking text or usernames', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ff-diag-log-'));
+  const diagLogPath = join(dir, 'capture-diag.jsonl');
+  try {
+    const reader = createDesktopReader({
+      env: {
+        ...process.env,
+        FF_CAPTURE_JOURNAL_DIR: dir,
+        FF_CAPTURE_DIAG_LOG: diagLogPath
+      },
+      spawnProcess: () => {
+        const child = new EventEmitter();
+        child.stdout = new PassThrough();
+        child.stderr = new PassThrough();
+        child.stdin = new PassThrough();
+        child.kill = () => {};
+        queueMicrotask(() => {
+          child.stderr.end('At C:\\Users\\SecretPerson\\AppData\\script.ps1:1\n');
+          child.stdout.end(JSON.stringify({
+            ok: false,
+            code: 'open_failed',
+            meta: {
+              pidCount: 1,
+              winCount: 1,
+              windows: [{
+                kind: 'Fireflies.ai',
+                off: false,
+                sz: '1280x800',
+                controls: { Recording: 'on', Copy_transcript: 'disabled', SecretSpeech: 'on' }
+              }]
+            }
+          }) + '\n');
+          child.emit('close', 2);
+        });
+        return child;
+      }
+    });
+    const res = await reader.openLiveSurface();
+    assert.deepEqual(res, { ok: false, code: 'open_failed' });
+    const lines = readFileSync(diagLogPath, 'utf8').trim().split(/\r?\n/);
+    assert.equal(lines.length, 1);
+    const entry = JSON.parse(lines[0]);
+    assert.equal(entry.kind, 'open_live');
+    assert.equal(entry.ok, false);
+    assert.equal(entry.code, 'open_failed');
+    assert.equal(entry.meta.windows[0].kind, 'Fireflies.ai');
+    assert.equal(entry.meta.windows[0].controls.Recording, 'on');
+    assert.equal(entry.meta.windows[0].controls.Copy_transcript, 'disabled');
+    assert.equal(entry.meta.windows[0].controls.SecretSpeech, undefined); // non-allowlisted control keys stripped
+    assert.ok(!lines[0].includes('SecretPerson'), 'username path must be redacted in stderr');
+    assert.match(entry.stderr, /<user>/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('createDesktopReader.openLiveSurface spawns Open-FirefliesLiveSurface.ps1 without secrets and handles abort', async () => {
   let seenArgs = null;
   let seenEnv = null;
@@ -823,4 +960,44 @@ test('FF-116: worker accepts auto-accept/auto-dismiss only with an offer id; a s
     assert.deepEqual(rejected.map(m=>[m.offerId,m.reason]),[['o1','stopped'],['o7','withdrawn']]);
     assert.equal(seen.some(m=>m.type==='auto.suggestion'),false);
   } finally { output.close(); child.kill(); }
+});
+
+test('followup succeeds across extended conversation age up to 4x maxContextAgeMs while still enforcing verify', async () => {
+  const session = new DesktopSession();
+  let clock = 1000;
+  let verifyOk = true;
+  const events = [];
+  const desktop = createDesktopRequests({
+    reader: {
+      capture: async () => ({
+        ok: true,
+        sourceId: 'v2-rec-1',
+        capturedAt: clock,
+        meetingMeta: { meetingId: 'mtg-1', epoch: 0, stability: 'confirmed' },
+        text: 'Klient pyta o termin uruchomienia projektu w styczniu.'
+      }),
+      verify: async () => (verifyOk ? { ok: true } : { ok: false, code: 'source_changed' })
+    },
+    session,
+    maxContextAgeMs: 1000,
+    now: () => clock,
+    service: new ManualHintService({
+      session,
+      enabled: true,
+      cooldownMs: 0,
+      generate: async ({ followUpContext }) => (followUpContext ? 'Odpowiedź follow-up.' : 'Odpowiedź bazowa.')
+    }),
+    emit: e => events.push(e)
+  });
+
+  await desktop.run('answer-short', '1'.repeat(32), { fast: true });
+  // Advance past maxContextAgeMs (1000ms) but within 4x followUpVerifyWindowMs (4000ms)
+  clock += 2500;
+  await desktop.followup('2'.repeat(32), { adHocInstruction: 'Doprecyzuj datę' });
+  assert.equal(events.findLast(e => e.type === 'hint.ready')?.followUp, true);
+
+  // If recording actually changed, followup still fails closed with stale_context
+  verifyOk = false;
+  await desktop.followup('3'.repeat(32), { adHocInstruction: 'Kolejne pytanie' });
+  assert.equal(events.at(-1).code, 'stale_context');
 });

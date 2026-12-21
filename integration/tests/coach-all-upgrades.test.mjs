@@ -401,6 +401,10 @@ test('Audio Library auto fallback cleanly downgrades missing Drive OAuth to text
     status: 200,
     json: async () => ({
       data: {
+        transcripts: [{
+          id: 'ff-fallback-1', title: 'Komitet KSeF', date: '1760000000000', duration: 10,
+          sentences: [{ speaker_name: 'Speaker 1', start_time: 1, end_time: 5 }]
+        }],
         transcript: {
           id: 'ff-fallback-1',
           title: 'Komitet KSeF',
@@ -420,10 +424,29 @@ test('Audio Library auto fallback cleanly downgrades missing Drive OAuth to text
     orchestrator,
     firefliesApiKey: 'test-ff-key',
     fetchImpl: ffDetailFetch,
+    driveListFn: async () => ({ ok: true, files: [] }),
     driveDownloadFn: async () => {
       throw Error('Command failed: gdrive readonly download unauthorized 401');
     }
   });
+
+  const shortcut = await api({ action: 'stream_deck', streamDeckAction: 'analyze_last_meeting',
+    profileId: 'prywatne', recordingConsent: true, cloudAiAuthorized: true });
+  assert.equal(shortcut.reason, 'speaker_selection_required');
+  assert.equal(shortcut.routedView, 'audio_library');
+  assert.equal(shortcut.candidateSession.id, 'ff-fallback-1');
+  const missingSpeaker = await api({ action: 'analyze_fireflies_session', profileId: 'prywatne',
+    transcriptId: 'ff-fallback-1', driveFileId: 'drive-id-123', mode: 'auto' });
+  assert.equal(missingSpeaker.reason, 'speaker_selection_required');
+  const unconfirmed = await api({ action: 'analyze_fireflies_session', profileId: 'prywatne',
+    transcriptId: 'ff-fallback-1', driveFileId: 'drive-id-123', userSpeaker: 'Speaker 1', mode: 'auto' });
+  assert.equal(unconfirmed.reason, 'speaker_selection_required');
+  const invalidSpeaker = await api({ action: 'analyze_fireflies_session', profileId: 'prywatne',
+    transcriptId: 'ff-fallback-1', driveFileId: 'drive-id-123', userSpeaker: 'Someone else', speakerConfirmed: true, mode: 'auto' });
+  assert.equal(invalidSpeaker.reason, 'speaker_selection_invalid');
+  const unknownSpeaker = await api({ action: 'analyze_fireflies_session', profileId: 'prywatne',
+    transcriptId: 'ff-fallback-1', userSpeaker: 'Unknown', speakerConfirmed: true, mode: 'text_only' });
+  assert.equal(unknownSpeaker.reason, 'speaker_selection_required');
 
   // 1. mode='auto' falls back cleanly to text_only instead of failing
   const autoRes = await api({
@@ -432,6 +455,7 @@ test('Audio Library auto fallback cleanly downgrades missing Drive OAuth to text
     transcriptId: 'ff-fallback-1',
     driveFileId: 'drive-id-123',
     userSpeaker: 'Speaker 1',
+    speakerConfirmed: true,
     mode: 'auto',
     executionMode: 'sync',
     recordingConsent: true,
@@ -449,6 +473,7 @@ test('Audio Library auto fallback cleanly downgrades missing Drive OAuth to text
       transcriptId: 'ff-fallback-1',
       driveFileId: 'drive-id-123',
       userSpeaker: 'Speaker 1',
+      speakerConfirmed: true,
       mode: 'audio_plus_transcript',
       executionMode: 'sync',
       recordingConsent: true,
@@ -675,6 +700,7 @@ test('FF-249: 13 MiB WAV uploads via /v1/files and OpenAI Batch API uses .jsonl 
   const cfg = readCoachBudgetConfig(path.resolve(import.meta.dirname, '..', '..', 'config', 'coach-budget-2026-12-13.json'), { today: '2026-12-15' });
   const guard = new CoachBudgetGuard({ config: cfg, ledgerPath: path.join(dir, 'ledger.json') });
   const astra = new AstraAudioProvider({ apiKey: 'sk-proj-test-ff249', fetchImpl: mockFetch });
+  assert.equal(astra.providerName, 'openai_astra');
   const orch = new CoachOrchestrator({
     budgetGuard: guard,
     vault,
@@ -717,6 +743,8 @@ test('FF-249: 13 MiB WAV uploads via /v1/files and OpenAI Batch API uses .jsonl 
 
   const donePoll = await orch.pollBatchJob({ jobId: queued.jobId });
   assert.equal(donePoll.status, 'completed');
+  assert.equal(donePoll.report.analysisProvider, 'openai_astra_batch');
+  assert.equal(donePoll.report.analysisModelId, 'gpt-6.3-astra');
   assert.equal(donePoll.report.voiceCoach.subjectiveObservations.dictionScore, 4.5);
   assert.ok(deletedFileIds.includes('file-batch-jsonl-1'));
   assert.ok(deletedFileIds.includes('file-out-249'));
@@ -964,10 +992,12 @@ test('FF-250 / FF-247: 0-config local Drive scan, post-meeting queue with +/-3m 
   const trainingPlanner = new TrainingPlanner({ vault });
   const settingsPath = path.join(dir, 'coach-settings.json');
   let pipelineCalls = 0;
+  let pipelineStatus = 'blocked_speaker_isolation';
   const mockOrchestrator = {
     async runPipeline(params) {
       pipelineCalls += 1;
       return {
+        status: pipelineStatus,
         recordId: 'rec-queue-1',
         profileId: params.explicitProfile,
         mode: params.mode
@@ -1021,7 +1051,17 @@ test('FF-250 / FF-247: 0-config local Drive scan, post-meeting queue with +/-3m 
   assert.equal(blockedRes.reason, 'coach_consent_required');
   assert.equal(pipelineCalls, 0);
 
-  // 4. Approved analysis removes item from queue
+  // A blocked run must stay in the queue so it can be fixed and retried.
+  const isolationBlocked = await api({
+    action: 'analyze_post_meeting_candidate', candidateId: 'cand-ambig', profileId: 'alfavox',
+    recordingConsent: true, cloudAiAuthorized: true
+  });
+  assert.equal(isolationBlocked.ok, false);
+  assert.equal(isolationBlocked.status, 'blocked_speaker_isolation');
+  assert.equal((await api({ action: 'list_post_meeting_queue', profileId: 'alfavox' })).items.length, 1);
+
+  // 4. Successfully completed analysis removes item from queue
+  pipelineStatus = 'completed';
   const runRes = await api({
     action: 'analyze_post_meeting_candidate',
     candidateId: 'cand-ambig',
@@ -1031,9 +1071,14 @@ test('FF-250 / FF-247: 0-config local Drive scan, post-meeting queue with +/-3m 
   });
   assert.equal(runRes.ok, true);
   assert.equal(runRes.analyzedProfileId, 'alfavox');
-  assert.equal(pipelineCalls, 1);
+  assert.equal(pipelineCalls, 2);
   const qAfter = await api({ action: 'list_post_meeting_queue', profileId: 'alfavox' });
   assert.equal(qAfter.items.length, 0);
+  await api({ action: 'enqueue_post_meeting_candidate', id: 'cand-queued', title: 'Alfavox', endedAtMs: endedMs });
+  pipelineStatus = 'queued_batch';
+  const queued = await api({ action: 'analyze_post_meeting_candidate', candidateId: 'cand-queued', profileId: 'alfavox', recordingConsent: true, cloudAiAuthorized: true });
+  assert.equal(queued.ok, true);
+  assert.equal((await api({ action: 'list_post_meeting_queue', profileId: 'alfavox' })).items.length, 0);
 
   // 5. OAuth clientId + uiTheme persisted in settings (FF-250 & FF-247)
   const oaRes = await api({ action: 'connect_drive_oauth', clientId: 'custom-cid.apps.googleusercontent.com' });
@@ -1049,3 +1094,4 @@ test('FF-250 / FF-247: 0-config local Drive scan, post-meeting queue with +/-3m 
   assert.ok(coachSrc.includes('ff-audio-player'));
   assert.equal(coachSrc.includes('audio.controls = true'), false);
 });
+

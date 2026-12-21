@@ -273,6 +273,7 @@ export class MockOfflineProvider {
 export class TerraTextProvider {
   constructor({ apiKey, modelId = 'gpt-6.1-terra', fetchImpl = globalThis.fetch, timeoutMs = 120000 } = {}) {
     if (!apiKey) throw Error('openai_api_key_required');
+    this.providerName = 'openai_terra';
     this.apiKey = apiKey.trim();
     this.modelId = modelId;
     this.fetchImpl = fetchImpl;
@@ -354,6 +355,7 @@ export class AstraAudioProvider {
     timeoutMs = 240000
   } = {}) {
     if (!apiKey) throw Error('openai_api_key_required');
+    this.providerName = 'openai_astra';
     this.apiKey = apiKey.trim();
     this.modelId = modelId;
     this.fetchImpl = fetchImpl;

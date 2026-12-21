@@ -70,6 +70,33 @@ function global:ConvertTo-NormalizedFirefliesReasoningEffort {
         default { return $clean }
     }
 }
+function global:ConvertTo-NormalizedFirefliesTag {
+    param([string]$Value, [string]$DefaultValue = 'all')
+    if ([string]::IsNullOrWhiteSpace($Value)) { return $DefaultValue }
+    $clean = ([regex]::Replace($Value, '[\x00-\x1F\x7F<>]', ' ') -replace '\s+', ' ').Trim()
+    if ($clean.Length -gt 40) { $clean = $clean.Substring(0, 40).Trim() }
+    if ([string]::IsNullOrWhiteSpace($clean)) { return $DefaultValue }
+    switch ($clean.ToLowerInvariant()) {
+        'all' { return 'all' }
+        'wszystkie' { return 'all' }
+        'wszystkie profile' { return 'all' }
+        'wszystkie (all)' { return 'all' }
+        'spotkanie (meeting)' { return 'meeting' }
+        'sprzedaż (sales)' { return 'sales' }
+        'sprzedaz (sales)' { return 'sales' }
+        'delivery (delivery)' { return 'delivery' }
+        'executive (executive)' { return 'executive' }
+        'ogólne (ogólne)' { return 'ogólne' }
+        'ogolne' { return 'ogólne' }
+        'podsumowanie' { return 'podsumowanie' }
+        'ryzyko' { return 'ryzyko' }
+        'język' { return 'język' }
+        'jezyk' { return 'język' }
+        'notion' { return 'notion' }
+        'ton' { return 'ton' }
+        default { return $clean }
+    }
+}
 function global:ConvertTo-NormalizedFirefliesCommand {
     param([Parameter(Mandatory=$true)]$Command)
     $id = [string]$Command.Id
@@ -116,7 +143,7 @@ function global:ConvertTo-NormalizedFirefliesCommand {
     $autoCopyProp = $Command.PSObject.Properties['AutoCopy']
     $autoCopy = if ($null -ne $autoCopyProp -and $autoCopyProp.Value -is [bool]) { [bool]$autoCopyProp.Value } else { $false }
     $hideProp = $Command.PSObject.Properties['AutoHideSeconds']
-    $autoHideSeconds = if ($null -ne $hideProp -and ($hideProp.Value -is [int] -or $hideProp.Value -is [long])) { [int]$hideProp.Value } else { 14 }
+    $autoHideSeconds = if ($null -ne $hideProp -and ($hideProp.Value -is [int] -or $hideProp.Value -is [long]) -and [int]$hideProp.Value -ge 0 -and [int]$hideProp.Value -le 120) { [int]$hideProp.Value } else { 14 }
     $useNotionProp = $Command.PSObject.Properties['UseNotion']
     $useNotion = if ($null -ne $useNotionProp -and $useNotionProp.Value -is [bool]) { [bool]$useNotionProp.Value } else { $false }
     $notionModeProp = $Command.PSObject.Properties['NotionMode']
@@ -139,6 +166,30 @@ function global:ConvertTo-NormalizedFirefliesCommand {
     $windowSeconds = if ($null -ne $windowProp -and $null -ne $windowProp.Value -and
         ($windowProp.Value -is [int] -or $windowProp.Value -is [long]) -and
         [int]$windowProp.Value -in @(30,60,120)) { [int]$windowProp.Value } else { $null }
+    $coolProp = $Command.PSObject.Properties['CooldownSeconds']
+    $cooldownSeconds = if ($null -ne $coolProp -and $null -ne $coolProp.Value -and
+        ($coolProp.Value -is [int] -or $coolProp.Value -is [long]) -and
+        [int]$coolProp.Value -ge 0 -and [int]$coolProp.Value -le 300) { [int]$coolProp.Value } else { $null }
+    $costProp = $Command.PSObject.Properties['MaxCostUsd']
+    $maxCostUsd = $null
+    if ($null -ne $costProp -and $null -ne $costProp.Value -and
+        ($costProp.Value -is [int] -or $costProp.Value -is [long] -or $costProp.Value -is [double] -or $costProp.Value -is [decimal])) {
+        $costVal = [double]$costProp.Value
+        if (-not [double]::IsNaN($costVal) -and -not [double]::IsInfinity($costVal) -and $costVal -gt 0 -and $costVal -le 5.0) {
+            $maxCostUsd = [math]::Round($costVal, 4)
+        }
+    }
+    $autoAudioProp = $Command.PSObject.Properties['AutoAudio']
+    $autoAudio = if ($null -ne $autoAudioProp -and $autoAudioProp.Value -is [bool]) { [bool]$autoAudioProp.Value } else { $false }
+    $wpProp = $Command.PSObject.Properties['WorkProfile']
+    if ($null -eq $wpProp) { $wpProp = $Command.PSObject.Properties['workProfile'] }
+    $workProfile = ConvertTo-NormalizedFirefliesTag ([string]$(if ($null -ne $wpProp) { $wpProp.Value } else { '' })) 'all'
+    $catProp = $Command.PSObject.Properties['Category']
+    if ($null -eq $catProp) { $catProp = $Command.PSObject.Properties['category'] }
+    $category = ConvertTo-NormalizedFirefliesTag ([string]$(if ($null -ne $catProp) { $catProp.Value } else { '' })) 'ogólne'
+    $favProp = $Command.PSObject.Properties['Favorite']
+    if ($null -eq $favProp) { $favProp = $Command.PSObject.Properties['favorite'] }
+    $favorite = if ($null -ne $favProp -and $favProp.Value -is [bool]) { [bool]$favProp.Value } else { $false }
     return [pscustomobject]@{
         Id = $id.Trim()
         Name = ([string]$Command.Name).Trim()
@@ -160,10 +211,16 @@ function global:ConvertTo-NormalizedFirefliesCommand {
         NotionMode = $notionMode
         NotionLimit = $notionLimit
         WindowSeconds = $windowSeconds
+        CooldownSeconds = $cooldownSeconds
+        MaxCostUsd = $maxCostUsd
+        AutoAudio = $autoAudio
+        WorkProfile = $workProfile
+        Category = $category
+        Favorite = $favorite
     }
 }
 function global:Get-FirefliesCommandTemplates {
-    @(
+    $list = @(
         [pscustomobject]@{Id='popraw-pl';Name='Popraw PL';Prompt='Zredaguj treść po polsku, zachowując fakty, znaczenie, stopień stanowczości, negacje, liczby, nazwy, skróty i zobowiązania. Usuń błędy ortograficzne, gramatyczne i interpunkcyjne; nie rozbudowuj bez powodu i nie zmieniaj sensu zdań przeczących.';Shortcut='';Enabled=$false;Profile='extended';OutputMode='both';Language='pl';Style='plain';Length='standard';Role='neutral';Model='';ReasoningEffort='auto';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14;UseNotion=$false;NotionMode='auto';NotionLimit=5},
         [pscustomobject]@{Id='tlumacz-fr';Name='Tłumacz na francuski';Prompt='Przetłumacz źródło na naturalny francuski, dobierając poziom formalności do źródła. Zachowaj wszystkie nazwy produktów i firm, kwoty, daty, parametry techniczne, przeczenia i warunki; nie tłumacz kodów systemowych.';Shortcut='';Enabled=$false;Profile='extended';OutputMode='both';Language='fr';Style='plain';Length='standard';Role='neutral';Model='';ReasoningEffort='auto';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14;UseNotion=$false;NotionMode='auto';NotionLimit=5},
         [pscustomobject]@{Id='business-en';Name='Business English';Prompt='Przekształć tekst na naturalny business English (neutralny, profesjonalny ton). Zachowaj sens, liczby, terminy i stopień zobowiązań ("we might" to nie "we will", "not approved" pozostaje "not approved").';Shortcut='';Enabled=$false;Profile='extended';OutputMode='both';Language='en';Style='plain';Length='standard';Role='neutral';Model='';ReasoningEffort='auto';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14;UseNotion=$false;NotionMode='auto';NotionLimit=5},
@@ -177,6 +234,14 @@ function global:Get-FirefliesCommandTemplates {
         [pscustomobject]@{Id='template-next-step';Name='Ustal konkret';Prompt='Zaproponuj krótkie zdanie prowadzące do ustalenia następnego działania. Nie wymyślaj dat, kosztów ani właścicieli.';Shortcut='';Enabled=$false;Profile='short';OutputMode='widget';Language='auto';Style='plain';Length='brief';Role='auto';Model='';ReasoningEffort='auto';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14;UseNotion=$false;NotionMode='auto';NotionLimit=5}
         [pscustomobject]@{Id='template-translate-last-fr';Name='Ostatnie zdanie po francusku';Prompt='Na podstawie kontekstu przetłumacz na naturalny francuski wyłącznie ostatnie zdanie ostatniej wypowiedzi. Zachowaj znaczenie, liczby, nazwy własne i przeczenia. Nie dopowiadaj faktów. Zwróć wyłącznie tłumaczenie tego zdania.';Shortcut='';Enabled=$false;Profile='short';OutputMode='widget';Language='fr';Style='plain';Length='brief';Role='neutral';Model='';ReasoningEffort='auto';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14;UseNotion=$false;NotionMode='auto';NotionLimit=5}
     )
+    $execPath = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'scripts\ExecutiveCommandTemplates.ps1'
+    if (-not (Get-Command Get-FfExecutiveCommandTemplates -CommandType Function -ErrorAction SilentlyContinue) -and [IO.File]::Exists($execPath)) {
+        try { . $execPath } catch {}
+    }
+    if (Get-Command Get-FfExecutiveCommandTemplates -CommandType Function -ErrorAction SilentlyContinue) {
+        $list += @(Get-FfExecutiveCommandTemplates)
+    }
+    return $list
 }
 function global:Get-DefaultFirefliesCommands {
     @(
@@ -243,6 +308,35 @@ function global:Assert-FirefliesCommands {
         if ($null -ne $windowProp -and $null -ne $windowProp.Value -and
             (($windowProp.Value -isnot [int] -and $windowProp.Value -isnot [long]) -or
              [int]$windowProp.Value -notin @(30,60,120))) { throw 'Invalid WindowSeconds (30, 60 or 120).' }
+        $coolProp = $c.PSObject.Properties['CooldownSeconds']
+        if ($null -ne $coolProp -and $null -ne $coolProp.Value -and
+            (($coolProp.Value -isnot [int] -and $coolProp.Value -isnot [long]) -or
+             [int]$coolProp.Value -lt 0 -or [int]$coolProp.Value -gt 300)) { throw 'Nieprawidłowy cooldown polecenia (0–300 s).' }
+        $costProp = $c.PSObject.Properties['MaxCostUsd']
+        if ($null -ne $costProp -and $null -ne $costProp.Value) {
+            if (($costProp.Value -isnot [int] -and $costProp.Value -isnot [long] -and $costProp.Value -isnot [double] -and $costProp.Value -isnot [decimal]) -or
+                [double]::IsNaN([double]$costProp.Value) -or [double]::IsInfinity([double]$costProp.Value) -or
+                [double]$costProp.Value -le 0 -or [double]$costProp.Value -gt 5.0) {
+                throw 'Nieprawidłowy limit kosztu polecenia (0.001–5.00 USD).'
+            }
+        }
+        $autoAudioProp = $c.PSObject.Properties['AutoAudio']
+        if ($null -ne $autoAudioProp -and $null -ne $autoAudioProp.Value -and $autoAudioProp.Value -isnot [bool]) {
+            throw 'Nieprawidłowa wartość AutoAudio.'
+        }
+        foreach ($tagKey in @('WorkProfile', 'Category')) {
+            $tp = $c.PSObject.Properties[$tagKey]
+            if ($null -ne $tp -and $null -ne $tp.Value) {
+                $tStr = [string]$tp.Value
+                if ($tStr.Length -gt 40 -or $tStr -match '[\x00-\x1F\x7F<>]') {
+                    throw ('Nieprawidłowa wartość pola ' + $tagKey + ' (maks. 40 znaków).')
+                }
+            }
+        }
+        $favProp = $c.PSObject.Properties['Favorite']
+        if ($null -ne $favProp -and $null -ne $favProp.Value -and $favProp.Value -isnot [bool]) {
+            throw 'Nieprawidłowa wartość Favorite.'
+        }
         if ([string]$c.Id -notmatch '^[a-zA-Z0-9_-]{1,40}$' -or $ids.ContainsKey(([string]$c.Id).ToLowerInvariant())) { throw 'Identyfikatory poleceń muszą być unikalne.' }
         $ids[([string]$c.Id).ToLowerInvariant()]=$true
         if ([string]::IsNullOrWhiteSpace([string]$c.Name) -or ([string]$c.Name).Length -gt 80) { throw 'Nazwa polecenia jest pusta lub zbyt długa (maks. 80 znaków).' }
@@ -524,9 +618,19 @@ function global:Get-FirefliesExportJson {
     param([Parameter(Mandatory=$true)][object[]]$Commands)
     [void](Assert-FirefliesCommands $Commands)
     $normalized = @($Commands | ForEach-Object { ConvertTo-NormalizedFirefliesCommand $_ })
-    # Reject recognisable credentials before touching the destination file.
-    # This is not a detector for arbitrary private conversation text.
-    $credentialPattern = '(?i)\b(?:sk-(?:proj-)?[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[A-Z0-9]{16})\b'
+    # Reject recognisable credentials and pasted transcript excerpts in Prompt/Metadata before touching destination.
+    $credentialPattern = '(?i)(?:\b(?:sk-(?:proj-)?[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[A-Z0-9]{16}|ntn_[A-Za-z0-9]{20,}|secret_[A-Za-z0-9_-]{20,})\b|Bearer\s+[A-Za-z0-9._\-]{20,}|-----BEGIN\s+[A-Z ]*PRIVATE KEY-----)'
+    $transcriptTimestampPattern = '(?m)^\s*\[?\d{1,2}:\d{2}(?::\d{2})?\]?\s+\S+:'
+    $transcriptMultiSpeakerPattern = '(?ms)^\s*[A-Z\p{L}][\p{L}0-9 ._-]{1,30}:\s+\S+.*\r?\n\s*[A-Z\p{L}][\p{L}0-9 ._-]{1,30}:\s+\S+'
+    foreach ($cmdItem in $normalized) {
+        $promptText = [string]$cmdItem.Prompt
+        if ($promptText -match $credentialPattern -or [string]$cmdItem.Name -match $credentialPattern) {
+            throw 'Export blocked: a command appears to contain a credential or token.'
+        }
+        if ($promptText -match $transcriptTimestampPattern -or $promptText -match $transcriptMultiSpeakerPattern) {
+            throw 'Export blocked: command prompt appears to contain raw transcript dialogue.'
+        }
+    }
     $json=ConvertTo-Json -InputObject @($normalized) -Depth 5
     if ($json -match $credentialPattern) { throw 'Export blocked: a command appears to contain a credential.' }
     return $json
@@ -565,6 +669,57 @@ function global:New-FirefliesExportPreviewWindow {
     [void]$panel.Children.Add($text); $window.Content = $panel
     $window.Tag = [pscustomobject]@{ TextBox = $text; AcceptButton = $accept; CancelButton = $cancel }
     return $window
+}
+function global:Get-FirefliesWorkProfiles {
+    param([object[]]$Commands = @())
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    $list = New-Object 'System.Collections.ArrayList'
+    foreach ($seed in @('all', 'meeting', 'sales', 'delivery', 'executive')) {
+        if ($seen.Add($seed)) { [void]$list.Add($seed) }
+    }
+    foreach ($c in @($Commands)) {
+        if ($null -eq $c) { continue }
+        $wp = ConvertTo-NormalizedFirefliesTag ([string]$c.WorkProfile) 'all'
+        if ($seen.Add($wp)) { [void]$list.Add($wp) }
+    }
+    return @($list.ToArray())
+}
+function global:Get-FirefliesCommandCategories {
+    param([object[]]$Commands = @())
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    $list = New-Object 'System.Collections.ArrayList'
+    foreach ($seed in @('all', 'ogólne', 'podsumowanie', 'ryzyko', 'język', 'notion', 'ton')) {
+        if ($seen.Add($seed)) { [void]$list.Add($seed) }
+    }
+    foreach ($c in @($Commands)) {
+        if ($null -eq $c) { continue }
+        $cat = ConvertTo-NormalizedFirefliesTag ([string]$c.Category) 'ogólne'
+        if ($seen.Add($cat)) { [void]$list.Add($cat) }
+    }
+    return @($list.ToArray())
+}
+function global:Get-FirefliesFilteredCommands {
+    param(
+        [object[]]$Commands = @(),
+        [string]$WorkProfile = 'all',
+        [string]$Category = 'all',
+        [bool]$FavoritesOnly = $false
+    )
+    $wp = (ConvertTo-NormalizedFirefliesTag $WorkProfile 'all').ToLowerInvariant()
+    $cat = (ConvertTo-NormalizedFirefliesTag $Category 'all').ToLowerInvariant()
+    $favs = New-Object System.Collections.ArrayList
+    $rest = New-Object System.Collections.ArrayList
+    foreach ($c in @($Commands)) {
+        if ($null -eq $c) { continue }
+        $norm = ConvertTo-NormalizedFirefliesCommand $c
+        $cWp = $norm.WorkProfile.ToLowerInvariant()
+        $cCat = $norm.Category.ToLowerInvariant()
+        if ($wp -ne 'all' -and $cWp -ne 'all' -and $cWp -ne $wp) { continue }
+        if ($cat -ne 'all' -and $cCat -ne $cat) { continue }
+        if ($FavoritesOnly -and -not $norm.Favorite) { continue }
+        if ($norm.Favorite) { [void]$favs.Add($norm) } else { [void]$rest.Add($norm) }
+    }
+    return @($favs.ToArray() + $rest.ToArray())
 }
 function global:Import-FirefliesCommands {
     param([Parameter(Mandatory=$true)][string]$SourcePath,[Parameter(Mandatory=$true)][string]$TargetPath)

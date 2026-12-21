@@ -99,6 +99,7 @@ test('AI diagnostics record only fixed categories without response text or excep
   [async()=> 'x'.repeat(501), 'short_answer_too_long'],
   [async()=>{throw Error('incomplete_response')}, 'incomplete_response'],
   [async()=>{const e=Error('private transcript');e.code='ECONNRESET';throw e}, 'ECONNRESET'],
+  [async()=>{const e=Error('openai_request_failed');e.status=502;throw e}, 'http_502'],
   [async()=>{throw Error('private transcript sk-secret')}, 'other_error']
  ]) {
   const latency={started:performance.now()};

@@ -12,6 +12,8 @@ $preview.Multiline = $true
 $preview.ReadOnly = $true
 $preview.SetBounds(20,130,640,250)
 $form.Controls.AddRange(@($status,$preview))
+$priorDemoMeeting = $env:FF_TEST_DEMO_MEETING
+$env:FF_TEST_DEMO_MEETING = '1'
 function Wait-ForUi([scriptblock]$condition, [string]$step = '') {
     $until = [DateTime]::UtcNow.AddSeconds(10)
     do {
@@ -27,6 +29,11 @@ function Wait-ForUi([scriptblock]$condition, [string]$step = '') {
 try {
     $form.Show()
     Register-FfLiveManualUi -Form $form -Status $status -Root $root -DesktopMode Demo -DesktopPreview $preview
+    # Opening and closing the read-only delta review must not commit a fragment.
+    $review1 = & $form.Tag.OpenDeltaReview -CurrentText 'First test fragment' -MeetingId 'test-meeting' -SourceVerified $true
+    try { if ($review1.Review.Status -ne 'FIRST_REQUIRES_REVIEW') { throw 'Unexpected first review status.' } } finally { $review1.Window.Close() }
+    $review2 = & $form.Tag.OpenDeltaReview -CurrentText 'First test fragment' -MeetingId 'test-meeting' -SourceVerified $true
+    try { if ($review2.Review.Status -ne 'FIRST_REQUIRES_REVIEW') { throw 'Opening review committed an unapproved fragment.' } } finally { $review2.Window.Close() }
     $start = $form.Controls.Find('FfLiveStartButton',$true)[0]
     $hint = $form.Controls.Find('FfLiveHintButton',$true)[0]
     $approve = $form.Controls.Find('FfDesktopApprove',$true)[0]
@@ -49,11 +56,47 @@ try {
     $cancel.PerformClick()
     Wait-ForUi {$hint.Enabled} 'cancel-1'
     if ($preview.Text -or $wpf.Context.Controls.CopyBtn.IsEnabled) { throw 'Stale data after cancellation.' }
+    $afterCancel = & $form.Tag.OpenDeltaReview -CurrentText 'Testowe wdrożenie jest gotowe.' -MeetingId 'ff-test-meeting-123' -SourceVerified $true
+    try { if ($afterCancel.Review.Status -ne 'FIRST_REQUIRES_REVIEW') { throw 'Cancelled preview was committed.' } } finally { $afterCancel.Window.Close() }
     $hint.PerformClick()
     Wait-ForUi {$approve.Enabled} 'preview-2'
+    # Compare performs a fresh source check before showing any prior content.
+    $comparisonState = [pscustomobject]@{ Status = '' }
+    $originalDeltaReview = $form.Tag.OpenDeltaReview
+    $comparisonHook = {
+        param($CurrentText, $MeetingId, $SourceVerified)
+        $result = & $originalDeltaReview -CurrentText $CurrentText -MeetingId $MeetingId -SourceVerified $SourceVerified
+        $comparisonState.Status = [string]$result.Review.Status
+        $result.Window.Add_ContentRendered({ $this.Close() })
+        return $result
+    }.GetNewClosure()
+    $form.Tag.OpenDeltaReview = $comparisonHook
+    Wait-ForUi { $form.Tag.WpfMainHost -and $form.Tag.WpfMainHost.Controls.BtnComparePreview -and $form.Tag.WpfMainHost.Controls.BtnComparePreview.IsEnabled } 'compare-button'
+    $form.Tag.WpfMainHost.Controls.BtnComparePreview.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+    Wait-ForUi { $comparisonState.Status } 'compare-verified'
+    if ($comparisonState.Status -ne 'FIRST_REQUIRES_REVIEW') { throw 'Comparison did not respect the cancelled preview.' }
+    Write-Output 'PASS: compare button rechecked the source.'
+    $form.Tag.OpenDeltaReview = $originalDeltaReview
+    $approvedPreview = $preview.Text.Replace("`r`n", "`n")
     $approve.PerformClick()
     Wait-ForUi { (& $wpf.IsShown) -and $wpf.Context.Controls.CopyBtn.IsEnabled } 'approve-2'
+    $afterSuccess = & $form.Tag.OpenDeltaReview -CurrentText $approvedPreview -MeetingId 'ff-test-meeting-123' -SourceVerified $true
+    try { if ($afterSuccess.Review.Status -ne 'NO_NEW_TEXT' -or $afterSuccess.Review.ProcessedText -cne $approvedPreview) { throw 'Successful approved preview was not committed exactly.' } } finally { $afterSuccess.Window.Close() }
+    Write-Output 'PASS: approved delta state and cancellation.'
     if ($preview.Text) { throw 'Review text was not cleared.' }
+    Start-Sleep -Milliseconds 1300
+    $hint.PerformClick()
+    Wait-ForUi {$approve.Enabled} 'compare-previous-preview'
+    $comparisonState.Status = ''
+    $form.Tag.OpenDeltaReview = $comparisonHook
+    Wait-ForUi { $form.Tag.WpfMainHost.Controls.BtnComparePreview.IsEnabled } 'compare-previous-button'
+    $form.Tag.WpfMainHost.Controls.BtnComparePreview.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+    Wait-ForUi { $comparisonState.Status } 'compare-previous-verified'
+    if ($comparisonState.Status -ne 'NO_NEW_TEXT') { throw 'Comparison did not use the previously approved text.' }
+    $form.Tag.OpenDeltaReview = $originalDeltaReview
+    $cancel.PerformClick()
+    Wait-ForUi {$hint.Enabled} 'cancel-compare-previous'
+    Write-Output 'PASS: previous approved text available after verification.'
     # 2. Fast mode flow: 1 click skips approval and displays WPF notification immediately
     Start-Sleep -Milliseconds 1300
     $fast.Checked = $true
@@ -87,8 +130,12 @@ try {
     if ($preview.Text -cne $fullOrig -or $restoreBtn.Enabled) { throw 'Restore original failed.' }
     $preview.Select($qPos, $fullOrig.Length - $qPos)
     $sliceBtn.PerformClick()
+    $approvedSlice = $preview.Text.Replace("`r`n", "`n")
     $approve.PerformClick()
     Wait-ForUi { (& $wpf.IsShown) -and $wpf.Context.Controls.CopyBtn.IsEnabled } 'approve-slice'
+    $afterSlice = & $form.Tag.OpenDeltaReview -CurrentText $approvedSlice -MeetingId 'ff-test-meeting-123' -SourceVerified $true
+    try { if ($afterSlice.Review.Status -ne 'NO_NEW_TEXT' -or $afterSlice.Review.ProcessedText -cne $approvedSlice) { throw 'Approved slice was not committed exactly.' } } finally { $afterSlice.Window.Close() }
+    Write-Output 'PASS: approved slice committed exactly.'
     if ($wpf.Context.Controls.SourceText.Text -notmatch '^Nowy odczyt [0-9]{2}:[0-9]{2}:[0-9]{2}') { throw 'Missing fresh capture time.' }
 
     # Open WPF Full Result viewer and test Markdown table + Plain Text conversion + copy buttons
@@ -271,7 +318,14 @@ try {
     $preview.Text = 'Poufny tekst spotkania do wyczyszczenia przy blokadzie ekranu'
     $approve.Enabled = $true
     [Windows.Forms.Application]::DoEvents()
+    $lockReviewData = [pscustomobject]@{ Message='test'; ProcessedText='previous private text'; CandidateText='current private text' }
+    $lockReviewWindow = New-FirefliesDeltaReviewWindow -Review $lockReviewData
+    $sessState.DeltaReviewWindow = $lockReviewWindow
+    $lockReviewWindow.Show()
     & $form.Tag.SimulateSessionLock
+    if ($lockReviewWindow.IsVisible -or $lockReviewWindow.Tag.Processed.Text -or $lockReviewWindow.Tag.Candidate.Text -or $null -ne $sessState.DeltaReviewWindow) {
+        throw 'Session lock did not close and clear the delta review window.'
+    }
     [Windows.Forms.Application]::DoEvents()
     $copyAfterLock = $wpf.Context.Controls.CopyBtn
     $fullAfterLock = $wpf.Context.Controls.FullBtn
@@ -279,6 +333,14 @@ try {
     if ($preview.Text -ne '' -or $approve.Enabled -ne $false -or $copyAfterLock.IsEnabled -ne $false -or $fullAfterLock.IsEnabled -ne $false -or $wpfShown -or $sessState.LastAdHocInstruction -ne '' -or $sessState.LastAdHocRole -cne 'auto') {
         throw ('FF-087 SimulateSessionLock did not clear UI state cleanly: previewLen=' + $preview.Text.Length + ', approve=' + $approve.Enabled + ', copy=' + $copyAfterLock.IsEnabled + ', full=' + $fullAfterLock.IsEnabled + ', wpfShown=' + $wpfShown + ', adHocLen=' + $sessState.LastAdHocInstruction.Length + ', adHocRole=' + $sessState.LastAdHocRole)
     }
+    # FF-132: unlock stays explicitly paused with no silent prewarm/restart until conscious user resume.
+    & $form.Tag.SimulateSessionUnlock
+    [Windows.Forms.Application]::DoEvents()
+    if (-not $sessState.LivePaused -or -not $sessState.AwaitingExplicitResume) {
+        throw 'FF-132 unlock must keep Live paused and await explicit resume.'
+    }
+    [void](& $form.Tag.TriggerLiveControl 'pause')
+    Wait-ForUi { -not $sessState.LivePaused -and -not $sessState.AwaitingExplicitResume } 'ff132-explicit-resume'
 
     . (Join-Path $root 'apps\desktop-windows-test\ConversationState.ps1')
     $dNoId = Get-FirefliesDelta -CurrentText 'Jan: Czesc' -MeetingId '' -PreviousState $null
@@ -751,4 +813,4 @@ try {
     }
 
     'PASS: Desktop WPF Fireflies main window, preview/slice, fast mode, rerun pill, DPI layout, WPF card, G09 copy guard, FF-087 lock wipe, FF-061 ConversationState, FF-021 debounce, FF-029 DPAPI, FF-038 edit, tray minimize/restore, preview auto-restore, readiness diodes/fix actions, card ad-hoc prompt, card +Notion ambiguous picker, action hotkeys Q/K/R/P/F/V, RAM history nav, rich Markdown formatting, FF-056 Emotion, Krok 1 Follow-up + Clipboard Assist + Window Context, and Krok 2 Running Context Timeline + Silent Auto-Buffer + WrapUp Refine + Budget Renew verified.'
-} finally { $form.Close(); $form.Dispose() }
+} finally { $form.Close(); $form.Dispose(); $env:FF_TEST_DEMO_MEETING = $priorDemoMeeting }

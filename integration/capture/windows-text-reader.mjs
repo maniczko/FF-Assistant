@@ -7,12 +7,12 @@ import {selectTranscriptContext} from '../live/transcript-context.mjs';
 const script = fileURLToPath(new URL('../../scripts/Read-FirefliesClipboard.ps1', import.meta.url));
 const errors = new Set(['fireflies_not_running', 'no_active_recording', 'transcript_closed',
   'transcript_tab_required', 'source_unconfirmed', 'capture_unavailable', 'multiple_windows', 'multiple_controls', 'copy_unavailable', 'clipboard_unchanged', 'clipboard_changed', 'clipboard_owner_missing', 'clipboard_owner_mismatch', 'clipboard_empty', 'source_changed']);
-const uiLabels = /^(?:transcript|notes|copy|search|stop recording|system audio doesn.t support\b.*)$/iu;
+const uiLabels = /^(?:transcript|notes|copy|copy transcript|search|find in transcript|stop recording|show transcript and askfred|hide transcript and askfred|sync with audio|askfred|system audio doesn.t support\b.*)$/iu;
 
 const STAMP = /^(?:\d{1,3}:)?\d{1,3}:[0-5]\d$/;
 const SEPARATOR = /^[·•|]$/u;
 const COMBINED = /^(.{1,80}?)\s*[·•]\s*((?:\d{1,3}:)?\d{1,3}:[0-5]\d)$/u;
-const NOISE = /^(?:transcript|notes|copy|search|stop recording|live assist|askfred|system audio doesn.t support\b.*)$/iu;
+const NOISE = /^(?:transcript|notes|copy|copy transcript|search|find in transcript|stop recording|show transcript and askfred|hide transcript and askfred|sync with audio|live assist|askfred|pause recording|finish recording|generate notes|system audio doesn.t support\b.*)$/iu;
 const MAX_TOKENS = 5000, MAX_TOKEN_CHARS = 20000, MAX_TOTAL_CHARS = 500000, MAX_ROWS = 400;
 
 function initials(speaker) {
@@ -84,15 +84,19 @@ export function segmentTranscriptTokens(tokens) {
     const start = s - 1 > lastEnd && isAvatar(items[s - 1], items[s]) ? s - 1 : s;
     headers.push({start, end: i, speaker: items[s], time: items[i], shape: `${start < s ? 'a' : ''}${i - s - 1}`});
   }
-  // Every row of the list is rendered the same way. A header that looks different from the
-  // newest one (e.g. no avatar letter, or a missing separator) means speech was mistaken for a
-  // speaker label, so the layout is not understood: fail closed. The first header may have lost
-  // its avatar to the tail limit.
+  // Every row of the list is rendered the same way. Reject shape mismatches across rows (such as
+  // unpunctuated speech before an inline timestamp), while allowing optional avatar initials ('a')
+  // to differ when speakers mix loaded profile images vs fallback initials in non-empty rows.
   if (headers.length) {
+    const stripAvatar = s => s.replace(/^(c?)a/, '$1');
     const want = headers.at(-1).shape;
+    const baseWant = stripAvatar(want);
     for (let k = 0; k < headers.length - 1; k++) {
-      const shape = headers[k].shape;
-      if (shape !== want && !(k === 0 && shape === want.replace(/^c?a/, m => m.replace('a', '')))) return null;
+      const h = headers[k];
+      if (h.shape === want) continue;
+      if (k === 0 && h.shape === baseWant) continue;
+      if (k > 0 && h.start > headers[k - 1].end + 1 && !h.shape.endsWith('1') && stripAvatar(h.shape) === baseWant) continue;
+      return null;
     }
   }
   const rows = [];
