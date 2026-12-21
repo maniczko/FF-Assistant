@@ -25,17 +25,23 @@ function Stop-FfDesktopLiveInstances {
    $exM.Dispose()
   }
  } catch {}
- $nodeProcs = @(Get-Process -Name 'node' -ErrorAction SilentlyContinue)
- if (-not $hasExisting -and $nodeProcs.Count -eq 0) { return }
+ if (-not $hasExisting) { return }
 
- $oldProcs = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue | Where-Object {
-  $_.ProcessId -ne $PID -and
-  $_.CommandLine -match '(?:Start-Windows-LiveManual|FirefliesGPT)\.ps1' -and
-  $_.CommandLine -match 'DesktopMode(?:\s+|:)[''"]?Live[''"]?'
- })
- $orphanNodes = @(Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue | Where-Object {
-  $_.CommandLine -match 'live-manual\.mjs' -and $_.CommandLine -match '--desktop(?:\s|$)'
- })
+ $oldProcs = @()
+ $orphanNodes = @()
+ try {
+  $oldProcs = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction Stop | Where-Object {
+   $_.ProcessId -ne $PID -and
+   $_.CommandLine -match '(?:Start-Windows-LiveManual|FirefliesGPT)\.ps1' -and
+   $_.CommandLine -match 'DesktopMode(?:\s+|:)[''"]?Live[''"]?'
+  })
+  $orphanNodes = @(Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction Stop | Where-Object {
+   $_.CommandLine -match 'live-manual\.mjs' -and $_.CommandLine -match '--desktop(?:\s|$)'
+  })
+ } catch {
+  $oldProcs = @()
+  $orphanNodes = @()
+ }
  if (-not $hasExisting -and $oldProcs.Count -eq 0 -and $orphanNodes.Count -eq 0) { return }
 
  $ev = $null
@@ -86,12 +92,15 @@ function Stop-FfDesktopLiveInstances {
   } catch {}
  }
 
- $leftoverWorkers = @(Get-CimInstance Win32_Process -Filter "Name='node.exe' OR Name='powershell.exe'" -ErrorAction SilentlyContinue | Where-Object {
-  $_.ProcessId -ne $PID -and (
-   ($_.Name -eq 'node.exe' -and $_.CommandLine -match 'live-manual\.mjs' -and $_.CommandLine -match '--desktop(?:\s|$)') -or
-   ($_.Name -eq 'powershell.exe' -and $_.CommandLine -match 'FirefliesCaptureWorker\.ps1')
-  )
- })
+ $leftoverWorkers = @()
+ try {
+  $leftoverWorkers = @(Get-CimInstance Win32_Process -Filter "Name='node.exe' OR Name='powershell.exe'" -ErrorAction Stop | Where-Object {
+   $_.ProcessId -ne $PID -and (
+    ($_.Name -eq 'node.exe' -and $_.CommandLine -match 'live-manual\.mjs' -and $_.CommandLine -match '--desktop(?:\s|$)') -or
+    ($_.Name -eq 'powershell.exe' -and $_.CommandLine -match 'FirefliesCaptureWorker\.ps1')
+   )
+  })
+ } catch { $leftoverWorkers = @() }
  foreach ($lw in $leftoverWorkers) {
   Stop-Process -Id ([int]$lw.ProcessId) -Force -ErrorAction SilentlyContinue
  }
@@ -117,7 +126,7 @@ $useFullPreflight = [bool]$FullPreflight -or ([string]$env:FF_FULL_PREFLIGHT -eq
 $fastDesktopReady = $false
 if ($DesktopMode -and -not $useFullPreflight) {
  $reqFiles = @('apps\desktop-windows-test\FirefliesGPT.ps1', 'apps\desktop-windows-test\LiveManualUi.ps1', 'integration\live-manual.mjs', 'modules\live-copilot\SHA256SUMS.txt', 'integration\live\manual-hint-service.mjs')
- $fastDesktopReady = ($PSVersionTable.PSVersion.Major -eq 5) -and ($null -ne (Get-Command node.exe -ErrorAction SilentlyContinue))
+ $fastDesktopReady = ($PSVersionTable.PSVersion.Major -eq 5) -and ($null -ne (Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue))
  if ($fastDesktopReady) {
   foreach ($req in $reqFiles) {
    if (-not [IO.File]::Exists((Join-Path $root $req))) { $fastDesktopReady = $false; break }
@@ -176,10 +185,26 @@ if ($DesktopMode) {
     if (-not [string]::IsNullOrWhiteSpace($value)) { [Environment]::SetEnvironmentVariable($name,$value,'Process') }
    }
   }
+  $lifecycleHelper = Join-Path $root 'scripts\FfProcessLifecycle.ps1'
+  if (Test-Path -LiteralPath $lifecycleHelper -PathType Leaf) {
+   try {
+    . $lifecycleHelper
+    [void](Clear-FfCoachPendingHandoff)
+    [void](Invoke-FfPendingAudioDuckCleanup -Root $root)
+   } catch {}
+  }
+  $commandsHelper = Join-Path $root 'apps\desktop-windows-test\Commands.ps1'
+  if (Test-Path -LiteralPath $commandsHelper -PathType Leaf) {
+   try {
+    . $commandsHelper
+    [void](Initialize-FfUserBudgetConfig -Root $root)
+   } catch {}
+  }
   $ffEnsure = Join-Path $root 'scripts\Start-FirefliesWithFlag.ps1'
   if ((Test-Path -LiteralPath $ffEnsure -PathType Leaf) -and [string]$env:FF_SKIP_FIREFLIES_FLAG_LAUNCH -ne '1') {
    try {
     Start-Process -FilePath 'powershell.exe' -ArgumentList ('-NoLogo -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $ffEnsure + '" -EnsureOnly') -WindowStyle Hidden | Out-Null
+    [Environment]::SetEnvironmentVariable('FF_ENSURE_FIREFLIES_DONE', '1', 'Process')
    } catch {}
   }
  }

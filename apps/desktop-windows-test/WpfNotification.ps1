@@ -1540,12 +1540,30 @@ function global:Set-FfWpfClampWindowToScreen {
         if ($null -eq $screen) { $screen = [Windows.Forms.Screen]::PrimaryScreen }
         $dpiScale = if ($OverrideDpiScale -ge 1.0) { $OverrideDpiScale } else { Get-FfSystemDpiScale -Handle $targetHwnd }
         $wa = if ($null -ne $OverrideWorkingArea) { $OverrideWorkingArea } else { $screen.WorkingArea }
-        $waL = [double]$wa.Left / $dpiScale
-        $waT = [double]$wa.Top / $dpiScale
-        $waR = [double]$wa.Right / $dpiScale
-        $waB = [double]$wa.Bottom / $dpiScale
-        $waW = [double]$wa.Width / $dpiScale
-        $waH = [double]$wa.Height / $dpiScale
+        $usedTransform = $false
+        $waL = 0.0; $waT = 0.0; $waR = 0.0; $waB = 0.0
+        if ($null -eq $OverrideWorkingArea -and $OverrideDpiScale -lt 1.0) {
+            try {
+                $presSrc = [System.Windows.PresentationSource]::FromVisual($Window)
+                if ($null -ne $presSrc -and $null -ne $presSrc.CompositionTarget) {
+                    $mat = $presSrc.CompositionTarget.TransformFromDevice
+                    $tl = $mat.Transform((New-Object System.Windows.Point([double]$wa.Left, [double]$wa.Top)))
+                    $br = $mat.Transform((New-Object System.Windows.Point([double]$wa.Right, [double]$wa.Bottom)))
+                    if ($br.X -gt $tl.X -and $br.Y -gt $tl.Y) {
+                        $waL = $tl.X; $waT = $tl.Y; $waR = $br.X; $waB = $br.Y
+                        $usedTransform = $true
+                    }
+                }
+            } catch {}
+        }
+        if (-not $usedTransform) {
+            $waL = [double]$wa.Left / $dpiScale
+            $waT = [double]$wa.Top / $dpiScale
+            $waR = [double]$wa.Right / $dpiScale
+            $waB = [double]$wa.Bottom / $dpiScale
+        }
+        $waW = $waR - $waL
+        $waH = $waB - $waT
         $maxW = [Math]::Max(320, $waW - 40)
         $maxH = [Math]::Max(240, $waH - 48)
         $effMinW = [Math]::Min($MinW, $maxW)

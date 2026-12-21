@@ -107,19 +107,22 @@ function Get-FfTranscriptTokens {
             $cChain = Get-FfAncestorChain $surface.copy $walker $panel
         }
         if ($null -ne $sChain -and $null -ne $cChain) {
+            $lowestCommon = $panel
             foreach ($node in $sChain) {
-                if (-not (Test-FfInChain $cChain $node)) {
-                    if ($node.Equals($panel)) { break }
-                    continue
-                }
-                $candScrollers = @($node.FindAll($scope::Descendants, $script:FfTokScrollCond))
-                if ($candScrollers.Count -eq 1) { $scrollers = $candScrollers; break }
-                if ($candScrollers.Count -gt 1) {
-                    $scrollers = $candScrollers
-                    $root = $node
+                if (Test-FfInChain $cChain $node) {
+                    $lowestCommon = $node
                     break
                 }
                 if ($node.Equals($panel)) { break }
+            }
+            if ($null -ne $lowestCommon) {
+                $candScrollers = @($lowestCommon.FindAll($scope::Descendants, $script:FfTokScrollCond))
+                if ($candScrollers.Count -eq 1) {
+                    $scrollers = $candScrollers
+                } elseif ($candScrollers.Count -gt 1) {
+                    $scrollers = $candScrollers
+                    $root = $lowestCommon
+                }
             }
         }
         if ($scrollers.Count -eq 0) {

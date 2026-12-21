@@ -32,7 +32,7 @@ export function createOpenAiTtsClient({
   idleSocketMs = 55000
 } = {}) {
   if (typeof apiKey !== 'string' || !apiKey.trim()) throw Error('openai_key_required');
-  const trimmedKey = apiKey.trim();
+  let trimmedKey = apiKey.trim();
   if (typeof model !== 'string' || !/^[a-zA-Z0-9._-]{3,60}$/.test(model)) throw Error('invalid_tts_model');
   const normVoice = ALLOWED_VOICES.has(String(voice || '').toLowerCase()) ? String(voice).toLowerCase() : 'ash';
 
@@ -128,6 +128,9 @@ export function createOpenAiTtsClient({
 
   return Object.freeze({
     streamPcmSpeech,
+    setApiKey: nextKey => {
+      if (typeof nextKey === 'string' && nextKey.trim()) trimmedKey = nextKey.trim();
+    },
     prewarm: () => persistent?.prewarm?.(),
     close: () => persistent?.close?.()
   });

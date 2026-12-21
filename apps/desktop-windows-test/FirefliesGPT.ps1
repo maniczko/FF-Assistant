@@ -9,10 +9,12 @@ if ([Threading.Thread]::CurrentThread.ApartmentState -ne 'STA') { throw 'Uruchom
 [void](Enable-FfProcessDpiAwareness)
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
+if (-not $DesktopMode -and -not ('FFGV4Clipboard' -as [type])) {
 Add-Type @'
 using System.Runtime.InteropServices;
 public static class FFGV4Clipboard { [DllImport("user32.dll")] public static extern uint GetClipboardSequenceNumber(); }
 '@
+}
 . (Join-Path $PSScriptRoot 'Commands.ps1')
 $configPath=Join-Path (Join-Path $env:LOCALAPPDATA 'FirefliesGPT-v4') 'commands.json'
 $mutexName='Local\FirefliesGPT-V4'
@@ -29,7 +31,10 @@ if(!$created){
   try {
    if([Threading.EventWaitHandle]::TryOpenExisting('Local\FfAssistant-P0-Shutdown',[ref]$ev)){[void]$ev.Set();$ev.Dispose()}
   } catch {}
-  $stale=@(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -match '(?:Start-Windows-LiveManual|FirefliesGPT)\.ps1' -and $_.CommandLine -match 'DesktopMode(?:\s+|:)[''"]?Live[''"]?' })
+  $stale=@()
+  try {
+   $stale=@(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction Stop | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -match '(?:Start-Windows-LiveManual|FirefliesGPT)\.ps1' -and $_.CommandLine -match 'DesktopMode(?:\s+|:)[''"]?Live[''"]?' })
+  } catch { $stale=@() }
   foreach($sp in $stale){
    $spId=[int]$sp.ProcessId
    try {
@@ -81,8 +86,8 @@ try {
  # FF-102/108: persistent, manually-triggered session; default mode is synthetic.
  . (Join-Path $PSScriptRoot 'LiveManualUi.ps1')
  # Own taskbar identity (brand icon) instead of powershell.exe; must precede the first shown window.
- if (Get-Command Set-FfProcessAppIdentity -ErrorAction SilentlyContinue) { [void](Set-FfProcessAppIdentity) }
- if (Get-Command Set-FfFormBrandIcon -ErrorAction SilentlyContinue) { Set-FfFormBrandIcon -Form $form }
+ if (Test-Path 'Function:\Set-FfProcessAppIdentity') { [void](Set-FfProcessAppIdentity) }
+ if (Test-Path 'Function:\Set-FfFormBrandIcon') { Set-FfFormBrandIcon -Form $form }
  Register-FfLiveManualUi -Form $form -Status $status -Root (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) -AllowLive:$AllowLive -OpenAITest:$OpenAITest -DesktopMode $DesktopMode -DesktopPreview $editor
  # Test-only derived app: disable all legacy actions that touch Fireflies, the clipboard or OpenAI.
  $capture.Enabled=$false;$submit.Enabled=$false;$copyAgain.Enabled=$false;$settings.Enabled=$false;$mode.Enabled=$false
@@ -129,7 +134,7 @@ try {
  $copyAgain.Add_Click({try{if([string]::IsNullOrWhiteSpace($editor.Text)){throw 'Pusty tekst.'};[Windows.Forms.Clipboard]::SetText($editor.Text);$status.Text='Skopiowano aktualny tekst.'}catch{$status.Text='Nie udało się skopiować tekstu.'}})
  $settings.Add_Click({[Windows.Forms.MessageBox]::Show('Zamknij to okno i uruchom Edytor-polecen.ps1. Zmiany wczytują się po ponownym uruchomieniu. Skróty nie są jeszcze rejestrowane.','Polecenia')|Out-Null})
  $form.Add_KeyDown({if($_.KeyCode -eq [Windows.Forms.Keys]::Escape){$form.Close()}})
- if (-not (Get-Command Register-FfLiveManualUi -CommandType Function -ErrorAction SilentlyContinue)) {
+ if (-not (Test-Path 'Function:\Register-FfLiveManualUi')) {
   $form.Add_Shown({$timer.Start()})
  }
  [void][Windows.Forms.Application]::Run($form)

@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "limits": {
+    "maxRequestsPerMinute": 12,
+    "maxRequestsPerSession": 180,
+    "maxRequestsPerDay": 300,
+    "maxInputTokens": 16384,
+    "maxOutputTokens": 1600,
+    "maxEstimatedCostPerMeetingUsd": 0.35,
+    "maxEstimatedCostPerDayUsd": 1.0,
+    "maxEstimatedCostPerMonthUsd": 10.0,
+    "currency": "USD"
+  },
+  "pricing": {
+    "modelId": "gpt-5.4-mini",
+    "inputUsdPerMillionTokens": 0.75,
+    "outputUsdPerMillionTokens": 4.5,
+    "updatedAt": "2026-12-20",
+    "validUntil": "2027-01-19",
+    "source": "https://developers.openai.com/api/docs/models/gpt-5.4-mini"
+  },
+  "additionalPricing": [
+    {
+      "modelId": "gpt-5.4-nano",
+      "inputUsdPerMillionTokens": 0.2,
+      "outputUsdPerMillionTokens": 1.25,
+      "updatedAt": "2026-12-20",
+      "validUntil": "2027-01-19",
+      "source": "https://developers.openai.com/api/docs/models/gpt-5.4-nano"
+    },
+    {
+      "modelId": "gpt-5.4",
+      "inputUsdPerMillionTokens": 2.5,
+      "outputUsdPerMillionTokens": 15.0,
+      "updatedAt": "2026-12-20",
+      "validUntil": "2027-01-19",
+      "source": "https://developers.openai.com/api/docs/models/gpt-5.4"
+    },
+    {
+      "modelId": "gpt-4.1-mini",
+      "inputUsdPerMillionTokens": 0.4,
+      "outputUsdPerMillionTokens": 1.6,
+      "updatedAt": "2026-12-20",
+      "validUntil": "2027-01-19",
+      "source": "https://developers.openai.com/api/docs/models/gpt-4.1-mini"
+    },
+    {
+      "modelId": "gpt-4.1",
+      "inputUsdPerMillionTokens": 2.0,
+      "outputUsdPerMillionTokens": 8.0,
+      "updatedAt": "2026-12-20",
+      "validUntil": "2027-01-19",
+      "source": "https://developers.openai.com/api/docs/models/gpt-4.1"
+    },
+    {
+      "modelId": "gpt-4o-mini-tts",
+      "inputUsdPerMillionTokens": 0.6,
+      "outputUsdPerMillionTokens": 12.0,
+      "updatedAt": "2026-12-20",
+      "validUntil": "2027-01-19",
+      "source": "https://developers.openai.com/api/docs/models/gpt-4o-mini-tts"
+    }
+  ]
+}

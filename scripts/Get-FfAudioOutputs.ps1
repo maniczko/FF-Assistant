@@ -5,6 +5,7 @@
 param(
     [switch]$Json,
     [switch]$Detailed,
+    [Alias('IncludeLoopbackEndpoints')]
     [switch]$IncludeCapture
 )
 $ErrorActionPreference = 'Stop'

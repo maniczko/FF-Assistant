@@ -6,6 +6,7 @@ param(
     [switch]$Daemon,
     [switch]$TestTone,
     [switch]$SmokeSelfTest,
+    [switch]$RestoreDuckOnly,
     [string]$DeviceId = '',
     [double]$Volume = 0.8,
     [switch]$DuckOther,
@@ -139,6 +140,20 @@ namespace FfWasapiRender {
         volatile bool _stopRequested;
         bool _started;
         bool _disposed;
+        readonly object _asyncLock = new object();
+        readonly Queue<byte[]> _asyncChunks = new Queue<byte[]>();
+        bool _asyncEnded;
+        bool _asyncRunning;
+        Thread _asyncThread;
+        public static readonly object StdoutSync = new object();
+
+        public static void WriteSyncLine(string jsonLine) {
+            if (string.IsNullOrEmpty(jsonLine)) return;
+            lock (StdoutSync) {
+                Console.Out.WriteLine(jsonLine);
+                Console.Out.Flush();
+            }
+        }
 
         public string DeviceId { get; private set; }
         public bool DeviceInvalidated { get; private set; }
@@ -213,9 +228,92 @@ namespace FfWasapiRender {
 
         public void RequestStop() {
             _stopRequested = true;
+            lock (_asyncLock) {
+                _asyncChunks.Clear();
+                _asyncEnded = true;
+                Monitor.PulseAll(_asyncLock);
+            }
             if (_client != null) {
                 try { _client.Stop(); } catch { }
                 try { _client.Reset(); } catch { }
+            }
+        }
+
+        public void StartAsyncWriter(string requestId, DuckSnapshotItem[] duckedItems, string duckLedgerPath) {
+            lock (_asyncLock) {
+                if (_asyncRunning) return;
+                _asyncRunning = true;
+                _asyncEnded = false;
+            }
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            bool sentFirstAudible = false;
+            string devId = DeviceId;
+            _asyncThread = new Thread(() => {
+                try {
+                    while (!_stopRequested && !_disposed) {
+                        byte[] nextChunk = null;
+                        bool shouldDrain = false;
+                        lock (_asyncLock) {
+                            while (!_stopRequested && !_disposed && _asyncChunks.Count == 0 && !_asyncEnded) {
+                                Monitor.Wait(_asyncLock, 50);
+                            }
+                            if (_stopRequested || _disposed) break;
+                            if (_asyncChunks.Count > 0) {
+                                nextChunk = _asyncChunks.Dequeue();
+                            } else if (_asyncEnded) {
+                                shouldDrain = true;
+                            }
+                        }
+                        if (nextChunk != null) {
+                            WritePcmBytes(nextChunk);
+                            if (!sentFirstAudible && _started && !_stopRequested) {
+                                sentFirstAudible = true;
+                                double fa = Math.Round(sw.Elapsed.TotalMilliseconds, 2);
+                                WriteSyncLine("{\"type\":\"first_audible\",\"requestId\":\"" + requestId + "\",\"first_audible_ms\":" + fa.ToString(System.Globalization.CultureInfo.InvariantCulture) + "}");
+                            }
+                        } else if (shouldDrain) {
+                            Drain();
+                            if (!_stopRequested && !_disposed) {
+                                double tot = Math.Round(sw.Elapsed.TotalMilliseconds, 2);
+                                if (duckedItems != null && duckedItems.Length > 0 && !string.IsNullOrEmpty(devId)) {
+                                    try { RestoreDuckedSessions(devId, duckedItems); } catch { }
+                                    try { if (!string.IsNullOrEmpty(duckLedgerPath) && System.IO.File.Exists(duckLedgerPath)) System.IO.File.Delete(duckLedgerPath); } catch { }
+                                }
+                                WriteSyncLine("{\"type\":\"completed\",\"requestId\":\"" + requestId + "\",\"total_ms\":" + tot.ToString(System.Globalization.CultureInfo.InvariantCulture) + "}");
+                            }
+                            break;
+                        }
+                    }
+                } catch (Exception ex) {
+                    if (!_stopRequested) {
+                        string code = (DeviceInvalidated || ex.Message == "output_disconnected") ? "output_disconnected" : "audio_unavailable";
+                        if (duckedItems != null && duckedItems.Length > 0 && !string.IsNullOrEmpty(devId)) {
+                            try { RestoreDuckedSessions(devId, duckedItems); } catch { }
+                            try { if (!string.IsNullOrEmpty(duckLedgerPath) && System.IO.File.Exists(duckLedgerPath)) System.IO.File.Delete(duckLedgerPath); } catch { }
+                        }
+                        WriteSyncLine("{\"type\":\"error\",\"requestId\":\"" + requestId + "\",\"code\":\"" + code + "\"}");
+                    }
+                } finally {
+                    lock (_asyncLock) { _asyncRunning = false; }
+                }
+            });
+            _asyncThread.IsBackground = true;
+            _asyncThread.Start();
+        }
+
+        public void EnqueuePcmBytes(byte[] pcmBytes) {
+            if (_disposed || _stopRequested || pcmBytes == null || pcmBytes.Length < 2) return;
+            lock (_asyncLock) {
+                if (_stopRequested || _disposed) return;
+                _asyncChunks.Enqueue(pcmBytes);
+                Monitor.PulseAll(_asyncLock);
+            }
+        }
+
+        public void MarkAsyncEnd() {
+            lock (_asyncLock) {
+                _asyncEnded = true;
+                Monitor.PulseAll(_asyncLock);
             }
         }
 
@@ -384,9 +482,8 @@ if (-not ('FfWasapiRender.WasapiStreamPlayer' -as [type])) { Add-Type -TypeDefin
 
 function Write-FfNdjson {
     param([hashtable]$Payload)
-    $json = ConvertTo-Json -InputObject $Payload -Depth 5 -Compress
-    [Console]::Out.WriteLine($json)
-    [Console]::Out.Flush()
+    $json = ConvertTo-Json -InputObject $Payload -Depth 6 -Compress
+    [FfWasapiRender.WasapiStreamPlayer]::WriteSyncLine($json)
 }
 
 function Restore-FfPendingDuckLedger {
@@ -440,6 +537,7 @@ function New-FfSoftChimePcm24k {
 }
 
 Restore-FfPendingDuckLedger -LedgerPath $DuckRestorePath
+if ($RestoreDuckOnly) { return }
 
 if ($SmokeSelfTest) {
     $chime = New-FfSoftChimePcm24k -DurationMs 80
@@ -530,6 +628,21 @@ if ($Daemon) {
         $cmd = [string]$msg.cmd
         if ($cmd -eq 'ping') {
             Write-FfNdjson @{ type = 'pong' }
+        } elseif ($cmd -eq 'probe') {
+            $reqId = [string]$msg.requestId
+            try {
+                $probePath = Join-Path $PSScriptRoot 'Get-FfAudioOutputs.ps1'
+                $probeData = if ([IO.File]::Exists($probePath)) { & $probePath -Detailed -IncludeLoopbackEndpoints } else { @{ Outputs = @(); CaptureDevices = @() } }
+                Write-FfNdjson @{
+                    type = 'probe_result'
+                    requestId = $reqId
+                    ok = $true
+                    outputs = @($probeData.Outputs)
+                    captureDevices = @($probeData.CaptureDevices)
+                }
+            } catch {
+                Write-FfNdjson @{ type = 'probe_result'; requestId = $reqId; ok = $false; outputs = @(); captureDevices = @() }
+            }
         } elseif ($cmd -eq 'quit') {
             & $cleanupActive $false
             break
@@ -555,7 +668,10 @@ if ($Daemon) {
                 if ($duck) {
                     $activeDucked = [FfWasapiRender.WasapiStreamPlayer]::DuckOtherSessions($devId, [uint32]$PID, $dFactor)
                     Save-FfDuckLedger -LedgerPath $DuckRestorePath -TargetDeviceId $devId -Items $activeDucked
+                } else {
+                    $activeDucked = @()
                 }
+                $player.StartAsyncWriter($reqId, $activeDucked, $DuckRestorePath)
                 Write-FfNdjson @{ type = 'started'; requestId = $reqId; deviceId = $devId }
             } catch {
                 $errCode = if ($_.Exception.Message -eq 'output_disconnected' -or ($_.Exception.InnerException -and $_.Exception.InnerException.Message -eq 'output_disconnected')) {
@@ -572,31 +688,17 @@ if ($Daemon) {
             if ($reqId -and $activeReqId -and $reqId -cne $activeReqId) { continue }
             try {
                 $pcm = [Convert]::FromBase64String([string]$msg.pcmBase64)
-                $player.WritePcmBytes($pcm)
-                if (-not $firstFrameSent -and $player.StartedPlayback) {
-                    $firstFrameSent = $true
-                    $faMs = if ($startSw) { [math]::Round($startSw.Elapsed.TotalMilliseconds, 2) } else { 0 }
-                    Write-FfNdjson @{ type = 'first_audible'; requestId = $activeReqId; first_audible_ms = $faMs }
-                }
+                $player.EnqueuePcmBytes($pcm)
             } catch {
-                $errCode = if ($player.DeviceInvalidated -or $_.Exception.Message -eq 'output_disconnected') { 'output_disconnected' } else { 'audio_unavailable' }
                 $curReq = $activeReqId
                 & $cleanupActive $false
-                Write-FfNdjson @{ type = 'error'; requestId = $curReq; code = $errCode }
+                Write-FfNdjson @{ type = 'error'; requestId = $curReq; code = 'audio_unavailable' }
             }
         } elseif ($cmd -eq 'end') {
             if ($null -eq $player) { continue }
-            $curReq = $activeReqId
-            try {
-                $player.Drain()
-                $totMs = if ($startSw) { [math]::Round($startSw.Elapsed.TotalMilliseconds, 2) } else { 0 }
-                & $cleanupActive $false
-                Write-FfNdjson @{ type = 'completed'; requestId = $curReq; total_ms = $totMs }
-            } catch {
-                $errCode = if ($player -and ($player.DeviceInvalidated -or $_.Exception.Message -eq 'output_disconnected')) { 'output_disconnected' } else { 'audio_unavailable' }
-                & $cleanupActive $false
-                Write-FfNdjson @{ type = 'error'; requestId = $curReq; code = $errCode }
-            }
+            $reqId = [string]$msg.requestId
+            if ($reqId -and $activeReqId -and $reqId -cne $activeReqId) { continue }
+            $player.MarkAsyncEnd()
         }
     }
     & $cleanupActive $false

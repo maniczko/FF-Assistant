@@ -553,19 +553,30 @@ export function createCoachApiHandler({
     createdAtUtc: item.createdAtUtc,
     status: item.status || 'pending'
   });
+  let memoryPendingHandoff = null;
+  const normalizeHandoffObject = h => {
+    if (!h || typeof h !== 'object') return null;
+    const createdAtUtc = String(h.createdAtUtc || new Date().toISOString());
+    const ageMs = Date.now() - Date.parse(createdAtUtc);
+    if (!h.transcriptText || !Number.isFinite(ageMs) || ageMs > 30 * 60_000) return null;
+    return {
+      createdAtUtc,
+      title: String(h.title || 'Spotkanie z FF Assistant').slice(0, 200),
+      client: String(h.client || '').slice(0, 120),
+      speaker: String(h.speaker || 'Iwo').slice(0, 80),
+      transcriptText: String(h.transcriptText).slice(0, 60_000)
+    };
+  };
   const readFreshHandoff = () => {
+    if (memoryPendingHandoff) {
+      const mem = normalizeHandoffObject(memoryPendingHandoff);
+      if (mem) return mem;
+      memoryPendingHandoff = null;
+    }
     if (!resolvedHandoffPath || !fs.existsSync(resolvedHandoffPath)) return null;
     try {
       const h = JSON.parse(fs.readFileSync(resolvedHandoffPath, 'utf8'));
-      const ageMs = Date.now() - Date.parse(h?.createdAtUtc || '');
-      if (!h?.transcriptText || !Number.isFinite(ageMs) || ageMs > 30 * 60_000) return null;
-      return {
-        createdAtUtc: h.createdAtUtc,
-        title: String(h.title || 'Spotkanie z FF Assistant'),
-        client: String(h.client || ''),
-        speaker: String(h.speaker || 'Iwo'),
-        transcriptText: String(h.transcriptText).slice(0, 60_000)
-      };
+      return normalizeHandoffObject(h);
     } catch {
       return null;
     }
@@ -1727,7 +1738,17 @@ export function createCoachApiHandler({
       return { ok: true, benchmark: recordPayload };
     }
 
+    if (action === 'set_handoff') {
+      const normalized = normalizeHandoffObject(args.handoff);
+      if (!normalized) {
+        return { ok: false, reason: 'invalid_handoff' };
+      }
+      memoryPendingHandoff = normalized;
+      return { ok: true };
+    }
+
     if (action === 'clear_handoff') {
+      memoryPendingHandoff = null;
       if (resolvedHandoffPath && fs.existsSync(resolvedHandoffPath)) {
         try { fs.rmSync(resolvedHandoffPath, { force: true }); } catch {}
       }

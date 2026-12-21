@@ -143,6 +143,51 @@ export function createWindowsAudioPlayerBridge({
     });
   }
 
+  function normalizeProbeDevice(item) {
+    if (!item || typeof item !== 'object') return null;
+    const id = typeof (item.id ?? item.Id) === 'string' ? String(item.id ?? item.Id) : '';
+    const name = typeof (item.name ?? item.Name) === 'string' ? String(item.name ?? item.Name) : '';
+    if (!id || !name) return null;
+    return Object.freeze({
+      id,
+      name,
+      isDefault: Boolean(item.isDefault ?? item.IsDefault),
+      formFactor: Number.isInteger(item.formFactor ?? item.FormFactor) ? Number(item.formFactor ?? item.FormFactor) : -1,
+      isHeadphones: Boolean(item.isHeadphones ?? item.IsHeadphones),
+      isVirtual: Boolean(item.isVirtual ?? item.IsVirtual),
+      riskClass: typeof (item.riskClass ?? item.RiskClass) === 'string' ? String(item.riskClass ?? item.RiskClass) : ''
+    });
+  }
+
+  async function probeDevices({ timeoutMs = 4000 } = {}) {
+    await ensureDaemon();
+    const requestId = `probe_${++nextSeq}`;
+    return new Promise(resolve => {
+      let settled = false;
+      const done = payload => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        waiters.delete(requestId);
+        resolve(payload);
+      };
+      const timer = setTimeout(() => done({ ok: false, outputs: [], captureDevices: [] }), timeoutMs);
+      timer.unref?.();
+      waiters.set(requestId, msg => {
+        if (msg.type === 'probe_result') {
+          const outputs = Array.isArray(msg.outputs) ? msg.outputs.map(normalizeProbeDevice).filter(Boolean) : [];
+          const captureDevices = Array.isArray(msg.captureDevices) ? msg.captureDevices.map(normalizeProbeDevice).filter(Boolean) : [];
+          done({ ok: Boolean(msg.ok), outputs, captureDevices });
+        } else if (msg.type === 'error') {
+          done({ ok: false, outputs: [], captureDevices: [] });
+        }
+      });
+      if (!sendJson({ cmd: 'probe', requestId })) {
+        done({ ok: false, outputs: [], captureDevices: [] });
+      }
+    });
+  }
+
   function close() {
     if (proc && !proc.killed) {
       try { sendJson({ cmd: 'quit' }); } catch {}
@@ -152,7 +197,7 @@ export function createWindowsAudioPlayerBridge({
     readyPromise = null;
   }
 
-  return Object.freeze({ playStream, close });
+  return Object.freeze({ playStream, probeDevices, close });
 }
 
 export function createAudioTtsService({

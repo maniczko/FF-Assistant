@@ -235,10 +235,10 @@ function global:Get-FirefliesCommandTemplates {
         [pscustomobject]@{Id='template-translate-last-fr';Name='Ostatnie zdanie po francusku';Prompt='Na podstawie kontekstu przetłumacz na naturalny francuski wyłącznie ostatnie zdanie ostatniej wypowiedzi. Zachowaj znaczenie, liczby, nazwy własne i przeczenia. Nie dopowiadaj faktów. Zwróć wyłącznie tłumaczenie tego zdania.';Shortcut='';Enabled=$false;Profile='short';OutputMode='widget';Language='fr';Style='plain';Length='brief';Role='neutral';Model='';ReasoningEffort='auto';TriggerMode='manual';AutoCopy=$false;AutoHideSeconds=14;UseNotion=$false;NotionMode='auto';NotionLimit=5}
     )
     $execPath = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'scripts\ExecutiveCommandTemplates.ps1'
-    if (-not (Get-Command Get-FfExecutiveCommandTemplates -CommandType Function -ErrorAction SilentlyContinue) -and [IO.File]::Exists($execPath)) {
+    if (-not (Test-Path 'Function:\Get-FfExecutiveCommandTemplates') -and [IO.File]::Exists($execPath)) {
         try { . $execPath } catch {}
     }
-    if (Get-Command Get-FfExecutiveCommandTemplates -CommandType Function -ErrorAction SilentlyContinue) {
+    if (Test-Path 'Function:\Get-FfExecutiveCommandTemplates') {
         $list += @(Get-FfExecutiveCommandTemplates)
     }
     return $list
@@ -765,4 +765,89 @@ function global:Update-FfBudgetPricingValidity {
     }
     Write-FfAtomicJsonFile -Path $Path -InputObject $cfg -BackupPrefix 'budget-pricing-' -Depth 6
     return [pscustomobject]@{ UpdatedAt = $todayStr; ValidUntil = $untilStr; Path = $Path }
+}
+function global:Initialize-FfUserBudgetConfig {
+    param(
+        [Parameter(Mandatory=$true)][string]$Root,
+        [string]$ProfileRoot = ''
+    )
+    if ([string]$env:FF_P0_TECHNICAL -eq '1' -or [string]$env:FF_LIVE_BUDGET_PINNED -eq '1') {
+        return [string]$env:FF_LIVE_BUDGET_FILE
+    }
+    $resolvedProfile = if (-not [string]::IsNullOrWhiteSpace($ProfileRoot)) {
+        $ProfileRoot
+    } elseif (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+        Join-Path $env:LOCALAPPDATA 'FfAssistant-P0'
+    } else {
+        Join-Path ([IO.Path]::GetTempPath()) 'FfAssistant-P0'
+    }
+    $currentEnvPath = [string]$env:FF_LIVE_BUDGET_FILE
+    $normRoot = try { ([IO.Path]::GetFullPath($Root)).TrimEnd('\', '/') + '\' } catch { $Root.TrimEnd('\', '/') + '\' }
+    if (-not [string]::IsNullOrWhiteSpace($currentEnvPath)) {
+        $normEnv = try { [IO.Path]::GetFullPath($currentEnvPath) } catch { $currentEnvPath }
+        if (-not $normEnv.StartsWith($normRoot, [StringComparison]::OrdinalIgnoreCase)) {
+            return $currentEnvPath
+        }
+    }
+    $defaultTpl = Join-Path $Root 'config\live-budget-default.json'
+    $fallbackTpl = if (-not [string]::IsNullOrWhiteSpace($currentEnvPath) -and [IO.File]::Exists($currentEnvPath)) {
+        $currentEnvPath
+    } else {
+        Join-Path $Root 'config\acceptance-budget-2026-11-24.json'
+    }
+    $templatePath = if ([IO.File]::Exists($defaultTpl)) { $defaultTpl } else { $fallbackTpl }
+    if (-not [IO.File]::Exists($templatePath)) { return $currentEnvPath }
+
+    $userBudgetPath = Join-Path $resolvedProfile 'live-budget.json'
+    if (-not [IO.Directory]::Exists($resolvedProfile)) {
+        [void][IO.Directory]::CreateDirectory($resolvedProfile)
+    }
+    if (-not [IO.File]::Exists($userBudgetPath)) {
+        $tplObj = [IO.File]::ReadAllText($templatePath, [Text.Encoding]::UTF8) | ConvertFrom-Json -ErrorAction Stop
+        Write-FfAtomicJsonFile -Path $userBudgetPath -InputObject $tplObj -BackupPrefix 'budget-init-' -Depth 6
+    } else {
+        try {
+            $userCfg = [IO.File]::ReadAllText($userBudgetPath, [Text.Encoding]::UTF8) | ConvertFrom-Json -ErrorAction Stop
+            $tplCfg = [IO.File]::ReadAllText($templatePath, [Text.Encoding]::UTF8) | ConvertFrom-Json -ErrorAction Stop
+            $todayIso = [DateTime]::UtcNow.ToString('yyyy-MM-dd')
+            $changed = $false
+            if ($null -ne $userCfg.pricing -and $null -ne $tplCfg.pricing -and
+                [string]$tplCfg.pricing.updatedAt -le $todayIso -and
+                [string]$tplCfg.pricing.validUntil -gt [string]$userCfg.pricing.validUntil) {
+                $userCfg.pricing.updatedAt = [string]$tplCfg.pricing.updatedAt
+                $userCfg.pricing.validUntil = [string]$tplCfg.pricing.validUntil
+                $changed = $true
+            }
+            if ($null -ne $tplCfg.PSObject.Properties['additionalPricing'] -and $null -ne $tplCfg.additionalPricing) {
+                $existingAdditional = @()
+                if ($null -ne $userCfg.PSObject.Properties['additionalPricing'] -and $null -ne $userCfg.additionalPricing) {
+                    $existingAdditional = @($userCfg.additionalPricing)
+                }
+                $byModel = @{}
+                foreach ($item in $existingAdditional) {
+                    if ($null -ne $item -and $item.modelId) { $byModel[[string]$item.modelId] = $item }
+                }
+                foreach ($tplItem in @($tplCfg.additionalPricing)) {
+                    if ($null -eq $tplItem -or -not $tplItem.modelId) { continue }
+                    $mid = [string]$tplItem.modelId
+                    if (-not $byModel.ContainsKey($mid)) {
+                        $existingAdditional += $tplItem
+                        $changed = $true
+                    } elseif ([string]$tplItem.updatedAt -le $todayIso -and [string]$tplItem.validUntil -gt [string]$byModel[$mid].validUntil) {
+                        $byModel[$mid].updatedAt = [string]$tplItem.updatedAt
+                        $byModel[$mid].validUntil = [string]$tplItem.validUntil
+                        $changed = $true
+                    }
+                }
+                if ($changed) {
+                    $userCfg | Add-Member -NotePropertyName 'additionalPricing' -NotePropertyValue $existingAdditional -Force
+                }
+            }
+            if ($changed) {
+                Write-FfAtomicJsonFile -Path $userBudgetPath -InputObject $userCfg -BackupPrefix 'budget-sync-' -Depth 6
+            }
+        } catch {}
+    }
+    [Environment]::SetEnvironmentVariable('FF_LIVE_BUDGET_FILE', $userBudgetPath, 'Process')
+    return $userBudgetPath
 }

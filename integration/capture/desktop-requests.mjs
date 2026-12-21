@@ -413,8 +413,13 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         const context = earlyChunks.active ? earlyChunks.text : selectTranscriptContext(fullContext, maxContext);
         latency.context_ms = performance.now() - contextStart;
         const capAt = Number.isFinite(frame.capturedAt) ? frame.capturedAt : now();
-        // Wait for verified restoration before asking about an ambiguous identity.
-        if (confirmBoundaries && meetingIdentity.current?.()) return;
+        // Wait for verified restoration only when boundary identity is ambiguous and needs user confirmation.
+        if (confirmBoundaries && meetingIdentity.needsConfirmation?.({
+          sourceId: frame.sourceId ?? '',
+          text: fullContext,
+          externalMeetingId: frame.meetingHint ?? '',
+          nowMs: capAt
+        })) return;
         const idInfo = identify({
           sourceId: frame.sourceId ?? '',
           text: fullContext,
@@ -1225,6 +1230,15 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
       const res = meetingMemory?.removeLine?.(index) || { removed: false, stats: null };
       emitMemoryStatus();
       return res;
+    },
+    isBusy() {
+      return Boolean(active);
+    },
+    hasSeenOperation(operationId) {
+      return typeof operationId === 'string' && usedIds.has(operationId);
+    },
+    hasReusableContext() {
+      return Boolean(lastCaptured);
     },
     warmUp() {
       return typeof reader.warmUp === 'function' ? reader.warmUp() : false;

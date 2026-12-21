@@ -441,13 +441,12 @@ function Invoke-FfVerify {
     $op = [string]$Request.op
     $frame = [ordered]@{ ev = 'verified'; op = $op; ok = $false; code = 'source_changed' }
     try {
-        $ids = @(Get-FfProcessIds)
-        $expectedId = [string]$Request.sourceId
-        $allowV2 = ($script:FfLastCaptureIsV2 -and $expectedId -and $expectedId -eq $script:FfLastCaptureSourceId)
-        $chk = Test-FfActiveRecording -ProcessIds $ids -ExpectedRecordingId $expectedId -WindowId $script:FfLastVerifyWindowId -AllowDockedV2:$allowV2 -ExpectedMeetingHint $script:FfLastCaptureMeetingHint
+        $ids = @(Get-FfProcessIds); $eid = [string]$Request.sourceId
+        $allowV2 = ([bool]$Request.allowDockedV2 -or ($script:FfLastCaptureIsV2 -and [bool]$eid -and $eid -eq $script:FfLastCaptureSourceId))
+        $chk = Test-FfActiveRecording -ProcessIds $ids -ExpectedRecordingId $eid -AllowDockedV2:$allowV2 -WindowId $script:FfLastVerifyWindowId -ExpectedMeetingHint $(if ($Request.meetingHint) { [string]$Request.meetingHint } else { $script:FfLastCaptureMeetingHint })
         if (!$chk.ok -and $chk.code -eq 'target_gone' -and $script:FfLastVerifyWindowId) {
             $script:FfLastVerifyWindowId = ''
-            $chk = Test-FfActiveRecording -ProcessIds $ids -ExpectedRecordingId $expectedId -AllowDockedV2:$allowV2 -ExpectedMeetingHint $script:FfLastCaptureMeetingHint
+            $chk = Test-FfActiveRecording -ProcessIds $ids -ExpectedRecordingId $eid -AllowDockedV2:$allowV2 -ExpectedMeetingHint $(if ($Request.meetingHint) { [string]$Request.meetingHint } else { $script:FfLastCaptureMeetingHint })
         }
         if ($chk.ok) {
             if ($chk.windowId) { $script:FfLastVerifyWindowId = [string]$chk.windowId }

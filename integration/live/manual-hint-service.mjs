@@ -87,6 +87,9 @@ export class ManualHintService {
   setNotionService(notionService = null) {
     this.#notionService = notionService;
   }
+  setBudgetGuard(budgetGuard = null) {
+    this.#budgetGuard = budgetGuard;
+  }
   cancel() {
     if (!this.#active) return false;
     this.#active.cancelled = true;

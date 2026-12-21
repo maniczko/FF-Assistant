@@ -57,7 +57,7 @@ function global:New-FfEmbeddedCalendar {
         Add-Type -Path $wv.Core
         Add-Type -Path $wv.Wpf
     }
-    $state = [pscustomobject]@{ Process = $null; ReadTask = $null; InitTask = $null; Origin = ''; Session = ''; Url = ''; TargetMode = 'calendar'; Started = $false; NavigationBegun = $false; NavigationBlocked = $false; PageLoaded = $false; Error = ''; Deadline = [DateTime]::MinValue }
+    $state = [pscustomobject]@{ Process = $null; ReadTask = $null; InitTask = $null; Origin = ''; Session = ''; Url = ''; TargetMode = 'calendar'; Started = $false; NavigationBegun = $false; NavigationBlocked = $false; PageLoaded = $false; Error = ''; Deadline = [DateTime]::MinValue; PendingHandoffJson = '' }
     $grid = New-Object Windows.Controls.Grid
     $browser = New-Object Microsoft.Web.WebView2.Wpf.WebView2
     try {
@@ -66,7 +66,42 @@ function global:New-FfEmbeddedCalendar {
     } catch {}
     $props = New-Object Microsoft.Web.WebView2.Wpf.CoreWebView2CreationProperties
     $props.UserDataFolder = Join-Path $env:LOCALAPPDATA 'FfAssistant-P0\CalendarEmbedded'
+    try {
+        if ($null -ne $props.PSObject.Properties['IsInPrivateModeEnabled']) {
+            $props.IsInPrivateModeEnabled = $true
+        }
+    } catch {}
     $browser.CreationProperties = $props
+
+    $flushPendingHandoff = {
+        if ([string]::IsNullOrWhiteSpace($state.PendingHandoffJson) -or -not $state.Origin -or -not $state.Session) { return }
+        $rawJson = $state.PendingHandoffJson
+        $state.PendingHandoffJson = ''
+        try {
+            $parsedObj = $rawJson | ConvertFrom-Json -ErrorAction Stop
+            $bodyJson = (@{ action = 'set_handoff'; handoff = $parsedObj } | ConvertTo-Json -Depth 6 -Compress)
+            $req = [System.Net.HttpWebRequest]::Create(($state.Origin + '/coach'))
+            $req.Method = 'POST'
+            $req.ContentType = 'application/json; charset=utf-8'
+            $req.Headers.Add('x-ff-calendar', $state.Session)
+            $req.Timeout = 3000
+            $bytes = [Text.Encoding]::UTF8.GetBytes($bodyJson)
+            $req.ContentLength = $bytes.Length
+            $reqStream = $req.GetRequestStream()
+            try { $reqStream.Write($bytes, 0, $bytes.Length) } finally { $reqStream.Close() }
+            $resp = $req.GetResponse()
+            try {} finally { $resp.Close() }
+        } catch {}
+    }.GetNewClosure()
+
+    $setCoachHandoff = {
+        param([string]$HandoffB64 = '')
+        if ([string]::IsNullOrWhiteSpace($HandoffB64)) { return }
+        try {
+            $state.PendingHandoffJson = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($HandoffB64))
+            & $flushPendingHandoff
+        } catch {}
+    }.GetNewClosure()
 
     $errorCard = New-Object Windows.Controls.Border
     $errorCard.Background = [Windows.Media.BrushConverter]::new().ConvertFromString('#FFFFFF')
@@ -150,6 +185,7 @@ function global:New-FfEmbeddedCalendar {
                 if ($url -notmatch '^(http://127\.0\.0\.1:[0-9]+)/#([a-f0-9]{64})$') { throw 'Nieprawidlowa odpowiedz serwera kalendarza.' }
                 $state.Origin = $Matches[1]
                 $state.Session = $Matches[2]
+                & $flushPendingHandoff
                 $state.Url = if ($state.TargetMode -eq 'coach') { "$($state.Origin)/coach-ui?embedded=1#$($state.Session)" } else { "$($state.Origin)/?embedded=1#$($state.Session)" }
             }
             if ($state.Origin -and -not $state.InitTask) { $state.InitTask = $browser.EnsureCoreWebView2Async() }
@@ -160,7 +196,7 @@ function global:New-FfEmbeddedCalendar {
                     param($sender, $eventArgs)
                     $null = $sender
                     $eventArgs.Handled = $true
-                    if ($fnOpenUrl -and (Get-Command Test-FfSafeNotionUrl -ErrorAction SilentlyContinue) -and (Test-FfSafeNotionUrl ([string]$eventArgs.Uri))) { & $fnOpenUrl ([string]$eventArgs.Uri) }
+                    if ($fnOpenUrl -and (Test-Path 'Function:\Test-FfSafeNotionUrl') -and (Test-FfSafeNotionUrl ([string]$eventArgs.Uri))) { & $fnOpenUrl ([string]$eventArgs.Uri) }
                 }.GetNewClosure())
                 $targetUrl = if ($state.TargetMode -eq 'coach') { "$($state.Origin)/coach-ui?embedded=1#$($state.Session)" } else { "$($state.Origin)/?embedded=1#$($state.Session)" }
                 $state.Url = $targetUrl
@@ -180,6 +216,7 @@ function global:New-FfEmbeddedCalendar {
         $errorCard.Visibility = [Windows.Visibility]::Collapsed
         $browser.Visibility = [Windows.Visibility]::Visible
         if ($state.Started -and $browser.CoreWebView2 -and $state.Origin -and $state.Session) {
+            & $flushPendingHandoff
             $ts = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
             $targetUrl = if ($Mode -eq 'coach') { "$($state.Origin)/coach-ui?embedded=1&ts=$ts#$($state.Session)" } else { "$($state.Origin)/?embedded=1&ts=$ts#$($state.Session)" }
             $state.Url = $targetUrl
@@ -212,12 +249,15 @@ function global:New-FfEmbeddedCalendar {
         } else {
             $psi.EnvironmentVariables['NOTION_API_KEY'] = [string](Read-FfNotionApiToken -PreferEnv)
             $psi.EnvironmentVariables['OPENAI_API_KEY'] = [string](Read-FfOpenAiApiKey -PreferEnv)
-            $ffTok = if (Get-Command Read-FfFirefliesApiKey -CommandType Function -ErrorAction SilentlyContinue) { [string](Read-FfFirefliesApiKey -PreferEnv) } else { '' }
+            $ffTok = if (Test-Path 'Function:\Read-FfFirefliesApiKey') { [string](Read-FfFirefliesApiKey -PreferEnv) } else { '' }
             if (-not [string]::IsNullOrWhiteSpace($ffTok)) { $psi.EnvironmentVariables['FIREFLIES_API_KEY'] = $ffTok }
         }
         if (-not $env:FF_LIVE_BUDGET_FILE) { $psi.EnvironmentVariables['FF_LIVE_BUDGET_FILE'] = Join-Path $Root 'config\acceptance-budget-2026-11-24.json' }
         if (-not $env:FF_COACH_BUDGET_FILE) { $psi.EnvironmentVariables['FF_COACH_BUDGET_FILE'] = Join-Path $Root 'config\coach-budget-2026-12-13.json' }
         $state.Process = [Diagnostics.Process]::Start($psi)
+        if (Test-Path 'Function:\Register-FfChildProcessInJob') {
+            [void](Register-FfChildProcessInJob -Process $state.Process)
+        }
         $state.ReadTask = $state.Process.StandardOutput.ReadLineAsync()
         $state.Deadline = [DateTime]::UtcNow.AddSeconds(15)
         $timer.Start()
@@ -243,11 +283,12 @@ function global:New-FfEmbeddedCalendar {
     }.GetNewClosure())
     $dispose = {
         $timer.Stop()
+        $state.PendingHandoffJson = ''
         $browser.Dispose()
         if ($state.Process) {
-            try { if (-not $state.Process.HasExited) { $state.Process.StandardInput.Close(); if (-not $state.Process.WaitForExit(3000)) { $state.Process.Kill() } } } catch {}
+            try { if (-not $state.Process.HasExited) { $state.Process.StandardInput.Close(); if (-not $state.Process.WaitForExit(150)) { $state.Process.Kill() } } } catch {}
             $state.Process.Dispose()
         }
     }.GetNewClosure()
-    return [pscustomobject]@{ View = $grid; Start = $start; Navigate = $navigate; Dispose = $dispose; State = $state }
+    return [pscustomobject]@{ View = $grid; Start = $start; Navigate = $navigate; SetCoachHandoff = $setCoachHandoff; Dispose = $dispose; State = $state }
 }
