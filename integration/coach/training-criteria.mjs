@@ -1,5 +1,5 @@
 /** Evaluate only explicit numerical criteria; unavailable evidence never passes. */
-const METRICS = new Set(['durationSec', 'paceWpm', 'pauseCount600ms']);
+const METRICS = new Set(['durationSec', 'paceWpm', 'pauseCount600ms', 'endingFadeCount', 'integratedLufs', 'rhetoricalPauseRatioPct']);
 const OPERATORS = new Set(['min', 'max']);
 
 export function evaluateTrainingCriteria(criteria, measurements) {
@@ -12,7 +12,8 @@ export function evaluateTrainingCriteria(criteria, measurements) {
       return { status: 'not_evaluated', reason: 'unsupported_criterion' };
     }
     const observed = measurements?.[rule.metric];
-    if (typeof observed !== 'number' || !Number.isFinite(observed) || observed < 0) {
+    const allowNegative = rule.metric === 'integratedLufs';
+    if (typeof observed !== 'number' || !Number.isFinite(observed) || (!allowNegative && observed < 0)) {
       return { metric: rule.metric, status: 'not_evaluated', reason: 'measurement_missing' };
     }
     const ok = rule.operator === 'min' ? observed >= rule.value : observed <= rule.value;

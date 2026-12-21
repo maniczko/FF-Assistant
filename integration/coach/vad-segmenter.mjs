@@ -6,6 +6,148 @@ import fs from 'node:fs';
 
 import { analyzePhonation } from './phonation-onset.mjs';
 
+/**
+ * FF-283: Single source of truth for acoustic & speaking-pace thresholds shared across
+ * vad-segmenter, voice-baseline, prosody-score, and training criteria.
+ */
+export const COACH_VOICE_THRESHOLDS = Object.freeze({
+  shortPauseMinMs: 300,
+  shortPauseMaxMs: 650,
+  longPauseMinMs: 600,
+  endingFadeDropDb: 6,
+  paceFastWpmBaseline: 170,
+  paceSlowWpmBaseline: 105,
+  paceFastMarginWpm: 15,
+  maxBreathRunMs: 9500,
+  lufsTargetLow: -23,
+  lufsTargetHigh: -14,
+  sentenceEndToleranceMs: 450
+});
+
+/**
+ * FF-281: Deterministic ITU-R BS.1770 K-weighted loudness estimator (pure JS, $0.00).
+ * Computes integratedLufs (gated -70 LUFS abs / -10 LU rel), shortTermMaxLufs (3 s window
+ * or full clip if shorter), peakDbfs (sample peak), and loudnessRangeLu (P95 - P10).
+ */
+export function computeLoudnessLufs(pcm16Samples, sampleRateHz = 16000) {
+  if (!pcm16Samples || !pcm16Samples.length || !(sampleRateHz > 0)) {
+    return { integratedLufs: null, shortTermMaxLufs: null, peakDbfs: null, loudnessRangeLu: null };
+  }
+  const sr = Number(sampleRateHz);
+  // Compute K-weighting biquad coefficients via ITU-R BS.1770-4 analog prototypes + bilinear transform
+  // (exact match to BS.1770 table at 48 kHz and accurate across 16 kHz / 24 kHz / 44.1 kHz).
+  let s1b0, s1b1, s1b2, s1a1, s1a2;
+  let s2b0, s2b1, s2b2, s2a1, s2a2;
+  if (Math.round(sr) === 48000) {
+    s1b0 = 1.53512485958697; s1b1 = -2.69169618940638; s1b2 = 1.19839281085285;
+    s1a1 = -1.69065929318241; s1a2 = 0.73248077421585;
+    s2b0 = 1.0; s2b1 = -2.0; s2b2 = 1.0;
+    s2a1 = -1.99004745483398; s2a2 = 0.99007225036621;
+  } else {
+    // Stage 1: pre-filter high-shelf (+4 dB, f0 = 1681.97 Hz, Q = 0.707175)
+    const f0 = 1681.974450955533;
+    const G = 3.999843853973347;
+    const Q = 0.7071752369554196;
+    const K = Math.tan(Math.PI * f0 / sr);
+    const Vh = Math.pow(10, G / 20);
+    const Vb = Math.pow(Vh, 0.4996667741545416);
+    const a0 = 1 + K / Q + K * K;
+    s1b0 = (Vh + Vb * K / Q + K * K) / a0;
+    s1b1 = 2 * (K * K - Vh) / a0;
+    s1b2 = (Vh - Vb * K / Q + K * K) / a0;
+    s1a1 = 2 * (K * K - 1) / a0;
+    s1a2 = (1 - K / Q + K * K) / a0;
+    // Stage 2: RLB high-pass (f0 = 38.135 Hz, Q = 0.500327)
+    const f0h = 38.13547087602444;
+    const Qh = 0.5003270373238773;
+    const Kh = Math.tan(Math.PI * f0h / sr);
+    const a0h = 1 + Kh / Qh + Kh * Kh;
+    s2b0 = 1 / a0h;
+    s2b1 = -2 / a0h;
+    s2b2 = 1 / a0h;
+    s2a1 = 2 * (Kh * Kh - 1) / a0h;
+    s2a2 = (1 - Kh / Qh + Kh * Kh) / a0h;
+  }
+
+  const len = pcm16Samples.length;
+  let peakAbs = 0;
+  let z1a = 0, z1b = 0, z2a = 0, z2b = 0;
+  const blockSamples = Math.max(1, Math.round(sr * 0.4));
+  const stepSamples = Math.max(1, Math.round(sr * 0.1));
+  const sqBuf = new Float64Array(len);
+
+  for (let i = 0; i < len; i += 1) {
+    const raw = pcm16Samples[i];
+    const abs = Math.abs(raw);
+    if (abs > peakAbs) peakAbs = abs;
+    const x = raw / 32768;
+    // Direct Form II transposed biquad stage 1
+    const y1 = s1b0 * x + z1a;
+    z1a = s1b1 * x - s1a1 * y1 + z1b;
+    z1b = s1b2 * x - s1a2 * y1;
+    // Stage 2
+    const y2 = s2b0 * y1 + z2a;
+    z2a = s2b1 * y1 - s2a1 * y2 + z2b;
+    z2b = s2b2 * y1 - s2a2 * y2;
+    sqBuf[i] = y2 * y2;
+  }
+
+  const peakDbfs = peakAbs > 0 ? Number((20 * Math.log10(peakAbs / 32768)).toFixed(2)) : -96;
+  const prefix = new Float64Array(len + 1);
+  for (let i = 0; i < len; i += 1) prefix[i + 1] = prefix[i] + sqBuf[i];
+  const meanSqRange = (a, b) => (b > a ? (prefix[b] - prefix[a]) / (b - a) : 0);
+  const toLufs = ms => (ms > 1e-12 ? -0.691 + 10 * Math.log10(ms) : -96);
+
+  // 400 ms overlapping blocks (75% overlap / 100 ms step)
+  const blocks = [];
+  if (len < blockSamples) {
+    blocks.push(meanSqRange(0, len));
+  } else {
+    for (let pos = 0; pos + blockSamples <= len; pos += stepSamples) {
+      blocks.push(meanSqRange(pos, pos + blockSamples));
+    }
+  }
+  const absGateLinear = Math.pow(10, (-70 + 0.691) / 10);
+  const absPassed = blocks.filter(ms => ms > absGateLinear);
+  if (!absPassed.length) {
+    return { integratedLufs: -70, shortTermMaxLufs: -70, peakDbfs, loudnessRangeLu: 0 };
+  }
+  const absMean = absPassed.reduce((a, b) => a + b, 0) / absPassed.length;
+  const relGateLufs = toLufs(absMean) - 10;
+  const relGateLinear = Math.pow(10, (relGateLufs + 0.691) / 10);
+  const relPassed = absPassed.filter(ms => ms > relGateLinear);
+  const integratedMs = relPassed.length
+    ? relPassed.reduce((a, b) => a + b, 0) / relPassed.length
+    : absMean;
+  const integratedLufs = Number(Math.max(-70, Math.min(6, toLufs(integratedMs))).toFixed(2));
+
+  // Short-term max (3 s window or full clip if shorter)
+  const stWin = Math.min(len, Math.max(blockSamples, Math.round(sr * 3)));
+  let stMaxMs = 0;
+  if (len <= stWin) {
+    stMaxMs = meanSqRange(0, len);
+  } else {
+    for (let pos = 0; pos + stWin <= len; pos += stepSamples) {
+      const m = meanSqRange(pos, pos + stWin);
+      if (m > stMaxMs) stMaxMs = m;
+    }
+  }
+  const shortTermMaxLufs = Number(Math.max(-70, Math.min(6, toLufs(stMaxMs))).toFixed(2));
+
+  const sortedLufs = relPassed.map(toLufs).sort((a, b) => a - b);
+  let loudnessRangeLu = 0;
+  if (sortedLufs.length >= 2) {
+    const q = p => {
+      const idx = (sortedLufs.length - 1) * p;
+      const lo = Math.floor(idx);
+      const hi = Math.ceil(idx);
+      return sortedLufs[lo] + (sortedLufs[hi] - sortedLufs[lo]) * (idx - lo);
+    };
+    loudnessRangeLu = Number(Math.max(0, q(0.95) - q(0.1)).toFixed(2));
+  }
+  return { integratedLufs, shortTermMaxLufs, peakDbfs, loudnessRangeLu };
+}
+
 function meanOf(arr) {
   if (!arr || !arr.length) return 0;
   return arr.reduce((a, b) => a + b, 0) / arr.length;
@@ -120,6 +262,10 @@ export function computeVadAndAcoustics({
         noiseFloorDb: null,
         snrDb: null,
         clippingRatioPct: 0,
+        integratedLufs: null,
+        shortTermMaxLufs: null,
+        peakDbfs: null,
+        loudnessRangeLu: null,
         qualityGrade: 'poor',
         qualityWarnings: ['empty_audio'],
         contour: null,
@@ -381,7 +527,7 @@ export function computeVadAndAcoustics({
   let hesitationCount = 0;
   let rhetoricalCount = 0;
   for (const p of pauseRangesMs) {
-    if (p.durationMs <= 650) hesitationCount += 1;
+    if (p.durationMs <= COACH_VOICE_THRESHOLDS.shortPauseMaxMs) hesitationCount += 1;
     else rhetoricalCount += 1;
   }
   const rhetoricalPauseRatioPct = pauseRangesMs.length
@@ -432,7 +578,7 @@ export function computeVadAndAcoustics({
       evaluatedEndings += 1;
       const dropDb = meanOf(bodyDbs) - meanOf(tailDbs);
       fadeDropsDb.push(dropDb);
-      if (dropDb >= 6) endingFadeCount += 1;
+      if (dropDb >= COACH_VOICE_THRESHOLDS.endingFadeDropDb) endingFadeCount += 1;
       ending.dropDb = Number(dropDb.toFixed(1));
     }
     if (bodyPitches.length >= 3 && tailPitches.length >= 2) {
@@ -544,6 +690,7 @@ export function computeVadAndAcoustics({
     : null;
   const totalAnalyzedSamples = Math.max(1, totalFrames * samplesPerFrame);
   const clippingRatioPct = Number(((clippingCount / totalAnalyzedSamples) * 100).toFixed(3));
+  const loudness = computeLoudnessLufs(pcm16Samples, sampleRateHz);
   const qualityWarnings = [];
   if (snrDb !== null && snrDb < 12) qualityWarnings.push('low_snr');
   if (clippingRatioPct > 0.5) qualityWarnings.push('clipping_detected');
@@ -621,6 +768,10 @@ export function computeVadAndAcoustics({
       noiseFloorDb,
       snrDb,
       clippingRatioPct,
+      integratedLufs: loudness.integratedLufs,
+      shortTermMaxLufs: loudness.shortTermMaxLufs,
+      peakDbfs: loudness.peakDbfs,
+      loudnessRangeLu: loudness.loudnessRangeLu,
       qualityGrade,
       qualityWarnings,
       contour,

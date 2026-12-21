@@ -7,6 +7,7 @@
  * (FF-251), so the drill of the day changes with the diagnosis instead of rotating a static list.
  */
 import { compareVoiceBaselines } from './voice-baseline.mjs';
+import { evaluateTrainingCriteria } from './training-criteria.mjs';
 
 export const VOICE_PROGRAM_KIND = 'voice_program';
 export const PROGRAM_WEEKS = 12;
@@ -226,13 +227,22 @@ export function buildDailySession({ state, baseline = null, now = new Date() } =
   };
 }
 
-export function recordProgramSession(state, { exerciseId, now = new Date() } = {}) {
+export function recordProgramSession(state, { exerciseId, now = new Date(), criteria = null, measurements = null } = {}) {
   const pos = computeProgramPosition(state, now);
   if (!pos) throw Error('voice_program_not_started');
   const known = PROGRAM_STAGES.some(s => s.exercises.some(e => e.id === exerciseId));
   if (!known) throw Error('unknown_program_exercise');
+  let evaluation = { status: 'not_evaluated', source: null };
+  if (Array.isArray(criteria) && criteria.length > 0 && measurements && typeof measurements === 'object') {
+    const res = evaluateTrainingCriteria(criteria, measurements);
+    evaluation = {
+      status: res.status,
+      source: res.status === 'not_evaluated' ? null : 'validated_metrics',
+      checks: res.checks
+    };
+  }
   const sessions = [...(state.sessions || []), { atUtc: toDate(now).toISOString(), week: pos.week, exerciseId,
-    evaluation: { status: 'not_evaluated', source: null } }].slice(-200);
+    evaluation }].slice(-200);
   return { ...state, sessions };
 }
 

@@ -978,7 +978,11 @@ export function createCoachApiHandler({
       const state = readProgramState(profileId);
       if (!state?.startedAtUtc) return { ok: false, reason: 'voice_program_not_started' };
       try {
-        writeProgramState(profileId, recordProgramSession(state, { exerciseId: String(args.exerciseId || '') }));
+        writeProgramState(profileId, recordProgramSession(state, {
+          exerciseId: String(args.exerciseId || ''),
+          criteria: Array.isArray(args.criteria) ? args.criteria : null,
+          measurements: args.measurements && typeof args.measurements === 'object' ? args.measurements : null
+        }));
       } catch (e) {
         return { ok: false, reason: e.message };
       }

@@ -564,6 +564,10 @@ export function buildLocalCoachDraft({
             noiseFloorDb: acousticMetrics?.noiseFloorDb ?? null,
             snrDb: acousticMetrics?.snrDb ?? null,
             clippingRatioPct: acousticMetrics?.clippingRatioPct ?? null,
+            integratedLufs: acousticMetrics?.integratedLufs ?? null,
+            shortTermMaxLufs: acousticMetrics?.shortTermMaxLufs ?? null,
+            peakDbfs: acousticMetrics?.peakDbfs ?? null,
+            loudnessRangeLu: acousticMetrics?.loudnessRangeLu ?? null,
             qualityGrade: acousticMetrics?.qualityGrade ?? null,
             qualityWarnings: Array.isArray(acousticMetrics?.qualityWarnings) ? acousticMetrics.qualityWarnings : [],
             contour: acousticMetrics?.contour || null,
@@ -670,7 +674,9 @@ export function buildLocalCoachDraft({
       hasAudio: effectiveAudioMode,
       acousticMetrics,
       transcriptText,
-      aiProsody: rawAiReport?.prosody || null
+      aiProsody: rawAiReport?.prosody || null,
+      segments: Array.isArray(acousticMetrics?.segments) ? acousticMetrics.segments : null,
+      sentenceEndsMs: Array.isArray(rawAiReport?.prosody?.sentenceEndsMs) ? rawAiReport.prosody.sentenceEndsMs : null
     }),
     postMeetingSummary: {
       topImprovements: Array.isArray(rawAiReport?.postMeetingSummary?.topImprovements) ? rawAiReport.postMeetingSummary.topImprovements : [],

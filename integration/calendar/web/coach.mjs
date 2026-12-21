@@ -936,7 +936,7 @@ function renderMeetingReview(data, body) {
   const rmParts = [];
   if (perf.blufLatencyAvgSec !== null && perf.blufLatencyAvgSec !== undefined) rmParts.push(`BLUF latency: śr. ${perf.blufLatencyAvgSec} s`);
   if (rm.talkSharePct !== null && rm.talkSharePct !== undefined) rmParts.push(`Udział mowy (Talk/Listen): ${rm.talkSharePct}%`);
-  if (rm.hedgingPer100Words !== undefined) rmParts.push(`Wypełniacze / 100 słów: ${rm.hedgingPer100Words}`);
+  if (rm.hedgingPer100Words !== undefined) rmParts.push(`Zmiękczenia / 100 słów: ${rm.hedgingPer100Words}`);
   if (rm.openQuestionCount !== undefined) rmParts.push(`Pytania otwarte: ${rm.openQuestionCount}`);
   if (rm.longestMonologueSec) rmParts.push(`Najdłuższy monolog: ${rm.longestMonologueSec} s`);
   if (rmParts.length) {
@@ -1037,11 +1037,11 @@ function renderVoiceCoach(data, body) {
     qualWrap,
     modeBar,
     benchList,
-    el('p', `Średnia wysokość głosu F0: ${obj.pitchMeanHz ? `${obj.pitchMeanHz} Hz` : 'n/a'} · brak diagnoz medycznych.`, 'muted-text')
+    el('p', `Średnia wysokość głosu F0: ${obj.pitchMeanHz ? `${obj.pitchMeanHz} Hz` : 'n/a'}${obj.integratedLufs != null ? ` · Głośność (ITU-R BS.1770): ${obj.integratedLufs} LUFS${obj.peakDbfs != null ? ` (szczyt ${obj.peakDbfs} dBFS)` : ''}` : ''} · brak diagnoz medycznych.`, 'muted-text')
   ));
 
   body.append(cardSection('Szacunki wymagające weryfikacji',
-    el('p', `Tempo ${obj.paceSource === 'transcript' ? 'z transkrypcji' : obj.paceSource === 'ai' ? 'według modelu' : '(źródło nieustalone)'}: ${obj.paceWpm == null ? 'brak pomiaru' : `${obj.paceWpm} WPM`} · Wypełniacze: ${obj.fillerWordCount == null ? 'brak danych' : obj.fillerWordCount}. Zweryfikuj szacunki w nagraniu.`, 'muted-text')
+    el('p', `Tempo ${obj.paceSource === 'transcript' ? 'z transkrypcji' : obj.paceSource === 'ai' ? 'według modelu' : '(źródło nieustalone)'}: ${obj.paceWpm == null ? 'brak pomiaru' : `${obj.paceWpm} WPM`} · Wypełniacze (szacunek modelu): ${obj.fillerWordCount == null ? 'brak danych' : obj.fillerWordCount}. Zweryfikuj szacunki w nagraniu.`, 'muted-text')
   ));
 
   const phraseGrid = el('div', '', 'gate-grid');
@@ -1051,7 +1051,7 @@ function renderVoiceCoach(data, body) {
   const endCard = el('div', '', 'gate-card');
   endCard.append(
     el('span', obj.endingFadeCount !== null && obj.endingFadeCount !== undefined ? `Spadki: ${obj.endingFadeCount} (${obj.endingCadenceDropPct ?? 0}%)` : 'Brak PCM', `gate-badge ${endBadgeCls}`),
-    el('div', 'Energia końcówek zdań (DSP)', 'wallet-title'),
+    el('div', 'Energia końcówek fraz (DSP)', 'wallet-title'),
     el('p', obj.endingFadeCount !== null && obj.endingFadeCount !== undefined
       ? `Śr. spadek na końcu frazy: ${obj.endingFadeDbAvg ?? 0} dB · Wznoszenia na końcach fraz: ${obj.endingUptalkCount ?? 0}; nie są oceną końców zdań.`
       : 'Prześlij WAV lub MP3 konwertowane przez WMF, aby zmierzyć spadki dB na końcach fraz.', 'muted-text')
@@ -1117,7 +1117,7 @@ function renderVoiceCoach(data, body) {
   timbreGrid.append(tCentCard, tStabCard);
   const timbreChildren = [timbreGrid];
   if (subj.timbreSummary) {
-    timbreChildren.push(el('div', `${subj.timbreScore ? `Ocena barwy: ${subj.timbreScore}/5 · ` : ''}${subj.timbreSummary}`, obj.qualityGrade === 'poor' ? 'diag-box' : 'tip-box'));
+    timbreChildren.push(el('div', `${subj.timbreScore ? `Ocena barwy (AI): ${subj.timbreScore}/5 · ` : ''}${subj.timbreSummary}`, obj.qualityGrade === 'poor' ? 'diag-box' : 'tip-box'));
   }
   body.append(cardSection('Barwa, rezonans i stabilność głosu', ...timbreChildren));
 
@@ -1359,7 +1359,7 @@ function renderExecutiveCoach(data, body) {
   const exMeta = [];
   if (perf.blufLatencyAvgSec !== null && perf.blufLatencyAvgSec !== undefined) exMeta.push(`BLUF latency: ${perf.blufLatencyAvgSec} s`);
   if (rm.talkSharePct !== null && rm.talkSharePct !== undefined) exMeta.push(`Talk/Listen: ${rm.talkSharePct}%`);
-  if (rm.hedgingPer100Words !== undefined) exMeta.push(`Wypełniacze/100 słów: ${rm.hedgingPer100Words}`);
+  if (rm.hedgingPer100Words !== undefined) exMeta.push(`Zmiękczenia/100 słów: ${rm.hedgingPer100Words}`);
   if (exMeta.length) execHeaderChildren.push(el('p', exMeta.join(' · '), 'muted-text'));
   if (ex.dominantHabit?.name) {
     execHeaderChildren.push(el('div', `Główny nawyk do przepracowania${ex.dominantHabit.count ? ` (${ex.dominantHabit.count}x)` : ''}: ${ex.dominantHabit.name}${ex.dominantHabit.weeklyRule ? ` — Reguła: ${ex.dominantHabit.weeklyRule}` : ''}`, 'diag-box'));
@@ -2068,7 +2068,7 @@ function renderArticulationDrills(data, body) {
           cmp.onclick = async () => {
             const res = await coachApi({ action: 'compare_drill_takes', profileId });
             if (!res.ok) { showToast(`Nie porównano: ${res.reason}`); return; }
-            const fmt = m => `tempo ${m.syllableRateHz ?? 'n/a'} syl/s · zawahania ${m.hesitationCount} · gasnące końcówki ${m.endingFadeCount} · jakość ${m.qualityGrade || 'n/a'}`;
+            const fmt = m => `tempo ${m.syllableRateHz ?? 'n/a'} syl/s · krótkie pauzy (300–650 ms): ${m.hesitationCount} · gasnące końcówki: ${m.endingFadeCount} · jakość: ${m.qualityGrade || 'n/a'}`;
             out.textContent = `A: ${fmt(res.before)} | B: ${fmt(res.after)}`;
           };
           card.append(cmp, out);

@@ -13,6 +13,8 @@
  * acoustic item is "brak pomiaru akustycznego".
  */
 
+import { COACH_VOICE_THRESHOLDS } from './vad-segmenter.mjs';
+
 export const SCORE_INTENTS = Object.freeze(['informujesz', 'ostrzegasz', 'przekonujesz', 'relacjonujesz']);
 export const NO_ACOUSTIC_MEASUREMENT = 'brak pomiaru akustycznego';
 
@@ -420,13 +422,44 @@ function anchoredAiObservations(aiProsody, transcriptLower) {
   return out.slice(0, 8);
 }
 
+function matchSentenceEndings(segments, sentenceEndsMs, toleranceMs = COACH_VOICE_THRESHOLDS.sentenceEndToleranceMs) {
+  if (!Array.isArray(segments) || !segments.length || !Array.isArray(sentenceEndsMs) || !sentenceEndsMs.length) {
+    return [];
+  }
+  const used = new Set();
+  const matched = [];
+  for (const rawEnd of sentenceEndsMs) {
+    const endMs = Number(rawEnd);
+    if (!Number.isFinite(endMs) || endMs < 0) continue;
+    let bestIdx = -1;
+    let bestDiff = toleranceMs + 1;
+    for (let i = 0; i < segments.length; i += 1) {
+      if (used.has(i)) continue;
+      const seg = segments[i];
+      if (!seg?.ending?.contour || !Number.isFinite(Number(seg.endMs))) continue;
+      const diff = Math.abs(Number(seg.endMs) - endMs);
+      if (diff <= toleranceMs && diff < bestDiff) {
+        bestDiff = diff;
+        bestIdx = i;
+      }
+    }
+    if (bestIdx >= 0) {
+      used.add(bestIdx);
+      matched.push({ segIndex: bestIdx, contour: segments[bestIdx].ending.contour, endMs: segments[bestIdx].endMs });
+    }
+  }
+  return matched;
+}
+
 export function analyzeJournalistProsody({
   mode = 'audio_plus_transcript',
   hasAudio = false,
   acousticMetrics = null,
   transcriptText = '',
   aiProsody = null,
-  genre = 'meeting'
+  genre = 'meeting',
+  segments = null,
+  sentenceEndsMs = null
 } = {}) {
   const audio = Boolean(hasAudio && acousticMetrics && mode !== 'text_only' && mode !== 'pdf_only');
   const transcriptLower = String(transcriptText || '').toLowerCase();
@@ -450,14 +483,39 @@ export function analyzeJournalistProsody({
   if (audio) {
     const m = acousticMetrics;
     const phrases = Number(m.phraseCount || 0);
-    out.cadence = {
-      status: 'not_measured',
-      reason: 'sentence_timing_unavailable',
-      note: 'Brak wiarygodnego dopasowania końców zdań do nagrania; kontur końca frazy nie jest oceną antykadencji.',
-      phrases,
-      anticadenceCount: null,
-      anticadencePct: null
-    };
+    const verifiedEnds = Array.isArray(segments) && Array.isArray(sentenceEndsMs)
+      ? matchSentenceEndings(segments, sentenceEndsMs)
+      : (Array.isArray(segments)
+          ? segments.filter(s => s?.isSentenceEnd === true && s?.ending?.contour).map((s, idx) => ({ segIndex: idx, contour: s.ending.contour, endMs: s.endMs }))
+          : []);
+    if (verifiedEnds.length > 0) {
+      const anticadenceCount = verifiedEnds.filter(e => e.contour === 'rise').length;
+      const anticadencePct = Math.round((anticadenceCount / verifiedEnds.length) * 100);
+      out.cadence = {
+        status: 'measured',
+        alignment: 'sentence_verified',
+        reason: null,
+        phrases: verifiedEnds.length,
+        anticadenceCount,
+        anticadencePct
+      };
+      if (verifiedEnds.length >= 3 && anticadencePct >= 35) {
+        candidates.push({ id: 'anticadence', severity: 4, source: 'measured',
+          title: 'Antykadencja na końcach zdań oznajmujących',
+          evidence: `Kontur wznoszący (↑) na ${anticadenceCount} z ${verifiedEnds.length} dopasowanych końców zdań (${anticadencePct}%).`,
+          cause: 'Zdanie kończy się melodią pytania zamiast zamknięcia tezy.',
+          drill: 'Partytura: postaw ↓ na końcu tezy i powtórz 3 zdania z wyraźnym obniżeniem ostatniej sylaby.' });
+      }
+    } else {
+      out.cadence = {
+        status: 'not_measured',
+        reason: 'sentence_timing_unavailable',
+        note: 'Brak wiarygodnego dopasowania końców zdań do nagrania; kontur końca frazy nie jest oceną antykadencji.',
+        phrases,
+        anticadenceCount: null,
+        anticadencePct: null
+      };
+    }
     out.pauses = {
       status: 'measured',
       logicalOrPsychological: Number(m.rhetoricalCount || 0),
@@ -473,11 +531,11 @@ export function analyzeJournalistProsody({
     if (Number(m.endingCadenceDropPct || 0) >= 40) {
       candidates.push({ id: 'ending_fade', severity: 4, source: 'measured',
         title: 'Gaśnięcie końcówek',
-        evidence: `Głośność spada o ≥ 6 dB na końcu ${m.endingCadenceDropPct}% fraz.`,
+        evidence: `Głośność spada o ≥ ${COACH_VOICE_THRESHOLDS.endingFadeDropDb} dB na końcu ${m.endingCadenceDropPct}% fraz.`,
         cause: 'Kończy się powietrze przed końcem frazy — ostatnie słowa (często kluczowe) giną.',
         drill: 'Partytura z ^ (oddech) przed długą frazą i *akcentem* na ostatnim słowie tezy.' });
     }
-    if (m.paceWpm && m.paceWpm > reference.max + 15) {
+    if (m.paceWpm && m.paceWpm > reference.max + COACH_VOICE_THRESHOLDS.paceFastMarginWpm) {
       candidates.push({ id: 'tempo_fast', severity: 4, source: 'measured',
         title: 'Za szybkie tempo',
         evidence: `${m.paceWpm} słów/min przy orientacyjnym zakresie ${reference.min}–${reference.max} (${reference.label}).`,
