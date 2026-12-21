@@ -1090,7 +1090,7 @@ function renderVoiceCoach(data, body) {
     el('span', hasSyl ? `${obj.syllableRateHz} syl/s (±${obj.paceVariabilityPct ?? 0}%)` : (obj.paceWpmStdDev ? `±${obj.paceWpmStdDev} WPM` : 'Brak PCM'), `gate-badge ${hasSyl || obj.paceWpmStdDev ? 'gate-ok' : 'gate-na'}`),
     el('div', 'Dynamika rytmu i zmienność tempa', 'wallet-title'),
     el('p', hasSyl
-      ? `Rozrzut tempa fraz: ${obj.paceVariabilityPct ?? 0}% (stdDev ${obj.syllableRateStdDev ?? 0} syl/s)${obj.paceWpmStdDev ? ` · wariancja tur: ±${obj.paceWpmStdDev} WPM` : ''}.`
+      ? `Rozrzut tempa fraz: ${obj.paceVariabilityPct ?? 0}% (stdDev ${obj.syllableRateStdDev ?? 0} syl/s · norma PL orientacyjnie 3.5–5.5 syl/s)${obj.paceWpmStdDev ? ` · wariancja tur: ±${obj.paceWpmStdDev} WPM` : ''}.`
       : (obj.paceWpmStdDev ? `Zmienność między turami: ±${obj.paceWpmStdDev} WPM.` : 'Brak danych rytmicznych.'), 'muted-text')
   );
   phraseGrid.append(paceSpreadCard);

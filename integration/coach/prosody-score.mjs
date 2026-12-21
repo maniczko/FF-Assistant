@@ -27,6 +27,52 @@ export const WPM_REFERENCE = Object.freeze({
   meeting: { label: 'rozmowa na spotkaniu', min: 130, max: 165 }
 });
 
+/** FF-280: Polish articulation rate reference bands (syllables per second, orientation only). */
+export const SYLLABLE_RATE_REFERENCE_PL = Object.freeze({
+  slow: 3.0,
+  optimalMin: 3.5,
+  optimalMax: 5.5,
+  fast: 6.0,
+  unit: 'syl/s',
+  note: 'Orientacyjna norma polska (do końcowej kalibracji na korpusie T-05).'
+});
+
+export function classifyPolishSyllableRate(syllableRateHz) {
+  const r = Number(syllableRateHz);
+  if (syllableRateHz === null || syllableRateHz === undefined || !Number.isFinite(r) || r <= 0) {
+    return { rateHz: null, band: 'unknown', reference: SYLLABLE_RATE_REFERENCE_PL };
+  }
+  const band = r < SYLLABLE_RATE_REFERENCE_PL.optimalMin ? 'slow'
+    : r > SYLLABLE_RATE_REFERENCE_PL.optimalMax ? 'fast'
+    : 'optimal';
+  return { rateHz: Number(r.toFixed(2)), band, reference: SYLLABLE_RATE_REFERENCE_PL };
+}
+
+/** FF-273: Speaker-independent intonation range & monotony classification in semitones. */
+export function classifyIntonationSemitones({ pitchRangeSemitones = null, pitchMeanHz = null, pitchStdDevHz = null } = {}) {
+  const rangeSt = pitchRangeSemitones !== null && pitchRangeSemitones !== undefined && Number.isFinite(Number(pitchRangeSemitones))
+    ? Number(Number(pitchRangeSemitones).toFixed(1))
+    : null;
+  const meanHz = Number(pitchMeanHz);
+  const stdHz = Number(pitchStdDevHz);
+  const stdDevSemitones = Number.isFinite(meanHz) && meanHz > 0 && Number.isFinite(stdHz) && stdHz >= 0
+    ? Number((12 * Math.log2((meanHz + stdHz) / meanHz)).toFixed(2))
+    : null;
+  if (rangeSt === null && stdDevSemitones === null) {
+    return { semitones: null, stdDevSemitones: null, band: 'unknown', note: NO_ACOUSTIC_MEASUREMENT };
+  }
+  if ((rangeSt !== null && rangeSt < 5) || (stdDevSemitones !== null && stdDevSemitones < 1.2)) {
+    return { semitones: rangeSt, stdDevSemitones, band: 'monotone', note: 'Wąski zakres intonacji w półtonach (orientacyjnie do kalibracji na korpusie T-05..T-07).' };
+  }
+  if ((rangeSt !== null && rangeSt < 7) || (stdDevSemitones !== null && stdDevSemitones < 1.8)) {
+    return { semitones: rangeSt, stdDevSemitones, band: 'narrow', note: 'Umiarkowanie wąska modulacja — warto wzmocnić akcent logiczny.' };
+  }
+  if (rangeSt !== null && rangeSt >= 12) {
+    return { semitones: rangeSt, stdDevSemitones, band: 'expressive', note: 'Szeroki, wyraźny zakres intonacji.' };
+  }
+  return { semitones: rangeSt, stdDevSemitones, band: 'balanced', note: 'Zrównoważona modulacja intonacyjna.' };
+}
+
 export const SCORE_GENRES = Object.freeze([
   { id: 'news', title: 'Serwis informacyjny', intent: 'informujesz',
     text: 'Rada nadzorcza zatwierdziła dziś budżet na przyszły rok. Wydatki na rozwój wzrosną o piętnaście procent, do czterdziestu dwóch milionów złotych. Największa część trafi do zespołu obsługi klienta. Zarząd zapowiada pierwsze rekrutacje jeszcze w styczniu.' },
@@ -525,8 +571,26 @@ export function analyzeJournalistProsody({
       avgPauseMs: m.avgPauseMs ?? null,
       rhetoricalPauseRatioPct: m.rhetoricalPauseRatioPct ?? null
     };
-    out.tempo = { status: m.paceWpm ? 'measured' : 'not_measured', wpm: m.paceWpm ?? null, variabilityPct: m.paceVariabilityPct ?? null, reference };
+    out.tempo = {
+      status: m.paceWpm || m.syllableRateHz ? 'measured' : 'not_measured',
+      wpm: m.paceWpm ?? null,
+      variabilityPct: m.paceVariabilityPct ?? null,
+      syllableRate: classifyPolishSyllableRate(m.syllableRateHz ?? null),
+      reference
+    };
+    out.intonation = classifyIntonationSemitones({
+      pitchRangeSemitones: m.pitchRangeSemitones ?? null,
+      pitchMeanHz: m.pitchMeanHz ?? null,
+      pitchStdDevHz: m.pitchStdDevHz ?? null
+    });
     out.endings = { status: 'measured', fadeCount: Number(m.endingFadeCount || 0), cadenceDropPct: m.endingCadenceDropPct ?? 0, fadeDbAvg: m.endingFadeDbAvg ?? null };
+    if (out.intonation.band === 'monotone') {
+      candidates.push({ id: 'monotony', severity: 3, source: 'measured',
+        title: 'Monotonia intonacyjna (półtony)',
+        evidence: `Zakres intonacji: ${out.intonation.semitones ?? 'n/a'} półtonu (stdDev ${out.intonation.stdDevSemitones ?? 'n/a'} półtonu).`,
+        cause: 'Zbyt mała różnica wysokości między słowem kluczowym a tłem wypowiedzi.',
+        drill: 'Ćwicz akcent logiczny w górę i w dół od komfortowego tonu średniego (w granicach własnego zakresu).' });
+    }
 
     if (Number(m.endingCadenceDropPct || 0) >= 40) {
       candidates.push({ id: 'ending_fade', severity: 4, source: 'measured',

@@ -21,7 +21,9 @@ export const COACH_VOICE_THRESHOLDS = Object.freeze({
   maxBreathRunMs: 9500,
   lufsTargetLow: -23,
   lufsTargetHigh: -14,
-  sentenceEndToleranceMs: 450
+  sentenceEndToleranceMs: 450,
+  defaultAdaptiveMarginDb: 8,
+  strictPitchSnrDb: 15
 });
 
 /**
@@ -219,7 +221,9 @@ export function computeVadAndAcoustics({
   speechThresholdDb = -38,
   minSilencePauseMs = 300,
   hangoverMs = 120,
-  minPitchSnrDb = 10
+  minPitchSnrDb = 10,
+  adaptiveNoiseThreshold = false,
+  adaptiveMarginDb = COACH_VOICE_THRESHOLDS.defaultAdaptiveMarginDb
 } = {}) {
   if (!pcm16Samples || !pcm16Samples.length) {
     return {
@@ -260,6 +264,7 @@ export function computeVadAndAcoustics({
         syllableRateStdDev: null,
         paceVariabilityPct: null,
         noiseFloorDb: null,
+        effectiveSpeechThresholdDb: speechThresholdDb,
         snrDb: null,
         clippingRatioPct: 0,
         integratedLufs: null,
@@ -292,7 +297,16 @@ export function computeVadAndAcoustics({
     const rms = Math.sqrt(sumSq / samplesPerFrame);
     const db = rms > 1e-6 ? 20 * Math.log10(rms) : -120;
     frameDb.push(db);
-    rawActive.push(db >= speechThresholdDb);
+  }
+
+  let effectiveSpeechThresholdDb = speechThresholdDb;
+  if (adaptiveNoiseThreshold && frameDb.length >= 10) {
+    const sortedDb = [...frameDb].sort((a, b) => a - b);
+    const p15 = sortedDb[Math.floor((sortedDb.length - 1) * 0.15)];
+    effectiveSpeechThresholdDb = Number(Math.max(speechThresholdDb, Math.min(-18, p15 + adaptiveMarginDb)).toFixed(1));
+  }
+  for (let f = 0; f < totalFrames; f += 1) {
+    rawActive.push(frameDb[f] >= effectiveSpeechThresholdDb);
   }
 
   // Hangover smoothing
@@ -766,6 +780,7 @@ export function computeVadAndAcoustics({
       syllableRateStdDev,
       paceVariabilityPct,
       noiseFloorDb,
+      effectiveSpeechThresholdDb,
       snrDb,
       clippingRatioPct,
       integratedLufs: loudness.integratedLufs,

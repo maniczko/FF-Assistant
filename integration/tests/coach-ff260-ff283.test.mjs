@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { resolve } from 'node:path';
 import { computeLoudnessLufs, computeVadAndAcoustics, COACH_VOICE_THRESHOLDS } from '../coach/vad-segmenter.mjs';
-import { analyzeJournalistProsody } from '../coach/prosody-score.mjs';
+import { analyzeJournalistProsody, classifyIntonationSemitones, classifyPolishSyllableRate } from '../coach/prosody-score.mjs';
 import { evaluateTrainingCriteria } from '../coach/training-criteria.mjs';
 import { createProgramState, recordProgramSession, buildDailySession } from '../coach/voice-program.mjs';
 
@@ -138,4 +138,41 @@ test('FF-278: Coach web UI labels hedging separately from fillers and short paus
   assert.ok(src.includes('Ocena barwy (AI):'));
   assert.ok(src.includes('krótkie pauzy (300–650 ms):'));
   assert.ok(src.includes('ITU-R BS.1770'));
+  assert.ok(src.includes('norma PL orientacyjnie 3.5–5.5 syl/s'));
+});
+
+test('FF-272: adaptiveNoiseThreshold raises effective threshold above constant room noise', () => {
+  const sr = 16000;
+  const n = sr * 2;
+  const noisy = new Int16Array(n);
+  // Deterministic PRNG pseudo-noise around -28 dBFS RMS (loud enough to trip fixed -38 dB gate).
+  let seed = 1337;
+  for (let i = 0; i < n; i += 1) {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    const u = ((seed / 0xffffffff) * 2 - 1);
+    noisy[i] = Math.round(u * 2200);
+  }
+  const fixed = computeVadAndAcoustics({ pcm16Samples: noisy, sampleRateHz: sr, adaptiveNoiseThreshold: false });
+  const adaptive = computeVadAndAcoustics({ pcm16Samples: noisy, sampleRateHz: sr, adaptiveNoiseThreshold: true });
+  assert.ok(adaptive.objectiveMetrics.effectiveSpeechThresholdDb > fixed.objectiveMetrics.effectiveSpeechThresholdDb);
+  assert.ok(adaptive.speechRatio < fixed.speechRatio, 'adaptive VAD suppresses constant background noise');
+});
+
+test('FF-273 / FF-280: semitone intonation classification and Polish syllable-rate reference bands', () => {
+  assert.equal(classifyIntonationSemitones({ pitchRangeSemitones: 3.5 }).band, 'monotone');
+  assert.equal(classifyIntonationSemitones({ pitchRangeSemitones: 6.0 }).band, 'narrow');
+  assert.equal(classifyIntonationSemitones({ pitchRangeSemitones: 9.0 }).band, 'balanced');
+  assert.equal(classifyIntonationSemitones({ pitchRangeSemitones: 13.5 }).band, 'expressive');
+  assert.equal(classifyIntonationSemitones({}).band, 'unknown');
+
+  const monoReport = analyzeJournalistProsody({
+    hasAudio: true,
+    acousticMetrics: { phraseCount: 4, pitchRangeSemitones: 3.2, pitchMeanHz: 150, pitchStdDevHz: 8, syllableRateHz: 6.3, speechMs: 10000 }
+  });
+  assert.equal(monoReport.intonation.band, 'monotone');
+  assert.ok(monoReport.priorities.some(p => p.id === 'monotony'));
+  assert.equal(monoReport.tempo.syllableRate.band, 'fast');
+  assert.equal(classifyPolishSyllableRate(4.2).band, 'optimal');
+  assert.equal(classifyPolishSyllableRate(2.8).band, 'slow');
+  assert.equal(classifyPolishSyllableRate(null).band, 'unknown');
 });
