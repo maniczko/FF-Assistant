@@ -227,6 +227,9 @@ function global:Register-FfLiveManualUi {
         AwaitingExplicitResume = $false
         LocalHistoryDir = (Join-Path $(if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { [IO.Path]::GetTempPath() }) $(if ($isDesktop) { 'FfAssistant-P0' } else { 'FfAssistant-Preview' }))
         LastCommittedDeltaState = $null
+        PendingApprovedDelta = $null
+        ComparePreviewPending = $false
+        DeltaReviewWindow = $null
         InvokeFixFn = $null
         MaybeAutoEnsureFirefliesFn = $null
         GetFirefliesDiagFn = $null
@@ -238,6 +241,15 @@ function global:Register-FfLiveManualUi {
         StartSessionFn = $null
         PrepareNoticeFn = $null
     }
+
+    $closeDeltaReview = {
+        $window = $state.DeltaReviewWindow
+        $state.DeltaReviewWindow = $null
+        if ($null -ne $window) {
+            try { $window.Tag.Processed.Clear(); $window.Tag.Candidate.Clear() } catch {}
+            try { $window.Close() } catch {}
+        }
+    }.GetNewClosure()
 
     $commandsConfigPath = if ($isDesktop) {
         Join-Path (Join-Path $env:LOCALAPPDATA 'FfAssistant-P0') 'commands.json'
@@ -1169,6 +1181,20 @@ public static class FfStdoutWakeup {
     $state.MouseHook = $mouseHook
     $poll = New-Object Windows.Forms.Timer
     $poll.Interval = 100
+    # Prune on startup and periodically while the assistant is running. Nothing
+    # is scheduled while it is closed; the next start catches up.
+    $historyRetentionTimer = New-Object Windows.Forms.Timer
+    $historyRetentionTimer.Interval = 5000
+    $historyRetentionTimer.Add_Tick({
+        $historyRetentionTimer.Interval = 3600000
+        try {
+            if (Get-Command Get-FfLocalHistoryEntries -CommandType Function -ErrorAction SilentlyContinue) {
+                $historyPaths = Get-FfLocalHistoryPaths -BaseDir $state.LocalHistoryDir
+                [void](Get-FfLocalHistoryEntries -DataPath $historyPaths.DataPath -SettingsPath $historyPaths.SettingsPath)
+            }
+        } catch { }
+    }.GetNewClosure())
+    $historyRetentionTimer.Start()
 
     $finishTrace = {
         param([string]$id, [string]$outcome, $timing, $atArrival, $atPresent)
@@ -1437,7 +1463,9 @@ public static class FfStdoutWakeup {
         $state.LastWrapUpData = $null
         $state.LastMemoryStats = $null
         $state.LastMemoryLines = @()
+        & $closeDeltaReview
         $state.LastCommittedDeltaState = $null
+        $state.PendingApprovedDelta = $null
         $state.AutoMemoryEnabled = $false
         $state.LastExternalWindowTitle = ''
         $state.ActiveMeetingWindowTitle = ''
@@ -2112,7 +2140,9 @@ public static class FfStdoutWakeup {
         $state.LastWrapUpData = $null
         $state.LastMemoryStats = $null
         $state.LastMemoryLines = @()
+        & $closeDeltaReview
         $state.LastCommittedDeltaState = $null
+        $state.PendingApprovedDelta = $null
         $state.AutoMemoryEnabled = $false
         $state.LastExternalWindowTitle = ''
         $state.ActiveMeetingWindowTitle = ''
@@ -3493,12 +3523,20 @@ public static class FfStdoutWakeup {
 
     $approve.Add_Click({
         $id = $state.ApprovalId
+        $approvedText = if ($null -ne $state.PreviewSlice) {
+            $start = [int]$state.PreviewSlice.start
+            $end = [int]$state.PreviewSlice.end
+            $state.FullCapturedPreview.Substring($start, $end - $start)
+        } else { [string]$state.FullCapturedPreview }
         $approveCmd = if ($null -ne $state.PreviewSlice) {
             'decide ' + $id + ' approve ' + [string]$state.PreviewSlice.start + ':' + [string]$state.PreviewSlice.end
         } else {
             'decide ' + $id + ' approve'
         }
         if ($id -and (& $sendCommand $approveCmd)) {
+            & $closeDeltaReview
+            $state.PendingApprovedDelta = [pscustomobject]@{ OperationId = [string]$state.DesktopRequest; Text = $approvedText }
+            $state.ComparePreviewPending = $false
             $state.ApprovalId = ''
             $state.FullCapturedPreview = ''
             $state.PreviewSlice = $null
@@ -3512,6 +3550,9 @@ public static class FfStdoutWakeup {
     }.GetNewClosure())
     $btnCancel.Add_Click({
         $state.LastAskUtc = [DateTime]::MinValue
+        & $closeDeltaReview
+        $state.PendingApprovedDelta = $null
+        $state.ComparePreviewPending = $false
         if ($isDesktop -and $state.DesktopRequest -and (& $sendCommand 'cancel')) {
             $state.CancelRequested = $true
             $state.ApprovalId = ''
@@ -3801,6 +3842,10 @@ public static class FfStdoutWakeup {
                         [void](& $sendCommand ('boundary ' + $msg.boundaryId + ' ' + $answer))
                     }
                 } elseif ($isDesktop -and $msg.type -eq 'desktop.newMeeting') {
+                    & $closeDeltaReview
+                    $state.LastCommittedDeltaState = $null
+                    $state.PendingApprovedDelta = $null
+                    $state.ComparePreviewPending = $false
                     if ($state.AutoToken) { $state.AutoToken = ''; $state.AutoPaused = $true; [void](& $sendCommand 'auto-stop') }
                     if ($state.ClearAutoResult) { & $state.ClearAutoResult $false }
                     & $clearAnswerHistory
@@ -3838,6 +3883,7 @@ public static class FfStdoutWakeup {
                         [string]$msg.approvalId -match '^[0-9a-f-]{36}$' -and
                         $msg.context -is [string] -and $msg.context.Length -gt 0 -and $msg.context.Length -le 12000) {
                         $state.ApprovalId = [string]$msg.approvalId
+                        $state.ComparePreviewPending = $false
                         $state.FullCapturedPreview = ([string]$msg.context).Replace("`r`n", "`n")
                         $state.PreviewSlice = $null
                         $state.PendingPreviewNotion = if ($null -ne $msg.PSObject.Properties['notion']) { $msg.notion } else { $null }
@@ -3864,8 +3910,40 @@ public static class FfStdoutWakeup {
                             & $state.RestoreFromTrayFn
                         }
                     }
+                } elseif ($isDesktop -and $msg.type -in @('desktop.compareVerified','desktop.compareUnavailable')) {
+                    if ($state.ComparePreviewPending -and $state.DesktopRequest -and
+                        [string]$msg.operationId -ceq $state.DesktopRequest -and $state.ApprovalId -and
+                        [string]$msg.approvalId -ceq $state.ApprovalId -and -not $state.CancelRequested -and -not $state.Stopping -and -not $state.SessionLocked) {
+                        $state.ComparePreviewPending = $false
+                        $fresh = $false
+                        if ($msg.type -ceq 'desktop.compareVerified' -and ($msg.verifiedAt -is [long] -or $msg.verifiedAt -is [int]) -and
+                            [string]$msg.meetingId -cmatch '^ff-[A-Za-z0-9_-]{8,64}$') {
+                            $ageMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - [long]$msg.verifiedAt
+                            $fresh = ($ageMs -ge 0 -and $ageMs -le 5000)
+                        }
+                        if ($fresh) {
+                            $compareText = if ($null -ne $state.PreviewSlice) {
+                                $start = [int]$state.PreviewSlice.start
+                                $end = [int]$state.PreviewSlice.end
+                                $state.FullCapturedPreview.Substring($start, $end - $start)
+                            } else { [string]$state.FullCapturedPreview }
+                            $delta = & $Form.Tag.OpenDeltaReview -CurrentText $compareText -MeetingId ([string]$msg.meetingId) -SourceVerified $true
+                            if ($null -ne $delta -and $null -ne $delta.Window) {
+                                & $closeDeltaReview
+                                $openedDeltaWindow = $delta.Window
+                                $state.DeltaReviewWindow = $openedDeltaWindow
+                                $openedDeltaWindow.Add_Closed({
+                                    try { $openedDeltaWindow.Tag.Processed.Clear(); $openedDeltaWindow.Tag.Candidate.Clear() } catch {}
+                                    if ($state.DeltaReviewWindow -eq $openedDeltaWindow) { $state.DeltaReviewWindow = $null }
+                                }.GetNewClosure())
+                                $openedDeltaWindow.Show()
+                            }
+                        } else { $Status.Text = 'Nie potwierdzono aktualnego źródła. Spróbuj ponownie.' }
+                    }
                 } elseif ($isDesktop -and $msg.type -eq 'desktop.error') {
                     if ($state.DesktopRequest -and $msg.operationId -ceq $state.DesktopRequest) {
+                        $state.PendingApprovedDelta = $null
+                        $state.ComparePreviewPending = $false
                         $autoError = $state.AutoQuestionsOperation -and $state.AutoQuestionsOperation -ceq [string]$msg.operationId
                         if ($autoError) {
                             $state.AutoQuestionsEnabled = $false
@@ -4108,6 +4186,11 @@ public static class FfStdoutWakeup {
                         $btnCancel.Enabled = $false
                         $Status.Text = 'LIVE: anulowana odpowiedź została odrzucona.'
                     } elseif (-not $state.Stopping -and $state.Connected) {
+                        if ($isDesktop -and $state.PendingApprovedDelta) {
+                            $committedDelta = Resolve-FfApprovedDeltaState -Pending $state.PendingApprovedDelta -Hint $msg
+                            if ($null -ne $committedDelta) { $state.LastCommittedDeltaState = $committedDelta }
+                            $state.PendingApprovedDelta = $null
+                        }
                         & $resetStream
                         $state.LastBusyNoticeKey = ''
                         $state.ActiveHint = $false
@@ -4721,7 +4804,9 @@ public static class FfStdoutWakeup {
         $state.LastWrapUpData = $null
         $state.LastMemoryStats = $null
         $state.LastMemoryLines = @()
+        & $closeDeltaReview
         $state.LastCommittedDeltaState = $null
+        $state.PendingApprovedDelta = $null
         $state.AutoMemoryEnabled = $false
         $state.LastExternalWindowTitle = ''
         $state.ActiveMeetingWindowTitle = ''
@@ -4835,9 +4920,7 @@ public static class FfStdoutWakeup {
         if (-not (Get-Command Get-FirefliesDeltaReview -CommandType Function -ErrorAction SilentlyContinue)) { return $null }
         $txt = if (-not [string]::IsNullOrEmpty($CurrentText)) { $CurrentText } else { [string]$state.FullCapturedPreview }
         $rev = Get-FirefliesDeltaReview -CurrentText $txt -MeetingId $MeetingId -PreviousState $state.LastCommittedDeltaState -SourceVerified $SourceVerified
-        if ($rev.Status -in @('FIRST_REQUIRES_REVIEW','NEW_REQUIRES_REVIEW','NO_NEW_TEXT')) {
-            $state.LastCommittedDeltaState = [pscustomobject]@{ MeetingId = $MeetingId; Transcript = $txt }
-        }
+        # A read-only comparison is not approval or successful processing.
         return [pscustomobject]@{ Review = $rev; Window = (New-FirefliesDeltaReviewWindow -Review $rev) }
     }.GetNewClosure()
     $Form.Tag.OpenQualityDashboard = {
@@ -5867,6 +5950,15 @@ public static class FfStdoutWakeup {
                     if ($selLen -gt 0) { $fPrev.Select($selStart, $selLen) }
                     $fSlice.PerformClick()
                 }
+            }.GetNewClosure()) -OnComparePreview ({
+                if (-not $fState.ApprovalId -or -not $fState.DesktopRequest -or $fState.ComparePreviewPending) { return }
+                $fState.ComparePreviewPending = $true
+                if (& $fSendCommand ('compare-preview ' + $fState.DesktopRequest + ' ' + $fState.ApprovalId)) {
+                    $fStatus.Text = 'Sprawdzam aktualne źródło fragmentu...'
+                } else {
+                    $fState.ComparePreviewPending = $false
+                    $fStatus.Text = 'Nie udało się sprawdzić źródła fragmentu.'
+                }
             }.GetNewClosure()) -OnRestoreSlice ({
                 $fRestore.PerformClick()
             }.GetNewClosure()) -OnApprove ({
@@ -6146,6 +6238,8 @@ public static class FfStdoutWakeup {
         }
         if ($state.UnifiedEditor) { & $state.UnifiedEditor.Dispose }
         $state.Closing = $true
+        $historyRetentionTimer.Stop()
+        $historyRetentionTimer.Dispose()
         $autoQuestionsTimer.Stop()
         $autoQuestionsTimer.Dispose()
         $state.AutoQuestionsTimer = $null
@@ -6171,7 +6265,9 @@ public static class FfStdoutWakeup {
         $state.LastWrapUpData = $null
         $state.LastMemoryStats = $null
         $state.LastMemoryLines = @()
+        & $closeDeltaReview
         $state.LastCommittedDeltaState = $null
+        $state.PendingApprovedDelta = $null
         $state.AutoMemoryEnabled = $false
         $state.LastExternalWindowTitle = ''
         $state.ActiveMeetingWindowTitle = ''

@@ -992,10 +992,12 @@ test('FF-250 / FF-247: 0-config local Drive scan, post-meeting queue with +/-3m 
   const trainingPlanner = new TrainingPlanner({ vault });
   const settingsPath = path.join(dir, 'coach-settings.json');
   let pipelineCalls = 0;
+  let pipelineStatus = 'blocked_speaker_isolation';
   const mockOrchestrator = {
     async runPipeline(params) {
       pipelineCalls += 1;
       return {
+        status: pipelineStatus,
         recordId: 'rec-queue-1',
         profileId: params.explicitProfile,
         mode: params.mode
@@ -1049,7 +1051,17 @@ test('FF-250 / FF-247: 0-config local Drive scan, post-meeting queue with +/-3m 
   assert.equal(blockedRes.reason, 'coach_consent_required');
   assert.equal(pipelineCalls, 0);
 
-  // 4. Approved analysis removes item from queue
+  // A blocked run must stay in the queue so it can be fixed and retried.
+  const isolationBlocked = await api({
+    action: 'analyze_post_meeting_candidate', candidateId: 'cand-ambig', profileId: 'alfavox',
+    recordingConsent: true, cloudAiAuthorized: true
+  });
+  assert.equal(isolationBlocked.ok, false);
+  assert.equal(isolationBlocked.status, 'blocked_speaker_isolation');
+  assert.equal((await api({ action: 'list_post_meeting_queue', profileId: 'alfavox' })).items.length, 1);
+
+  // 4. Successfully completed analysis removes item from queue
+  pipelineStatus = 'completed';
   const runRes = await api({
     action: 'analyze_post_meeting_candidate',
     candidateId: 'cand-ambig',
@@ -1059,9 +1071,14 @@ test('FF-250 / FF-247: 0-config local Drive scan, post-meeting queue with +/-3m 
   });
   assert.equal(runRes.ok, true);
   assert.equal(runRes.analyzedProfileId, 'alfavox');
-  assert.equal(pipelineCalls, 1);
+  assert.equal(pipelineCalls, 2);
   const qAfter = await api({ action: 'list_post_meeting_queue', profileId: 'alfavox' });
   assert.equal(qAfter.items.length, 0);
+  await api({ action: 'enqueue_post_meeting_candidate', id: 'cand-queued', title: 'Alfavox', endedAtMs: endedMs });
+  pipelineStatus = 'queued_batch';
+  const queued = await api({ action: 'analyze_post_meeting_candidate', candidateId: 'cand-queued', profileId: 'alfavox', recordingConsent: true, cloudAiAuthorized: true });
+  assert.equal(queued.ok, true);
+  assert.equal((await api({ action: 'list_post_meeting_queue', profileId: 'alfavox' })).items.length, 0);
 
   // 5. OAuth clientId + uiTheme persisted in settings (FF-250 & FF-247)
   const oaRes = await api({ action: 'connect_drive_oauth', clientId: 'custom-cid.apps.googleusercontent.com' });
@@ -1077,3 +1094,4 @@ test('FF-250 / FF-247: 0-config local Drive scan, post-meeting queue with +/-3m 
   assert.ok(coachSrc.includes('ff-audio-player'));
   assert.equal(coachSrc.includes('audio.controls = true'), false);
 });
+

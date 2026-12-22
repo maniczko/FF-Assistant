@@ -101,11 +101,12 @@ export class ManualHintService {
     this.#closed = true;
     this.cancel();
   }
-  async request({ commandId = 'answer-short', commandOverride = null, onAccepted, onDelta, latency, signal, isRerun = false, precomputedNotionContext = null, allowEmptyTranscript = false, memoryContext = null, followUpContext = null, wrapUpMode = false, meetingTitle = '', attendees = null, selectedChunkIds = null } = {}) {
+  async request({ commandId = 'answer-short', commandOverride = null, onAccepted, onDelta, onProcessedContext, latency, signal, isRerun = false, precomputedNotionContext = null, allowEmptyTranscript = false, memoryContext = null, followUpContext = null, wrapUpMode = false, meetingTitle = '', attendees = null, selectedChunkIds = null } = {}) {
     const command = commandOverride ?? getCommand(commandId, this.#commandRegistry);
     const effectiveWindowSeconds = [30, 60, 120].includes(command.windowSeconds) ? command.windowSeconds : this.#windowSeconds;
     if (onAccepted !== undefined && typeof onAccepted !== 'function') throw TypeError('invalid_acceptance_callback');
     if (onDelta !== undefined && typeof onDelta !== 'function') throw TypeError('invalid_delta_callback');
+    if (onProcessedContext !== undefined && typeof onProcessedContext !== 'function') throw TypeError('invalid_processed_context_callback');
     if (signal?.aborted) return error('cancelled');
     if (!this.#enabled || this.#closed) return error('ai_disabled');
     if (this.#active) return error('busy');
@@ -132,6 +133,11 @@ export class ManualHintService {
       latency.snapshot_ms = performance.now() - snapshotStarted;
     }
     const hasTranscript = Boolean(source.ok && source.snapshot?.chunks?.length && source.snapshot?.text?.trim());
+    // An explicit selection must never silently become a Notion-only or follow-up request.
+    if (hasSelectedChunks && !hasTranscript) return error(!source.ok ? 'not_ready' : 'empty_context');
+    // Selected chunks are reconstructed from their full text; enforce the same
+    // command limit before resolving context, reserving budget, or calling AI.
+    if (hasSelectedChunks && source.snapshot.text.length > effectiveMaxChars) return error('budget_input_too_large');
     const reliableEndUnixMs = hasTranscript && typeof source.snapshot?.latestEndUnixMs === 'number' &&
       Number.isFinite(source.snapshot.latestEndUnixMs) && source.snapshot.latestEndUnixMs > 0
       ? source.snapshot.latestEndUnixMs
@@ -365,6 +371,8 @@ export class ManualHintService {
         if (latency) latency.ai_diag = fullValue.includes('\0') ? 'invalid_answer' : 'full_answer_too_long';
         return error('ai_unavailable', jobId);
       }
+      // Internal callback stays in-process; raw transcript is never added to hint.ready.
+      if (onProcessedContext) { try { onProcessedContext(snapshot.text); } catch {} }
       return Object.freeze({ ok: true, hint: Object.freeze({
         schemaVersion: 1, type: 'hint.ready', jobId,
         // No raw meeting ID in the cross-process UI protocol or disk diagnostics.

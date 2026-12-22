@@ -1920,10 +1920,12 @@ export function createCoachApiHandler({
         executionMode: args.executionMode === 'batch' ? 'batch' : 'sync',
         modelId: args.modelId || undefined
       });
-      writePostQueue(queue.filter(q => q.id !== candidateId));
-      return { ok: true, candidateId, analyzedProfileId: targetProfile, ...result };
+      const accepted = result?.status === 'completed' || result?.status === 'queued_batch';
+      if (accepted) writePostQueue(readPostQueue().filter(q => q.id !== candidateId));
+      return { ...result, ok: accepted, candidateId, analyzedProfileId: targetProfile };
     }
 
     throw Error(`unknown_coach_action:${action}`);
   };
 }
+

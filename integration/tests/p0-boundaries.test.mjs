@@ -120,9 +120,10 @@ test('FF-197: deny extra operations even when UI state is stale',()=>{
   for(const cmd of ['notion-sync','notion-write '+id+' AAAA','prewarm','memory-refresh',
     'emotion optin '+id,'external '+id+' abc fast AAAA','wrapup '+id+' AAAA','hint suggest-questions '+id+' auto',
     'hint answer-short '+id+' fast','adhoc '+id+' preview +notion AAAA','adhoc '+id+' followup AAAA',
-    'rerun summarize '+id,'cancel\nnotion-sync']) assert.equal(acceptsTechnicalCommand(cmd),false,cmd);
+    'rerun summarize '+id,'compare-preview '+id+' invalid','cancel\nnotion-sync']) assert.equal(acceptsTechnicalCommand(cmd),false,cmd);
   for(const cmd of ['cancel','stop','memory-reset','hint answer-short '+id,'adhoc '+id+' preview AAAA',
-    'decide aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa approve 1:3','boundary aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa new'])
+    'decide aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa approve 1:3','boundary aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa new',
+    'compare-preview '+id+' aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'])
     assert.equal(acceptsTechnicalCommand(cmd),true,cmd);
 });
 
