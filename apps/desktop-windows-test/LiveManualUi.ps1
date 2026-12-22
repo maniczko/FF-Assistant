@@ -2001,9 +2001,9 @@ public static class FfStdoutWakeup {
             }
         }
         try {
-            $node = Get-Command node.exe -CommandType Application -ErrorAction Stop
+            $node = Get-Command node.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1
             $psi = New-Object Diagnostics.ProcessStartInfo
-            $psi.FileName = $node.Source
+            $psi.FileName = [string]$node.Source
             $psi.Arguments = '"' + $worker + '" ' + $(if ($isLive) {'--live --consent --send-to-openai'} elseif ($isOpenAITest) {'--demo-openai --consent --send-to-openai'} else {'--demo'})
             if ($isDesktop) {
                 $psi.Arguments = '"' + $worker + '" ' + $(if ($DesktopMode -eq 'Live') {'--desktop --consent --send-to-openai'} else {'--desktop-demo'})
