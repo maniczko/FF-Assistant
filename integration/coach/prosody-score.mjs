@@ -13,6 +13,8 @@
  * acoustic item is "brak pomiaru akustycznego".
  */
 
+import { COACH_VOICE_THRESHOLDS } from './vad-segmenter.mjs';
+
 export const SCORE_INTENTS = Object.freeze(['informujesz', 'ostrzegasz', 'przekonujesz', 'relacjonujesz']);
 export const NO_ACOUSTIC_MEASUREMENT = 'brak pomiaru akustycznego';
 
@@ -24,6 +26,52 @@ export const WPM_REFERENCE = Object.freeze({
   executive: { label: 'prezentacja executive', min: 120, max: 145 },
   meeting: { label: 'rozmowa na spotkaniu', min: 130, max: 165 }
 });
+
+/** FF-280: Polish articulation rate reference bands (syllables per second, orientation only). */
+export const SYLLABLE_RATE_REFERENCE_PL = Object.freeze({
+  slow: 3.0,
+  optimalMin: 3.5,
+  optimalMax: 5.5,
+  fast: 6.0,
+  unit: 'syl/s',
+  note: 'Orientacyjna norma polska (do końcowej kalibracji na korpusie T-05).'
+});
+
+export function classifyPolishSyllableRate(syllableRateHz) {
+  const r = Number(syllableRateHz);
+  if (syllableRateHz === null || syllableRateHz === undefined || !Number.isFinite(r) || r <= 0) {
+    return { rateHz: null, band: 'unknown', reference: SYLLABLE_RATE_REFERENCE_PL };
+  }
+  const band = r < SYLLABLE_RATE_REFERENCE_PL.optimalMin ? 'slow'
+    : r > SYLLABLE_RATE_REFERENCE_PL.optimalMax ? 'fast'
+    : 'optimal';
+  return { rateHz: Number(r.toFixed(2)), band, reference: SYLLABLE_RATE_REFERENCE_PL };
+}
+
+/** FF-273: Speaker-independent intonation range & monotony classification in semitones. */
+export function classifyIntonationSemitones({ pitchRangeSemitones = null, pitchMeanHz = null, pitchStdDevHz = null } = {}) {
+  const rangeSt = pitchRangeSemitones !== null && pitchRangeSemitones !== undefined && Number.isFinite(Number(pitchRangeSemitones))
+    ? Number(Number(pitchRangeSemitones).toFixed(1))
+    : null;
+  const meanHz = Number(pitchMeanHz);
+  const stdHz = Number(pitchStdDevHz);
+  const stdDevSemitones = Number.isFinite(meanHz) && meanHz > 0 && Number.isFinite(stdHz) && stdHz >= 0
+    ? Number((12 * Math.log2((meanHz + stdHz) / meanHz)).toFixed(2))
+    : null;
+  if (rangeSt === null && stdDevSemitones === null) {
+    return { semitones: null, stdDevSemitones: null, band: 'unknown', note: NO_ACOUSTIC_MEASUREMENT };
+  }
+  if ((rangeSt !== null && rangeSt < 5) || (stdDevSemitones !== null && stdDevSemitones < 1.2)) {
+    return { semitones: rangeSt, stdDevSemitones, band: 'monotone', note: 'Wąski zakres intonacji w półtonach (orientacyjnie do kalibracji na korpusie T-05..T-07).' };
+  }
+  if ((rangeSt !== null && rangeSt < 7) || (stdDevSemitones !== null && stdDevSemitones < 1.8)) {
+    return { semitones: rangeSt, stdDevSemitones, band: 'narrow', note: 'Umiarkowanie wąska modulacja — warto wzmocnić akcent logiczny.' };
+  }
+  if (rangeSt !== null && rangeSt >= 12) {
+    return { semitones: rangeSt, stdDevSemitones, band: 'expressive', note: 'Szeroki, wyraźny zakres intonacji.' };
+  }
+  return { semitones: rangeSt, stdDevSemitones, band: 'balanced', note: 'Zrównoważona modulacja intonacyjna.' };
+}
 
 export const SCORE_GENRES = Object.freeze([
   { id: 'news', title: 'Serwis informacyjny', intent: 'informujesz',
@@ -420,13 +468,44 @@ function anchoredAiObservations(aiProsody, transcriptLower) {
   return out.slice(0, 8);
 }
 
+function matchSentenceEndings(segments, sentenceEndsMs, toleranceMs = COACH_VOICE_THRESHOLDS.sentenceEndToleranceMs) {
+  if (!Array.isArray(segments) || !segments.length || !Array.isArray(sentenceEndsMs) || !sentenceEndsMs.length) {
+    return [];
+  }
+  const used = new Set();
+  const matched = [];
+  for (const rawEnd of sentenceEndsMs) {
+    const endMs = Number(rawEnd);
+    if (!Number.isFinite(endMs) || endMs < 0) continue;
+    let bestIdx = -1;
+    let bestDiff = toleranceMs + 1;
+    for (let i = 0; i < segments.length; i += 1) {
+      if (used.has(i)) continue;
+      const seg = segments[i];
+      if (!seg?.ending?.contour || !Number.isFinite(Number(seg.endMs))) continue;
+      const diff = Math.abs(Number(seg.endMs) - endMs);
+      if (diff <= toleranceMs && diff < bestDiff) {
+        bestDiff = diff;
+        bestIdx = i;
+      }
+    }
+    if (bestIdx >= 0) {
+      used.add(bestIdx);
+      matched.push({ segIndex: bestIdx, contour: segments[bestIdx].ending.contour, endMs: segments[bestIdx].endMs });
+    }
+  }
+  return matched;
+}
+
 export function analyzeJournalistProsody({
   mode = 'audio_plus_transcript',
   hasAudio = false,
   acousticMetrics = null,
   transcriptText = '',
   aiProsody = null,
-  genre = 'meeting'
+  genre = 'meeting',
+  segments = null,
+  sentenceEndsMs = null
 } = {}) {
   const audio = Boolean(hasAudio && acousticMetrics && mode !== 'text_only' && mode !== 'pdf_only');
   const transcriptLower = String(transcriptText || '').toLowerCase();
@@ -450,14 +529,39 @@ export function analyzeJournalistProsody({
   if (audio) {
     const m = acousticMetrics;
     const phrases = Number(m.phraseCount || 0);
-    out.cadence = {
-      status: 'not_measured',
-      reason: 'sentence_timing_unavailable',
-      note: 'Brak wiarygodnego dopasowania końców zdań do nagrania; kontur końca frazy nie jest oceną antykadencji.',
-      phrases,
-      anticadenceCount: null,
-      anticadencePct: null
-    };
+    const verifiedEnds = Array.isArray(segments) && Array.isArray(sentenceEndsMs)
+      ? matchSentenceEndings(segments, sentenceEndsMs)
+      : (Array.isArray(segments)
+          ? segments.filter(s => s?.isSentenceEnd === true && s?.ending?.contour).map((s, idx) => ({ segIndex: idx, contour: s.ending.contour, endMs: s.endMs }))
+          : []);
+    if (verifiedEnds.length > 0) {
+      const anticadenceCount = verifiedEnds.filter(e => e.contour === 'rise').length;
+      const anticadencePct = Math.round((anticadenceCount / verifiedEnds.length) * 100);
+      out.cadence = {
+        status: 'measured',
+        alignment: 'sentence_verified',
+        reason: null,
+        phrases: verifiedEnds.length,
+        anticadenceCount,
+        anticadencePct
+      };
+      if (verifiedEnds.length >= 3 && anticadencePct >= 35) {
+        candidates.push({ id: 'anticadence', severity: 4, source: 'measured',
+          title: 'Antykadencja na końcach zdań oznajmujących',
+          evidence: `Kontur wznoszący (↑) na ${anticadenceCount} z ${verifiedEnds.length} dopasowanych końców zdań (${anticadencePct}%).`,
+          cause: 'Zdanie kończy się melodią pytania zamiast zamknięcia tezy.',
+          drill: 'Partytura: postaw ↓ na końcu tezy i powtórz 3 zdania z wyraźnym obniżeniem ostatniej sylaby.' });
+      }
+    } else {
+      out.cadence = {
+        status: 'not_measured',
+        reason: 'sentence_timing_unavailable',
+        note: 'Brak wiarygodnego dopasowania końców zdań do nagrania; kontur końca frazy nie jest oceną antykadencji.',
+        phrases,
+        anticadenceCount: null,
+        anticadencePct: null
+      };
+    }
     out.pauses = {
       status: 'measured',
       logicalOrPsychological: Number(m.rhetoricalCount || 0),
@@ -467,17 +571,35 @@ export function analyzeJournalistProsody({
       avgPauseMs: m.avgPauseMs ?? null,
       rhetoricalPauseRatioPct: m.rhetoricalPauseRatioPct ?? null
     };
-    out.tempo = { status: m.paceWpm ? 'measured' : 'not_measured', wpm: m.paceWpm ?? null, variabilityPct: m.paceVariabilityPct ?? null, reference };
+    out.tempo = {
+      status: m.paceWpm || m.syllableRateHz ? 'measured' : 'not_measured',
+      wpm: m.paceWpm ?? null,
+      variabilityPct: m.paceVariabilityPct ?? null,
+      syllableRate: classifyPolishSyllableRate(m.syllableRateHz ?? null),
+      reference
+    };
+    out.intonation = classifyIntonationSemitones({
+      pitchRangeSemitones: m.pitchRangeSemitones ?? null,
+      pitchMeanHz: m.pitchMeanHz ?? null,
+      pitchStdDevHz: m.pitchStdDevHz ?? null
+    });
     out.endings = { status: 'measured', fadeCount: Number(m.endingFadeCount || 0), cadenceDropPct: m.endingCadenceDropPct ?? 0, fadeDbAvg: m.endingFadeDbAvg ?? null };
+    if (out.intonation.band === 'monotone') {
+      candidates.push({ id: 'monotony', severity: 3, source: 'measured',
+        title: 'Monotonia intonacyjna (półtony)',
+        evidence: `Zakres intonacji: ${out.intonation.semitones ?? 'n/a'} półtonu (stdDev ${out.intonation.stdDevSemitones ?? 'n/a'} półtonu).`,
+        cause: 'Zbyt mała różnica wysokości między słowem kluczowym a tłem wypowiedzi.',
+        drill: 'Ćwicz akcent logiczny w górę i w dół od komfortowego tonu średniego (w granicach własnego zakresu).' });
+    }
 
     if (Number(m.endingCadenceDropPct || 0) >= 40) {
       candidates.push({ id: 'ending_fade', severity: 4, source: 'measured',
         title: 'Gaśnięcie końcówek',
-        evidence: `Głośność spada o ≥ 6 dB na końcu ${m.endingCadenceDropPct}% fraz.`,
+        evidence: `Głośność spada o ≥ ${COACH_VOICE_THRESHOLDS.endingFadeDropDb} dB na końcu ${m.endingCadenceDropPct}% fraz.`,
         cause: 'Kończy się powietrze przed końcem frazy — ostatnie słowa (często kluczowe) giną.',
         drill: 'Partytura z ^ (oddech) przed długą frazą i *akcentem* na ostatnim słowie tezy.' });
     }
-    if (m.paceWpm && m.paceWpm > reference.max + 15) {
+    if (m.paceWpm && m.paceWpm > reference.max + COACH_VOICE_THRESHOLDS.paceFastMarginWpm) {
       candidates.push({ id: 'tempo_fast', severity: 4, source: 'measured',
         title: 'Za szybkie tempo',
         evidence: `${m.paceWpm} słów/min przy orientacyjnym zakresie ${reference.min}–${reference.max} (${reference.label}).`,

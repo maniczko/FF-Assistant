@@ -281,6 +281,19 @@ function Invoke-FfCapture {
         $read = Get-FfTranscriptTokens -Window $current.window -ExpectedRecordingId $target.recordingId -MaxTokens $reqMaxTokens -MaxChars $reqMaxChars -SurfaceBuckets $current.buckets
         $diag = [string]$read.diag
         $copyIsDisabledEmpty = ($diag -like 'v2:empty,*' -and $null -ne $current.buckets -and $current.buckets.copy.Count -eq 1 -and (-not [bool]$current.buckets.copy[0].Current.IsEnabled))
+        # After expanding/switching to Transcript, Fireflies 2.x may briefly render a single placeholder/header node
+        # before the utterance list hydrates. Retry once within the deadline before falling back.
+        if (-not $read.ok -and $mutated -and -not $copyIsDisabledEmpty -and
+            ($diag -like 'v2:empty,*' -or $diag -like 'v2:insufficient_tokens,*')) {
+            Test-FfExpired $deadline
+            $waitLeft = [int][Math]::Min(350, [Math]::Max(0, $deadline.Subtract([DateTime]::UtcNow).TotalMilliseconds))
+            if ($waitLeft -gt 0) { Start-Sleep -Milliseconds $waitLeft }
+            Test-FfExpired $deadline
+            $current = Get-FfLockedTranscriptObservation -Target $target -ObsCount ([ref]$obsCount) -ProcessIds $ids
+            $read = Get-FfTranscriptTokens -Window $current.window -ExpectedRecordingId $target.recordingId -MaxTokens $reqMaxTokens -MaxChars $reqMaxChars -SurfaceBuckets $current.buckets
+            $diag = [string]$read.diag + ';v2_retry=1'
+            $copyIsDisabledEmpty = ([string]$read.diag -like 'v2:empty,*' -and $null -ne $current.buckets -and $current.buckets.copy.Count -eq 1 -and (-not [bool]$current.buckets.copy[0].Current.IsEnabled))
+        }
         $v1Code = ''
         if ($copyIsDisabledEmpty) {
             $diag += ',empty_copy_disabled'
@@ -441,13 +454,12 @@ function Invoke-FfVerify {
     $op = [string]$Request.op
     $frame = [ordered]@{ ev = 'verified'; op = $op; ok = $false; code = 'source_changed' }
     try {
-        $ids = @(Get-FfProcessIds)
-        $expectedId = [string]$Request.sourceId
-        $allowV2 = ($script:FfLastCaptureIsV2 -and $expectedId -and $expectedId -eq $script:FfLastCaptureSourceId)
-        $chk = Test-FfActiveRecording -ProcessIds $ids -ExpectedRecordingId $expectedId -WindowId $script:FfLastVerifyWindowId -AllowDockedV2:$allowV2 -ExpectedMeetingHint $script:FfLastCaptureMeetingHint
+        $ids = @(Get-FfProcessIds); $eid = [string]$Request.sourceId
+        $allowV2 = ([bool]$Request.allowDockedV2 -or ($script:FfLastCaptureIsV2 -and [bool]$eid -and $eid -eq $script:FfLastCaptureSourceId))
+        $chk = Test-FfActiveRecording -ProcessIds $ids -ExpectedRecordingId $eid -AllowDockedV2:$allowV2 -WindowId $script:FfLastVerifyWindowId -ExpectedMeetingHint $(if ($Request.meetingHint) { [string]$Request.meetingHint } else { $script:FfLastCaptureMeetingHint })
         if (!$chk.ok -and $chk.code -eq 'target_gone' -and $script:FfLastVerifyWindowId) {
             $script:FfLastVerifyWindowId = ''
-            $chk = Test-FfActiveRecording -ProcessIds $ids -ExpectedRecordingId $expectedId -AllowDockedV2:$allowV2 -ExpectedMeetingHint $script:FfLastCaptureMeetingHint
+            $chk = Test-FfActiveRecording -ProcessIds $ids -ExpectedRecordingId $eid -AllowDockedV2:$allowV2 -ExpectedMeetingHint $(if ($Request.meetingHint) { [string]$Request.meetingHint } else { $script:FfLastCaptureMeetingHint })
         }
         if ($chk.ok) {
             if ($chk.windowId) { $script:FfLastVerifyWindowId = [string]$chk.windowId }

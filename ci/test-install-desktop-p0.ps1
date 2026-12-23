@@ -193,7 +193,9 @@ try {
     if ([double]$tel.time_to_worker_ms -gt 7000) { throw ('time_to_worker_ms exceeded 7000ms SLA: ' + $tel.time_to_worker_ms) }
 
     $null = $out1, $out2, $out3, $out4, $verOut
+    $global:LASTEXITCODE = 0
     Write-Output ('PASS: FF-136 Installer (0.8.3-p0.12), Live/TTS files, SHA-256 checksums/-Verify, v4 & user config preservation, fail-closed rollback, autostart, single-instance lock & cold-start SLA verified (time_to_ui_ms=' + $tel.time_to_ui_ms + ', time_to_worker_ms=' + $tel.time_to_worker_ms + ')')
 } finally {
     if (Test-Path -LiteralPath $tmpBase) { Remove-Item -LiteralPath $tmpBase -Recurse -Force -ErrorAction SilentlyContinue }
 }
+$global:LASTEXITCODE = 0

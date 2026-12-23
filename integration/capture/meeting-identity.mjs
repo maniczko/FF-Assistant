@@ -37,10 +37,12 @@ export function createMeetingIdentityResolver({ maxGapSameSourceMs = 30 * 60 * 1
   let lastSourceId = '';
   let lastExternalId = '';
   let lastCapturedAt = 0;
-  let lastLineHash = '';
+  let lastLineHashes = new Set();
 
   function rememberHashes(hashes) {
-    lastLineHash = hashes.at(-1) ?? '';
+    // Keep a bounded tail of irreversible SHA-256 line hashes so live ASR finishing or
+    // correcting the very last utterance does not trigger a false meeting boundary.
+    lastLineHashes = new Set(hashes.slice(-12));
   }
 
   // UIA can recycle a RuntimeId. Only the operator can bridge an ambiguous boundary.
@@ -49,7 +51,17 @@ export function createMeetingIdentityResolver({ maxGapSameSourceMs = 30 * 60 * 1
     const source = typeof sourceId === 'string' ? sourceId.trim() : '';
     if (lastExternalId || !source || source !== lastSourceId ||
         !Number.isFinite(nowMs) || nowMs < lastCapturedAt || nowMs - lastCapturedAt > maxGapSameSourceMs) return true;
-    return !lastLineHash || !normalizeSentenceFingerprints(text).includes(lastLineHash);
+    if (lastLineHashes.size === 0) return true;
+    const currentHashes = normalizeSentenceFingerprints(text);
+    let matches = 0;
+    const required = lastLineHashes.size >= 2 ? 2 : 1;
+    for (const h of currentHashes) {
+      if (lastLineHashes.has(h)) {
+        matches++;
+        if (matches >= required) return false;
+      }
+    }
+    return true;
   }
 
   function resolve({
@@ -152,7 +164,7 @@ export function createMeetingIdentityResolver({ maxGapSameSourceMs = 30 * 60 * 1
     lastSourceId = '';
     lastExternalId = '';
     lastCapturedAt = 0;
-    lastLineHash = '';
+    lastLineHashes = new Set();
   }
 
   return { resolve, current, reset, needsConfirmation };

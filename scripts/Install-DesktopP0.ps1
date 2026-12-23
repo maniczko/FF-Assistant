@@ -9,6 +9,7 @@ param(
     [switch]$Verify,
     [switch]$Autostart,
     [switch]$DisableAutostart,
+    [switch]$CreateShortcuts,
     [string]$AutostartRegistryPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run',
     [string]$AutostartStartupDir = ''
 )
@@ -46,8 +47,11 @@ $script:RequiredLiveReleaseFiles = @(
     'scripts\WpfAudioSettingsCard.ps1',
     'scripts\ExecutiveCommandTemplates.ps1',
     'scripts\FirefliesCaptureWorker.ps1',
+    'scripts\FfProcessLifecycle.ps1',
     'scripts\Preflight-Windows.ps1',
-    'config\acceptance-budget-2026-11-24.json'
+    'config\acceptance-budget-2026-11-24.json',
+    'config\acceptance-budget-2026-12-23.json',
+    'config\live-budget-default.json'
 )
 
 function Assert-FfLiveFilesPresent {
@@ -138,12 +142,75 @@ function Stop-FfInstalledProcesses {
             }
         } catch {}
     }
+    $normProfile = try { ([IO.Path]::GetFullPath($ProfileDir)).TrimEnd('\', '/') } catch { $ProfileDir.TrimEnd('\', '/') }
+    $stoppedIds = New-Object 'System.Collections.Generic.List[int]'
     try {
-        $procs = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe' OR Name='node.exe'" -ErrorAction SilentlyContinue | Where-Object {
-            $_.ProcessId -ne $PID -and $_.CommandLine -and $_.CommandLine.IndexOf($normRoot, [StringComparison]::OrdinalIgnoreCase) -ge 0
+        $procs = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe' OR Name='node.exe' OR Name='msedgewebview2.exe'" -ErrorAction Stop | Where-Object {
+            $_.ProcessId -ne $PID -and $_.CommandLine -and (
+                $_.CommandLine.IndexOf($normRoot, [StringComparison]::OrdinalIgnoreCase) -ge 0 -or
+                ($_.Name -ieq 'msedgewebview2.exe' -and $normProfile -and $_.CommandLine.IndexOf($normProfile, [StringComparison]::OrdinalIgnoreCase) -ge 0)
+            )
         })
         foreach ($p in $procs) {
-            try { Stop-Process -Id ([int]$p.ProcessId) -Force -ErrorAction SilentlyContinue } catch {}
+            $pidInt = [int]$p.ProcessId
+            [void]$stoppedIds.Add($pidInt)
+            try { Stop-Process -Id $pidInt -Force -ErrorAction SilentlyContinue } catch {}
+        }
+    } catch {}
+    if ($stoppedIds.Count -gt 0) {
+        $waitDeadline = [DateTime]::UtcNow.AddMilliseconds(2500)
+        while ([DateTime]::UtcNow -lt $waitDeadline) {
+            $stillAlive = @($stoppedIds | Where-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue })
+            if ($stillAlive.Count -eq 0) { break }
+            Start-Sleep -Milliseconds 100
+        }
+    }
+}
+
+function Update-FfDesktopShortcuts {
+    param(
+        [string]$ProfileDir,
+        [string]$TargetDir,
+        [string]$CurrentShim,
+        [string]$IconFile = '',
+        [bool]$CreateNew = $false
+    )
+    if (-not $CurrentShim -or [string]::IsNullOrWhiteSpace($ProfileDir)) { return }
+    $defaultProfileRoot = Join-Path $env:LOCALAPPDATA 'FfAssistant-P0'
+    if ($ProfileDir.TrimEnd('\', '/') -ine $defaultProfileRoot.TrimEnd('\', '/')) { return }
+    try {
+        $wsh = New-Object -ComObject WScript.Shell
+        $dirs = @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))
+        foreach ($d in $dirs) {
+            if (-not $d -or -not [IO.Directory]::Exists($d)) { continue }
+            foreach ($lnkName in @('FF Assistant.lnk', 'FF.lnk')) {
+                $lnkPath = Join-Path $d $lnkName
+                $shouldWrite = ([IO.File]::Exists($lnkPath)) -or ($CreateNew -and $lnkName -ceq 'FF Assistant.lnk')
+                if ($shouldWrite) {
+                    $sc = $wsh.CreateShortcut($lnkPath)
+                    $sc.TargetPath = $CurrentShim
+                    $sc.WorkingDirectory = $TargetDir
+                    if ($IconFile -and [IO.File]::Exists($IconFile)) { $sc.IconLocation = ($IconFile + ',0') }
+                    $sc.Save()
+                }
+            }
+        }
+    } catch {}
+}
+
+function Remove-FfOldBackupDirs {
+    param([string]$RootDir, [string]$KeepPath = '', [int]$MaxExtraBackups = 1)
+    if ([string]::IsNullOrWhiteSpace($RootDir) -or -not [IO.Directory]::Exists($RootDir)) { return }
+    try {
+        $baks = @(Get-ChildItem -LiteralPath $RootDir -Directory -Filter '*.bak-*' -ErrorAction SilentlyContinue | Sort-Object LastWriteTimeUtc -Descending)
+        $keptExtra = 0
+        foreach ($b in $baks) {
+            if ($KeepPath -and $b.FullName.TrimEnd('\', '/') -ieq $KeepPath.TrimEnd('\', '/')) { continue }
+            if ($keptExtra -lt $MaxExtraBackups) {
+                $keptExtra++
+                continue
+            }
+            try { Remove-Item -LiteralPath $b.FullName -Recurse -Force -ErrorAction SilentlyContinue } catch {}
         }
     } catch {}
 }
@@ -246,7 +313,9 @@ if ($Rollback) {
     if (-not [IO.Directory]::Exists($ProfileRoot)) { [void][IO.Directory]::CreateDirectory($ProfileRoot) }
     [IO.File]::WriteAllText($manifestPath, ($mf | ConvertTo-Json -Depth 4), [Text.UTF8Encoding]::new($false))
     $rbLauncher = if (Test-Path -LiteralPath (Join-Path $prev 'RUN-DESKTOP-ACCEPTANCE.cmd')) { Join-Path $prev 'RUN-DESKTOP-ACCEPTANCE.cmd' } else { Join-Path $prev 'RUN-DESKTOP-P0.cmd' }
-    $null = Set-FfCurrentLauncherShim -ProfileRoot $ProfileRoot -MainLauncher $rbLauncher
+    $rbShim = Set-FfCurrentLauncherShim -ProfileRoot $ProfileRoot -MainLauncher $rbLauncher
+    $rbIcon = Join-Path $ProfileRoot 'ff-assistant.ico'
+    Update-FfDesktopShortcuts -ProfileDir $ProfileRoot -TargetDir $prev -CurrentShim $rbShim -IconFile $(if ([IO.File]::Exists($rbIcon)) { $rbIcon } else { '' }) -CreateNew $false
     if ($Autostart -or ($null -ne $mf.autostartEnabled -and [bool]$mf.autostartEnabled)) {
         Set-FfAutostartState -Enable $true -RegPath $AutostartRegistryPath -StartupDir $AutostartStartupDir -LauncherCmd $rbLauncher
     }
@@ -347,8 +416,32 @@ foreach ($f in $installedFiles) {
 [IO.File]::WriteAllLines((Join-Path $target 'INSTALL-CHECKSUMS.sha256'), $sumLines.ToArray(), [Text.UTF8Encoding]::new($false))
 $null = Assert-FfChecksumManifest -TargetDir $target
 
+$installedPreflight = Join-Path $target 'scripts\Preflight-Windows.ps1'
+if ([IO.File]::Exists($installedPreflight)) {
+    $pfCache = Join-Path ([IO.Path]::GetTempPath()) ('ff-pf-verify-' + [guid]::NewGuid().ToString('N') + '.json')
+    $pfOk = $false
+    try {
+        $pfRaw = (& $installedPreflight -Fast -CachePath $pfCache) | Out-String
+        $pfOut = $pfRaw | ConvertFrom-Json -ErrorAction Stop
+        $pfOk = ($null -ne $pfOut -and [string]$pfOut.check -ceq 'ff_windows_offline_preflight' -and $pfOut.ready -eq $true -and [int]$pfOut.parseErrors -eq 0)
+    } catch { $pfOk = $false }
+    try { if ([IO.File]::Exists($pfCache)) { [IO.File]::Delete($pfCache) } } catch {}
+    if (-not $pfOk) {
+        try { Remove-Item -LiteralPath $target -Recurse -Force -ErrorAction SilentlyContinue } catch {}
+        if ($Update -and $previousTarget -and $previousTarget -like '*.bak-*' -and [IO.Directory]::Exists($previousTarget)) {
+            try { Move-Item -LiteralPath $previousTarget -Destination $target -Force } catch {}
+        }
+        throw 'Installed package failed post-copy preflight verification; rolled back automatically.'
+    }
+}
+
 $effectiveAutostart = if ($DisableAutostart) { $false } elseif ($Autostart) { $true } else { $wasAutostart }
 if (-not [IO.Directory]::Exists($ProfileRoot)) { [void][IO.Directory]::CreateDirectory($ProfileRoot) }
+$defaultBudgetSrc = Join-Path $target 'config\live-budget-default.json'
+$userBudgetDest = Join-Path $ProfileRoot 'live-budget.json'
+if ([IO.File]::Exists($defaultBudgetSrc) -and -not [IO.File]::Exists($userBudgetDest)) {
+    try { Copy-Item -LiteralPath $defaultBudgetSrc -Destination $userBudgetDest -Force } catch {}
+}
 $newMf = [ordered]@{
     version = [string]$build.version
     commit = $commitTag
@@ -381,24 +474,8 @@ try {
         $brandIcoFile = $icoDest
     }
 } catch {}
-if ($currentShim -and ($ProfileRoot.TrimEnd('\','/') -ieq $defaultProfileRoot.TrimEnd('\','/'))) {
-    try {
-        $desktopDir = [Environment]::GetFolderPath('Desktop')
-        if ($desktopDir -and [IO.Directory]::Exists($desktopDir)) {
-            $wsh = New-Object -ComObject WScript.Shell
-            foreach ($lnkName in @('FF Assistant.lnk', 'FF.lnk')) {
-                $lnkPath = Join-Path $desktopDir $lnkName
-                if ([IO.File]::Exists($lnkPath)) {
-                    $sc = $wsh.CreateShortcut($lnkPath)
-                    $sc.TargetPath = $currentShim
-                    $sc.WorkingDirectory = $target
-                    if ($brandIcoFile -and [IO.File]::Exists($brandIcoFile)) { $sc.IconLocation = ($brandIcoFile + ',0') }
-                    $sc.Save()
-                }
-            }
-        }
-    } catch {}
-}
+Update-FfDesktopShortcuts -ProfileDir $ProfileRoot -TargetDir $target -CurrentShim $currentShim -IconFile $brandIcoFile -CreateNew ([bool]$CreateShortcuts)
+Remove-FfOldBackupDirs -RootDir $InstallRoot -KeepPath $previousTarget -MaxExtraBackups 1
 
 if ($effectiveAutostart) {
     Set-FfAutostartState -Enable $true -RegPath $AutostartRegistryPath -StartupDir $AutostartStartupDir -LauncherCmd $mainLauncher

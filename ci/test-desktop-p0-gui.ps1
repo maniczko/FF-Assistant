@@ -3,6 +3,23 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 $root = Split-Path -Parent $PSScriptRoot
+$origLocalAppData = $env:LOCALAPPDATA
+$isolatedGuiAppData = ''
+$tempBaseNorm = ([IO.Path]::GetFullPath([IO.Path]::GetTempPath())).TrimEnd('\', '/')
+$curLocalNorm = if ($origLocalAppData) { try { ([IO.Path]::GetFullPath($origLocalAppData)).TrimEnd('\', '/') } catch { '' } } else { '' }
+if (-not $curLocalNorm -or -not $curLocalNorm.StartsWith($tempBaseNorm, [StringComparison]::OrdinalIgnoreCase)) {
+    $isolatedGuiAppData = Join-Path ([IO.Path]::GetTempPath()) ('ff-gui-test-appdata-' + [guid]::NewGuid().ToString('N'))
+    [void][IO.Directory]::CreateDirectory($isolatedGuiAppData)
+    $env:LOCALAPPDATA = $isolatedGuiAppData
+}
+$savedClipboardHadText = $false
+$savedClipboardText = ''
+try {
+    if ([Windows.Forms.Clipboard]::ContainsText()) {
+        $savedClipboardText = [Windows.Forms.Clipboard]::GetText()
+        $savedClipboardHadText = $true
+    }
+} catch {}
 . (Join-Path $root 'apps/desktop-windows-test/LiveManualUi.ps1')
 $form = New-Object Windows.Forms.Form
 $form.ClientSize = New-Object Drawing.Size(700,540)
@@ -813,4 +830,16 @@ try {
     }
 
     'PASS: Desktop WPF Fireflies main window, preview/slice, fast mode, rerun pill, DPI layout, WPF card, G09 copy guard, FF-087 lock wipe, FF-061 ConversationState, FF-021 debounce, FF-029 DPAPI, FF-038 edit, tray minimize/restore, preview auto-restore, readiness diodes/fix actions, card ad-hoc prompt, card +Notion ambiguous picker, action hotkeys Q/K/R/P/F/V, RAM history nav, rich Markdown formatting, FF-056 Emotion, Krok 1 Follow-up + Clipboard Assist + Window Context, and Krok 2 Running Context Timeline + Silent Auto-Buffer + WrapUp Refine + Budget Renew verified.'
-} finally { $form.Close(); $form.Dispose(); $env:FF_TEST_DEMO_MEETING = $priorDemoMeeting }
+} finally {
+    $form.Close(); $form.Dispose()
+    $env:FF_TEST_DEMO_MEETING = $priorDemoMeeting
+    try {
+        if ($savedClipboardHadText) {
+            [Windows.Forms.Clipboard]::SetText($savedClipboardText)
+        }
+    } catch {}
+    if ($isolatedGuiAppData) {
+        $env:LOCALAPPDATA = $origLocalAppData
+        try { if (Test-Path -LiteralPath $isolatedGuiAppData) { Remove-Item -LiteralPath $isolatedGuiAppData -Recurse -Force -ErrorAction SilentlyContinue } } catch {}
+    }
+}

@@ -180,7 +180,7 @@ test('LC-Q34: AI suggestions need consent in the UI; refusing it sends nothing',
   // The paid start is only reached after the consent dialog answered Yes.
   const i = ui.indexOf("$choice = [System.Windows.MessageBox]::Show($consentText, 'Sugestie z AI', 'YesNo', 'Question', 'No')");
   assert.ok(i > 0, 'consent dialog');
-  const after = ui.slice(i, i + 400);
+  const after = ui.slice(i, i + 650);
   assert.ok(after.includes("if ($choice -ne 'Yes') { return }"), 'refusal returns before auto-start');
   assert.ok(after.indexOf("if ($choice -ne 'Yes') { return }") < after.indexOf('auto-start'), 'auto-start only after Yes');
   // Default button is No.

@@ -274,8 +274,7 @@ function global:New-FfWpfAudioSettingsCard {
             if ($ListOutputsFn) {
                 $raw = & $ListOutputsFn
             } elseif ([IO.File]::Exists($probeScript)) {
-                $outJson = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $probeScript -Detailed -IncludeCapture -Json
-                if ($outJson) { $raw = ($outJson | Out-String) | ConvertFrom-Json }
+                $raw = & $probeScript -Detailed -IncludeCapture
             }
         } catch { $raw = $null }
 

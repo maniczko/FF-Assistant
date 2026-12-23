@@ -33,6 +33,10 @@ import {createMeetingMemory} from './live/meeting-memory.mjs';
 import {commitNotionWrite, inspectNotionWriteTarget} from './notion/notion-writer.mjs';
 import {createProductivitySuite} from './productivity/suite.mjs';
 import {createLiveControls, LIVE_CONTROL_ACTIONS} from './live/live-controls.mjs';
+import {createFileAudioOutputStorage} from './live/audio-output-store.mjs';
+import {createAudioOutputSelector} from './live/audio-output-selection.mjs';
+import {createOpenAiTtsClient} from './live/openai-tts-client.mjs';
+import {createAudioTtsService, createWindowsAudioPlayerBridge} from './live/audio-tts-service.mjs';
 
 const argv = new Set(process.argv.slice(2));
 const valid = new Set(['--demo', '--demo-openai', '--live', '--desktop', '--desktop-demo', '--consent', '--send-to-openai']);
@@ -51,11 +55,51 @@ if ((modeLive || modeDemoOpenAI || (modeDesktop && !modeDesktopDemo)) && (!argv.
   fail('Live requires BOTH --consent and --send-to-openai.');
 }
 
-function emit(message) { process.stdout.write(JSON.stringify(message)+'\n'); }
+function emit(message) {
+  process.stdout.write(JSON.stringify(message)+'\n');
+  if (message?.type === 'hint.ready' && typeof message.shortAnswer === 'string' && message.shortAnswer.trim() && audioTtsService) {
+    try {
+      const st = audioTtsService.status?.();
+      if (st?.automatic && typeof liveControls !== 'undefined' && liveControls?.canPlayAudio?.()) {
+        const cmdObj = getCommand(message.commandId, commandRegistry);
+        if (cmdObj?.autoAudio === true) {
+          void audioTtsService.speak({
+            sessionId: AUDIO_SESSION_ID,
+            mode: 'automatic',
+            replaceActive: true,
+            text: message.shortAnswer,
+            preStages: {
+              source_capture_ms: message.latency?.capture_ms,
+              ai_first_token_ms: message.latency?.ttft_ms
+            }
+          }).catch(() => {});
+        }
+      }
+    } catch {}
+  }
+}
 let session;
 let generate;
 let socket;
 let budgetGuard=null;
+let budgetStartupError=null;
+let ledgerPathResolved=null;
+let audioTtsService=null;
+let audioPlayerBridge=null;
+let openAiTtsClient=null;
+const AUDIO_SESSION_ID = 'desktop-live-l3';
+const createBlockedBudgetGuard = (reasonCode = 'pricing_unavailable') => ({
+  modelId: process.env.FF_OPENAI_MODEL || 'gpt-5.4-mini',
+  maxOutputTokens: 1600,
+  monthlyEstimate: () => null,
+  reserve: () => ({ ok: false, code: reasonCode }),
+  settle: () => false,
+  reloadConfig(nextConfig) {
+    budgetGuard = new LiveBudgetGuard({ config: nextConfig, ledgerPath: ledgerPathResolved });
+    budgetStartupError = null;
+    return true;
+  }
+});
 let commandRegistry = loadCommandsFromFile(process.env.FF_COMMANDS_FILE);
 const resolveEnvReasoningEffort = () => {
   const raw = process.env.FF_OPENAI_REASONING_EFFORT?.trim().toLowerCase();
@@ -88,12 +132,25 @@ if (modeDesktopDemo) {
   if (!openaiKey) fail('Missing OPENAI_API_KEY (not printed).');
   // Every paid desktop request needs a fresh official price list and a persisted cost limit.
   if (!process.env.FF_LIVE_BUDGET_FILE?.trim()) fail('Desktop live requires FF_LIVE_BUDGET_FILE with official USD pricing. No API call performed.');
+  ledgerPathResolved = process.env.FF_LIVE_LEDGER_PATH || join(process.env.LOCALAPPDATA || process.env.HOME || '.', 'FfAssistant-P0', 'ledger.json');
   try {
-    const config = readLiveBudgetConfig(process.env.FF_LIVE_BUDGET_FILE.trim());
-    if (config.pricing.modelId !== (process.env.FF_OPENAI_MODEL || 'gpt-5.4-mini')) fail('Budget model differs from configured OpenAI model.');
-    const ledgerPath = process.env.FF_LIVE_LEDGER_PATH || join(process.env.LOCALAPPDATA || process.env.HOME || '.', 'FfAssistant-P0', 'ledger.json');
-    budgetGuard = new LiveBudgetGuard({ config, ledgerPath });
-  } catch { fail('Invalid configured desktop budget.'); }
+    const budgetFilePath = process.env.FF_LIVE_BUDGET_FILE.trim();
+    const rawBudgetObj = JSON.parse(readFileSync(budgetFilePath, 'utf8'));
+    const configuredModel = process.env.FF_OPENAI_MODEL || 'gpt-5.4-mini';
+    if (rawBudgetObj?.pricing?.modelId && rawBudgetObj.pricing.modelId !== configuredModel) {
+      fail('Budget model differs from configured OpenAI model.');
+    }
+    const config = readLiveBudgetConfig(budgetFilePath);
+    if (config.pricing.modelId !== configuredModel) fail('Budget model differs from configured OpenAI model.');
+    budgetGuard = new LiveBudgetGuard({ config, ledgerPath: ledgerPathResolved });
+  } catch (err) {
+    if (err?.message === 'pricing_expired') {
+      budgetStartupError = 'pricing_unavailable';
+      budgetGuard = createBlockedBudgetGuard('pricing_unavailable');
+    } else {
+      fail('Invalid configured desktop budget.');
+    }
+  }
   session = new DesktopSession();
   try {
     generate = createOpenAIHintGenerator({
@@ -280,7 +337,7 @@ const autoDemoReader = {
 };
 const meetingIdentity = createMeetingIdentityResolver();
 let desktopReader = null;
-const service=new ManualHintService({session,generate,enabled:true,maxRequests:modeDemoOpenAI?1:(modeDesktop?60:20),cooldownMs:modeDesktop?1200:8000,rerunCooldownMs:modeDesktop?250:undefined,origin:modeDemo||modeDesktopDemo?'synthetic-fixture-only':'openai-manual',budgetGuard,commandRegistry,notionService});
+const service=new ManualHintService({session,generate,enabled:true,maxRequests:modeDemoOpenAI?1:(modeDesktop?180:20),cooldownMs:modeDesktop?1200:8000,rerunCooldownMs:modeDesktop?250:undefined,origin:modeDemo||modeDesktopDemo?'synthetic-fixture-only':'openai-manual',budgetGuard,commandRegistry,notionService});
 const desktop = modeDesktop ? createDesktopRequests({session,service,emit,meetingIdentity,demo:modeDesktopDemo,confirmBoundaries:!modeDesktopDemo,commandRegistry,notionService,meetingMemory,
   prewarmAi: !technical && modeDesktop && !modeDesktopDemo ? (() => generate?.prewarm?.()) : null,
   reader:modeDesktopDemo ? {
@@ -349,8 +406,68 @@ automatic = !technical && modeDesktop && (modeDesktopDemo || (process.env.FF_CAP
       canRead: manualPriority.canRead
     })
   : null;
-// FF-125: Stop audio / Pause Live / Mute. No text-to-speech player is wired in yet (FF-128), so audio is reported as 'none'.
-const liveControls = createLiveControls({ emit, auto: automatic });
+// FF-125 / FF-128: Wire L3 headphone TTS stack with fail-closed CoreAudio routing guard and instant Stop/Pause/Mute.
+if (modeDesktop && !technical) {
+  try {
+    const audioStorage = createFileAudioOutputStorage();
+    audioPlayerBridge = process.platform === 'win32'
+      ? createWindowsAudioPlayerBridge()
+      : { playStream: async () => ({ ok: true, first_audible_ms: 0 }), probeDevices: async () => ({ ok: false, outputs: [], captureDevices: [] }), close() {} };
+    let cachedDeviceProbe = { ts: 0, outputs: [], captureDevices: [] };
+    const getFreshDeviceProbe = async () => {
+      const nowMs = Date.now();
+      if (nowMs - cachedDeviceProbe.ts < 2500 && cachedDeviceProbe.outputs.length > 0) {
+        return cachedDeviceProbe;
+      }
+      const res = await audioPlayerBridge.probeDevices();
+      if (res?.ok) {
+        cachedDeviceProbe = { ts: nowMs, outputs: res.outputs, captureDevices: res.captureDevices };
+      }
+      return cachedDeviceProbe;
+    };
+    const audioSelector = createAudioOutputSelector({
+      list: async () => (await getFreshDeviceProbe()).outputs.map(o => ({ id: o.id, name: o.name, isDefault: o.isDefault })),
+      read: () => audioStorage.read(),
+      write: id => audioStorage.write(id)
+    });
+    openAiTtsClient = modeDesktopDemo
+      ? {
+          async streamPcmSpeech({ onChunk, onTimings }) {
+            const demoBuf = Buffer.alloc(960);
+            if (typeof onChunk === 'function') await onChunk(demoBuf, { headers_ms: 1, tts_first_chunk_ms: 1, totalBytes: demoBuf.length });
+            const rep = { source: 'offline_mock', tts_first_chunk_ms: 1, tts_total_ms: 2, bytes: demoBuf.length };
+            if (typeof onTimings === 'function') onTimings(rep);
+            return rep;
+          },
+          setApiKey() {},
+          close() {}
+        }
+      : createOpenAiTtsClient({
+          apiKey: runtimeOpenAiKey || 'missing-key',
+          model: audioStorage.readConfig().model || 'gpt-4o-mini-tts',
+          voice: audioStorage.readConfig().voice || 'ash'
+        });
+    const audioControlsAdapter = {
+      stop: () => Boolean(audioTtsService?.stop?.()),
+      status: () => ({ active: Boolean(audioTtsService?.status?.()?.active) })
+    };
+    var wiredLiveControls = createLiveControls({ emit, auto: automatic, audio: audioControlsAdapter });
+    audioTtsService = createAudioTtsService({
+      selector: audioSelector,
+      ttsClient: openAiTtsClient,
+      player: audioPlayerBridge,
+      listDetailedOutputs: async () => (await getFreshDeviceProbe()).outputs,
+      listCaptureDevices: async () => (await getFreshDeviceProbe()).captureDevices,
+      getConfig: () => audioStorage.readConfig(),
+      liveControls: wiredLiveControls,
+      emit
+    });
+    audioTtsService.startSession(AUDIO_SESSION_ID);
+  } catch {
+    audioTtsService = null;
+  }
+}
+const liveControls = (typeof wiredLiveControls !== 'undefined' && wiredLiveControls) ? wiredLiveControls : createLiveControls({ emit, auto: automatic });
 const getProductivityTranscript = () => {
   const fb = desktop?.getEmotionFallbackContext?.({ maxChars: 14000 })?.text || '';
   if (fb.trim()) return fb;
@@ -540,6 +657,9 @@ async function stop(){
     if (stopTimer) clearTimeout(stopTimer);
   }
   notionService?.clear?.();
+  audioTtsService?.endSession?.();
+  audioPlayerBridge?.close?.();
+  openAiTtsClient?.close?.();
   generate?.close?.();
   service.stop();
   session.stop();
@@ -552,6 +672,9 @@ process.once('SIGINT',stop);
 process.once('SIGTERM',stop);
 if (modeLive) session.start({consent:true});
 emit({type:'session.status',status:modeLive?'connecting':'connected',reasonCode:modeDemoOpenAI?'synthetic_openai':modeDemo?'synthetic_demo':'live_start',gapDetected:false});
+if (budgetStartupError) {
+  emit({ type: 'budget.status', ok: false, code: budgetStartupError });
+}
 heartbeat.start();
 const rl=createInterface({input:process.stdin,crlfDelay:Infinity});
 let desktopWorkQueue = Promise.resolve();
@@ -612,6 +735,12 @@ rl.on('line',async line=>{
         if (action === 'notion-status' && !first && notionService) { emit({ type: 'notion.status', ...notionService.status() }); return; }
         if (action === 'memory-status' && !first && meetingMemory) { emit({ type: 'memory.status', ...meetingMemory.getStats() }); return; }
         if (action === 'memory-refresh' && !first) { void desktop?.refreshMemorySilently?.().catch(() => {}); return; }
+        if (action === 'audio-optin' && (first === 'on' || first === 'off') && !second) {
+          const enabled = first === 'on';
+          const res = audioTtsService ? audioTtsService.setAutomatic(AUDIO_SESSION_ID, enabled) : { ok: false, code: 'audio_unavailable' };
+          emit({ type: 'session.action', action: 'audio-optin', accepted: Boolean(res?.ok), automatic: Boolean(res?.automatic) });
+          return;
+        }
         if (action === 'window-context' && first && !second) {
           if (desktop && typeof desktop.setWindowTitle === 'function') {
             if (first === 'clear') desktop.setWindowTitle('');
@@ -744,6 +873,42 @@ rl.on('line',async line=>{
         }
       });
       return;
+    }
+    if (line.startsWith('audio-speak ')) {
+      const aMatch = /^audio-speak ([a-f0-9]{32}) ([A-Za-z0-9+/=]{2,12000})$/.exec(trimmed);
+      if (!aMatch) return;
+      let speakText = '';
+      try { speakText = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(aMatch[2], 'base64')).trim(); } catch { return; }
+      if (!speakText || !audioTtsService) {
+        emit({ type: 'audio.blocked', operationId: aMatch[1], code: 'audio_unavailable' });
+        return;
+      }
+      void audioTtsService.speak({
+        sessionId: AUDIO_SESSION_ID,
+        mode: 'manual',
+        manualApproved: true,
+        replaceActive: true,
+        text: speakText
+      }).then(res => {
+        if (!res?.ok && res?.code && res.code !== 'cancelled') {
+          emit({ type: 'audio.blocked', operationId: aMatch[1], code: res.code });
+        }
+      }).catch(() => {});
+      return;
+    }
+    if (desktop && typeof desktop.isBusy === 'function' && desktop.isBusy()) {
+      const interactiveMatch = /^(?:hint\s+[a-zA-Z0-9_-]{1,40}\s+([a-f0-9]{32})\b|rerun\s+[a-zA-Z0-9_-]{1,40}\s+([a-f0-9]{32})\b|adhoc\s+([a-f0-9]{32})\b|wrapup\s+([a-f0-9]{32})\b|external\s+([a-f0-9]{32})\b)/.exec(trimmed);
+      const pendingOpId = interactiveMatch ? (interactiveMatch[1] || interactiveMatch[2] || interactiveMatch[3] || interactiveMatch[4] || interactiveMatch[5] || '') : '';
+      if (pendingOpId) {
+        if (desktop.hasSeenOperation?.(pendingOpId)) return;
+        emit({
+          type: 'desktop.error',
+          operationId: pendingOpId,
+          code: 'busy',
+          ...(desktop.hasReusableContext?.() ? { reusableContext: true } : {})
+        });
+        return;
+      }
     }
     await enqueueDesktopWork(async () => {
       if (ended) return;
@@ -956,6 +1121,7 @@ rl.on('line',async line=>{
       if (!nextKey) { emit({ type: 'session.action', action: 'openai-set-key', accepted: false }); return; }
       runtimeOpenAiKey = nextKey;
       generate?.setApiKey?.(nextKey);
+      openAiTtsClient?.setApiKey?.(nextKey);
       emit({ type: 'session.action', action: 'openai-set-key', accepted: true });
       return;
     }
@@ -1006,6 +1172,8 @@ rl.on('line',async line=>{
         if (!modeDesktopDemo && budgetGuard && process.env.FF_LIVE_BUDGET_FILE?.trim()) {
           const nextCfg = readLiveBudgetConfig(process.env.FF_LIVE_BUDGET_FILE.trim());
           budgetGuard.reloadConfig(nextCfg);
+          service.setBudgetGuard?.(budgetGuard);
+          autoService?.setBudgetGuard?.(budgetGuard);
         }
         emit({ type: 'session.action', action: 'budget-reload', accepted: true });
       } catch {

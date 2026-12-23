@@ -27,6 +27,15 @@ public static class FfButtonTestWin32 {
 }
 '@
 
+$origLocalAppData = $env:LOCALAPPDATA
+$tmpTestAppData = ''
+$tempRootPrefix = [IO.Path]::GetTempPath().TrimEnd('\')
+if ([string]::IsNullOrWhiteSpace($origLocalAppData) -or (-not $origLocalAppData.StartsWith($tempRootPrefix, [StringComparison]::OrdinalIgnoreCase))) {
+    $tmpTestAppData = Join-Path ([IO.Path]::GetTempPath()) ('ff-btns-smoke-' + [Guid]::NewGuid().ToString('N'))
+    [void][IO.Directory]::CreateDirectory($tmpTestAppData)
+    $env:LOCALAPPDATA = $tmpTestAppData
+}
+
 $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $root 'apps/desktop-windows-test/LiveManualUi.ps1')
 
@@ -503,5 +512,9 @@ try {
     if ($form -and -not $form.IsDisposed) {
         try { $form.Close() } catch {}
         try { $form.Dispose() } catch {}
+    }
+    $env:LOCALAPPDATA = $origLocalAppData
+    if ($tmpTestAppData -and [IO.Directory]::Exists($tmpTestAppData)) {
+        Remove-Item -LiteralPath $tmpTestAppData -Recurse -Force -ErrorAction SilentlyContinue
     }
 }

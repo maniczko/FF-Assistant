@@ -450,6 +450,10 @@ function Test-FfSelected {
     if ($Element.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pattern)) {
         return [bool]$pattern.Current.IsSelected
     }
+    $tog = $null
+    if ($Element.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$tog)) {
+        return ([int]$tog.Current.ToggleState -eq 1)
+    }
     return $false
 }
 
@@ -800,7 +804,11 @@ function Get-FfObservation {
                     (Test-FfSelected $_) -and $_.Cached.Name -ne 'Transcript' -and
                     $_.Cached.Name.Length -gt 0 -and $_.Cached.Name.Length -le 40
                 })
-                if ($selected.Count -eq 1) { $tabName = [string]$selected[0].Cached.Name }
+                if ($selected.Count -eq 1) {
+                    $tabName = [string]$selected[0].Cached.Name
+                } elseif ($selected.Count -eq 0 -and (Test-FfSelected $transcript[0])) {
+                    $tabName = 'Transcript'
+                }
             }
         }
     } elseif ($search.Count -eq 1 -and $copy.Count -eq 1 -and !$notes.Count) {

@@ -9,7 +9,7 @@
 # file. Callers use it only while the panel is collapsed (no transcript is on screen then).
 # The thresholds are NOT calibrated yet: the numbers are reported, not acted upon.
 
-if (-not (Get-Command Get-FfWindowHandle -ErrorAction SilentlyContinue)) { . (Join-Path $PSScriptRoot 'FirefliesRepaint.ps1') }
+if (-not (Test-Path 'Function:\Get-FfWindowHandle')) { . (Join-Path $PSScriptRoot 'FirefliesRepaint.ps1') }
 Add-Type -AssemblyName System.Drawing
 # Screen copy through Win32 BitBlt with SRCCOPY | CAPTUREBLT (layered windows such as the pill are
 # included). Graphics.CopyFromScreen cannot be used for this: in .NET Framework (Windows PowerShell

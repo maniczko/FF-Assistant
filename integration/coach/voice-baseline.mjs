@@ -5,6 +5,8 @@
  * their voice: they work within the user's own measured range.
  */
 
+import { COACH_VOICE_THRESHOLDS } from './vad-segmenter.mjs';
+
 export const VOICE_BASELINE_KIND = 'voice_baseline';
 export const RECALIBRATION_DAYS = 28;
 // Average syllables per spoken word in Polish (used only when the word count is unknown).
@@ -125,9 +127,9 @@ export function derivePriorities(map, trials) {
   if (map.pitchMeanHz && map.pitchStdDevHz !== null && map.pitchStdDevHz / map.pitchMeanHz < 0.08) {
     out.push({ id: 'monotony', severity: 3, text: 'Dodaj więcej melodii w zdaniu: wyróżniaj słowo kluczowe zmianą wysokości i tempa, żeby uniknąć monotonii.' });
   }
-  if (map.wpm !== null && map.wpm > 170) {
+  if (map.wpm !== null && map.wpm > COACH_VOICE_THRESHOLDS.paceFastWpmBaseline) {
     out.push({ id: 'pace_fast', severity: 4, text: `Zwolnij do ok. 140–160 słów/min (teraz ~${map.wpm}): stawiaj pauzę po każdej kluczowej myśli.` });
-  } else if (map.wpm !== null && map.wpm < 105) {
+  } else if (map.wpm !== null && map.wpm < COACH_VOICE_THRESHOLDS.paceSlowWpmBaseline) {
     out.push({ id: 'pace_slow', severity: 3, text: `Przyspiesz i skróć przerwy (teraz ~${map.wpm} słów/min): docelowo 130–150 w prezentacji.` });
   }
   if (map.pressureWpmShiftPct !== null && Math.abs(map.pressureWpmShiftPct) >= 15) {

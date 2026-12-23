@@ -12,7 +12,7 @@ If Len(Trim(procEnv("FF_DESKTOP_AX_TRIAL"))) = 0 Then
     procEnv("FF_DESKTOP_AX_TRIAL") = "1"
 End If
 If Len(Trim(procEnv("FF_LIVE_BUDGET_FILE"))) = 0 Then
-    procEnv("FF_LIVE_BUDGET_FILE") = root & "\config\acceptance-budget-2026-11-24.json"
+    procEnv("FF_LIVE_BUDGET_FILE") = root & "\config\acceptance-budget-2026-12-23.json"
 End If
 If Len(Trim(procEnv("FF_OPENAI_MODEL"))) = 0 Then
     procEnv("FF_OPENAI_MODEL") = "gpt-5.4-mini"

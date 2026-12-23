@@ -30,7 +30,7 @@ function global:New-FfUnifiedEditorView {
     # Production readiness R2-1: a page, or the assistant workspace on return, fades in (200 ms).
     # The page fades when it becomes visible (a page reopened with the same content included) and
     # when its content changes while it is visible; content set on a hidden page waits for that.
-    if (Get-Command Invoke-FfWpfAppear -CommandType Function -ErrorAction SilentlyContinue) {
+    if (Test-Path 'Function:\Invoke-FfWpfAppear') {
         $pageContent = [ComponentModel.DependencyPropertyDescriptor]::FromProperty([Windows.Controls.ContentControl]::ContentProperty, [Windows.Controls.ContentControl])
         $pageContent.AddValueChanged($page, { if ($null -ne $page.Content -and $page.IsVisible) { Invoke-FfWpfAppear -Element $page -Ms 200 -Offset 0 } }.GetNewClosure())
         $page.Add_IsVisibleChanged({ param($sender, $e) if ([bool]$e.NewValue -and $null -ne $sender.Content) { Invoke-FfWpfAppear -Element $sender -Ms 200 -Offset 0 } })
@@ -107,7 +107,7 @@ function global:New-FfUnifiedEditorView {
             if ($null -eq $state.Editor) {
                 $state.Editor = New-FfEmbeddedCommandEditor -Root $Root -ConfigPath $ConfigPath -AskOnLeave $AskOnLeave -OwnerForm $OwnerForm -OnError $OnError -OnSaved $OnApply
             }
-            if ($state.IsKnowledge -or $state.IsTone -or $state.IsCalendar -or $state.IsCoach -or $state.IsProductivity -or $state.IsSettings) { & $releaseWebPage; $page.Content = $null; $page.ClearValue([Windows.FrameworkElement]::MinHeightProperty); $state.IsKnowledge = $false; $state.IsTone = $false; $state.IsCalendar = $false; $state.IsCoach = $false; $state.IsProductivity = $false; $state.IsSettings = $false }
+            if ($state.IsKnowledge -or $state.IsTone -or $state.IsCalendar -or $state.IsCoach -or $state.IsProductivity -or $state.IsSettings) { if ($state.IsSettings) { & $restoreSessionRail }; & $releaseWebPage; $page.Content = $null; $page.ClearValue([Windows.FrameworkElement]::MinHeightProperty); $state.IsKnowledge = $false; $state.IsTone = $false; $state.IsCalendar = $false; $state.IsCoach = $false; $state.IsProductivity = $false; $state.IsSettings = $false }
             $page.Content = $state.Editor.View
             $workspace.Visibility = [Windows.Visibility]::Collapsed
             $page.Visibility = [Windows.Visibility]::Visible
@@ -121,8 +121,32 @@ function global:New-FfUnifiedEditorView {
             if ($OnError) { & $OnError ([string]$_.Exception.Message) }; return $false
         }
     }.GetNewClosure()
+    $restoreSessionRail = {
+        try {
+            $sr = $Surface.Root.FindName('SessionRail')
+            $wsL = $Surface.Root.FindName('WorkspaceLayout')
+            if ($null -ne $sr -and $null -ne $wsL -and -not $wsL.Children.Contains($sr)) {
+                $curParent = $sr.Parent
+                if ($null -ne $curParent -and $curParent.PSObject.Properties['Children']) {
+                    [void]$curParent.Children.Remove($sr)
+                }
+                if ($null -ne $state.PSObject.Properties['SessionRailCol'] -and $null -ne $state.SessionRailCol) {
+                    [Windows.Controls.Grid]::SetColumn($sr, [int]$state.SessionRailCol)
+                }
+                if ($null -ne $state.PSObject.Properties['SessionRailRow'] -and $null -ne $state.SessionRailRow) {
+                    [Windows.Controls.Grid]::SetRow($sr, [int]$state.SessionRailRow)
+                }
+                if ($null -ne $state.PSObject.Properties['SessionRailRowSpan'] -and [int]$state.SessionRailRowSpan -gt 0) {
+                    [Windows.Controls.Grid]::SetRowSpan($sr, [int]$state.SessionRailRowSpan)
+                }
+                $sr.Visibility = [Windows.Visibility]::Collapsed
+                [void]$wsL.Children.Add($sr)
+            }
+        } catch {}
+    }.GetNewClosure()
     $leave = {
         if ($state.IsKnowledge -or $state.IsTone -or $state.IsCalendar -or $state.IsCoach -or $state.IsProductivity -or $state.IsSettings) {
+            if ($state.IsSettings) { & $restoreSessionRail }
             & $releaseWebPage
             $page.Content = $null
             $page.ClearValue([Windows.FrameworkElement]::MinHeightProperty)
@@ -229,15 +253,13 @@ function global:New-FfUnifiedEditorView {
     }.GetNewClosure()
     $showCoach = {
         param([string]$HandoffB64 = '')
-        if (-not [string]::IsNullOrWhiteSpace($HandoffB64)) {
-            try {
-                $coachDir = Join-Path (Join-Path $env:LOCALAPPDATA 'FfAssistant-P0') 'Coach'
-                [void][IO.Directory]::CreateDirectory($coachDir)
-                $hJson = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($HandoffB64))
-                [IO.File]::WriteAllText((Join-Path $coachDir 'pending-handoff.json'), $hJson, [Text.UTF8Encoding]::new($false))
-            } catch {}
+        if (Test-Path 'Function:\Clear-FfCoachPendingHandoff') {
+            [void](Clear-FfCoachPendingHandoff)
         }
         if ($state.IsCoach) {
+            if (-not [string]::IsNullOrWhiteSpace($HandoffB64) -and $state.Calendar -and $state.Calendar.PSObject.Properties['SetCoachHandoff']) {
+                & $state.Calendar.SetCoachHandoff $HandoffB64
+            }
             if ($state.Calendar -and $state.Calendar.Navigate) { & $state.Calendar.Navigate 'coach' }
             return $true
         }
@@ -245,6 +267,9 @@ function global:New-FfUnifiedEditorView {
         try {
             if (-not $CalendarFactory) { throw 'Coach factory unavailable.' }
             if ($null -eq $state.Calendar) { $state.Calendar = & $CalendarFactory }
+            if (-not [string]::IsNullOrWhiteSpace($HandoffB64) -and $state.Calendar -and $state.Calendar.PSObject.Properties['SetCoachHandoff']) {
+                & $state.Calendar.SetCoachHandoff $HandoffB64
+            }
             $page.Content = $state.Calendar.View
             $workspace.Visibility = [Windows.Visibility]::Collapsed
             $page.Visibility = [Windows.Visibility]::Visible
@@ -257,7 +282,14 @@ function global:New-FfUnifiedEditorView {
             & $releaseWebPage
             $page.Content = $null; $page.ClearValue([Windows.FrameworkElement]::MinHeightProperty); $page.Visibility = [Windows.Visibility]::Collapsed
             $workspace.Visibility = [Windows.Visibility]::Visible; $state.IsCoach = $false
-            if ($CoachFallback) { & $CoachFallback $HandoffB64 }
+            if ($CoachFallback) {
+                if (-not [string]::IsNullOrWhiteSpace($HandoffB64) -and (Test-Path 'Function:\Protect-FfCoachPendingHandoff')) {
+                    try { [void](Protect-FfCoachPendingHandoff -HandoffBase64 $HandoffB64) } catch {}
+                    & $CoachFallback ''
+                } else {
+                    & $CoachFallback $HandoffB64
+                }
+            }
             elseif ($OnError) { & $OnError ([string]$_.Exception.Message) }; return $false
         }
     }.GetNewClosure()
@@ -344,7 +376,12 @@ function global:New-FfUnifiedEditorView {
                 $wsLayout = $Surface.Root.FindName('WorkspaceLayout')
                 if ($null -ne $sessionRail) {
                     if ($null -ne $wsLayout -and $wsLayout.Children.Contains($sessionRail)) {
+                        $state | Add-Member -NotePropertyName SessionRailCol -NotePropertyValue ([Windows.Controls.Grid]::GetColumn($sessionRail)) -Force
+                        $state | Add-Member -NotePropertyName SessionRailRow -NotePropertyValue ([Windows.Controls.Grid]::GetRow($sessionRail)) -Force
+                        $state | Add-Member -NotePropertyName SessionRailRowSpan -NotePropertyValue ([Windows.Controls.Grid]::GetRowSpan($sessionRail)) -Force
                         $wsLayout.Children.Remove($sessionRail)
+                    } elseif ($null -ne $sessionRail.Parent -and $sessionRail.Parent.PSObject.Properties['Children']) {
+                        [void]$sessionRail.Parent.Children.Remove($sessionRail)
                     }
                     $sessionRail.ClearValue([Windows.Controls.Grid]::ColumnProperty)
                     $sessionRail.ClearValue([Windows.Controls.Grid]::RowProperty)

@@ -108,6 +108,7 @@ export function createRecoverableReader({spawnWorker, spawnRestorer, journal, va
   let job = null;
   let busy = false;
   let stopping = false;
+  let lastVerifiedCaptureMeta = null;
 
   function send(message) {
     if (!child) return false;
@@ -283,6 +284,13 @@ export function createRecoverableReader({spawnWorker, spawnRestorer, journal, va
             });
           } catch { /* diagnostics must never fail capture */ }
         }
+        if (result?.ok) {
+          lastVerifiedCaptureMeta = {
+            sourceId: result.sourceId || null,
+            isV2: result?.timing?.reader === 'v2',
+            meetingHint: typeof result.meetingHint === 'string' ? result.meetingHint : ''
+          };
+        }
         done.resolve();
         resolve(result);
       };
@@ -406,6 +414,13 @@ export function createRecoverableReader({spawnWorker, spawnRestorer, journal, va
             onTelemetry({ kind: 'verify', ok: Boolean(result?.ok), code: result?.code ?? null });
           } catch { /* diagnostics must never fail verify */ }
         }
+        if (result?.ok) {
+          lastVerifiedCaptureMeta = {
+            sourceId: result.sourceId || null,
+            isV2: result?.timing?.reader === 'v2',
+            meetingHint: typeof result.meetingHint === 'string' ? result.meetingHint : ''
+          };
+        }
         done.resolve();
         resolve(result);
       };
@@ -424,7 +439,15 @@ export function createRecoverableReader({spawnWorker, spawnRestorer, journal, va
       signal?.addEventListener('abort', onAbort, {once: true});
       try {
         if (!child) startWorker();
-        if (!send({cmd: 'verify', op, sourceId})) finish({ok: false, code: 'capture_unavailable'});
+        const matchLast = Boolean(sourceId && lastVerifiedCaptureMeta && lastVerifiedCaptureMeta.sourceId === sourceId);
+        const verifyFrame = {
+          cmd: 'verify',
+          op,
+          sourceId,
+          ...(matchLast && lastVerifiedCaptureMeta.isV2 ? {allowDockedV2: true} : {}),
+          ...(matchLast && lastVerifiedCaptureMeta.meetingHint ? {meetingHint: lastVerifiedCaptureMeta.meetingHint} : {})
+        };
+        if (!send(verifyFrame)) finish({ok: false, code: 'capture_unavailable'});
       } catch { finish({ok: false, code: 'capture_unavailable'}); }
     });
   }
@@ -444,6 +467,13 @@ export function createRecoverableReader({spawnWorker, spawnRestorer, journal, va
         if (pre.panel === 'unconfirmed') return {ok: false, code: 'restore_unconfirmed', restore: {panel: 'unconfirmed'}, previous: true};
         if (signal?.aborted) return {ok: false, code: 'cancelled'};
         const result = await runCapture(signal, expectedStart, onCaptured, {maxTokens, maxChars});
+        if (result?.ok) {
+          lastVerifiedCaptureMeta = {
+            sourceId: result.sourceId || null,
+            isV2: result?.timing?.reader === 'v2',
+            meetingHint: typeof result.meetingHint === 'string' ? result.meetingHint : ''
+          };
+        }
         if (pre.recovery === 'performed' && result.ok) result.notices = [...(result.notices || []), 'previous_state_recovered'];
         return result;
       } finally {

@@ -156,6 +156,11 @@ async function requestNotionWrite(token, fetchImpl, path, { method = 'GET', body
         await delay(waitMs, undefined, { signal });
         continue;
       }
+      if ((res.status === 500 || res.status === 502 || res.status === 503 || res.status === 504) && attempt < 2) {
+        attempt++;
+        await delay(650 * attempt, undefined, { signal });
+        continue;
+      }
       const rawText = await res.text();
       if (!res.ok) {
         if (res.status === 401) throw Error('notion_unauthorized');
