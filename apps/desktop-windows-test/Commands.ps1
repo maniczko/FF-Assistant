@@ -793,7 +793,7 @@ function global:Initialize-FfUserBudgetConfig {
     $fallbackTpl = if (-not [string]::IsNullOrWhiteSpace($currentEnvPath) -and [IO.File]::Exists($currentEnvPath)) {
         $currentEnvPath
     } else {
-        Join-Path $Root 'config\acceptance-budget-2026-11-24.json'
+        Join-Path $Root 'config\acceptance-budget-2026-12-23.json'
     }
     $templatePath = if ([IO.File]::Exists($defaultTpl)) { $defaultTpl } else { $fallbackTpl }
     if (-not [IO.File]::Exists($templatePath)) { return $currentEnvPath }

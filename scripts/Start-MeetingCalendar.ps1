@@ -93,7 +93,7 @@ try {
         if (-not [string]::IsNullOrWhiteSpace($ffTok)) { $psi.EnvironmentVariables['FIREFLIES_API_KEY'] = $ffTok }
     }
     if (-not $env:FF_LIVE_BUDGET_FILE) {
-        $psi.EnvironmentVariables['FF_LIVE_BUDGET_FILE'] = Join-Path $root 'config\acceptance-budget-2026-11-24.json'
+        $psi.EnvironmentVariables['FF_LIVE_BUDGET_FILE'] = Join-Path $root 'config\acceptance-budget-2026-12-23.json'
     }
     if (-not $env:FF_COACH_BUDGET_FILE) {
         $psi.EnvironmentVariables['FF_COACH_BUDGET_FILE'] = Join-Path $root 'config\coach-budget-2026-12-13.json'

@@ -139,7 +139,7 @@ test('Launch-DesktopHidden.vbs starts desktop host hidden via wscript with accep
   assert.equal(parts[3],'0');
   assert.equal(parts[4],'1');
   assert.equal(parts[5],'gpt-5.4-mini');
-  assert.match(parts[6],/acceptance-budget-2026-11-24\.json$/);
+  assert.match(parts[6],/acceptance-budget-2026-12-23\.json$/);
  } finally {
   for(let i=0;i<30;i++){
    try{ rmSync(dir,{recursive:true,force:true}); break; }

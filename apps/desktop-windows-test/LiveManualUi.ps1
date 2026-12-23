@@ -5194,7 +5194,7 @@ public static class FfStdoutWakeup {
             try { [void](Initialize-FfUserBudgetConfig -Root $Root) } catch {}
         }
         $defaultCfg = Join-Path $Root 'config\live-budget-default.json'
-        $fallbackCfg = if ([IO.File]::Exists($defaultCfg)) { $defaultCfg } else { Join-Path $Root 'config\acceptance-budget-2026-11-24.json' }
+        $fallbackCfg = if ([IO.File]::Exists($defaultCfg)) { $defaultCfg } else { Join-Path $Root 'config\acceptance-budget-2026-12-23.json' }
         $bPath = if (-not [string]::IsNullOrWhiteSpace($env:FF_LIVE_BUDGET_FILE)) { [string]$env:FF_LIVE_BUDGET_FILE } else { $fallbackCfg }
         $lPath = if (-not [string]::IsNullOrWhiteSpace($env:FF_LIVE_LEDGER_PATH)) {
             [string]$env:FF_LIVE_LEDGER_PATH

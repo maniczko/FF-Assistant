@@ -50,6 +50,7 @@ $script:RequiredLiveReleaseFiles = @(
     'scripts\FfProcessLifecycle.ps1',
     'scripts\Preflight-Windows.ps1',
     'config\acceptance-budget-2026-11-24.json',
+    'config\acceptance-budget-2026-12-23.json',
     'config\live-budget-default.json'
 )
 
