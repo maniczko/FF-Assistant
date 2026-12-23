@@ -1601,7 +1601,7 @@ public static class FfStdoutWakeup {
 
     $resolveEffectiveKey = {
         if (Get-Command Read-FfOpenAiApiKey -CommandType Function -ErrorAction SilentlyContinue) {
-            return [string](Read-FfOpenAiApiKey -PreferEnv)
+            return [string](Read-FfOpenAiApiKey)
         }
         $procKey = [Environment]::GetEnvironmentVariable('OPENAI_API_KEY', 'Process')
         if ([string]::IsNullOrWhiteSpace($procKey)) { $procKey = [Environment]::GetEnvironmentVariable('OPENAI_API_KEY', 'User') }
@@ -2059,7 +2059,7 @@ public static class FfStdoutWakeup {
             if ($DesktopMode -eq 'Live' -and -not $technical) {
                 $psi.EnvironmentVariables['FF_NOTION_CONFIG_FILE'] = $notionConfigPath
                 $resolvedNotionTok = if (Get-Command Read-FfNotionApiToken -CommandType Function -ErrorAction SilentlyContinue) {
-                    [string](Read-FfNotionApiToken -PreferEnv)
+                    [string](Read-FfNotionApiToken)
                 } else {
                     [string][Environment]::GetEnvironmentVariable('NOTION_API_KEY', 'Process')
                 }

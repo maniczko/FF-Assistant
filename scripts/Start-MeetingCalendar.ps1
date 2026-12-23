@@ -87,9 +87,9 @@ try {
         $psi.EnvironmentVariables.Remove('OPENAI_API_KEY')
         $psi.EnvironmentVariables.Remove('FIREFLIES_API_KEY')
     } else {
-        $psi.EnvironmentVariables['NOTION_API_KEY'] = [string](Read-FfNotionApiToken -PreferEnv)
-        $psi.EnvironmentVariables['OPENAI_API_KEY'] = [string](Read-FfOpenAiApiKey -PreferEnv)
-        $ffTok = if (Test-Path 'Function:\Read-FfFirefliesApiKey') { [string](Read-FfFirefliesApiKey -PreferEnv) } else { '' }
+        $psi.EnvironmentVariables['NOTION_API_KEY'] = [string](Read-FfNotionApiToken)
+        $psi.EnvironmentVariables['OPENAI_API_KEY'] = [string](Read-FfOpenAiApiKey)
+        $ffTok = if (Test-Path 'Function:\Read-FfFirefliesApiKey') { [string](Read-FfFirefliesApiKey) } else { '' }
         if (-not [string]::IsNullOrWhiteSpace($ffTok)) { $psi.EnvironmentVariables['FIREFLIES_API_KEY'] = $ffTok }
     }
     if (-not $env:FF_LIVE_BUDGET_FILE) {
