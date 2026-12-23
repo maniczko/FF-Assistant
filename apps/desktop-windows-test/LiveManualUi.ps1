@@ -919,6 +919,12 @@ public static class FfStdoutWakeup {
     }.GetNewClosure()) -OnSelectAmbiguousClient ({
         param([string]$cand)
         if ($null -ne $state.SelectAmbiguousClientFn) { & $state.SelectAmbiguousClientFn $cand }
+    }.GetNewClosure()) -OnClose ({
+        if ($state.Closing -or $Form.IsDisposed) { return }
+        $hasInFlight = (($isDesktop -and $state.DesktopRequest) -or ($state.Connected -and $state.ActiveHint -and -not $state.CancelRequested))
+        if ($hasInFlight -and $btnCancel.Enabled) {
+            $btnCancel.PerformClick()
+        }
     }.GetNewClosure())
     & $wpfNotice.SetCommands $state.CommandDefs ([string]$state.CommandDefs[0].Id) $false
     & $wpfNotice.SetActionShortcuts $state.ActionShortcuts
