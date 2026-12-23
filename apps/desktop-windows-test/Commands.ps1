@@ -811,6 +811,12 @@ function global:Initialize-FfUserBudgetConfig {
             $tplCfg = [IO.File]::ReadAllText($templatePath, [Text.Encoding]::UTF8) | ConvertFrom-Json -ErrorAction Stop
             $todayIso = [DateTime]::UtcNow.ToString('yyyy-MM-dd')
             $changed = $false
+            if ($null -ne $userCfg.limits -and $null -ne $tplCfg.limits -and
+                [int]$userCfg.limits.maxInputTokens -eq 16384 -and
+                [int]$tplCfg.limits.maxInputTokens -gt 16384) {
+                $userCfg.limits.maxInputTokens = [int]$tplCfg.limits.maxInputTokens
+                $changed = $true
+            }
             if ($null -ne $userCfg.pricing -and $null -ne $tplCfg.pricing -and
                 [string]$tplCfg.pricing.updatedAt -le $todayIso -and
                 [string]$tplCfg.pricing.validUntil -gt [string]$userCfg.pricing.validUntil) {
