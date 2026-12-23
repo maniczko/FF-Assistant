@@ -4,7 +4,7 @@
     "maxRequestsPerMinute": 10,
     "maxRequestsPerSession": 60,
     "maxRequestsPerDay": 100,
-    "maxInputTokens": 16384,
+    "maxInputTokens": 24576,
     "maxOutputTokens": 1600,
     "maxEstimatedCostPerMeetingUsd": 0.1,
     "maxEstimatedCostPerDayUsd": 0.25,
