@@ -158,6 +158,9 @@ function Get-FfTranscriptTokens {
         $pieces.Reverse()
         $tokens = [string[]]$pieces.ToArray()
         $pieces = $null
+        if ($tokens.Count -lt 2) {
+            return @{ ok = $false; code = 'source_unconfirmed'; diag = ('v2:insufficient_tokens,root=' + $rootKind + ',tokens=' + $tokens.Count) }
+        }
 
         # The recording and the Transcript tab must still be the same after the read.
         $after = Get-FfTranscriptSurface -Window $Window -ExpectedPanel $panel
