@@ -5764,6 +5764,8 @@ public static class FfStdoutWakeup {
                             $buildId = [string]$bMeta.commit
                         } elseif ($bMeta -and $bMeta.version) {
                             $buildId = 'v' + [string]$bMeta.version
+                            $leaf = [IO.Path]::GetFileName($Root.TrimEnd('\', '/'))
+                            if ($leaf -match '-([a-f0-9]{7,12})$') { $buildId += ' (' + $Matches[1] + ')' }
                         }
                     } elseif ([IO.File]::Exists($stamp)) {
                         $sha = [IO.File]::ReadAllText($stamp).Trim()
@@ -5944,7 +5946,14 @@ public static class FfStdoutWakeup {
                         } else {
                             "Włączyć sugestie z AI? Gdy padnie pytanie, w rogu ekranu pojawi się mała propozycja 'Przygotować podpowiedź?'. Dopiero jej kliknięcie wyśle ten fragment transkrypcji$info do OpenAI i zużyje budżet API. Bez kliknięcia nic nie jest wysyłane."
                         }
-                        $choice = [System.Windows.MessageBox]::Show($consentText, 'Sugestie z AI', 'YesNo', 'Question', 'No')
+                        $fState.LastHeartbeatUtc = [DateTime]::UtcNow
+                        $fState.InModalDialog = $true
+                        try {
+                            $choice = [System.Windows.MessageBox]::Show($consentText, 'Sugestie z AI', 'YesNo', 'Question', 'No')
+                        } finally {
+                            $fState.InModalDialog = $false
+                            $fState.LastHeartbeatUtc = [DateTime]::UtcNow
+                        }
                         if ($choice -ne 'Yes') { return }
                     }
                     $token = [guid]::NewGuid().ToString('N')
@@ -6060,7 +6069,14 @@ public static class FfStdoutWakeup {
 
             . (Join-Path $Root 'scripts\UnifiedEditorView.ps1')
             $askEditorLeave = {
-                $answer = [Windows.Forms.MessageBox]::Show($fForm, 'Masz niezapisane zmiany. Zapisac przed opuszczeniem widoku?', 'FF Assistant', [Windows.Forms.MessageBoxButtons]::YesNoCancel, [Windows.Forms.MessageBoxIcon]::Question)
+                $fState.LastHeartbeatUtc = [DateTime]::UtcNow
+                $fState.InModalDialog = $true
+                try {
+                    $answer = [Windows.Forms.MessageBox]::Show($fForm, 'Masz niezapisane zmiany. Zapisac przed opuszczeniem widoku?', 'FF Assistant', [Windows.Forms.MessageBoxButtons]::YesNoCancel, [Windows.Forms.MessageBoxIcon]::Question)
+                } finally {
+                    $fState.InModalDialog = $false
+                    $fState.LastHeartbeatUtc = [DateTime]::UtcNow
+                }
                 if ($answer -eq [Windows.Forms.DialogResult]::Yes) { return 'Save' }
                 if ($answer -eq [Windows.Forms.DialogResult]::No) { return 'Discard' }
                 return 'Cancel'
