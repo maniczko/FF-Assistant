@@ -78,9 +78,26 @@ $script:FfLastVerifyWindowId = ''
 $script:FfLastCaptureSourceId = ''
 $script:FfLastCaptureIsV2 = $false
 $script:FfLastCaptureMeetingHint = ''
+$script:FfRecentTranscriptObs = $null
 
 function Get-FfLockedTranscriptObservation {
     param($Target, $ObsCount = $null, [int[]]$ProcessIds = $null)
+    $recent = $script:FfRecentTranscriptObs
+    $script:FfRecentTranscriptObs = $null
+    if ($null -ne $recent -and $null -ne $recent.obs -and ([DateTime]::UtcNow - $recent.at).TotalMilliseconds -le 80) {
+        $cand = $recent.obs
+        try {
+            if ($cand.ok -and (Test-FfSameTarget $cand.target $Target) -and
+                $cand.state.panel -eq 'expanded' -and $cand.state.tab -eq 'transcript' -and
+                $null -ne $cand.stop -and (Get-FfRuntimeId $cand.stop) -eq [string]$Target.recordingId -and
+                [bool]$cand.stop.Current.IsEnabled -and
+                $null -ne $cand.buckets -and $cand.buckets.search.Count -eq 1 -and $cand.buckets.copy.Count -eq 1 -and
+                -not [bool]$cand.buckets.search[0].Current.IsOffscreen -and
+                -not [bool]$cand.buckets.copy[0].Current.IsOffscreen) {
+                return $cand
+            }
+        } catch { }
+    }
     $idsToUse = $(if ($null -ne $ProcessIds -and $ProcessIds.Count) { $ProcessIds } else { @(Get-FfProcessIds) })
     if ($ObsCount -is [ref]) { $ObsCount.Value++ }
     $now = Get-FfObservation -ProcessIds $idsToUse -WindowId ([string]$Target.windowId) -SkipTabName -SkipMissingProbe
@@ -172,6 +189,7 @@ function Invoke-FfCapture {
     $target = $null; $before = $null; $left = $null; $mutated = $false; $diag = ''; $hoverHint = $null; $collapseAnchor = $null
     $visualBase = $null; $visualCursor = '0'; $visualUnderlay = -1; $expandedAt = $null
     $obsCount = 0; $observeMs = 0.0; $expandMs = 0.0; $tabSwitchMs = 0.0; $readMs = 0.0; $settleMetricMs = 0.0; $restoreStageMs = 0.0; $readerUsed = 'none'
+    $script:FfRecentTranscriptObs = $null
     Initialize-FfCollapseWin32
     $foreground = [FfUiaCollapseWin32]::GetForegroundWindow()
     $ids = @()
@@ -259,7 +277,7 @@ function Invoke-FfCapture {
             Send-FfFrame ([ordered]@{ ev = 'intent'; op = $op; action = 'select_transcript'; target = $target; before = $before; expect = $expect })
             if (-not (Wait-FfHostReply $op)) { Stop-FfStep 'cancelled' }
             $obsCount++
-            $recheck = Get-FfObservation -ProcessIds $ids -WindowId ([string]$target.windowId) -SkipMissingProbe
+            $recheck = Get-FfObservation -ProcessIds $ids -WindowId ([string]$target.windowId) -SkipTabName -SkipMissingProbe
             if (!$recheck.ok -or -not (Test-FfSameTarget $recheck.target $target) -or
                 -not (Test-FfSameState $recheck.state $left) -or $null -eq $recheck.transcript) { Stop-FfStep 'user_changed' }
             $mutated = $true
@@ -270,6 +288,7 @@ function Invoke-FfCapture {
             $tabSwitchMs = $swTab.Elapsed.TotalMilliseconds
             if ($null -eq $current) { $left = $expect; $diag = 'tab:unconfirmed,last=' + $lastCheck; Stop-FfStep 'tab_switch_failed' }
             $left = $current.state
+            $script:FfRecentTranscriptObs = @{ obs = $current; at = [DateTime]::UtcNow }
             Send-FfFrame ([ordered]@{ ev = 'mutated'; op = $op; action = 'select_transcript'; state = $left })
         }
         $swRead = [Diagnostics.Stopwatch]::StartNew()
@@ -425,8 +444,12 @@ function Invoke-FfCapture {
             $now = [FfUiaCollapseWin32]::GetForegroundWindow()
             if ($now -ne $foreground -and $foreground -ne [IntPtr]::Zero -and (Get-FfFocusPid $now) -in $ids -and [FfUiaCollapseWin32]::IsWindow($foreground)) {
                 [void][FfUiaCollapseWin32]::RestoreFg($foreground)
-                Start-Sleep -Milliseconds 100
-                $focus = $(if ([FfUiaCollapseWin32]::GetForegroundWindow() -eq $foreground) { 'restored' } else { 'not_restored' })
+                $fgRestored = $false
+                for ($fgTry = 0; $fgTry -lt 10; $fgTry++) {
+                    if ([FfUiaCollapseWin32]::GetForegroundWindow() -eq $foreground) { $fgRestored = $true; break }
+                    Start-Sleep -Milliseconds 10
+                }
+                $focus = $(if ($fgRestored) { 'restored' } else { 'not_restored' })
             }
         } catch { $focus = 'not_restored' }
     }
@@ -444,7 +467,7 @@ function Invoke-FfCapture {
     }
     # Reader stage codes only (no text): which layout reader answered and why another one refused.
     if ($diag) { $frame.diag = $diag }
-    if (-not $frame.ok) { $frame.meta = (Get-FfDiagMeta -ProcessIds $ids) }
+    if (-not $frame.ok -and -not ($frame.code -eq 'no_active_recording' -and $diag -like 'obs:live_panel_closed,dock=open_fireflies*')) { $frame.meta = (Get-FfDiagMeta -ProcessIds $ids) }
     Send-FfFrame $frame
     $frame = $null
 }

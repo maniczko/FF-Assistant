@@ -9,7 +9,9 @@
 [CmdletBinding()]
 param(
     [string]$InstallRoot = '',
-    [int]$WaitSeconds = 18
+    [int]$WaitSeconds = 18,
+    [int]$Rounds = 2,
+    [int]$IntervalMs = 900
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
@@ -94,8 +96,9 @@ try {
     Write-Output 'S2_SESSION=PASS'
 
     $maxPolls = [Math]::Max(4, [int]($WaitSeconds * 2))
-    foreach ($round in 1..2) {
-        Start-Sleep -Milliseconds 900
+    $totalRounds = [Math]::Max(1, [Math]::Min(50, $Rounds))
+    foreach ($round in 1..$totalRounds) {
+        Start-Sleep -Milliseconds ([Math]::Max(200, $IntervalMs))
         $hintBtn = Find-FfBtn $ffWin '^Podpowied'
         if ($null -eq $hintBtn) { Write-Output "S${round}_HINT=FAIL(missing_button)"; $failed = $true; break }
         $sw = [Diagnostics.Stopwatch]::StartNew()

@@ -19,28 +19,9 @@ function Invoke-FfMinimizeLiveWindowOnce {
             if ([double]::IsInfinity($rect.Width) -or [double]::IsNaN($rect.Width) -or $rect.Width -lt 300) { continue }
             $hwnd = [IntPtr]::Zero
             try { $hwnd = [IntPtr][int64]$w.Current.NativeWindowHandle } catch { continue }
-            if ($hwnd -ne [IntPtr]::Zero -and (Test-Path 'Type:\FfCollapseWin32')) {
-                [void][FfCollapseWin32]::ShowWindowAsync($hwnd, 6)
+            if ($hwnd -ne [IntPtr]::Zero) {
+                [void][FfUiaCollapseWin32]::ShowWindowAsync($hwnd, 6)
                 $minimized = $true
-            }
-        }
-        if (-not $minimized) {
-            # Fallback using Get-Process MainWindowHandle for Fireflies.ai if Win32 type alias wasn't initialized
-            if (-not ('FfMinWin32' -as [type])) {
-                Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class FfMinWin32 { [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow); }' -ErrorAction SilentlyContinue
-            }
-            foreach ($w in $wins) {
-                $name = ''
-                try { $name = [string]$w.Current.Name } catch { continue }
-                if ($name -notmatch '^Fireflies(?:\.ai)?$') { continue }
-                $rect = $w.Current.BoundingRectangle
-                if ([double]::IsInfinity($rect.Width) -or [double]::IsNaN($rect.Width) -or $rect.Width -lt 300) { continue }
-                $hwnd = [IntPtr]::Zero
-                try { $hwnd = [IntPtr][int64]$w.Current.NativeWindowHandle } catch { continue }
-                if ($hwnd -ne [IntPtr]::Zero) {
-                    [void][FfMinWin32]::ShowWindowAsync($hwnd, 6)
-                    $minimized = $true
-                }
             }
         }
         return ('{"ok":' + $(if ($minimized) { 'true' } else { 'false' }) + '}')
