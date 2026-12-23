@@ -89,6 +89,7 @@ function global:Register-FfLiveManualUi {
         StopDeadlineUtc = [DateTime]::MinValue
         StartDeadlineUtc = [DateTime]::MinValue
         Closing = $false
+        InModalDialog = $false
         FullForm = $null
         LastAnswer = ''
         LastMarkdown = ''
@@ -3843,7 +3844,14 @@ public static class FfStdoutWakeup {
                     if ($state.DesktopRequest -and $msg.operationId -ceq $state.DesktopRequest -and
                         -not $state.CancelRequested -and -not $state.SessionLocked -and
                         [string]$msg.boundaryId -match '^[0-9a-f-]{36}$') {
-                        $pick = [Windows.Forms.MessageBox]::Show($Form, 'Nie potwierdzono ciągłości spotkania. Czy to ta sama rozmowa z tym samym klientem? Tak zachowa pamięć. Nie rozpocznie nową rozmowę. Anuluj wycofa próbę.', 'FF Assistant — granica spotkania', [Windows.Forms.MessageBoxButtons]::YesNoCancel, [Windows.Forms.MessageBoxIcon]::Question, [Windows.Forms.MessageBoxDefaultButton]::Button3)
+                        $state.LastHeartbeatUtc = [DateTime]::UtcNow
+                        $state.InModalDialog = $true
+                        try {
+                            $pick = [Windows.Forms.MessageBox]::Show($Form, 'Nie potwierdzono ciągłości spotkania. Czy to ta sama rozmowa z tym samym klientem? Tak zachowa pamięć. Nie rozpocznie nową rozmowę. Anuluj wycofa próbę.', 'FF Assistant — granica spotkania', [Windows.Forms.MessageBoxButtons]::YesNoCancel, [Windows.Forms.MessageBoxIcon]::Question, [Windows.Forms.MessageBoxDefaultButton]::Button3)
+                        } finally {
+                            $state.InModalDialog = $false
+                            $state.LastHeartbeatUtc = [DateTime]::UtcNow
+                        }
                         $answer = if ($pick -eq 'Yes') { 'continue' } elseif ($pick -eq 'No') { 'new' } else { 'cancel' }
                         [void](& $sendCommand ('boundary ' + $msg.boundaryId + ' ' + $answer))
                     }
@@ -4727,6 +4735,8 @@ public static class FfStdoutWakeup {
         }
         # A live worker can be running but hung: do not accept stale actions.
         # Transport heartbeat is process liveness only, NOT Fireflies readiness.
+        # Never fire the watchdog while a modal dialog blocks the UI pump.
+        if ($state.InModalDialog) { return }
         if ($state.Connected -and -not $state.Stopping -and
             ([DateTime]::UtcNow - $state.LastHeartbeatUtc).TotalSeconds -gt 16) {
             if ($state.SessionLocked) { $state.ResumeOnUnlock = $true }
