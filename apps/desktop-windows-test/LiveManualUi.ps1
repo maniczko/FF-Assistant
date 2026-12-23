@@ -3847,6 +3847,9 @@ public static class FfStdoutWakeup {
                         $state.LastHeartbeatUtc = [DateTime]::UtcNow
                         $state.InModalDialog = $true
                         try {
+                            if ($Form.WindowState -eq [Windows.Forms.FormWindowState]::Minimized) { $Form.WindowState = [Windows.Forms.FormWindowState]::Normal }
+                            if (-not $Form.Visible) { $Form.Show() }
+                            $Form.Activate()
                             $pick = [Windows.Forms.MessageBox]::Show($Form, 'Nie potwierdzono ciągłości spotkania. Czy to ta sama rozmowa z tym samym klientem? Tak zachowa pamięć. Nie rozpocznie nową rozmowę. Anuluj wycofa próbę.', 'FF Assistant — granica spotkania', [Windows.Forms.MessageBoxButtons]::YesNoCancel, [Windows.Forms.MessageBoxIcon]::Question, [Windows.Forms.MessageBoxDefaultButton]::Button3)
                         } finally {
                             $state.InModalDialog = $false
