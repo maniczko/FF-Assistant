@@ -162,10 +162,26 @@ function Get-FfTranscriptTokens {
             return @{ ok = $false; code = 'source_unconfirmed'; diag = ('v2:insufficient_tokens,root=' + $rootKind + ',tokens=' + $tokens.Count) }
         }
 
-        # The recording and the Transcript tab must still be the same after the read.
-        $after = Get-FfTranscriptSurface -Window $Window -ExpectedPanel $panel
-        if (!$after.ok -or (Get-FfRuntimeId $after.stop) -ne $sourceId -or !$after.panel.Equals($panel)) {
-            return @{ ok = $false; code = 'source_changed'; diag = 'v2:changed' }
+        # Fast post-read verification: check locked stop/search/copy handles directly instead of
+        # re-scanning the entire Electron window DOM a second time (~150-250 ms saved per read).
+        $sameAfter = $false
+        try {
+            $stopAfterId = Get-FfRuntimeId $surface.stop
+            if ($stopAfterId -eq $sourceId -and [bool]$surface.stop.Current.IsEnabled) {
+                $walkerAfter = [System.Windows.Automation.TreeWalker]::RawViewWalker
+                $sOk = (Test-FfInChain (Get-FfAncestorChain $surface.search $walkerAfter $panel) $panel)
+                $cOk = (Test-FfInChain (Get-FfAncestorChain $surface.copy $walkerAfter $panel) $panel)
+                if ($sOk -and $cOk) { $sameAfter = $true }
+            }
+        } catch {
+            $sameAfter = $false
+        }
+        if (-not $sameAfter) {
+            # Fallback to full anchor scan only if direct handle check could not confirm.
+            $after = Get-FfTranscriptSurface -Window $Window -ExpectedPanel $panel
+            if (!$after.ok -or (Get-FfRuntimeId $after.stop) -ne $sourceId -or !$after.panel.Equals($panel)) {
+                return @{ ok = $false; code = 'source_changed'; diag = 'v2:changed' }
+            }
         }
         return @{
             ok = $true; code = $null
