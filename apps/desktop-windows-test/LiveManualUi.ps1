@@ -3846,6 +3846,11 @@ public static class FfStdoutWakeup {
                         [string]$msg.boundaryId -match '^[0-9a-f-]{36}$') {
                         $state.LastHeartbeatUtc = [DateTime]::UtcNow
                         $state.InModalDialog = $true
+                        $boundMsg = 'Potwierdź ciągłość spotkania w oknie głównym…'
+                        $Status.Text = $boundMsg
+                        if (-not $state.AutoQuestionsOperation -or $state.AutoQuestionsOperation -cne [string]$msg.operationId) {
+                            & $presentNotice ($state.LastCommandTitle) $boundMsg 'Fireflies Desktop' $false $false $true ($state.LastCommandId) $false
+                        }
                         try {
                             if ($Form.WindowState -eq [Windows.Forms.FormWindowState]::Minimized) { $Form.WindowState = [Windows.Forms.FormWindowState]::Normal }
                             if (-not $Form.Visible) { $Form.Show() }
@@ -3856,6 +3861,13 @@ public static class FfStdoutWakeup {
                             $state.LastHeartbeatUtc = [DateTime]::UtcNow
                         }
                         $answer = if ($pick -eq 'Yes') { 'continue' } elseif ($pick -eq 'No') { 'new' } else { 'cancel' }
+                        if ($answer -ne 'cancel') {
+                            $contMsg = 'Kontynuuję pobieranie podpowiedzi…'
+                            $Status.Text = $contMsg
+                            if (-not $state.AutoQuestionsOperation -or $state.AutoQuestionsOperation -cne [string]$msg.operationId) {
+                                & $presentNotice ($state.LastCommandTitle) $contMsg 'Fireflies Desktop' $false $false $true ($state.LastCommandId) $false
+                            }
+                        }
                         [void](& $sendCommand ('boundary ' + $msg.boundaryId + ' ' + $answer))
                     }
                 } elseif ($isDesktop -and $msg.type -eq 'desktop.newMeeting') {

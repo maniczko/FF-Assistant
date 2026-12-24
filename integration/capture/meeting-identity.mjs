@@ -12,14 +12,31 @@ function sha256Hex(value) {
   return createHash('sha256').update(String(value ?? ''), 'utf8').digest('hex');
 }
 
-function normalizeSentenceFingerprints(text) {
-  const lines = String(text ?? '')
+function normalizeSentenceLines(text) {
+  return String(text ?? '')
     .split(/\r?\n+/)
     .map(line => line.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim())
     .filter(line => line.length >= 6);
+}
 
+function normalizeSentenceFingerprints(text) {
   // Compare whole lines. A shared prefix is not evidence of continuity.
-  return lines.map(line => sha256Hex(line));
+  return normalizeSentenceLines(text).map(line => sha256Hex(line));
+}
+
+function isSameChromiumAxTree(a, b) {
+  // Chromium WebContentsView AX RuntimeId: "42.<hwnd>.<tag>.<tree>.<sub>.<node>" (>=5 integer segments).
+  // Fireflies 2.1.2 reparents live_window on blur/reopen, keeping the tree prefix and incrementing only the node ID.
+  const pa = String(a || '').split('.');
+  const pb = String(b || '').split('.');
+  if (pa.length < 5 || pa.length !== pb.length) return false;
+  for (let i = 0; i < pa.length; i++) {
+    if (!/^-?\d+$/.test(pa[i]) || !/^-?\d+$/.test(pb[i])) return false;
+  }
+  for (let i = 0; i < pa.length - 1; i++) {
+    if (pa[i] !== pb[i]) return false;
+  }
+  return pa.at(-1) !== pb.at(-1);
 }
 
 export function extractExternalMeetingId(hint = null) {
@@ -30,7 +47,7 @@ export function extractExternalMeetingId(hint = null) {
   return EXTERNAL_ID_RE.test(trimmed) ? trimmed : '';
 }
 
-export function createMeetingIdentityResolver({ maxGapSameSourceMs = 30 * 60 * 1000 } = {}) {
+export function createMeetingIdentityResolver({ maxGapSameSourceMs = 30 * 60 * 1000, maxGapAxRemountSingleLineMs = 3 * 60 * 1000 } = {}) {
   let currentMeetingId = '';
   let currentEpoch = 0;
   let currentStability = 'unverified';
@@ -38,15 +55,21 @@ export function createMeetingIdentityResolver({ maxGapSameSourceMs = 30 * 60 * 1
   let lastExternalId = '';
   let lastCapturedAt = 0;
   let lastLineHashes = new Set();
+  let lastFirstLineHash = '';
+  let lastFirstLineLen = 0;
 
-  function rememberHashes(hashes) {
+  function rememberLines(lines, hashes) {
     // Keep a bounded tail of irreversible SHA-256 line hashes so live ASR finishing or
     // correcting the very last utterance does not trigger a false meeting boundary.
     lastLineHashes = new Set(hashes.slice(-12));
+    lastFirstLineHash = hashes[0] || '';
+    lastFirstLineLen = lines[0]?.length || 0;
   }
 
   // UIA can recycle a RuntimeId. Require strong multi-line SHA-256 overlap (>=3 distinct lines)
-  // before bridging a recycled RuntimeId automatically; otherwise ask the operator.
+  // before bridging an unrelated RuntimeId automatically; for same-WebContentsView AX node churn
+  // (Fireflies 2.1.2 live_window blur/reopen), require >=2 matching lines (or a strict short-gap
+  // verbatim first-line match when only 1 line has been spoken so far). Otherwise ask the operator.
   function needsConfirmation({sourceId, text, externalMeetingId, nowMs = Date.now()}) {
     if (!currentMeetingId || extractExternalMeetingId(externalMeetingId)) return false;
     const source = typeof sourceId === 'string' ? sourceId.trim() : '';
@@ -54,11 +77,19 @@ export function createMeetingIdentityResolver({ maxGapSameSourceMs = 30 * 60 * 1
         !Number.isFinite(nowMs) || nowMs < lastCapturedAt || nowMs - lastCapturedAt > maxGapSameSourceMs) return true;
     if (lastLineHashes.size === 0) return true;
     const sourceChanged = (source !== lastSourceId);
+    const sameAxTree = sourceChanged && isSameChromiumAxTree(source, lastSourceId);
     const currentHashes = normalizeSentenceFingerprints(text);
+    if (sameAxTree && lastLineHashes.size === 1) {
+      if (nowMs - lastCapturedAt > maxGapAxRemountSingleLineMs) return true;
+      if (!lastFirstLineHash || currentHashes.length === 0 || currentHashes[0] !== lastFirstLineHash) return true;
+      // Allow repeating the exact same 1-line transcript, or growing from a substantive non-greeting utterance (>=30 chars).
+      if (currentHashes.length === 1 || lastFirstLineLen >= 30) return false;
+      return true;
+    }
     let matches = 0;
     const seen = new Set();
-    const required = sourceChanged ? 3 : (lastLineHashes.size >= 2 ? 2 : 1);
-    if (sourceChanged && lastLineHashes.size < required) return true;
+    const required = (sourceChanged && !sameAxTree) ? 3 : (lastLineHashes.size >= 2 ? 2 : 1);
+    if (sourceChanged && !sameAxTree && lastLineHashes.size < required) return true;
     for (const h of currentHashes) {
       if (lastLineHashes.has(h) && !seen.has(h)) {
         seen.add(h);
@@ -78,7 +109,8 @@ export function createMeetingIdentityResolver({ maxGapSameSourceMs = 30 * 60 * 1
   } = {}) {
     const cleanSource = typeof sourceId === 'string' ? sourceId.trim() : '';
     const cleanExternal = extractExternalMeetingId(externalMeetingId);
-    const fingerprints = normalizeSentenceFingerprints(text);
+    const lines = normalizeSentenceLines(text);
+    const fingerprints = lines.map(line => sha256Hex(line));
 
     if (cleanExternal) {
       const changed = currentMeetingId !== `ff-${cleanExternal}` || lastExternalId !== cleanExternal;
@@ -90,7 +122,7 @@ export function createMeetingIdentityResolver({ maxGapSameSourceMs = 30 * 60 * 1
       lastExternalId = cleanExternal;
       lastSourceId = cleanSource || lastSourceId;
       lastCapturedAt = nowMs;
-      rememberHashes(fingerprints);
+      rememberLines(lines, fingerprints);
       return Object.freeze({
         meetingId: currentMeetingId,
         epoch: currentEpoch,
@@ -109,7 +141,7 @@ export function createMeetingIdentityResolver({ maxGapSameSourceMs = 30 * 60 * 1
       lastSourceId = cleanSource;
       lastExternalId = '';
       lastCapturedAt = nowMs;
-      rememberHashes(fingerprints);
+      rememberLines(lines, fingerprints);
       return Object.freeze({
         meetingId: currentMeetingId,
         epoch: currentEpoch,
@@ -124,7 +156,7 @@ export function createMeetingIdentityResolver({ maxGapSameSourceMs = 30 * 60 * 1
     if (!ambiguous || (confirmedContinuation === true && cleanSource)) {
       lastSourceId = cleanSource;
       lastCapturedAt = nowMs;
-      rememberHashes(fingerprints);
+      rememberLines(lines, fingerprints);
       return Object.freeze({
         meetingId: currentMeetingId, epoch: currentEpoch, stability: currentStability,
         changed: false, reason: ambiguous ? 'operator_confirmed' : 'overlap_confirmed',
@@ -141,7 +173,7 @@ export function createMeetingIdentityResolver({ maxGapSameSourceMs = 30 * 60 * 1
     lastSourceId = cleanSource;
     lastExternalId = '';
     lastCapturedAt = nowMs;
-    rememberHashes(fingerprints);
+    rememberLines(lines, fingerprints);
     return Object.freeze({
       meetingId: currentMeetingId,
       epoch: currentEpoch,
@@ -170,6 +202,8 @@ export function createMeetingIdentityResolver({ maxGapSameSourceMs = 30 * 60 * 1
     lastExternalId = '';
     lastCapturedAt = 0;
     lastLineHashes = new Set();
+    lastFirstLineHash = '';
+    lastFirstLineLen = 0;
   }
 
   return { resolve, current, reset, needsConfirmation };

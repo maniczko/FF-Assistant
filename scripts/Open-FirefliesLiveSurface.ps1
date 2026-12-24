@@ -20,12 +20,13 @@ function Invoke-FfMinimizeLiveWindowOnce {
             $hwnd = [IntPtr]::Zero
             try { $hwnd = [IntPtr][int64]$w.Current.NativeWindowHandle } catch { continue }
             if ($hwnd -ne [IntPtr]::Zero) {
-                if ([string]$env:FF_CAPTURE_BG_ZORDER -eq '1') {
-                    # Opt-in Hypothesis A3/B mode: keep window non-minimized at HWND_BOTTOM (SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE)
-                    # so Chromium UIA stays live without flashing above user windows.
-                    [void][FfUiaCollapseWin32]::SetWindowPos($hwnd, [IntPtr]::new(1), 0, 0, 0, 0, [uint32]0x0013)
-                } else {
+                if ([string]$env:FF_CAPTURE_MINIMIZE_LEGACY -eq '1') {
                     [void][FfUiaCollapseWin32]::ShowWindowAsync($hwnd, 6)
+                } else {
+                    # Verified on Fireflies 2.1.2: SW_MINIMIZE unmounts Chromium UIA (v2:stop, tokens=0),
+                    # whereas HWND_BOTTOM (SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE) keeps UIA live (p50 ~288ms)
+                    # behind user windows with 0 ms visual flash on subsequent captures.
+                    [void][FfUiaCollapseWin32]::SetWindowPos($hwnd, [IntPtr]::new(1), 0, 0, 0, 0, [uint32]0x0013)
                 }
                 $minimized = $true
             }
@@ -42,7 +43,8 @@ function Invoke-FfOpenLiveSurfaceOnce {
         if (-not $ids.Count) {
             return '{"ok":false,"code":"fireflies_not_running"}'
         }
-        $res = Invoke-FfOpenLiveSurface -ProcessIds $ids -TimeoutMs 4500
+        $useBg = ([string]$env:FF_CAPTURE_MINIMIZE_LEGACY -ne '1')
+        $res = Invoke-FfOpenLiveSurface -ProcessIds $ids -TimeoutMs 4500 -Background:$useBg
         $payload = [ordered]@{
             ok = [bool]$res.ok
             code = $(if ($res.code) { [string]$res.code } else { $null })

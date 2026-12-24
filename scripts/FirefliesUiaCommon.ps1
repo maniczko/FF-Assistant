@@ -1222,7 +1222,7 @@ function Get-FfDiagMeta {
 # invokes Fireflies 2.0.13 / 2.1.2 live surface launchers ('Open Fireflies' docked pill,
 # 'Show meeting controls', toolbar timer badge, or 'View Notes') via UIA InvokePattern.
 function Invoke-FfOpenLiveSurface {
-    param([int[]]$ProcessIds, [int]$TimeoutMs = 4500)
+    param([int[]]$ProcessIds, [int]$TimeoutMs = 4500, [switch]$Background)
     if (!$ProcessIds.Count) { return @{ ok = $false; code = 'fireflies_not_running'; meta = (Get-FfDiagMeta -ProcessIds $ProcessIds) } }
     $existing = @(Get-FfLiveAssistWindows -ProcessIds $ProcessIds)
     $invoked = $false
@@ -1291,7 +1291,7 @@ function Invoke-FfOpenLiveSurface {
     if (-not $invoked) { return @{ ok = $false; code = 'no_active_recording'; meta = (Get-FfDiagMeta -ProcessIds $ProcessIds) } }
     $deadline = [DateTime]::UtcNow.AddMilliseconds([Math]::Max(500, $TimeoutMs))
     $sawWindowAt = [DateTime]::MinValue
-    $openDelays = @(20, 30, 50, 60)
+    $openDelays = @(15, 20, 35, 50)
     $openStep = 0
     while ([DateTime]::UtcNow -lt $deadline) {
         Start-Sleep -Milliseconds $openDelays[[Math]::Min($openStep, 3)]
@@ -1303,6 +1303,23 @@ function Invoke-FfOpenLiveSurface {
                 try {
                     # Get-FfLiveAssistWindows already verified FfAnyStopEnabledCond on Fireflies.ai candidates.
                     if ([string]$lw.Cached.Name -eq 'Fireflies.ai') {
+                        if ($openedFromDock) {
+                            # Wait for the live sidebar/panel controls (Transcript or collapsed toggle) to finish
+                            # hydrating so the immediately following capture does not hit a transient user_changed race.
+                            $lwObs = Get-FfObservation -ProcessIds $ProcessIds -WindowId (Get-FfRuntimeId $lw) -SkipTabName -SkipMissingProbe
+                            if (-not $lwObs.ok -or ($lwObs.state.panel -eq 'expanded' -and $null -eq $lwObs.transcript)) { continue }
+                        }
+                        if ($Background) {
+                            try {
+                                $bgHwnd = [IntPtr][int64]$lw.Cached.NativeWindowHandle
+                                if ($bgHwnd -ne [IntPtr]::Zero) {
+                                    Initialize-FfCollapseWin32
+                                    # Push behind user windows immediately without changing focus so Fireflies 2.1.2
+                                    # keeps live_window mounted while tab_switch/read/restore run invisibly behind UI.
+                                    [void][FfUiaCollapseWin32]::SetWindowPos($bgHwnd, [IntPtr]::new(1), 0, 0, 0, 0, [uint32]0x0013)
+                                }
+                            } catch { }
+                        }
                         return @{ ok = $true; code = $null }
                     }
                     if ($null -ne $lw.FindFirst($script:FfScope::Descendants, $script:FfAnyStopEnabledCond)) {
