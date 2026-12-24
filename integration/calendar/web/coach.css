@@ -1097,3 +1097,23 @@ button,
     transition: none !important;
   }
 }
+
+/* Lesson summary, keyboard focus and phrase playback. */
+.lesson-panel {background:var(--surface-1);border:1px solid var(--line-strong);border-radius:16px;padding:clamp(12px,2vw,24px);margin:12px 0;overflow-wrap:anywhere}
+.lesson-panel h2 {font-size:clamp(18px,2vw,24px);line-height:1.26;margin:6px 0 12px}
+.lesson-panel .btn-row{margin:8px 0;gap:8px;flex-wrap:wrap}
+.lesson-panel [aria-pressed=true]{border-color:currentColor;font-weight:700}
+.lesson-panel button:focus-visible,.lesson-panel summary:focus-visible{outline:3px solid var(--ok);outline-offset:3px}
+.lesson-keep{color:var(--ok);font-weight:600}
+.lesson-columns,.lesson-tips{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px;margin:12px 0}
+.lesson-columns>div,.lesson-tips>div{border:1px solid var(--line-soft);border-radius:12px;background:var(--surface-2);padding:14px;min-width:0}
+.lesson-tips>div{font-size:14px;line-height:1.5}
+.lesson-tips strong{display:block;margin-bottom:4px}
+.lesson-original,.spoken-line{margin:8px 0 0;font-size:16px;line-height:1.55}
+.lesson-original.hearing{background:var(--warn-bg);box-shadow:inset 3px 0 var(--warn);padding-left:10px}
+.pause-cue,.spoken-line strong{color:var(--ok);font-weight:750}
+.lesson-detail>summary{padding:10px 0;cursor:pointer;font-weight:600}
+
+.lesson-detail label { display: block; margin-block: 10px }
+.lesson-detail input,.practice-scenario textarea{max-width:100%;box-sizing:border-box}
+.practice-scenario textarea{width:100%;color:inherit;background:var(--surface-inset);padding:10px;border:1px solid var(--line-strong);border-radius:8px}

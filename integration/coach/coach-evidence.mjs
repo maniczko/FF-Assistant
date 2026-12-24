@@ -56,11 +56,15 @@ export function safeForDelivery(input) {
 
 export const fold=s=>String(s??'').toLowerCase().replace(/\b(?:yyy+|eee+|mmm+|hmm+)\b/g,' ').replace(/[^\p{L}\d]+/gu,' ').trim();
 const speaker=s=>String(s??'').toLowerCase().trim();
-export function timeline(turns,userSpeaker,durationMs) {
+export function timeline(turns,userSpeaker,durationMs,intervals=[]) {
   const unique=new Set(turns.map(t=>speaker(t.speaker)).filter(Boolean));
   const wanted=speaker(userSpeaker) || (unique.size===1?[...unique][0]:'');
   return turns.map((t,i)=>{
-    const end=turns[i+1]?.startMs ?? (durationMs || null);
+    const range=intervals[i];
+    const aligned=range && speaker(range.speaker)===speaker(t.speaker) && Number.isFinite(t.startMs) &&
+      Math.abs(range.startMs-t.startMs)<1000 && range.endMs>range.startMs;
+    if(aligned) t={...t,startMs:range.startMs};
+    const end=aligned?range.endMs:turns[i+1]?.startMs ?? (durationMs || null);
     return {...t,turnId:'t'+i,mine:Boolean(wanted && speaker(t.speaker)===wanted && !t.ambiguous),
       speakerId:'s'+[...unique].indexOf(speaker(t.speaker)),
       endMs:end>t.startMs ? (durationMs?Math.min(end,durationMs):end) : null};
@@ -100,6 +104,12 @@ export function parseRange(s) {
   return endMs>startMs ? {startMs,endMs}:null;
 }
 export function attachEvidence(r,{turns,durationMs,raw,windows=[]}) {
+  for(const w of windows){
+    const t=turns[Number(w.turnId.slice(1))];
+    if(t?.mine && Number.isFinite(w.sourceStartMs) && w.sourceEndMs>w.sourceStartMs) {
+      t.startMs=w.sourceStartMs;t.endMs=w.sourceEndMs;
+    }
+  }
   const ex=r.executiveCoach;
   if(!ex) return;
   const groups=[[ex,'rewrites',['improvedExecutiveVersion','directiveVersion','collaborativeVersion','powerPhrase']],
@@ -122,7 +132,11 @@ export function attachEvidence(r,{turns,durationMs,raw,windows=[]}) {
       const verified=Number.isFinite(turn.startMs) && turn.startMs>=0 && durationMs>0 && turn.startMs<durationMs;
       x.anchorVerified=verified;
       if(!verified) x.timestampMs=null;
-      if(x.asrSuspect) {errors.add('uncertain_asr');return false;}
+      if(x.asrSuspect) {
+        if(verified) anchored++;
+        (r.englishCoach.uncertain??=[]).push({timestampMs:x.timestampMs,originalUtterance:x.originalUtterance,asrSuspect:true});
+        return false;
+      }
       if(!speakable(x.originalUtterance,x[fields[0]])) {errors.add('unsafe_or_long_rewrite');return false;}
       x.delivery={};
       for(const field of fields) if(x[field]) {
@@ -132,6 +146,10 @@ export function attachEvidence(r,{turns,durationMs,raw,windows=[]}) {
       }
       if(verified) anchored++;
       if(section===ex) {
+        x.supportQuotes=(x.supportQuotes||[]).filter(q=>{
+          const p=findSource(q,turns);
+          return p && p.startMs!=null && p.startMs>=0 && p.startMs<durationMs && !unsafeAdvice(q);
+        });
         const next=turns[turns.indexOf(turn)+1];
         const reaction=next && !next.mine && !next.ambiguous && next.speaker && verified && next.startMs>turn.startMs && next.startMs<durationMs;
         x.interlocutorEffect=reaction?next.text.slice(0,200):null;
@@ -146,6 +164,7 @@ export function attachEvidence(r,{turns,durationMs,raw,windows=[]}) {
     else d.turnId=t.turnId;
   }
   if(!Object.keys(ex.dimensions||{}).length) ex.overallScore=null;
+  if(r.polishCoach && r.polishCoach.status!=='evaluated') r.polishCoach.overallScore=r.polishCoach.clarityScore=null;
   const obs=r.voiceCoach?.subjectiveObservations;
   const n=raw?.voiceCoach?.subjectiveObservations?.notes?.length ?? obs?.notes?.length ?? 0;
   const notes=[];
@@ -170,7 +189,10 @@ export function attachEvidence(r,{turns,durationMs,raw,windows=[]}) {
   const lead=moments[0], rewrite=ex.rewrites?.find(x=>x.turnId===lead?.turnId);
   const strength=obs?.strengthToKeep, cue=obs?.strengthTimeMs;
   const proof=notes.find(x=>Number.isFinite(cue)&&x.startMs<=cue&&cue<x.endMs);
-  if(obs && (!proof || !strength || strength.trim().split(/\s+/).length<4)) obs.strengthToKeep=null;
+  if(obs && (!proof || !strength || strength.trim().split(/\s+/).length<4 || !/pauz|końc|akcent|temp|intonac|rytm|dynamik|artykul|stress|pace|pause|ending|pitch|wyraźn/i.test(strength))) {
+    if(strength) errors.add('unverified_strength');
+    obs.strengthToKeep=null;
+  }
   const priorities=[['structure',rewrite?.weaknessReason||rewrite?.rationale],
     ['voice',lead?.voice[0]?.text],['language',r.polishCoach?.rewrites?.find(x=>x.turnId===lead?.turnId)?.rationale ||
       r.englishCoach?.items?.find(x=>x.turnId===lead?.turnId)?.grammarRule]].filter(([,v])=>v).map(([area,text])=>({area,text}));

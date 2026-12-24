@@ -1,3 +1,5 @@
+import {CoachProfileVault} from '../integration/coach/profile-vault.mjs';
+import {buildLocalCoachDraft} from '../integration/coach/coach-report-engine.mjs';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -53,13 +55,20 @@ try {
   });
 
   const coachUrl = baseUrl.replace('/#', '/coach-ui#');
+  const response = await fetch(coachUrl, {signal:AbortSignal.timeout(6000)});
+  assert.equal(response.status, 200, 'Coach server did not serve the page');
+  await response.text();
+  console.log('Local Coach server ready.');
   edgeProc = spawn(edgePath, [
     '--headless=new',
     '--disable-gpu',
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--disable-background-networking',
     '--window-size=1280,720',
     '--remote-debugging-port=0',
     `--user-data-dir=${userDataDir}`,
-    coachUrl,
+    'about:blank',
   ], { stdio: 'ignore' });
 
   let targets = [];
@@ -81,7 +90,7 @@ try {
       const res = await fetch(`http://127.0.0.1:${cdpPort}/json/list`);
       if (res.ok) {
         const list = await res.json();
-        const expected = new URL(coachUrl);
+        const expected = new URL('about:blank');
         const hit = list.find((item) => {
           try {
             const actual = new URL(item.url);
@@ -98,6 +107,7 @@ try {
   }
   assert.ok(targets.length > 0, 'Headless Edge CDP page target did not appear');
 
+  console.log('Edge target ready.');
   const ws = new WebSocket(targets[0].webSocketDebuggerUrl);
   await new Promise((resolve, reject) => {
     ws.addEventListener('open', resolve, { once: true });
@@ -124,12 +134,32 @@ try {
 
   const cdp = (method, params = {}) => new Promise((resolve, reject) => {
     const id = ++seq;
-    pending.set(id, { resolve, reject });
+    const timer = setTimeout(() => {
+      pending.delete(id);
+      reject(new Error('Edge timeout at ' + method + ' (request ' + id + ')'));
+    }, 30000);
+    pending.set(id, {
+      resolve(value) { clearTimeout(timer); resolve(value); },
+      reject(err) { clearTimeout(timer); reject(err); }
+    });
     ws.send(JSON.stringify({ id, method, params }));
   });
 
   await cdp('Runtime.enable');
   await cdp('Page.enable');
+  // Start with a blank tab and dispatch exactly one navigation after attaching.
+  await cdp('Network.enable');
+  ws.addEventListener('message', evt => {
+    const m=JSON.parse(String(evt.data));
+    if(m.method==='Network.loadingFailed') console.log('Edge resource failed',m.params.type,m.params.errorText);
+  });
+  const nav = await cdp('Page.navigate', {url:coachUrl});
+  assert.ok(!nav.errorText, 'Edge could not open Coach: '+nav.errorText);
+  const loadingUntil = Date.now() + 15000;
+  while (await cdp('Runtime.evaluate', {expression:'location.href==="about:blank"',returnByValue:true}).then(x=>x.result.value)) {
+    assert.ok(Date.now() < loadingUntil, 'Edge has not committed the initial Coach page');
+    await new Promise(resolve => setTimeout(resolve, 150));
+  }
   // CI runners often have Windows animations off, which Edge reports as prefers-reduced-motion.
   await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
 
@@ -159,6 +189,7 @@ try {
     await new Promise((r) => setTimeout(r, 100));
   }
 
+  console.log('Coach navigation ready.');
   const report = await evalJs(`(async () => {
     const clicked = [];
     const domViolations = [];
@@ -287,6 +318,7 @@ try {
   assert.match(stillMotion, /^none\|0s(, 0s)*$/, `Reduced motion still animates: ${stillMotion}`);
 
   // Verify embedded desktop WebView2 mode defaults to light theme & hides duplicate brand header
+  console.log('Standalone Coach checks complete.');
   const embeddedUrl = coachUrl.replace('/coach-ui#', '/coach-ui?embedded=1#');
   // A dark theme remembered by an older build must not leak into the app's single light theme.
   await evalJs("localStorage.setItem('ff-coach-embedded-theme', 'dark')");
@@ -321,6 +353,38 @@ try {
   assert.equal(narrowCoach.sidebarScrolls, false, 'Embedded Coach at 520 px: view list has its own scrollbar');
   assert.equal(narrowCoach.navDirection, 'row', 'Embedded Coach at 520 px: view list must wrap as a strip');
   assert.equal(narrowCoach.horizontalOverflow, false, 'Embedded Coach at 520 px overflows horizontally');
+
+  // A real, isolated vault fixture exercises the same dashboard and profile transition as desktop.
+  console.log('Embedded Coach ready.');
+  const rootDir=path.join(tmpDir,'localappdata','FfAssistant-P0','Coach');
+  const vault=new CoachProfileVault({rootDir,masterSecret:fs.readFileSync(path.join(rootDir,'vault-key.hex'),'utf8').trim()});
+  const profileId='prywatne';
+  const sample=buildLocalCoachDraft({profileId,meetingId:'ui-synthetic',userSpeaker:'Alpha',durationMs:35000,
+    transcriptText:'Beta 00:01: Czy cena jest ostateczna?\nAlpha 00:04: Proponuję 20 PLN za test.\nBeta 00:28: Co obejmuje test?',
+    rawAiReport:{executiveCoach:{rewrites:[{originalUtterance:'Proponuję 20 PLN za test.',improvedExecutiveVersion:'Za test proponuję 20 PLN.',weaknessReason:'Podaj zakres przed kwotą.'}]}}});
+  vault.saveEncryptedRecord({profileId,recordId:'smoke',payload:{report:sample,title:'Próba syntetyczna'}});
+  const lesson=await evalJs(`(async()=>{
+    const select=document.querySelector('#profileSelect');
+    select.value='prywatne';
+    select.dispatchEvent(new Event('change'));
+    document.querySelector('[data-view="dashboard"]').click();
+    const until=async fn=>{for(let i=0;i<80;i++){if(fn())return true;await new Promise(r=>setTimeout(r,75));}return false;};
+    if(!await until(()=>document.querySelector('.lesson-panel'))) return {missing:true};
+    const panel=document.querySelector('.lesson-panel');
+    const result={overflow:document.documentElement.scrollWidth>window.innerWidth+1,focus:!!panel.querySelector('.spoken-line strong'),
+      noFile:!!panel.querySelector('button[disabled]'),reaction:panel.innerText.includes('Co obejmuje test?')};
+    const button=panel.querySelector('.btn-primary');
+    button.focus();
+    result.keyboard=document.activeElement===button;
+    button.click();
+    result.training=await until(()=>document.querySelector('#viewBody').innerText.includes('Nagraj próbę A'));
+    select.value='alfavox';
+    select.dispatchEvent(new Event('change'));
+    result.cleared=await until(()=>!document.querySelector('#viewBody').innerText.includes('Proponuję 20 PLN') && document.querySelector('#viewBody').childElementCount>0);
+    return result;
+  })()`);
+  assert.deepEqual(lesson,{overflow:false,focus:true,noFile:true,reaction:true,keyboard:true,training:true,cleared:true});
+  console.log('PASS: lesson, source reaction, spoken version, no-file fallback, keyboard, A/B and profile isolation at 520 px.');
 
   await cdp('Page.navigate', { url: baseUrl.replace('/#', '/?embedded=1#') });
   const calDeadline = Date.now() + 8000;

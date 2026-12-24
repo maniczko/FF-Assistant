@@ -688,6 +688,7 @@ export function validateAndNormalizeCoachReport(report, {
   }
 
   const normalized = structuredClone(report);
+  if (normalized.executiveCoach) normalized.executiveCoach.overallScore=clampRubricScore(normalized.executiveCoach.overallScore);
   normalized.analysisMode=mode;
   normalized.sourceDurationMs=durationMs || null;
   const fullTextLower = String(transcriptText || '').toLowerCase();
@@ -777,6 +778,7 @@ export function validateAndNormalizeCoachReport(report, {
       }
       verified.push({
         timestampMs: null, turnId:rw.turnId,
+        supportQuotes:Array.isArray(rw.supportQuotes)?rw.supportQuotes.slice(0,3).map(q=>assertCleanText(q,'support')):[],
         originalUtterance: orig,
         improvedExecutiveVersion: imp,
         directiveVersion: rw?.directiveVersion ? assertCleanText(rw.directiveVersion, 'rewrite_directive') : null,
@@ -816,6 +818,8 @@ export function validateAndNormalizeCoachReport(report, {
     }
     drill.targetDurationSec=Math.max(20,Math.min(40,drill.targetDurationSec||30));
   }
-  cleaned.quality=auditCoachReportQuality(cleaned,{transcriptText,durationMs});
-  return cleaned;
+  const finalReport = safeForDelivery(cleaned);
+  if (FORBIDDEN_LEAK_RE.test(JSON.stringify(finalReport))) throw Error('forbidden_prompt_or_secret_leak_in_report');
+  finalReport.quality = auditCoachReportQuality(finalReport, { transcriptText, durationMs });
+  return finalReport;
 }

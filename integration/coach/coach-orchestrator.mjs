@@ -86,7 +86,7 @@ export const TERRA_REPORT_JSON_SCHEMA = {
             type: 'object',
             additionalProperties: false,
             required: [
-              'turnId', 'timestampMs',
+              'turnId', 'timestampMs', 'supportQuotes',
               'originalUtterance',
               'improvedExecutiveVersion',
               'directiveVersion',
@@ -99,7 +99,7 @@ export const TERRA_REPORT_JSON_SCHEMA = {
               'rationale'
             ],
             properties: {
-              turnId: {type:'string'}, timestampMs: { type: ['integer', 'null'] },
+              turnId: {type:'string'}, supportQuotes:{type:'array',items:{type:'string'}}, timestampMs: { type: ['integer', 'null'] },
               originalUtterance: { type: 'string' },
               improvedExecutiveVersion: { type: 'string' },
               directiveVersion: { type: 'string' },
@@ -190,7 +190,7 @@ export const TERRA_REPORT_JSON_SCHEMA = {
         ownersAssigned: { type: 'boolean' },
         deadlinesSpecified: { type: 'boolean' },
         openDecisions: { type: 'array', items: { type: 'string' } },
-        estimatedWasteMinutes: { type: 'number' },
+        estimatedWasteMinutes: { type: ['number','null'],minimum:0 },
         blufLatencyAvgSec: { type: 'number' },
         timeSavingTip: { type: 'string' }
       }
@@ -263,11 +263,11 @@ Return STRICT JSON matching the schema with keys:
   }
 - englishCoach: { items: [{ originalUtterance (EXACT verbatim English phrase spoken by ${userSpeaker}; empty array if no English spoken), correctedVersion, professionalVersion, executiveVersion, errorExplanation (identify PL->EN calques, tense/collocation issues, NEVER penalize Polish accent unless intelligibility breaks), grammarRule, additionalExamples (1-2 short examples), drillExercise, asrSuspect (true ONLY if awkward wording is likely an ASR transcription glitch rather than speaker error) }] }
 - polishCoach: { status: "evaluated", overallScore (1.0-5.0 step 0.5), dictionScore: null, clarityScore (1.0-5.0 step 0.5), corpSpeakCount, observations (array of rhetorical/stylistic/hedging findings in Polish — NEVER rate ASR transcription typos as diction errors!), rewrites: [{ timestampMs, originalUtterance (EXACT verbatim Polish quote from ${userSpeaker}), conciseVersion, executiveVersion, category ("skladnia"|"korpokalka"|"powtorzenie"|"precyzja"), rationale }] }
-- meetingPerformanceCoach: { overallScore (1.0-5.0 step 0.5), goalAchieved (bool), ownersAssigned (bool), deadlinesSpecified (bool), openDecisions (array of 0-4 unclosed decisions in Polish), estimatedWasteMinutes (realistic integer minutes recoverable from digressions/repeats/late BLUF, 0 only if zero digressions), blufLatencyAvgSec (estimated average seconds before main point/recommendation), timeSavingTip (concrete Polish sentence explaining how to shorten this meeting by X min) }
+- meetingPerformanceCoach: { overallScore (1.0-5.0 step 0.5), goalAchieved (bool), ownersAssigned (bool), deadlinesSpecified (bool), openDecisions (array of 0-4 unclosed decisions in Polish), estimatedWasteMinutes (realistic integer minutes recoverable from digressions/repeats/late BLUF, null without evidence, zero if none), blufLatencyAvgSec (estimated average seconds before main point/recommendation), timeSavingTip (concrete Polish sentence explaining how to shorten this meeting by X min) }
 - postMeetingSummary: { topImprovements (array of 3 in Polish), topActions (array of 3 actionable steps in Polish), nextDayDrill (1 concrete 5-min exercise in Polish), drillSpec: { title, passCriteria (measurable targets e.g. "czas <= 30 s, tempo 135-155 WPM, min. 2 pauzy >= 600 ms"), targetDurationSec (integer 20-90), referenceExcerpt (target script to speak aloud) } }
 
 Assess transcript content only. Never infer sound, heard stress or physiology.
-Use zero-based turnId t0, t1 etc. counting all source turns. For the strongest objection identify the exact reply and only the observed next turn. No causal claims. Missing evidence means null score. No generic praise.
+For each rewrite, supply supportQuotes with up to three short verbatim excerpts by the same speaker directly supporting this recommendation, or [] when absent. Explain the business consequence, preserve conditional language. Use zero-based turnId t0, t1 etc. counting all source turns. For the strongest objection identify the exact reply and only the observed next turn. No causal claims. Missing evidence means null score. No generic praise.
 All rewrites: max 18 words per sentence. Preserve conditions, uncertainty, commitments, dates, currency, negation and numbers exactly. Mark a natural pause | and **one focus word**. Do not invent examples as evidence. Flag doubtful ASR. Select one mechanism as a hypothesis and one five minute drill on the quoted sentence.
 Rules: NEVER invent quotes not present verbatim in SOURCE_TEXT; preserve all numbers/dates; NEVER output medical diagnoses; do not expose personal or client names.`;
 }
@@ -282,7 +282,7 @@ export function buildHybridAstraInstruction({ userSpeaker = 'Speaker 1', vadMetr
   return `Act as an experienced 1-on-1 Voice, Resonance & Executive Presence Coach listening carefully to "${userSpeaker}". Focus ONLY on vocal delivery, chest resonance vs vocal tension/tightness, breathing support, articulation, pace stability under objection/pressure, pauses, intonation, monotony vs modulation, audible filler words ("yyy", "eee", "no", word repeats), and energy at sentence endings.${dspHint}
 Return STRICT JSON with key:
 - voiceCoach: {
-    status: "evaluated",
+    status: "evaluated" or "not_evaluated",
     objectiveMeasurements: { fillerWordCount (integer count of audible filler words/hesitations heard in audio) },
     subjectiveObservations: {
       dictionScore (1.0-5.0),
@@ -298,7 +298,7 @@ Return STRICT JSON with key:
         targetCue (short verbal anchor before speaking)
       }] (at most 2 top fixes; for a hard or breathy attack or jaw/larynx tension prefer jaw and larynx release drills),
       phonationOnset: { dominant ("soft" | "hard" | "breathy"), examples: [{ time ("MM:SS"), type ("soft" | "hard" | "breathy") }] (0-5 phrase starts) },
-      notes (array of 3-5 concrete Polish observations formatted strictly as "MM:SS–MM:SS – observation" relative to this clip)
+      notes (array of 0-5 concrete Polish observations formatted strictly as "MM:SS–MM:SS – observation" relative to this clip)
     }
   }
 Include strengthTimeMs in local clip time, or null without evidence. Use natural relaxed delivery. Describe audible signals only. Physical causes are unverified hypotheses. Return not_evaluated and null scores on noisy clips. Include events with local startMs/endMs and supplied turnId only for clear logical_stress (word and expectedWord), ending_swallowing, nasal_endings, sibilant_series_merge or consonant_cluster_reduction. Mark ASR uncertainty, never penalize a national accent. Use [] without proof.
@@ -529,7 +529,7 @@ export class CoachOrchestrator {
     cloudAiAuthorized = false,
     allowNotionSync = false,
     audioFilePath = null,
-    spanMappings = null, sourceDurationMs = null,
+    spanMappings = null, sourceDurationMs = null, sourceIntervals = [],
     transcriptText = '',
     userSpeaker = 'Iwo',
     language = 'pl',
@@ -619,13 +619,13 @@ export class CoachOrchestrator {
 
     const effectiveMode = !audioMeta ? (mode === 'pdf_only' ? 'pdf_only' : 'text_only') : mode;
     const durationMs = audioMeta?.durationMs || 0;
-    sourceDurationMs ||= spanMappings?.length ? 0 : durationMs;
-    const windows = timeline(speakerTurns,userSpeaker,sourceDurationMs).filter(t=>t.mine && t.startMs!=null && t.endMs>t.startMs).flatMap(t=>{
+    sourceDurationMs = spanMappings?.length ? (sourceDurationMs || 0) : durationMs || sourceDurationMs || 0;
+    const windows = timeline(speakerTurns,userSpeaker,sourceDurationMs,sourceIntervals).filter(t=>t.mine && t.startMs!=null && t.endMs>t.startMs).flatMap(t=>{
       const sp=spanMappings?.find(s=>s.originalStartMs<=t.startMs && t.startMs<s.originalEndMs);
       if(spanMappings?.length && !sp) return [];
       const offset=sp ? sp.slicedStartMs-sp.originalStartMs : 0;
       const localStartMs=t.startMs+offset, localEndMs=Math.min(t.endMs+offset,sp?.slicedEndMs??durationMs);
-      return localEndMs>localStartMs ? [{turnId:t.turnId,text:t.text,localStartMs,localEndMs}] : [];
+      return localEndMs>localStartMs ? [{turnId:t.turnId,text:t.text,localStartMs,localEndMs,sourceStartMs:t.startMs,sourceEndMs:t.endMs}] : [];
     });
     const clips = audioMeta && durationMs > 0
       ? splitAudioIntoClips({ durationMs, pauseRangesMs: vad?.pauseRangesMs || [] })
@@ -660,13 +660,14 @@ export class CoachOrchestrator {
       config: this.budgetGuard.config,
       modelId: effectiveMode === 'text_only' || effectiveMode === 'pdf_only' ? textModelId : audioModelId,
       audioMinutes: effectiveMode === 'text_only' || effectiveMode === 'pdf_only' ? 0 : audioMinutesTotal,
-      vadSpeechRatio: vad?.speechRatio ?? undefined,
+      vadSpeechRatio: 1,
       textInputTokens: Math.max(300, Math.round(transcriptText.length / 4)),
       expectedOutputTokens: 2000,
       mode: executionMode
     });
 
     const isPaidCloud = activeProvider.providerName !== 'mock_offline';
+    if(!isPaidCloud) Object.assign(est,{selectedUsd:0,selectedMicros:0,basis:'offline'});
     let reservationId = null;
     let terraReservationId = null;
     if (isPaidCloud && isHybridAudioAndText) {
@@ -704,7 +705,7 @@ export class CoachOrchestrator {
         isPoc
       });
       if (!astraResv.allowed) {
-        this.budgetGuard.settle({ reservationId: terraReservationId, failed: true, errorCode: astraResv.reason });
+        this.budgetGuard.settle({ reservationId: terraReservationId, failed: true, errorCode: "cancelled_before_send" });
         this._saveJobState(jobId, { status: 'paused', reason: astraResv.reason, profileId });
         return {
           status: astraResv.reason === 'paused_live_reserve' ? 'paused_live_reserve' : 'blocked_budget',
@@ -716,6 +717,9 @@ export class CoachOrchestrator {
         };
       }
       reservationId = astraResv.reservationId;
+      est.selectedMicros=terraResv.estimate.micros+astraResv.estimate.micros;
+      est.selectedUsd=est.selectedMicros/1e6;
+      est.basis='reserved_both_models';
     } else if (isPaidCloud) {
       const resv = this.budgetGuard.reserve({
         meetingId,
@@ -739,27 +743,32 @@ export class CoachOrchestrator {
         };
       }
       reservationId = resv.reservationId;
+      est.selectedUsd=resv.reservedUsd;
+      est.selectedMicros=resv.estimate.micros;
+      est.basis='reserved';
     }
-
-    checkCancel();
 
     // Stage 12-13: Analysis + Anti-Hallucination Validation
     let aiResult;
     let terraUsage = null;
+    let sentAudio=false, sentText=false;
     try {
+      checkCancel();
       if (isPaidCloud && isHybridAudioAndText) {
         const continuityHint = this._loadPreviousCoachContext(profileId);
+        sentText=true;
         const terraOut = await this.provider.analyze({
           transcriptText,
           instruction: buildHybridTerraInstruction({ userSpeaker, language, continuityHint }),
           responseSchema: TERRA_REPORT_JSON_SCHEMA
         });
         terraUsage = terraOut?.usage || null;
-        this.budgetGuard.settle({ reservationId: terraReservationId, usage: terraUsage, failed: false, reportId: `${meetingId}-terra`  });
+        this.budgetGuard.settle({ reservationId: terraReservationId, usage: terraUsage, failed: false, reportId: `${meetingId}-terra` });
         terraReservationId = null;
 
         checkCancel();
         measureCandidates(windows,pcmObj,terraOut.rawReport,this._baseline(profileId));
+        sentAudio=true;
         const astraOut = await this.audioProvider.analyzeAudioClip({
           filePath: audioMeta.filePath,
           transcriptText: transcriptText.slice(0, 12000),
@@ -821,16 +830,20 @@ export class CoachOrchestrator {
         });
       } else if (effectiveMode === 'text_only' || effectiveMode === 'pdf_only') {
         const continuityHint = this._loadPreviousCoachContext(profileId);
+        sentText=true;
         aiResult = await activeProvider.analyze({
           transcriptText,
           instruction: buildHybridTerraInstruction({ userSpeaker, language, continuityHint }),
           responseSchema: TERRA_REPORT_JSON_SCHEMA
         });
       } else {
+        sentAudio=true;
         aiResult = await activeProvider.analyzeAudioClip({
           filePath: audioMeta.filePath,
           transcriptText,
-          mode: executionMode
+          mode: executionMode,
+          responseSchema:AUDIO_SCHEMA,
+          instruction:buildHybridAstraInstruction({userSpeaker,vadMetrics:vad?.objectiveMetrics})
         });
         if (aiResult?.queued) {
           const queuedState = {
@@ -876,7 +889,7 @@ export class CoachOrchestrator {
           reservationId: terraReservationId,
           failed: true,
           httpStatus: err?.httpStatus ?? null,
-          errorCode: err?.errorCode ?? err?.message
+          errorCode: !sentText ? "cancelled_before_send" : err?.errorCode ?? err?.message
         });
       }
       if (reservationId) {
@@ -884,13 +897,18 @@ export class CoachOrchestrator {
           reservationId,
           failed: true,
           httpStatus: err?.httpStatus ?? null,
-          errorCode: err?.errorCode ?? err?.message
+          errorCode: !(isHybridAudioAndText?sentAudio:sentAudio||sentText) ? "cancelled_before_send" : err?.errorCode ?? err?.message
         });
       }
       this._saveJobState(jobId, { status: 'failed', errorCode: err?.message, profileId });
       throw err;
     }
 
+    // Reconcile consumed requests even if subsequent report validation rejects model output.
+    if(reservationId){
+      this.budgetGuard.settle({reservationId,usage:aiResult?.usage||null,failed:false,reportId:meetingId});
+      reservationId=null;
+    }
     const turnsForWpm = transcriptText ? extractSpeakerTurnSpans(transcriptText) : [];
     const speakerWantedLower = String(userSpeaker || '').trim().toLowerCase();
     const userTurnsForWpm = turnsForWpm.filter(t => !speakerWantedLower || String(t.speaker || '').trim().toLowerCase() === speakerWantedLower);
@@ -975,14 +993,6 @@ export class CoachOrchestrator {
     validatedReport.analysisProvider = aiResult?.provider || activeProvider.providerName || null;
     validatedReport.analysisModelId = typeof aiResult?.modelId === 'string' ? aiResult.modelId : null;
 
-    if (reservationId) {
-      this.budgetGuard.settle({
-        reservationId,
-        usage: aiResult?.usage || null,
-        failed: false,
-        reportId: validatedReport.reportId
-      });
-    }
 
     // Stage 14: Encrypted Storage
     const vaultPath = this.vault.saveEncryptedRecord({
@@ -1091,6 +1101,7 @@ export class CoachOrchestrator {
       return { status: 'queued_batch', jobId, batchId: st.batchId, batchStatus: fetched?.status || st.batchStatus };
     }
 
+    if(st.reservationId) this.budgetGuard.settle({reservationId:st.reservationId,usage:fetched.usage||null,failed:false,reportId:st.meetingId});
     const combinedRaw = mergeAudio(st.terraRawReport || fetched.rawReport,fetched.rawReport?.voiceCoach,st.spanMappings,st.windows||[],st.vadMetrics,st.durationMs);
     const validatedReport = buildLocalCoachDraft({
       meetingId: st.meetingId,
@@ -1109,14 +1120,6 @@ export class CoachOrchestrator {
     validatedReport.analysisProvider = fetched?.provider || null;
     validatedReport.analysisModelId = typeof fetched?.modelId === 'string' ? fetched.modelId : null;
 
-    if (st.reservationId) {
-      this.budgetGuard.settle({
-        reservationId: st.reservationId,
-        usage: fetched.usage || null,
-        failed: false,
-        reportId: validatedReport.reportId
-      });
-    }
 
     const vaultPath = this.vault.saveEncryptedRecord({
       profileId: st.profileId,

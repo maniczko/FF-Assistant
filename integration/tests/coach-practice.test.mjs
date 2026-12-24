@@ -65,3 +65,11 @@ test('wallet charges observed overage and combines outstanding holds within a me
   const paid=guard.settle({reservationId:a.reservationId,usage:{input_tokens:100000,output_tokens:6000}});
   assert.ok(paid.chargedUsd>1);
 });
+
+test('a reservation rejected before submission is refunded without reporting usage',()=>{
+  const config=readCoachBudgetConfig('config/coach-budget-2026-12-13.json',{today:'2026-12-24'});
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'coach-before-'));
+  const guard=new CoachBudgetGuard({config,ledgerPath:path.join(dir,'budget.json'),nowFn:()=>new Date('2026-12-24')});
+  const hold=guard.reserve({meetingId:'unsent',mode:'sync'});
+  assert.equal(guard.settle({reservationId:hold.reservationId,failed:true,errorCode:'cancelled_before_send'}).chargedUsd,0);
+});

@@ -64,3 +64,22 @@ test('Astra maps speech onsets and verified words to source and rejects ASR unce
   assert.equal(r.voiceCoach.subjectiveObservations.phonationOnset.examples[0].time,'01:05');
   assert.equal(AUDIO_SCHEMA.additionalProperties,false);
 });
+
+test('unverified ASR cannot become a grammar drill and identical turns need an id',()=>{
+  const text='Alpha 00:01: We will present the plan.\nAlpha 00:09: We will present the plan.';
+  const quote='We will present the plan.';
+  const r=build({...options,transcriptText:text,mode:'text_only',rawAiReport:{executiveCoach:{rewrites:[{originalUtterance:quote,improvedExecutiveVersion:quote}]}}});
+  assert.equal(r.executiveCoach.rewrites.length,0);
+  const x=build({...options,transcriptText:text.split('\n')[0],mode:'text_only',rawAiReport:{englishCoach:{items:[{originalUtterance:quote,asrSuspect:true}]}}});
+  assert.equal(x.englishCoach.items.length,0);
+  assert.equal(x.englishCoach.uncertain[0].asrSuspect,true);
+});
+test('FF-245 partial coverage, missing baseline, empty praise and out-of-scope supporting quote',()=>{
+  const x=structuredClone(raw);
+  x.executiveCoach.rewrites[0].supportQuotes=['Co obejmuje test?','20 PLN za test'];
+  const r=build({...options,acousticMetrics:metrics,rawAiReport:{...x,voiceCoach:{subjectiveObservations:{...voice.subjectiveObservations,strengthToKeep:'Bardzo dobrze Ci poszło.'}}}});
+  assert.equal(r.lesson.strengthToKeep,null);
+  assert.deepEqual(r.executiveCoach.rewrites[0].supportQuotes,['20 PLN za test']);
+  r.evidence.notes={anchored:18,total:20};
+  assert.ok(auditCoachReportQuality(r).violations.includes('evidence:coverage_notes'));
+});

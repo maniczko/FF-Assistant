@@ -1085,7 +1085,7 @@ export function createCoachApiHandler({
       const {key,cards}=blindCards(args.samples);
       const recordId=randomUUID();
       vault.saveEncryptedRecord({profileId,kind:'blind_key',recordId,payload:{key,ai:args.samples.map(x=>x.scores??{})}});
-      return {ok:true,recordId,cards};
+      return {ok:true,recordId,cards,index:{recordId,order:Object.fromEntries(Object.entries(key).map(([code,x])=>[code,{sample:x.index+1,deck:x.rater==='a'?1:2}]))}};
     }
     if(action==='evaluate_blind_cards'){
       const entry=vault.readEncryptedRecord({profileId,kind:'blind_key',recordId:args.recordId});
@@ -1130,8 +1130,8 @@ export function createCoachApiHandler({
       const selected=baseRec?.report?.lesson?.moments?.find(m=>m.turnId===args.turnId);
       const practice=takeMetrics(practiceVad,args.transcriptText||'');
       const pairKey=JSON.stringify([profileId,wantedId,args.turnId||null]);
-      if(args.newPair===true && practice.status==='measured') practicePairs.set(pairKey,{take:practice,path:targetPath});
-      const saved=practicePairs.get(pairKey);
+      if(args.newPair===true && practice.status==='measured' && practice.durationSec>=20 && practice.durationSec<=40) practicePairs.set(pairKey,{take:practice,path:targetPath});
+      const saved=args.usePracticeA===true || args.newPair===true ? practicePairs.get(pairKey) : null;
       const baselineMetrics=saved?.take ?? selected?.metrics ?? null;
       const matched=compareTakes(baselineMetrics,practice,{sameContent:args.sameContent===true && saved?.path!==targetPath,sameSetup:args.sameSetup});
       const comparison={deltas:{},improvements:[],watchouts:[]};
@@ -1293,6 +1293,7 @@ export function createCoachApiHandler({
           audioFilePath,
           spanMappings,
           sourceDurationMs, transcriptText: detail.transcriptText,
+          sourceIntervals:detail.sentences.map(s=>({startMs:Math.round(s.start_time*1000),endMs:Math.round(s.end_time*1000),speaker:s.speaker_name})),
           userSpeaker: selectedSpeaker,
           language: args.language === 'en' ? 'en' : 'pl',
           mode: audioFilePath ? 'audio_plus_transcript' : 'text_only',
