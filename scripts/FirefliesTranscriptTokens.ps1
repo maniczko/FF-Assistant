@@ -128,6 +128,18 @@ function Get-FfTranscriptTokens {
         if ($scrollers.Count -eq 0) {
             $scrollers = @($panel.FindAll($scope::Descendants, $script:FfTokScrollCond))
         }
+        # Ignore accessibility live-region scrollers (e.g. Fireflies 2.1.2 StatusBar screen-reader-announcer)
+        # that otherwise hijack $root on short meetings before the real transcript list overflows.
+        if ($scrollers.Count -gt 0) {
+            $statusCt = $script:FfTokCT::StatusBar
+            $scrollers = @($scrollers | Where-Object {
+                try {
+                    if ($_.Current.ControlType -eq $statusCt) { return $false }
+                    if ([string]$_.Current.ClassName -like '*screen-reader-announcer*') { return $false }
+                    return $true
+                } catch { return $false }
+            })
+        }
         if ($scrollers.Count -eq 1) { $root = $scrollers[0]; $rootKind = 'scroll' }
         elseif ($scrollers.Count -gt 1) {
             $visScrollers = @($scrollers | Where-Object { try { -not [bool]$_.Current.IsOffscreen } catch { $false } })

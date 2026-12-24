@@ -395,7 +395,9 @@ test('Stage 1 capture latency optimizations preserve fail-closed safety and clea
   const openScript = read('scripts/Open-FirefliesLiveSurface.ps1');
   assert.match(common, /ShowWindowAsync\(IntPtr h, int nCmdShow\)/);
   assert.doesNotMatch(openScript, /Type:\\FfCollapseWin32|FfMinWin32|Add-Type/);
-  assert.match(openScript, /\[FfUiaCollapseWin32\]::ShowWindowAsync\(\$hwnd,\s*6\)/);
+  assert.match(openScript, /\[FfUiaCollapseWin32\]::SetWindowPos\(\$hwnd,\s*\[IntPtr\]::new\(1\)/);
+  assert.match(tokens, /ControlType -eq \$statusCt/);
+  assert.match(tokens, /screen-reader-announcer/);
   const obsFn = common.slice(common.indexOf('function Get-FfObservation'), common.indexOf('function Test-FfSameState'));
   assert.ok(
     obsFn.indexOf('Test-FfDockedOpenFirefliesPill -Window $window') < obsFn.indexOf('Find-FfSurfaceNamedFallback -Window $window'),
@@ -407,12 +409,12 @@ test('Stage 1 capture latency optimizations preserve fail-closed safety and clea
   assert.match(worker, /obs:live_panel_closed,dock=open_fireflies\*[\s\S]{0,80}Get-FfDiagMeta/);
 });
 
-test('Stage 2 prototypes (tail walk & bg z-order) stay opt-in behind flags and window probe leaks no text', () => {
+test('Stage 2 prototypes (tail walk & bg z-order) stay safe and window probe leaks no text', () => {
   const openScript = read('scripts/Open-FirefliesLiveSurface.ps1');
   const probeScript = read('scripts/Test-FirefliesWindowStates.ps1');
   assert.match(tokens, /\$env:FF_CAPTURE_TAIL_WALK -eq '1'/);
   assert.match(tokens, /if \(-not \$usedTailWalk\)/);
-  assert.match(openScript, /\$env:FF_CAPTURE_BG_ZORDER -eq '1'/);
+  assert.match(openScript, /\$env:FF_CAPTURE_MINIMIZE_LEGACY -eq '1'/);
   assert.match(common, /SetWindowPos\(IntPtr h, IntPtr hAfter/);
   assert.doesNotMatch(probeScript, /Write-Output[\s\S]{0,80}\.tokens\b|Write-Host/);
   assert.match(probeScript, /hypothesisC_scrollHierarchy/);

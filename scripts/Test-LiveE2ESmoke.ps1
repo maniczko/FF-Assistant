@@ -99,8 +99,13 @@ try {
     $totalRounds = [Math]::Max(1, [Math]::Min(50, $Rounds))
     foreach ($round in 1..$totalRounds) {
         Start-Sleep -Milliseconds ([Math]::Max(200, $IntervalMs))
-        $hintBtn = Find-FfBtn $ffWin '^Podpowied'
-        if ($null -eq $hintBtn) { Write-Output "S${round}_HINT=FAIL(missing_button)"; $failed = $true; break }
+        $hintBtn = $null
+        for ($w = 0; $w -lt 24; $w++) {
+            $cand = Find-FfBtn $ffWin '^Podpowied'
+            if ($null -ne $cand -and $cand.Current.IsEnabled) { $hintBtn = $cand; break }
+            Start-Sleep -Milliseconds 500
+        }
+        if ($null -eq $hintBtn) { Write-Output "S${round}_HINT=FAIL(button_disabled_or_missing)"; $failed = $true; break }
         $sw = [Diagnostics.Stopwatch]::StartNew()
         $hintBtn.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
         $card = $null
