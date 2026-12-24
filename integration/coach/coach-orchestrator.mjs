@@ -13,6 +13,7 @@ import { splitAudioIntoClips, MockOfflineProvider } from './speech-analysis-prov
 import { preEstimateCoachCost } from './coach-budget-guard.mjs';
 import { buildLocalCoachDraft, extractSpeakerTurnSpans } from './coach-report-engine.mjs';
 import { AUDIO_SCHEMA, mergeAudio } from './audio-evidence.mjs';
+import {alignWordTimes,audioPlan,clipWav,contextForClip,enrichReview,measureTurns} from './audio-review.mjs';
 import { timeline } from './coach-evidence.mjs';
 import { analyzeEnglishPronunciationLocal, assessWithAzureSpeech } from './pronunciation-engine.mjs';
 
@@ -279,7 +280,7 @@ export function buildHybridAstraInstruction({ userSpeaker = 'Speaker 1', vadMetr
   const dspHint = vadMetrics
     ? `\nObjective DSP telemetry for this clip (use only as factual grounding, zero medical diagnoses): avgPause=${vadMetrics.avgPauseMs}ms, shortHesitations=${vadMetrics.hesitationCount ?? 0}, rhetoricalPauses=${vadMetrics.rhetoricalCount ?? 0}, longestBreathRun=${((vadMetrics.maxBreathRunMs || 0) / 1000).toFixed(1)}s, sentenceEndVolumeDrops=${vadMetrics.endingFadeCount ?? 0}, terminalUptalk=${vadMetrics.endingUptalkCount ?? 0}, pitchStdDev=${vadMetrics.pitchStdDevHz ?? 'n/a'}Hz, pitchStabilityPct=${vadMetrics.pitchStabilityPct ?? 'n/a'}%, spectralCentroidHz=${vadMetrics.spectralCentroidHz ?? 'n/a'}, warmthLowBandRatio=${vadMetrics.warmthLowBandRatio ?? 'n/a'}, paceSpreadPct=${vadMetrics.paceVariabilityPct ?? 'n/a'}%, paceSpikes=${vadMetrics.paceSpikeCount ?? 0}.${vadMetrics.phonation ? ` Phonation estimate: dominantOnset=${vadMetrics.phonation.dominantOnset ?? 'n/a'} (soft=${vadMetrics.phonation.counts.soft}, hard=${vadMetrics.phonation.counts.hard}, breathy=${vadMetrics.phonation.counts.breathy}), hnrDb=${vadMetrics.phonation.hnrDbMedian ?? 'n/a'}.` : ''}${qualityWarn}`
     : '';
-  return `Act as an experienced 1-on-1 Voice, Resonance & Executive Presence Coach listening carefully to "${userSpeaker}". Focus ONLY on vocal delivery, chest resonance vs vocal tension/tightness, breathing support, articulation, pace stability under objection/pressure, pauses, intonation, monotony vs modulation, audible filler words ("yyy", "eee", "no", word repeats), and energy at sentence endings.${dspHint}
+  return `Act as an experienced 1-on-1 Voice, Resonance & Executive Presence Coach listening carefully to "${userSpeaker}". Focus ONLY on vocal delivery, audible resonance, audible breaths, articulation, pace stability under objection/pressure, pauses, intonation, monotony vs modulation, audible filler words ("yyy", "eee", "no", word repeats), and energy at sentence endings.${dspHint}
 Return STRICT JSON with key:
 - voiceCoach: {
     status: "evaluated" or "not_evaluated",
@@ -301,7 +302,7 @@ Return STRICT JSON with key:
       notes (array of 0-5 concrete Polish observations formatted strictly as "MM:SS–MM:SS – observation" relative to this clip)
     }
   }
-Include strengthTimeMs in local clip time, or null without evidence. Use natural relaxed delivery. Describe audible signals only. Physical causes are unverified hypotheses. Return not_evaluated and null scores on noisy clips. Include events with local startMs/endMs and supplied turnId only for clear logical_stress (word and expectedWord), ending_swallowing, nasal_endings, sibilant_series_merge or consonant_cluster_reduction. Mark ASR uncertainty, never penalize a national accent. Use [] without proof.
+Include strengthTimeMs in local clip time, or null without evidence. Use natural relaxed delivery. Describe audible signals only. Physical causes are unverified hypotheses. Return not_evaluated and null scores on noisy clips. Include events with local startMs/endMs for clearly audible evidence, following the clip instructions. Mark ASR uncertainty, never penalize a national accent. Use [] without proof.
 Rules: NEVER recommend speaking lower, lowering the pitch or register, a "deeper" voice to sound more serious or authoritative, or pressing/forcing the larynx; work within the speaker's natural range. Zero medical diagnoses.`;
 }
 
@@ -531,10 +532,10 @@ export class CoachOrchestrator {
     audioFilePath = null,
     spanMappings = null, sourceDurationMs = null, sourceIntervals = [],
     transcriptText = '',
-    userSpeaker = 'Iwo',
+    userSpeaker = null,
     language = 'pl',
     mode = 'audio_plus_transcript',
-    executionMode = 'batch',
+    executionMode = 'batch', deepReview = false, wordTimes = null,
     isPoc = false,
     retentionDays = 7,
     signal = null
@@ -587,6 +588,7 @@ export class CoachOrchestrator {
     // to the selected person unless a speaker-specific slice was supplied.
     const speakerTurns = extractSpeakerTurnSpans(transcriptText);
     const identifiedSpeakers = new Set(speakerTurns.map(t => String(t.speaker || '').trim().toLowerCase()).filter(Boolean));
+    if(!userSpeaker)userSpeaker=identifiedSpeakers.size===1?speakerTurns.find(t=>t.speaker).speaker:'Iwo';
     if (audioFilePath && mode !== 'text_only' && mode !== 'pdf_only'
       && identifiedSpeakers.size > 1 && !(Array.isArray(spanMappings) && spanMappings.length > 0)) {
       this._saveJobState(jobId, { status: 'blocked_speaker_isolation', profileId });
@@ -618,28 +620,48 @@ export class CoachOrchestrator {
     }
 
     const effectiveMode = !audioMeta ? (mode === 'pdf_only' ? 'pdf_only' : 'text_only') : mode;
-    const durationMs = audioMeta?.durationMs || 0;
+    const durationMs = pcmObj?.samples?.length ? Math.round(pcmObj.samples.length*1000/pcmObj.sampleRateHz) : audioMeta?.durationMs || 0;
     sourceDurationMs = spanMappings?.length ? (sourceDurationMs || 0) : durationMs || sourceDurationMs || 0;
-    const windows = timeline(speakerTurns,userSpeaker,sourceDurationMs,sourceIntervals).filter(t=>t.mine && t.startMs!=null && t.endMs>t.startMs).flatMap(t=>{
+    const allTurns=timeline(speakerTurns,userSpeaker,sourceDurationMs,sourceIntervals);
+    if(audioMeta && identifiedSpeakers.size && !allTurns.some(t=>t.mine)){
+      return {status:'blocked_speaker_isolation',reason:'speaker_selection_invalid',profileId,jobId,meetingId};
+    }
+    const windows = allTurns.filter(t=>t.mine && t.startMs!=null && t.endMs>t.startMs).flatMap(t=>{
       const sp=spanMappings?.find(s=>s.originalStartMs<=t.startMs && t.startMs<s.originalEndMs);
       if(spanMappings?.length && !sp) return [];
       const offset=sp ? sp.slicedStartMs-sp.originalStartMs : 0;
       const localStartMs=t.startMs+offset, localEndMs=Math.min(t.endMs+offset,sp?.slicedEndMs??durationMs);
       return localEndMs>localStartMs ? [{turnId:t.turnId,text:t.text,localStartMs,localEndMs,sourceStartMs:t.startMs,sourceEndMs:t.endMs}] : [];
     });
-    const clips = audioMeta && durationMs > 0
+    if(audioMeta && wordTimes?.length)alignWordTimes(windows,wordTimes);
+    const canPlan=audioMeta && typeof (this.audioProvider||this.provider)?.analyzeAudioPlan==='function';
+    const plan=canPlan ? audioPlan(durationMs,vad?.pauseRangesMs||[],windows,deepReview===true,pcmObj?.sampleRateHz||16000) : null;
+    if(plan && !pcmObj?.samples?.length && (plan.length>1||!['mp3','m4a','ogg','webm'].includes(audioMeta.format)))
+      throw Error('audio_decode_required');
+    const clips=plan?.filter(c=>c.kind==='overview') || (audioMeta && durationMs > 0
       ? splitAudioIntoClips({ durationMs, pauseRangesMs: vad?.pauseRangesMs || [] })
-      : [{ clipIndex: 0, startMs: 0, endMs: durationMs, toOriginalMs: x => x }];
+      : [{ clipIndex: 0, startMs: 0, endMs: durationMs, toOriginalMs: x => x }]);
+    const sendAudio=async(provider)=>{
+      if(!plan)return provider.analyzeAudioClip({filePath:audioMeta.filePath,transcriptText:transcriptText.slice(0,12000),
+        mode:executionMode,responseSchema:AUDIO_SCHEMA,instruction:buildHybridAstraInstruction({userSpeaker,vadMetrics:vad?.objectiveMetrics})});
+      return provider.analyzeAudioPlan({plan,mode:executionMode,checkCancel,inputFor:clip=>{
+        const context=contextForClip(clip,windows,transcriptText,language);
+        return {filePath:audioMeta.filePath,bytes:pcmObj?clipWav(pcmObj,clip):null,transcriptText:context.transcriptText,
+          responseSchema:AUDIO_SCHEMA,instruction:buildHybridAstraInstruction({userSpeaker,vadMetrics:clips.length===1&&clip.kind==='overview'?vad?.objectiveMetrics:null})+context.hint};
+      }});
+    };
 
     const contentHash = crypto
       .createHash('sha256')
       .update(`${audioMeta?.contentSha256 || 'no-audio'}:${crypto.createHash('sha256').update(transcriptText).digest('hex')}`)
+      .update(JSON.stringify([profileId,userSpeaker,language,Boolean(deepReview),effectiveMode,windows.map(w=>w.words??null)]))
       .digest('hex');
 
     // Stage 10-11: Pre-Estimate & Budget Reservation
     const isHybridAudioAndText = (
       effectiveMode !== 'text_only'
       && effectiveMode !== 'pdf_only'
+      && Boolean(transcriptText.trim())
       && Boolean(this.audioProvider)
       && Boolean(this.provider)
       && this.provider.providerName !== 'mock_offline'
@@ -673,7 +695,7 @@ export class CoachOrchestrator {
     if (isPaidCloud && isHybridAudioAndText) {
       const terraResv = this.budgetGuard.reserve({
         meetingId,
-        contentHash: `${contentHash}:terra`,
+        contentHash: `${contentHash}:terra`, allowDuplicate:true,
         modelId: textModelId,
         audioMinutes: 0,
         textInputTokens: Math.max(400, Math.round(transcriptText.length / 4)),
@@ -699,7 +721,7 @@ export class CoachOrchestrator {
         contentHash: `${contentHash}:astra`,
         modelId: audioModelId,
         audioMinutes: audioMinutesTotal,
-        textInputTokens: Math.max(300, Math.round(Math.min(12000, transcriptText.length) / 4)),
+        audioPlan:plan, textInputTokens:plan?6200:Math.max(300, Math.round(Math.min(12000, transcriptText.length) / 4)),
         maxOutputTokens: 6000,
         mode: executionMode,
         isPoc
@@ -726,7 +748,7 @@ export class CoachOrchestrator {
         contentHash,
         modelId,
         audioMinutes: effectiveMode === 'text_only' || effectiveMode === 'pdf_only' ? 0 : audioMinutesTotal,
-        textInputTokens: Math.max(300, Math.round(transcriptText.length / 4)),
+        audioPlan:plan,textInputTokens:plan?6200:Math.max(300, Math.round(transcriptText.length / 4)),
         maxOutputTokens: audioMeta?6000:4500,
         mode: audioMeta?executionMode:'sync',
         isPoc
@@ -751,6 +773,7 @@ export class CoachOrchestrator {
     // Stage 12-13: Analysis + Anti-Hallucination Validation
     let aiResult;
     let terraUsage = null;
+    let audioReview=null;
     let sentAudio=false, sentText=false;
     try {
       checkCancel();
@@ -769,23 +792,17 @@ export class CoachOrchestrator {
         checkCancel();
         measureCandidates(windows,pcmObj,terraOut.rawReport,this._baseline(profileId));
         sentAudio=true;
-        const astraOut = await this.audioProvider.analyzeAudioClip({
-          filePath: audioMeta.filePath,
-          transcriptText: transcriptText.slice(0, 12000),
-          mode: executionMode,
-          responseSchema:AUDIO_SCHEMA,
-          instruction: buildHybridAstraInstruction({ userSpeaker, vadMetrics: vad?.objectiveMetrics || null })+
-            '\nLocal clip windows (turnId, startMs, endMs): '+JSON.stringify(windows.filter(w=>
-              terraOut.rawReport?.executiveCoach?.rewrites?.some(x=>x.turnId===w.turnId)).slice(0,12).map(w=>[w.turnId,w.localStartMs,w.localEndMs]))
-        });
+        if(deepReview||wordTimes?.length)measureTurns(windows,pcmObj,allTurns);
+        const astraOut = await sendAudio(this.audioProvider);
+        audioReview=astraOut;
         if (astraOut?.queued) {
           const queuedState = {
             status: 'queued_batch',
-            batchId: astraOut.batchId,
+            batchId: astraOut.batchId,plan:astraOut.plan,uploadedFileIds:astraOut.uploadedFileIds,sourceIntervals,
             batchStatus: astraOut.batchStatus || 'validating',
             inputFileId: astraOut.inputFileId || null,
             uploadedFileId: astraOut.uploadedFileId || null,
-            reservationId,
+            reservationId, deepReview,
             profileId,
             meetingId,
             title: title || meetingId,
@@ -838,17 +855,12 @@ export class CoachOrchestrator {
         });
       } else {
         sentAudio=true;
-        aiResult = await activeProvider.analyzeAudioClip({
-          filePath: audioMeta.filePath,
-          transcriptText,
-          mode: executionMode,
-          responseSchema:AUDIO_SCHEMA,
-          instruction:buildHybridAstraInstruction({userSpeaker,vadMetrics:vad?.objectiveMetrics})
-        });
+        audioReview = await sendAudio(activeProvider);
+        aiResult=audioReview.queued?audioReview:{...audioReview,rawReport:mergeAudio(null,audioReview.rawReport?.voiceCoach,spanMappings,windows,vad?.objectiveMetrics,durationMs)};
         if (aiResult?.queued) {
           const queuedState = {
             status: 'queued_batch',
-            batchId: aiResult.batchId,
+            batchId: aiResult.batchId,plan:aiResult.plan,uploadedFileIds:aiResult.uploadedFileIds,sourceIntervals,
             batchStatus: aiResult.batchStatus || 'validating',
             inputFileId: aiResult.inputFileId || null,
             uploadedFileId: aiResult.uploadedFileId || null,
@@ -895,8 +907,8 @@ export class CoachOrchestrator {
       if (reservationId) {
         this.budgetGuard.settle({
           reservationId,
-          failed: true,
-          httpStatus: err?.httpStatus ?? null,
+          failed: true,usage:err.partialUsage||aiResult?.usage||null,
+          httpStatus: err.partialAudio?null:err?.httpStatus ?? null,
           errorCode: !(isHybridAudioAndText?sentAudio:sentAudio||sentText) ? "cancelled_before_send" : err?.errorCode ?? err?.message
         });
       }
@@ -988,6 +1000,7 @@ export class CoachOrchestrator {
       aiProvider: aiResult?.provider || activeProvider?.providerName || null
     });
 
+    enrichReview(validatedReport,audioReview?.coverage,audioReview?.rawReport?.voiceCoach,windows,allTurns,spanMappings);
     validatedReport.language=language;
     this._getLatestVaultReport(profileId,validatedReport);
     validatedReport.analysisProvider = aiResult?.provider || activeProvider.providerName || null;
@@ -1086,7 +1099,7 @@ export class CoachOrchestrator {
     const fetched = await batchProvider.fetchBatchResult({
       batchId: st.batchId,
       inputFileId: st.inputFileId || null,
-      uploadedFileId: st.uploadedFileId || null
+      uploadedFileId: st.uploadedFileId || null, uploadedFileIds:st.uploadedFileIds||[],plan:st.plan
     });
 
     if (!fetched?.completed) {
@@ -1115,6 +1128,8 @@ export class CoachOrchestrator {
       hasAudio: true,
       previousReport: this._getLatestVaultReport(st.profileId)
     });
+    enrichReview(validatedReport,fetched.coverage,fetched.rawReport?.voiceCoach,st.windows||[],
+      timeline(extractSpeakerTurnSpans(st.transcriptText||''),st.userSpeaker,st.sourceDurationMs||st.durationMs,st.sourceIntervals||[]),st.spanMappings);
     validatedReport.language=st.language || "pl";
     this._getLatestVaultReport(st.profileId,validatedReport);
     validatedReport.analysisProvider = fetched?.provider || null;

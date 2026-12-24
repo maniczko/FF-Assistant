@@ -473,7 +473,7 @@ export class CoachBudgetGuard {
     maxOutputTokens = this.config.limits.maxOutputTokens,
     mode = this.config.defaults.executionMode,
     isPoc = false,
-    allowDuplicate = false
+    allowDuplicate = false, audioPlan = null
   } = {}) {
     const now = this.nowFn();
     validateCoachBudgetConfig(this.config, { today: utcDay(now) });
@@ -485,7 +485,13 @@ export class CoachBudgetGuard {
     if (!modelSpec) {
       return { allowed: false, reason: 'unpriced_coach_model' };
     }
-    if (Number(audioMinutes) > this.config.limits.maxAudioMinutesPerClip) {
+    const parts=audioPlan?.length ? audioPlan : null;
+    if (parts && (!Array.isArray(parts) || parts.some(p=>!Number.isInteger(p.limit)||p.limit<1||p.limit>modelSpec.maxOutputTokens||
+      !Number.isFinite(p.endMs-p.startMs)||p.endMs<=p.startMs||p.endMs-p.startMs>this.config.limits.maxAudioMinutesPerClip*60000))) {
+      return {allowed:false,reason:'invalid_audio_plan'};
+    }
+    if (parts) audioMinutes=parts.reduce((s,p)=>s+(p.endMs-p.startMs)/60000,0);
+    if (!parts && Number(audioMinutes) > this.config.limits.maxAudioMinutesPerClip) {
       return { allowed: false, reason: 'clip_exceeds_20m_limit' };
     }
     if (Number(maxOutputTokens) > modelSpec.maxOutputTokens) {
@@ -494,9 +500,9 @@ export class CoachBudgetGuard {
 
     const est = computeCoachCallUsd({
       modelSpec,
-      textInputTokens,
+      textInputTokens:parts?textInputTokens*parts.length:textInputTokens,
       audioMinutes,
-      outputTokens: maxOutputTokens,
+      outputTokens: parts?parts.reduce((s,p)=>s+p.limit,0):maxOutputTokens,
       mode
     });
     if (est.totalInputTokens > this.config.limits.maxInputTokens) {
@@ -513,6 +519,7 @@ export class CoachBudgetGuard {
       if (ledger.wallet.pausedReason) {
         return { allowed: false, reason: ledger.wallet.pausedReason, wallet: view };
       }
+      if(parts && dedupKey && Object.values(ledger.pending||{}).some(p=>p.dedupKey===dedupKey))return {allowed:false,reason:'analysis_in_progress'};
       if (dedupKey && !allowDuplicate && ledger.analyzedSignatures?.[dedupKey]) {
         return {
           allowed: false,

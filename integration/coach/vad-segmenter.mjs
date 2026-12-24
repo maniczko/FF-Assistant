@@ -183,6 +183,7 @@ export function readWavPcm16FromFile(filePath, declaredSampleRateHz = 16000) {
     const body = offset + 8;
     const next = body + sz + (sz % 2);
     if (id === 'fmt ' && body + 16 <= buf.length) {
+      if(buf.readUInt16LE(body)!==1 || buf.readUInt16LE(body+14)!==16)return null;
       channels = Math.max(1, buf.readUInt16LE(body + 2));
       sampleRateHz = Math.max(8000, buf.readUInt32LE(body + 4));
     } else if (id === 'data') {

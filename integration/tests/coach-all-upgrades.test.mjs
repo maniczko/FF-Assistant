@@ -672,7 +672,7 @@ test('FF-249: 13 MiB WAV uploads via /v1/files and OpenAI Batch API uses .jsonl 
     }
     if (u === 'https://api.openai.com/v1/files/file-out-249/content' && m === 'GET') {
       const line = JSON.stringify({
-        custom_id: 'c1',
+        custom_id: JSON.parse(uploadedJsonlBody.trim()).custom_id,
         response: {
           status_code: 200,
           body: {
@@ -737,7 +737,7 @@ test('FF-249: 13 MiB WAV uploads via /v1/files and OpenAI Batch API uses .jsonl 
   assert.deepEqual(batchCreatePayload, { input_file_id: 'file-batch-jsonl-1', endpoint: '/v1/responses', completion_window: '24h' });
   const jsonlObj = JSON.parse(uploadedJsonlBody.trim());
   assert.equal(jsonlObj.url, '/v1/responses');
-  assert.equal(jsonlObj.body.input[1].content[0].type, 'input_file');
+  assert.equal(jsonlObj.body.input[1].content[0].type, 'input_audio');
   assert.equal(jsonlObj.body.input[1].content[0].file_id, 'file-audio-13mb');
   assert.equal(deletedFileIds.length, 0, 'Queued batch must keep remote files until completion');
 

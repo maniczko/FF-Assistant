@@ -36,18 +36,25 @@ export function blindCards(samples) {
 }
 
 export function scoreBlind(key,decks,ai) {
+  if(!Array.isArray(decks)||decks.length!==2||decks.some(d=>!Array.isArray(d)||d.length!==ai.length))throw Error('blind_decks_incomplete');
   const rows=ai.map(model=>({model}));
+  let reviewed=true;
   const flags={wrongSpeaker:0,unsupportedAudio:0};
   for(const [i,deck] of decks.entries()) for(const card of deck) {
     const ref=key[card.code];
     if(!ref || ref.rater!==['a','b'][i] || !rows[ref.index] || rows[ref.index][ref.rater]) throw Error('blind_card_invalid');
     for(const k of Object.keys(flags)) if(card[k]===true) flags[k]++;
+    if(card.wrongSpeaker!==false||card.unsupportedAudio!==false)reviewed=false;
+    if(!card.scores||typeof card.scores!=='object')throw Error('blind_scores_missing');
     rows[ref.index][ref.rater]=card.scores;
   }
   const score=x=>Number.isFinite(x)&&Number.isInteger(2*x)&&x>=1&&x<=5?x:null;
-  return {flags,dimensions:Object.fromEntries(dimensions.map(k=>{
+  const comparison={flags,dimensions:Object.fromEntries(dimensions.map(k=>{
     const v=rows.map(({model,a,b})=>[score(model?.[k]),score(a?.[k]),score(b?.[k])]);
     return [k,{human:agreement(v.map(([,a,b])=>[a,b])),aiA:agreement(v.map(([x,a])=>[x,a])),
       aiB:agreement(v.map(([x,,b])=>[x,b])),aiMean:agreement(v.filter(t=>t.every(Number.isFinite)).map(([x,a,b])=>[x,(a+b)/2]))}];
   }))};
+  const voice=comparison.dimensions.voice.aiMean;
+  comparison.calibration={...voice,ready:reviewed&&voice.n>=20&&voice.n===rows.length&&!flags.wrongSpeaker&&!flags.unsupportedAudio};
+  return comparison;
 }

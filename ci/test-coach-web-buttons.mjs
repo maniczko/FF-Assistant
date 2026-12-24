@@ -362,6 +362,9 @@ try {
   const sample=buildLocalCoachDraft({profileId,meetingId:'ui-synthetic',userSpeaker:'Alpha',durationMs:35000,
     transcriptText:'Beta 00:01: Czy cena jest ostateczna?\nAlpha 00:04: Proponuję 20 PLN za test.\nBeta 00:28: Co obejmuje test?',
     rawAiReport:{executiveCoach:{rewrites:[{originalUtterance:'Proponuję 20 PLN za test.',improvedExecutiveVersion:'Za test proponuję 20 PLN.',weaknessReason:'Podaj zakres przed kwotą.'}]}}});
+  sample.audioCoverage={complete:true,confirmed:false,minutes:0.5,parts:[{kind:'overview',startMs:0,endMs:30000,state:'response_only',modelId:'fixture'}]};
+  sample.voiceReview={keep:[],practice:[{kind:'ending_fade',startMs:5000,endMs:5600,word:'test',source:'turn_checked',
+    note:'Sprawdź energię frazy.',criterion:'Zachowaj słyszalność ostatniej sylaby.'}]};
   vault.saveEncryptedRecord({profileId,recordId:'smoke',payload:{report:sample,title:'Próba syntetyczna'}});
   const lesson=await evalJs(`(async()=>{
     const select=document.querySelector('#profileSelect');
@@ -378,13 +381,18 @@ try {
     result.keyboard=document.activeElement===button;
     button.click();
     result.training=await until(()=>document.querySelector('#viewBody').innerText.includes('Nagraj próbę A'));
+    document.querySelector('[data-view="voice_coach"]').click();
+    result.coverage=await until(()=>document.querySelector('#viewBody').innerText.includes('Brak pełnego potwierdzenia zużycia audio'));
+    result.cue=document.querySelector('#viewBody').innerText.includes('Zachowaj słyszalność ostatniej sylaby.');
+    document.querySelector('[data-view="dashboard"]').click();
+    await until(()=>document.querySelector('.lesson-panel'));
     select.value='alfavox';
     select.dispatchEvent(new Event('change'));
     result.cleared=await until(()=>!document.querySelector('#viewBody').innerText.includes('Proponuję 20 PLN') && document.querySelector('#viewBody').childElementCount>0);
     return result;
   })()`);
-  assert.deepEqual(lesson,{overflow:false,focus:true,noFile:true,reaction:true,keyboard:true,training:true,cleared:true});
-  console.log('PASS: lesson, source reaction, spoken version, no-file fallback, keyboard, A/B and profile isolation at 520 px.');
+  assert.deepEqual(lesson,{overflow:false,focus:true,noFile:true,reaction:true,keyboard:true,training:true,coverage:true,cue:true,cleared:true});
+  console.log('PASS: lesson, source reaction, spoken version, no-file fallback, keyboard, A/B, coverage, cue and profile isolation at 520 px.');
 
   await cdp('Page.navigate', { url: baseUrl.replace('/#', '/?embedded=1#') });
   const calDeadline = Date.now() + 8000;

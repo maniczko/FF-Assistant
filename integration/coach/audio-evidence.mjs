@@ -12,7 +12,8 @@ export const AUDIO_SCHEMA=obj({voiceCoach:obj({
     motorFixes:arr(obj({title:str,rootCause:str,drill:str,targetCue:str})),
     phonationOnset:obj({dominant:str,examples:arr(obj({time:str,type:str}))}),
     notes:arr(str),
-    events:arr(obj({turnId:str,startMs:stamp,endMs:stamp,kind:str,word:str,expectedWord:str,note:str,confidence:{type:'string',enum:['low','high']},asrSuspect:{type:'boolean'}}))
+    events:arr(obj({turnId:{type:['string','null']},startMs:stamp,endMs:stamp,kind:str,word:str,expectedWord:str,note:str,
+      correction:str,exercise:str,criterion:str,confidence:{type:'string',enum:['low','high']},asrSuspect:{type:'boolean'}}))
   })
 })});
 const clock=ms=>String(Math.floor(ms/60000)).padStart(2,'0')+':'+String(Math.floor(ms/1000)%60).padStart(2,'0');

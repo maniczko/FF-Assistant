@@ -35,7 +35,7 @@ export function measureCandidates(windows,pcm,report,baseline) {
     if(w.localEndMs-w.localStartMs>60000 || w.localEndMs-w.localStartMs<1000) continue;
     const samples=pcm.samples.subarray(Math.round(sr*w.localStartMs/1000),Math.round(sr*w.localEndMs/1000));
     const a=computeVadAndAcoustics({pcm16Samples:samples,sampleRateHz:sr});
-    const m=takeMetrics(a,w.text);
+    const m=takeMetrics(a,w.text,w.alignedWords);
     if(m.status!=='measured') continue;
     w.metrics={...m,paceDelta:delta(baseline?.map?.wpm,m.paceWpm),pitchDeltaHz:delta(baseline?.map?.pitchMeanHz,m.pitchMeanHz)};
   }
@@ -62,14 +62,40 @@ export function lessonMemory(current,reports,baseline) {
   const previous=reports.filter(r=>r.profileId===current.profileId && r.meetingId!==current.meetingId &&
     r.analysisMode===current.analysisMode && r.isSimulation===current.isSimulation && r.generatedAtUtc<current.generatedAtUtc &&
     r.language===current.language && r.evidence && !r.voiceCoach?.audioQualityBlocked)
-    .sort((a,b)=>b.generatedAtUtc.localeCompare(a.generatedAtUtc)).slice(0,3);
+    .sort((a,b)=>b.generatedAtUtc.localeCompare(a.generatedAtUtc));
+  const recent=previous.slice(0,3);
+  const meetings=new Set();
+  const past90=previous.filter(r=>{
+    const days=(Date.parse(current.generatedAtUtc)-Date.parse(r.generatedAtUtc))/86400000;
+    if(!Number.isFinite(days)||days<0||days>90||meetings.has(r.meetingId)||r.audioCoverage?.complete===false)return false;
+    meetings.add(r.meetingId);
+    return true;
+  });
+  const series=[
+    ['paceWpm',r=>r.voiceCoach?.objectiveMeasurements?.paceWpm],
+    ['fadePct',r=>r.voiceCoach?.objectiveMeasurements?.endingFadePct],
+    ['pressureWpm',r=>r.voiceReview?.pressure?.challenge],
+    ['diction',r=>r.audioCoverage?.confirmed?r.voiceCoach?.subjectiveObservations?.dictionScore:null],
+    ['intonation',r=>r.audioCoverage?.confirmed?r.voiceCoach?.subjectiveObservations?.intonationScore:null]
+  ];
+  const history=series.map(([key,get])=>{
+    const values=past90.map(get).filter(Number.isFinite),now=get(current);
+    return {key,n:values.length,median:median(values),now,change:delta(median(values),now)};
+  }).filter(x=>x.n>=2 && Number.isFinite(x.now));
+  const recurrent=new Map();
+  for(const r of past90){
+    const unique=new Set((r.voiceReview?.signals||[]).filter(s=>s.kind!=='delivery_strength').map(s=>s.kind));
+    for(const k of unique)recurrent.set(k,(recurrent.get(k)||0)+1);
+  }
+  const recurringKinds=[...new Set((current.voiceReview?.signals||[]).map(s=>s.kind))]
+    .filter(k=>recurrent.has(k)).map(kind=>({kind,previousCount:recurrent.get(kind)}));
   const trends=habits.map(([id,get,threshold,text])=>{
-    const values=previous.map(get).filter(Number.isFinite), before=median(values), now=get(current);
+    const values=recent.map(get).filter(Number.isFinite), before=median(values), now=get(current);
     return {id,before,now:now??null,n:values.length,delta:delta(before,now),text,
       recurring:Number.isFinite(now) && now>=threshold && values.slice(0,2).some(x=>x>=threshold)};
   }).filter(x=>Number.isFinite(x.now));
   const m=current.voiceCoach?.objectiveMeasurements;
-  return {trends,open:trends.filter(t=>t.recurring).slice(0,2),
+  return {history90:{meetings:past90.length,history,recurringKinds},trends,open:trends.filter(t=>t.recurring).slice(0,2),
     baseline:m && !current.voiceCoach?.audioQualityBlocked && baseline?{date:baseline.createdAtUtc,paceDelta:delta(baseline.map.wpm,m.paceWpm),
     pitchDeltaHz:delta(baseline.map.pitchMeanHz,m.pitchMeanHz)}:null};
 }

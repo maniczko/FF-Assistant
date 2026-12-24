@@ -304,7 +304,7 @@ export function extractSpeakerTurnSpans(transcriptText) {
     let text = t.text || '';
     let startMs = Number.isFinite(t.timestampSeconds) ? Math.round(t.timestampSeconds * 1000) : null;
     // Also parse "Speaker 1 31:37: tekst" (Fireflies Pro format)
-    const mFf = /^(.+?)\s+(\d{1,2}:\d{2}(?::\d{2})?):\s*(.+)$/.exec(String(t.raw || ''));
+    const mFf = /^(.+?)\s+(\d{1,3}:\d{2}(?::\d{2})?):\s*(.+)$/.exec(String(t.raw || ''));
     if (mFf) {
       speaker = sanitizePlain(mFf[1], 40);
       const parts = mFf[2].split(':').map(n => Number.parseInt(n, 10));
