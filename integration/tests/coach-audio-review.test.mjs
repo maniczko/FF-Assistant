@@ -168,12 +168,15 @@ test('after an objection, compare measured replies to two other turns without in
 });
 test('blind comparison needs two complete human decks and explicit checks before calibration',async()=>{
   const {blindCards,scoreBlind}=await import('../coach/blind-assessment.mjs');
-  const samples=Array.from({length:20},()=>({permission:'synthetic',scenario:'question',language:'pl',scores:{voice:4}}));
+  const samples=Array.from({length:20},(_,i)=>({permission:'synthetic',scenario:i%3?'decision':'question',language:i%2?'pl':'en',scores:{voice:4}}));
   const {key,cards}=blindCards(samples),ai=samples.map(v=>v.scores);
   cards.flat().forEach(x=>{x.scores.voice=3.5;});
   assert.equal(scoreBlind(key,cards,ai).calibration.ready,false);
   cards.flat().forEach(x=>{x.unsupportedAudio=false;x.wrongSpeaker=false;});
+  assert.equal(scoreBlind(key,cards,ai).calibration.ready,false,'flags alone do not count as evidence');
+  cards.flat().forEach(x=>Object.assign(x,{timestampMs:1200,strength:'Clear ending',exercise:'Repeat with pause',confidence:'high'}));
   assert.equal(scoreBlind(key,cards,ai).calibration.ready,true);
+  assert.equal(scoreBlind(key,cards,ai).fullPilotReady,false);
   assert.equal(scoreBlind(key,cards,ai).calibration.bias,0.5);
   cards[0][0].wrongSpeaker=true;
   assert.equal(scoreBlind(key,cards,ai).calibration.ready,false);

@@ -170,10 +170,15 @@ export function auditCoachReportQuality(report, {
   const duration=durationMs || report.sourceDurationMs;
   const validTime=t=>Number.isFinite(t) && t>=0 && duration>0 && t<duration;
   const all=[...rewrites,...(pl.rewrites||[]),...(en.items||[])];
+  if(report.audioCoverage && !report.audioCoverage.confirmed)failures.add(report.audioCoverage.complete?'audio_usage_unconfirmed':'audio_coverage_incomplete');
+  for(const signal of report.voiceReview?.signals||[]){
+    if(!validTime(signal.startMs)||signal.endMs<=signal.startMs||signal.endMs>duration||!signal.turnId)failures.add('unverified_event');
+  }
   if(unsafeAdvice(serialized)) failures.add('unsafe_advice');
   if (isTextOnly && (pl.dictionScore!=null || pl.orthophony?.acoustic?.items?.length || en.pronunciationProfile?.azureScores || en.pronunciationProfile?.paceHint || report.prosody?.status==='measured')) failures.add('acoustic_leak');
   for(const d of Object.values(dims)) if(!d?.evidenceQuote || !d?.turnId) failures.add('dimension_without_evidence');
-  for(const score of [...dimValues,report.executiveCoach?.overallScore,pl.overallScore,mp.overallScore]) {
+  for(const score of [...dimValues,report.executiveCoach?.overallScore,pl.overallScore,mp.overallScore,pl.clarityScore,pl.dictionScore,
+    ...['dictionScore','intonationScore','sentenceEndingsQualityScore','timbreScore'].map(k=>report.voiceCoach?.subjectiveObservations?.[k])]) {
     if(score!=null && (!Number.isFinite(score) || score<1 || score>5 || !Number.isInteger(2*score))) failures.add('invalid_score');
   }
   for(const x of all) {
@@ -189,7 +194,7 @@ export function auditCoachReportQuality(report, {
   }
   for(const key of ['notes','rewrites']) {
     const c=report.evidence?.[key];
-    if(c?.total && (!duration || c.anchored/c.total<0.95)) failures.add('coverage_'+key);
+    if(c?.total && (!duration || !Number.isInteger(c.anchored) || c.anchored>c.total || c.anchored/c.total<0.95)) failures.add('coverage_'+key);
   }
   if(!report.lesson?.moments?.length) failures.add('missing_lesson_evidence');
   if(!isTextOnly && !report.lesson?.moments?.some(m=>m.voice.some(v=>v.turnId===m.turnId && v.startMs>=m.startMs && v.endMs<=m.endMs))) failures.add('no_correlated_audio');

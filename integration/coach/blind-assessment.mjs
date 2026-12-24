@@ -23,7 +23,7 @@ export function blindCards(samples) {
       if(!['synthetic','approved'].includes(sample.permission) || !['pl','en'].includes(sample.language) ||
          !['objection','update','decision','escalation','question'].includes(sample.scenario)) throw Error('blind_sample_invalid');
       const code=randomUUID();
-      key[code]={index,rater};
+      key[code]={index,rater,language:sample.language,scenario:sample.scenario};
       return {code,language:sample.language,scenario:sample.scenario,scores:Object.fromEntries(dimensions.map(k=>[k,null])),
         timestampMs:null,strength:'',exercise:'',confidence:null,wrongSpeaker:null,unsupportedAudio:null};
     });
@@ -38,11 +38,18 @@ export function blindCards(samples) {
 export function scoreBlind(key,decks,ai) {
   if(!Array.isArray(decks)||decks.length!==2||decks.some(d=>!Array.isArray(d)||d.length!==ai.length))throw Error('blind_decks_incomplete');
   const rows=ai.map(model=>({model}));
+  const languages=new Set(),scenarios=new Set();
+  let missingEvidence=0;
   let reviewed=true;
   const flags={wrongSpeaker:0,unsupportedAudio:0};
   for(const [i,deck] of decks.entries()) for(const card of deck) {
     const ref=key[card.code];
     if(!ref || ref.rater!==['a','b'][i] || !rows[ref.index] || rows[ref.index][ref.rater]) throw Error('blind_card_invalid');
+    if(ref.language)languages.add(ref.language);
+    if(ref.scenario)scenarios.add(ref.scenario);
+    const description=x=>typeof x==='string' && x.trim().length>0;
+    if(!Number.isInteger(card.timestampMs)||card.timestampMs<0||!description(card.strength)||
+       !description(card.exercise)||!['low','medium','high'].includes(card.confidence))missingEvidence++;
     for(const k of Object.keys(flags)) if(card[k]===true) flags[k]++;
     if(card.wrongSpeaker!==false||card.unsupportedAudio!==false)reviewed=false;
     if(!card.scores||typeof card.scores!=='object')throw Error('blind_scores_missing');
@@ -55,6 +62,13 @@ export function scoreBlind(key,decks,ai) {
       aiB:agreement(v.map(([x,,b])=>[x,b])),aiMean:agreement(v.filter(t=>t.every(Number.isFinite)).map(([x,a,b])=>[x,(a+b)/2]))}];
   }))};
   const voice=comparison.dimensions.voice.aiMean;
-  comparison.calibration={...voice,ready:reviewed&&voice.n>=20&&voice.n===rows.length&&!flags.wrongSpeaker&&!flags.unsupportedAudio};
+  const eligible=reviewed && !missingEvidence && rows.length>=20 && languages.size===2 && scenarios.size>=2 &&
+    !flags.wrongSpeaker && !flags.unsupportedAudio;
+  comparison.evidence={missingEvidence,languages:languages.size,scenarios:scenarios.size};
+  comparison.calibration={...voice,ready:eligible && voice.n===rows.length};
+  // Separate readiness of the pilot data from independent validation of effectiveness.
+  comparison.completeDimensions=dimensions.filter(k=>comparison.dimensions[k].aiMean.n===rows.length);
+  comparison.fullPilotReady=eligible && comparison.completeDimensions.length===dimensions.length;
+  comparison.humanEquivalenceVerified=false;
   return comparison;
 }

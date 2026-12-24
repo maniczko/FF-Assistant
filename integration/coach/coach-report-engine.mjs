@@ -106,9 +106,8 @@ export const MEETING_PERFORMANCE_DIMENSIONS = Object.freeze([
 
 function clampRubricScore(v) {
   if (v === null || v === undefined) return null;
-  const n = Number(v);
-  if (!Number.isFinite(n)) return null;
-  return Math.round(Math.min(5, Math.max(1, n))*2)/2;
+  if (!Number.isFinite(v) || v<1 || v>5) return null;
+  return Math.round(v*2)/2;
 }
 
 function normalizeTextForMatch(str) {
@@ -324,7 +323,7 @@ function enrichEnglishItemTo8Fields(item, speakerTurns = []) {
     ? item.additionalExamples
     : (Array.isArray(item?.examples) ? item.examples : []);
   return {
-    timestampMs: matchingTurn?.startMs ?? item?.timestampMs ?? null,
+    turnId:item?.turnId, timestampMs: matchingTurn?.startMs ?? item?.timestampMs ?? null,
     originalUtterance: rawOrig,
     correctedVersion: corrected,
     professionalVersion: sanitizePlain(item?.professionalVersion || item?.professional || corrected, 400),
@@ -335,6 +334,7 @@ function enrichEnglishItemTo8Fields(item, speakerTurns = []) {
       ? extraExamples.slice(0, 3).map(x => sanitizePlain(x, 220))
       : [`Use: "${corrected}" in C-level updates.`],
     drillExercise: sanitizePlain(item?.drillExercise || item?.drill || `Say "${corrected}" out loud 3 times focusing on stress and concise ending.`, 260),
+    incompleteSource:!((item?.grammarRule||item?.rule) && (item?.errorExplanation||item?.explanation||item?.reason) && extraExamples.length && (item?.drillExercise||item?.drill)),
     asrSuspect: Boolean(item?.asrSuspect)
   };
 }
@@ -355,7 +355,7 @@ export function buildLocalCoachDraft({
   aiProvider = null
 } = {}) {
   const turns = extractSpeakerTurnSpans(transcriptText);
-  const rhetoricMetrics = computeRhetoricMetrics({ transcriptText, userSpeaker, durationMs });
+  const rhetoricMetrics = computeRhetoricMetrics({ transcriptText, userSpeaker, durationMs:sourceDurationMs });
   const englishLegacy = analyzeEnglishCommunication({
     transcriptText,
     userSpeaker,
@@ -455,7 +455,8 @@ export function buildLocalCoachDraft({
     if (normFullTranscript && !normFullTranscript.includes(key)) continue;
     const matchedTurn = findMatchingTurnForQuote(orig, turns);
     verifiedPolishRewrites.push({
-      timestampMs: matchedTurn?.startMs ?? rw?.timestampMs ?? null,
+      turnId:rw?.turnId, timestampMs: matchedTurn?.startMs ?? rw?.timestampMs ?? null,
+      professionalVersion:rw?.professionalVersion?assertCleanText(rw.professionalVersion,'polish_professional'):null,
       originalUtterance: orig,
       conciseVersion: assertCleanText(rw?.conciseVersion || orig, 'polish_concise'),
       executiveVersion: assertCleanText(rw?.executiveVersion || rw?.conciseVersion || orig, 'polish_exec'),
@@ -466,8 +467,18 @@ export function buildLocalCoachDraft({
 
 
   const waste = rawAiReport?.meetingPerformanceCoach?.estimatedWasteMinutes;
-  const wasteMinutes = Number.isFinite(waste) && waste>=0 && (!sourceDurationMs || waste<=sourceDurationMs/60000) ? waste : null;
-  const blufLatencyAvgSec = rhetoricMetrics.blufLatencyAvgSec;
+  const ids=rawAiReport?.meetingPerformanceCoach?.wasteTurnIds;
+  const wasteWindows=Array.isArray(ids)?[...new Set(ids)].map(id=>windows.find(w=>w.turnId===id)):[];
+  const bounded=wasteWindows.length>0 && wasteWindows.every(w=>w && w.sourceStartMs>=0 && w.sourceEndMs<=sourceDurationMs &&
+    w.sourceEndMs>w.sourceStartMs && w.localEndMs-w.localStartMs===w.sourceEndMs-w.sourceStartMs);
+  const wasteEvidence=bounded?wasteWindows.map(w=>({turnId:w.turnId,startMs:w.sourceStartMs,endMs:w.sourceEndMs})).sort((a,b)=>a.startMs-b.startMs):[];
+  const valid=wasteEvidence.every((p,i)=>!i||p.startMs>=wasteEvidence[i-1].endMs);
+  const ceiling=valid?wasteEvidence.reduce((n,p)=>n+p.endMs-p.startMs,0)/60000:0;
+  const wasteMinutes=waste===0?0:effectiveAudioMode && Number.isFinite(waste) && waste>0 && waste<=ceiling?waste:null;
+  const matchedTheses=effectiveAudioMode && !audioIsPoor ? windows.filter(w=>w.alignedWords?.length && w.metrics?.status==='measured')
+    .map(w=>w.metrics.blufLatencySec).filter(Number.isFinite):[];
+  const blufLatencyAvgSec=matchedTheses.length?Number((matchedTheses.reduce((s,n)=>s+n,0)/matchedTheses.length).toFixed(2)):null;
+  rhetoricMetrics.blufLatencyAvgSec=blufLatencyAvgSec;
   const rawDrillStr = assertCleanText(
     rawAiReport?.postMeetingSummary?.nextDayDrill || 'Przeformułuj rekomendację projektową do formatu BLUF w 30 sekund.',
     'next_day_drill'
@@ -639,11 +650,11 @@ export function buildLocalCoachDraft({
       openDecisions: Array.isArray(rawAiReport?.meetingPerformanceCoach?.openDecisions)
         ? rawAiReport.meetingPerformanceCoach.openDecisions.slice(0, 6).map(x => assertCleanText(x, 'open_decision'))
         : [],
-      estimatedWasteMinutes: wasteMinutes,
-      blufSource: blufLatencyAvgSec==null ? null : "turn_estimate",
+      estimatedWasteMinutes: wasteMinutes,wasteEvidence:wasteMinutes>0?wasteEvidence:[],
+      blufSource: blufLatencyAvgSec==null ? null : 'aligned_words',blufSamples:matchedTheses.length,
       estimatedWasteCostPln: wasteMinutes==null ? null : Number(((wasteMinutes / 60) * HOURLY_RATE_PLN).toFixed(2)),
       blufLatencyAvgSec,
-      timeSavingTip: assertCleanText(
+      timeSavingTip: waste>0 && !wasteMinutes ? '' : assertCleanText(
         rawAiReport?.meetingPerformanceCoach?.timeSavingTip ||
           (wasteMinutes > 0
             ? `Możliwe skrócenie spotkania o ~${wasteMinutes} min dzięki otwarciu rekomendacją BLUF i zamianie dygresji na listę opcji.`

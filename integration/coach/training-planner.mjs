@@ -77,7 +77,7 @@ export function summarizeProfileProgress({
   const series = [];
   const englishErrorCounts = new Map();
   const topImprovementCounts = new Map();
-  let totalWasteMinutes = 0;
+  let totalWasteMinutes = null;
 
   const optionalNumber = value => {
     if (value == null || typeof value === 'boolean' || (typeof value === 'string' && !value.trim())) return null;
@@ -108,8 +108,9 @@ export function summarizeProfileProgress({
       const key = String(imp);
       topImprovementCounts.set(key, (topImprovementCounts.get(key) || 0) + 1);
     }
-    const wasteMin = Number(r.meetingPerformanceCoach?.estimatedWasteMinutes ?? 0);
-    totalWasteMinutes += wasteMin;
+    const candidate=optionalNumber(r.meetingPerformanceCoach?.estimatedWasteMinutes);
+    const wasteMin=candidate===0 || (candidate>0 && r.meetingPerformanceCoach?.wasteEvidence?.length)?candidate:null;
+    if(wasteMin!==null) totalWasteMinutes=(totalWasteMinutes??0)+wasteMin;
     const rhetPct = optionalNumber(r.voiceCoach?.objectiveMeasurements?.rhetoricalPauseRatioPct);
     series.push({
       reportId: r.reportId,
@@ -153,7 +154,7 @@ export function summarizeProfileProgress({
       .sort((a, b) => b[1] - a[1])
       .slice(0, 5)
       .map(([area, count]) => ({ area, count })),
-    estimatedTotalWasteCostPln: Number(((totalWasteMinutes / 60) * HOURLY_RATE_PLN).toFixed(2))
+    estimatedTotalWasteCostPln: totalWasteMinutes===null?null:Number(((totalWasteMinutes / 60) * HOURLY_RATE_PLN).toFixed(2))
   };
 }
 
@@ -212,7 +213,7 @@ export class TrainingPlanner {
         sourceReportId: report.reportId
       });
     }
-    for (const item of (report?.englishCoach?.items || []).filter(i=>!i.asrSuspect).slice(0, 3)) {
+    for (const item of (report?.englishCoach?.items || []).filter(i=>!i.asrSuspect && !i.incompleteSource).slice(0, 3)) {
       candidateCards.push({
         category: 'english_grammar',
         estimatedMinutes: 4,

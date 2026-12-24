@@ -91,7 +91,8 @@ test('FF-218 / FF-219: SM-2 algorithm scales intervals cleanly, Progress Tracker
   const progressPriv = summarizeProfileProgress({ vault, profileId: 'prywatne', now });
   assert.equal(progressOd.reportsAnalyzed, 2);
   assert.equal(progressOd.executiveTrendDelta, 1);
-  assert.equal(progressOd.estimatedTotalWasteCostPln, 35); // 15 min @ 140 PLN/h = 35 PLN
+  assert.equal(rep1.meetingPerformanceCoach.estimatedWasteMinutes, null,'15 min without a source cannot be priced');
+  assert.equal(progressOd.estimatedTotalWasteCostPln, 0); // Only the explicit zero from rep2 is usable.
   assert.equal(progressPriv.reportsAnalyzed, 0);
 });
 

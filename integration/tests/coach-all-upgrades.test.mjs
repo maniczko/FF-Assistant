@@ -611,7 +611,7 @@ test('FF-239: text_only receives buildHybridTerraInstruction + TERRA_REPORT_JSON
 
   assert.equal(res.status, 'completed');
   assert.ok(capturedCall.instruction.includes('PREVIOUS_LESSON_GOALS'));
-  assert.ok(capturedCall.instruction.includes('NEVER flatten every score to 3.0'));
+  assert.ok(capturedCall.instruction.includes('never force a spread, null without evidence'));
   assert.equal(capturedCall.responseSchema, TERRA_REPORT_JSON_SCHEMA);
   assert.equal(res.report.executiveCoach.dimensions.conciseness.score, 2.5);
   assert.equal(res.report.executiveCoach.dimensions.conciseness.evidenceQuote, 'No w sumie moze ewentualnie sprobujmy.');
@@ -843,7 +843,7 @@ test('FF-241/242/243: rhetoric metrics, waste fallback, bilingual PL/EN AI rewri
         rewrites: [{
           timestampMs: null,
           originalUtterance: 'No w sumie yyy chyba mozemy ewentualnie zrobic wdrozenie w piątek',
-          improvedExecutiveVersion: 'Rekomenduje wdrozenie w piątek.',
+          improvedExecutiveVersion: 'W piątek chyba mozemy zrobic wdrozenie.',
           framework: 'BLUF',
           weaknessReason: 'Hedging obniza sile decyzji.',
           rationale: 'Prowadzenie od rekomendacji.'
@@ -886,7 +886,7 @@ test('FF-241/242/243: rhetoric metrics, waste fallback, bilingual PL/EN AI rewri
         rewrites: [{
           timestampMs: null,
           originalUtterance: 'No w sumie chyba mozemy ewentualnie zrobic wdrozenie w piątek dla klienta?',
-          conciseVersion: 'Mozemy wdrozyc rozwiazanie w piątek.',
+          conciseVersion: 'Chyba mozemy wdrozyc rozwiazanie w piątek.',
           executiveVersion: 'Rekomenduje wdrozenie produkcyjne w piątek.',
           category: 'precyzja',
           rationale: 'Jasny tryb decyzyjny.'
@@ -922,6 +922,7 @@ test('FF-241/242/243: rhetoric metrics, waste fallback, bilingual PL/EN AI rewri
   assert.equal(draft.polishCoach.dictionScore, 4);
   assert.equal(draft.polishCoach.rewrites.length, 1);
   assert.equal(draft.polishCoach.rewrites[0].timestampMs, 10_000);
+  assert.equal(draft.polishCoach.rewrites[0].executiveVersion,null,'an uncertain possibility cannot become a recommendation');
   assert.ok(draft.englishCoach.items.some(i => /Present Perfect Continuous/i.test(i.grammarRule)));
   // FF-244 measurable drillSpec
   assert.ok(draft.postMeetingSummary.drillSpec.passCriteria.length > 10);

@@ -1110,6 +1110,7 @@ button,
 .lesson-tips>div{font-size:14px;line-height:1.5}
 .lesson-tips strong{display:block;margin-bottom:4px}
 .lesson-original,.spoken-line{margin:8px 0 0;font-size:16px;line-height:1.55}
+.lesson-original [data-word-start].hearing{background:var(--warn-bg);box-shadow:0 2px var(--warn);outline:1px solid currentColor;border-radius:3px}
 .lesson-original.hearing{background:var(--warn-bg);box-shadow:inset 3px 0 var(--warn);padding-left:10px}
 .pause-cue,.spoken-line strong{color:var(--ok);font-weight:750}
 .lesson-detail>summary{padding:10px 0;cursor:pointer;font-weight:600}

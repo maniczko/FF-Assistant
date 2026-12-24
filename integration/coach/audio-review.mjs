@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {splitAudioIntoClips} from './speech-analysis-provider.mjs';
+import {matchEvent} from './audio-evidence.mjs';
 import {parseRange,weakSignal,unsafeAdvice,fold} from './coach-evidence.mjs';
 import {computeVadAndAcoustics} from './vad-segmenter.mjs';
 import {takeMetrics} from './lesson-practice.mjs';
@@ -8,7 +9,7 @@ export const speechEvents=['logical_stress','ending_swallowing','nasal_endings',
   'consonant_cluster_reduction','vowel_reduction','lexical_stress','english_sound','delivery_strength','pace_rush','ending_fade','audible_breath'];
 const clock=ms=>String(Math.floor(ms/60000)).padStart(2,'0')+':'+String(Math.floor(ms/1000)%60).padStart(2,'0');
 const firstMs=t=>{const [m,s]=t.split(':');return (+m*60 + +s)*1000;};
-const hasWord=(text,word)=>!!fold(word)&&(' '+fold(text)+' ').includes(' '+fold(word)+' ');
+
 const mean=arr=>arr.length?arr.reduce((s,n)=>s+n,0)/arr.length:null;
 
 export function audioPlan(durationMs,pauses=[],windows=[],deep=false,rate=16000) {
@@ -60,6 +61,7 @@ export function contextForClip(c,windows,transcript,language) {
 }
 
 export function combineAudio(rows) {
+  let submittedNotes=0,submittedEvents=0;
   const parts=[],valid=[],details=[],notes=[],examples=[],events=[],seen=new Set();
   for(const {clip:c,rawReport,usage,modelId,responseId} of rows){
     const vc=rawReport?.voiceCoach,o=vc?.subjectiveObservations;
@@ -68,6 +70,8 @@ export function combineAudio(rows) {
     const state=tokens===0?'no_audio':!usable?'not_evaluated':Number.isFinite(tokens)&&tokens>0?'tokens':'response_only';
     parts.push({kind:c.kind,startMs:c.startMs,endMs:c.endMs,modelId:modelId||null,
       responseId:/^resp_[a-zA-Z0-9_-]+$/.test(responseId||'')?responseId:null,audioTokens:tokens??null,state});
+    submittedNotes+=o?.notes?.length||0;
+    submittedEvents+=o?.events?.length||0;
     if(!usable) continue;
     const duration=c.endMs-c.startMs;
     if(c.kind==='overview') valid.push({o,vc,duration,start:c.startMs});
@@ -83,14 +87,15 @@ export function combineAudio(rows) {
     for(const e of o.events||[]){
       if(!speechEvents.includes(e.kind)||!Number.isInteger(e.startMs)||!Number.isInteger(e.endMs)||e.startMs<0||e.endMs>duration||e.endMs<=e.startMs)continue;
       const key=[e.turnId,e.kind,fold(e.word),Math.round((e.startMs+c.startMs)/500)].join('/');
-      if(seen.has(key))continue;
+      if(seen.has(key)){submittedEvents--;continue;}
       seen.add(key);
       events.push({...e,startMs:e.startMs+c.startMs,endMs:e.endMs+c.startMs,pass:c.kind});
     }
   }
   const main=parts.filter(p=>p.kind==='overview');
   const complete=main.length>0&&valid.length===main.length;
-  const coverage={parts,complete,confirmed:complete&&main.every(p=>p.state==='tokens'),
+  submittedNotes-=notes.length-new Set(notes).size;
+  const coverage={parts,complete,submittedNotes,submittedEvents,confirmed:complete&&main.every(p=>p.state==='tokens'),
     minutes:valid.reduce((s,v)=>s+v.duration,0)/60000};
   const voiceCoach={status:valid.length?'evaluated':'not_evaluated',objectiveMeasurements:{fillerWordCount:null}};
   if(valid.length) {
@@ -126,29 +131,39 @@ export function enrichReview(report,coverage,rawVoice,windows,turns,spans) {
   const signals=[];
   const wordTimes=[];
   for(const e of rawVoice?.subjectiveObservations?.events||[]){
-    if(e.confidence!=='high'||e.asrSuspect!==false||!e.word||!e.note||unsafeAdvice(JSON.stringify(e))||/sk-(?:proj|live|svcacct)-|SYSTEM PROMPT|SOURCE_TEXT/i.test(JSON.stringify(e)))continue;
-    const w=windows.find(w=>w.turnId===e.turnId && e.startMs>=w.localStartMs && e.endMs<=w.localEndMs && hasWord(w.text,e.word));
-    if(!w && (windows.length||spans?.length||e.turnId!=null))continue;
-    let startMs=w?w.sourceStartMs+e.startMs-w.localStartMs:e.startMs;
-    let endMs=startMs+e.endMs-e.startMs;
-    const matches=(w?.words||[]).filter(t=>fold(t.text)===fold(e.word)&&Math.abs(t.startMs-startMs)<=650);
-    if(w?.words?.length && matches.length!==1)continue;
-    if(matches.length){startMs=matches[0].startMs;endMs=matches[0].endMs;}
+    if(/sk-(?:proj|live|svcacct)-|SYSTEM PROMPT|SOURCE_TEXT/i.test(JSON.stringify(e)))continue;
+    if(!e.note||e.asrSuspect!==false||e.confidence!=='high'||!speechEvents.includes(e.kind))continue;
+    const match=matchEvent(e,windows);
+    if(!match && (windows.length||spans?.length||e.turnId!=null||!fold(e.word)||unsafeAdvice(JSON.stringify(e))||
+      !Number.isInteger(e.startMs)||e.startMs<0||!Number.isInteger(e.endMs)||e.endMs<=e.startMs||
+      !coverage.parts?.some(p=>p.startMs<=e.startMs&&p.endMs>=e.endMs)))continue;
+    const {w,startMs,endMs}=match||e;
+    if(w && turns.length && !turns.some(t=>t.turnId===w.turnId && t.mine))continue;
+    if(!Number.isFinite(startMs)||!Number.isFinite(endMs)||startMs<0||endMs<=startMs||
+      (report.sourceDurationMs && endMs>report.sourceDurationMs))continue;
     if(signals.some(s=>s.kind===e.kind && s.word===e.word && Math.abs(startMs-s.startMs)<800))continue;
     signals.push({kind:e.kind,turnId:w?.turnId??null,startMs,endMs,word:e.word.slice(0,90),note:e.note.slice(0,400),
       correction:e.correction?.slice(0,260),exercise:e.exercise?.slice(0,300),criterion:e.criterion?.slice(0,240),
-      pass:e.pass,source:matches.length?'word_checked':w?'turn_checked':'audio_only'});
+      pass:e.pass,source:match?.word?'word_checked':w?'turn_checked':'audio_only'});
   }
   const spoken=windows.filter(w=>w.metrics?.status==='measured' && Number.isFinite(w.metrics.paceWpm));
   const contexts=spoken.map(w=>{
     const i=turns.findIndex(t=>t.turnId===w.turnId),prev=turns[i-1];
     const objection=prev&&!prev.mine&&!prev.ambiguous&&prev.speaker&&prev.startMs<w.sourceStartMs&&
       /za drogo|nie zgadzam|nie akcept|nie ma zgody|nierealn|zastrzeż|nie możemy|obiekcj|unacceptable|too expensive|disagree|can't agree/i.test(prev.text);
-    return {turnId:w.turnId,startMs:w.sourceStartMs,wpm:w.metrics.paceWpm,objection:Boolean(objection)};
+    return {turnId:w.turnId,startMs:w.sourceStartMs,wpm:w.metrics.paceWpm,objection:Boolean(objection),
+      pitchMeanHz:w.metrics.pitchMeanHz,pitchDeltaHz:w.metrics.pitchDeltaHz,pauseCount600ms:w.metrics.pauseCount600ms,
+      fadePct:w.metrics.fadePct,blufLatencySec:w.metrics.blufLatencySec};
   });
   const challenge=contexts.filter(x=>x.objection),regular=contexts.filter(x=>!x.objection);
   const pace=xs=>Math.round(mean(xs.map(x=>x.wpm)));
   const pressure=challenge.length&&regular.length>=2?{challenge:pace(challenge),regular:pace(regular),n:challenge.length,other:regular.length,examples:challenge.slice(0,5)}:null;
+  if(pressure){
+    pressure.measures=['pitchMeanHz','pitchDeltaHz','pauseCount600ms','fadePct','blufLatencySec'].flatMap(key=>{
+      const a=challenge.map(x=>x[key]).filter(Number.isFinite), b=regular.map(x=>x[key]).filter(Number.isFinite);
+      return a.length&&b.length>=2?[{key,challenge:Number(mean(a).toFixed(2)),regular:Number(mean(b).toFixed(2)),n:a.length,other:b.length}]:[];
+    });
+  }
   // Rank evidenced moments, not the speaker. One example per turn and category.
   const rank=positive=>{
     const used=new Set();
@@ -160,7 +175,7 @@ export function enrichReview(report,coverage,rawVoice,windows,turns,spans) {
   report.voiceReview={signals,pressure,wordTimes,keep:rank(true),practice:rank(false)};
 }
 
-export function measureTurns(windows,pcm,turns) {
+export function measureTurns(windows,pcm,turns,baseline=null) {
   if(!pcm?.samples)return;
   const sr=pcm.sampleRateHz;
   for(const w of windows){
@@ -169,7 +184,13 @@ export function measureTurns(windows,pcm,turns) {
     if(!turns.some(t=>t.mine&&t.turnId===w.turnId))continue;
     const samples=pcm.samples.subarray(Math.round(sr*w.localStartMs/1000),Math.round(sr*w.localEndMs/1000));
     const a=computeVadAndAcoustics({pcm16Samples:samples,sampleRateHz:sr});
-    if(!weakSignal(a.objectiveMetrics))w.metrics=takeMetrics(a,w.text,w.alignedWords);
+    if(!weakSignal(a.objectiveMetrics)){
+      const metrics=takeMetrics(a,w.text,w.alignedWords);
+      if(metrics.status!=='measured')continue;
+      if(Number.isFinite(baseline?.map?.pitchMeanHz)&&Number.isFinite(metrics.pitchMeanHz))
+        metrics.pitchDeltaHz=Number((metrics.pitchMeanHz-baseline.map.pitchMeanHz).toFixed(2));
+      w.metrics=metrics;
+    }
   }
 }
 

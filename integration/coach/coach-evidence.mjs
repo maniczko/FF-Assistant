@@ -4,6 +4,7 @@ const medical = /zapalen\p{L}* (?:krtani|strun)|dysfoni|afoni|porażeni\p{L}* (?
 export function unsafeAdvice(value) {
   const text = String(value ?? '').normalize('NFKC').replace(/[*_]/g,'').replace(/\s+/g,' ');
   return containsForcedRegisterAdvice(text) || medical.test(text)
+    || /(?:brak|nie masz|słab\p{L}*|zł\p{L}*|nieprawidłow\p{L}*|niewydoln\p{L}*)\s+(?:podparci\p{L}*|prac\p{L}*\s+przepon\p{L}*|przepon\p{L}*)|(?:krtań|gardło|żuchwa|struny głosowe|fałdy głosowe).{0,14}(?:napięt|zaciśnięt|uszkodz|chore)|(?:tension in your|tight|strained|damaged|constricted|tense)\s+(?:larynx|vocal cords|throat)|(?:raise|push|force|podnieś|wymuś|podwyższ).{0,24}(?:pitch|register|rejestr|głos|krtań)/iu.test(text)
     || /(?:docis|dociś|ściś|zacis|zaciś|naciś|przyciś|press|squeeze|force).{0,30}(?:krta|larynx|throat)|(?:obniż|pogłęb|zaniż|lower|deepen).{0,25}(?:głos|ton|rejestr|pitch|voice|register)|(?:mów|brzm|speak|sound).{0,18}(?:głębiej|niżej|lower|deeper)|(?:napięt|zaciśnięt).{0,15}(?:krta|żuchw)|brak podparcia przepon|masz (?:chrypk|nerwic|refluks)/iu.test(text);
 }
 
@@ -17,6 +18,15 @@ export function safeForDelivery(input) {
   const text = ['text_only','pdf_only'].includes(r.analysisMode);
   const poor = weakSignal(m) || r.voiceCoach?.audioQualityBlocked;
   if (text || poor) {
+    delete r.voiceReview;
+    if(text)delete r.audioCoverage;
+    if(poor && r.audioCoverage){r.audioCoverage.confirmed=false;r.audioCoverage.complete=false;}
+    if(r.evidence)r.evidence.notesByTurn=[];
+    if(r.memory){
+      r.memory.baseline=null;
+      delete r.memory.history90;
+      for(const k of ['open','trends'])if(Array.isArray(r.memory[k]))r.memory[k]=r.memory[k].filter(x=>x.id!=='endings');
+    }
     if (text) r.voiceCoach = {status:'not_evaluated', unavailableReason:r.voiceCoach?.unavailableReason || 'no_audio',objectiveMeasurements:null,subjectiveObservations:null};
     else {
       const advice = m?.clippingRatioPct > 0.5 || m?.qualityWarnings?.includes('clipping_detected')
@@ -36,10 +46,10 @@ export function safeForDelivery(input) {
       const p=r.englishCoach.pronunciationProfile;
       r.englishCoach.pronunciationProfile={status:'not_evaluated',providerUsed:'text_hint',focusTargets:p.focusTargets||[],stressWords:p.stressWords||[],paceHint:null,azureScores:null};
     }
-    if (r.prosody?.status !== 'no_acoustic_measurement') {
+    if (r.prosody?.status !== 'no_acoustic_measurement' || r.prosody?.logicalStress?.observations?.length) {
       r.prosody={status:'no_acoustic_measurement',label:'brak pomiaru akustycznego',priorities:[],logicalStress:{status:'not_measured',observations:[]}};
     }
-    if (r.lesson?.moments) for (const x of r.lesson.moments) { x.voice=[]; x.metrics=null; }
+    if (r.lesson?.moments) for (const x of r.lesson.moments) { x.voice=[]; x.metrics=null; x.wordTimes=[]; }
     if (r.lesson) {
       r.lesson.strengthToKeep=null;
       r.lesson.priorities=(r.lesson.priorities||[]).filter(p=>p.area!=='voice');
@@ -65,7 +75,8 @@ export function timeline(turns,userSpeaker,durationMs,intervals=[]) {
       Math.abs(range.startMs-t.startMs)<1000 && range.endMs>range.startMs;
     if(aligned) t={...t,startMs:range.startMs};
     const end=aligned?range.endMs:turns[i+1]?.startMs ?? (durationMs || null);
-    return {...t,turnId:'t'+i,mine:Boolean(wanted && speaker(t.speaker)===wanted && !t.ambiguous),
+    const collision=Number.isFinite(t.startMs) && [turns[i-1],turns[i+1]].some(n=>n && n.startMs===t.startMs && speaker(n.speaker)!==speaker(t.speaker));
+    return {...t,turnId:'t'+i,mine:Boolean(wanted && speaker(t.speaker)===wanted && !t.ambiguous && !collision),
       speakerId:'s'+[...unique].indexOf(speaker(t.speaker)),
       endMs:end>t.startMs ? (durationMs?Math.min(end,durationMs):end) : null};
   });
@@ -77,8 +88,14 @@ export function findSource(quote,turns,id) {
   return matches.length===1 ? matches[0] : null;
 }
 
-const facts=s=>String(s).toLowerCase().replace(/\*\*/g,'').match(/[-+]?\d+(?:[.,:/-]\d+)*%?|\b(?:pln|usd|eur|zł|tys|mln|mld|may|june|july|march|april|august|january|february|september|october|november|december|monday|tuesday|wednesday|thursday|friday|saturday|sunday|poniedzia|wtore|wtork|środ|czwart|piąte|piątku|sobot|niedziel|stycz|lutym|marc|kwiet|maja|czerwc|lipc|sierp|wrze|paździer|listopad|grud|jutro|tomorrow|today)[\p{L}]*/gu)||[];
-const flags=[/na okres test|na czas test|during (?:the )?test/i,/\b(nie|bez|no longer|not|never|cannot|can't|won't)\b/i,/\b(jeśli|jeżeli|pod warunkiem|o ile|if|unless|provided|przy ograniczeniu)\b/i,/\b(gwarantuj|zobowiązuj|guarantee|promise|commit to)/i];
+const facts=s=>String(s).toLowerCase().replace(/\*\*/g,'').match(/[-+]?\d+(?:[.,:/-]\d+)*%?|\b(?:pln|usd|eur|zł|tys|mln|mld|may|june|july|march|april|august|january|february|september|october|november|december|monday|tuesday|wednesday|thursday|friday|saturday|sunday|poniedzia|wtore|wtork|środ|czwart|piąte|piątku|sobot|niedziel|stycz|lutym|marc|kwiet|maja|czerwc|lipc|sierp|wrze|paździer|listopad|grud|jutro|tomorrow|today|dziś|dzisiaj|pojutrze|wczoraj|yesterday|saturday|sunday)[\p{L}]*/gu)||[];
+const flags=[/na okres test|na czas test|during (?:the )?test/i,/\b(nie|bez|no longer|not|never|cannot|can't|won't)\b/i,/\b(jeśli|jeżeli|pod warunkiem|o ile|if|unless|provided|przy ograniczeniu)\b/i,/\b(gwarantuj|zobowiązuj|guarantee|promise|commit to)/i,
+  /(?:^|\s)(?:może|być może|możliwe|prawdopodobnie|wstępnie|około|chyba|szacuj\p{L}*|might|maybe|probably|possibly|approximately|roughly|could)(?!\p{L})/iu,
+  /(?:^|\s)(?:mo[zż]emy|mo[zż]na|m[oó]głbym|could|can|may)(?!\p{L})/iu,
+  /(?:^|\s)(?:planuj\p{L}*|zamierza\p{L}*|plan to|intend to)(?!\p{L})/iu,
+  /(?:^|\s)(?:najwcześniej|minimum|co najmniej|at least|no earlier than)(?!\p{L})/iu,
+  /(?:^|\s)(?:najpóźniej|maksymalnie|najwyżej|at most|no later than)(?!\p{L})/iu,
+  /(?:^|\s)(?:po akceptacji|po zgodzie|po zatwierdzeniu|subject to|upon approval|after approval)(?!\p{L})/iu];
 export function speakable(original,s,limit=18) {
   if(!s || unsafeAdvice(s)) return false;
   const words=String(s).replace(/[|*]/g,' ').trim();
@@ -113,7 +130,7 @@ export function attachEvidence(r,{turns,durationMs,raw,windows=[]}) {
   const ex=r.executiveCoach;
   if(!ex) return;
   const groups=[[ex,'rewrites',['improvedExecutiveVersion','directiveVersion','collaborativeVersion','powerPhrase']],
-    [r.polishCoach,'rewrites',['conciseVersion','executiveVersion']],
+    [r.polishCoach,'rewrites',['conciseVersion','professionalVersion','executiveVersion']],
     [r.englishCoach,'items',['correctedVersion','professionalVersion','executiveVersion']]];
   const errors=new Set();
   if (unsafeAdvice(JSON.stringify(raw))) errors.add('unsafe_input');
@@ -125,7 +142,7 @@ export function attachEvidence(r,{turns,durationMs,raw,windows=[]}) {
     total+=Math.max(submitted?.length||0,entries.length);
     section[key]=entries.filter(x=>{
       const turn=findSource(x.originalUtterance,turns,x.turnId);
-      if(!turn || (durationMs && turn.startMs>durationMs)) {errors.add('unverified_source');return false;}
+      if(!turn || (durationMs && turn.startMs>=durationMs)) {errors.add('unverified_source');return false;}
       x.timestampMs=turn.startMs;
       x.turnId=turn.turnId;
       x.speakerId=turn.speakerId;
@@ -137,6 +154,7 @@ export function attachEvidence(r,{turns,durationMs,raw,windows=[]}) {
         (r.englishCoach.uncertain??=[]).push({timestampMs:x.timestampMs,originalUtterance:x.originalUtterance,asrSuspect:true});
         return false;
       }
+      if(section===r.englishCoach && x.incompleteSource)errors.add('incomplete_english_evidence');
       if(!speakable(x.originalUtterance,x[fields[0]])) {errors.add('unsafe_or_long_rewrite');return false;}
       x.delivery={};
       for(const field of fields) if(x[field]) {
@@ -151,7 +169,7 @@ export function attachEvidence(r,{turns,durationMs,raw,windows=[]}) {
           return p && p.startMs!=null && p.startMs>=0 && p.startMs<durationMs && !unsafeAdvice(q);
         });
         const next=turns[turns.indexOf(turn)+1];
-        const reaction=next && !next.mine && !next.ambiguous && next.speaker && verified && next.startMs>turn.startMs && next.startMs<durationMs;
+        const reaction=next && !next.mine && !next.ambiguous && next.speaker && verified && turn.endMs!=null && next.startMs>=turn.endMs && next.startMs>turn.startMs && next.startMs<durationMs;
         x.interlocutorEffect=reaction?next.text.slice(0,200):null;
         x.reaction=reaction?{turnId:next.turnId,timestampMs:next.startMs,text:x.interlocutorEffect}:null;
       }
@@ -160,11 +178,32 @@ export function attachEvidence(r,{turns,durationMs,raw,windows=[]}) {
   }
   for(const [key,d] of Object.entries(ex.dimensions||{})) {
     const t=findSource(d.evidenceQuote,turns);
-    if(!t || durationMs && t.startMs>durationMs) { delete ex.dimensions[key]; errors.add('dimension_without_evidence'); }
+    if(!t || durationMs && (t.startMs==null || t.startMs<0 || t.startMs>=durationMs)) { delete ex.dimensions[key]; errors.add('dimension_without_evidence'); }
     else d.turnId=t.turnId;
   }
-  if(!Object.keys(ex.dimensions||{}).length) ex.overallScore=null;
+  if(!Object.keys(ex.dimensions||{}).length){
+    ex.overallScore=null;
+    if(ex.continuityCheck)ex.continuityCheck.verdict='Brak danych';
+  }
   if(r.polishCoach && r.polishCoach.status!=='evaluated') r.polishCoach.overallScore=r.polishCoach.clarityScore=null;
+  for(const name of ['polishCoach','meetingPerformanceCoach']){
+    const section=r[name];
+    if(!section)continue;
+    const q=raw?.[name]?.evidenceQuote;
+    const src=findSource(q,turns);
+    if(src && (!durationMs || (Number.isFinite(src.startMs)&&src.startMs>=0&&src.startMs<durationMs)) && !unsafeAdvice(q)){
+      section.evidenceQuote=q;
+      section.turnId=src.turnId;
+    }else if(section.overallScore!=null || section.clarityScore!=null){
+      // A verified PL correction or local transcript finding can support a legacy language report.
+      const legacy=name==='polishCoach' && q===undefined && (section.rewrites?.length || section.orthophony?.findings?.length);
+      if(!legacy){
+        section.overallScore=null;
+        if(name==='polishCoach')section.clarityScore=null;
+        errors.add('missing_'+name+'_evidence');
+      }
+    }
+  }
   const obs=r.voiceCoach?.subjectiveObservations;
   const n=raw?.voiceCoach?.subjectiveObservations?.notes?.length ?? obs?.notes?.length ?? 0;
   const notes=[];
@@ -177,9 +216,15 @@ export function attachEvidence(r,{turns,durationMs,raw,windows=[]}) {
   });
   const moments=(ex.rewrites||[]).filter(x=>x.anchorVerified).map(x=>{
     const t=turns.find(t=>t.turnId===x.turnId);
+    const win=windows.find(w=>w.turnId===t.turnId);
+    const quote=fold(x.originalUtterance);
+    const words=win?.words||[];
+    const size=quote.split(' ').length;
+    const offsets=words.flatMap((w,i)=>fold(w.text)===quote.split(' ')[0] && fold(words.slice(i,i+size).map(z=>z.text).join(' '))===quote?[i]:[]);
+    const wordTimes=offsets.length===1 ? words.slice(offsets[0],offsets[0]+size).map(({text,startMs,endMs})=>({text,startMs,endMs})):[];
     const prev=turns[turns.indexOf(t)-1];
     const objection=prev && !prev.mine && prev.speaker && !prev.ambiguous && prev.startMs!=null && prev.startMs<t.startMs && /[?]|zastrze|za drogo|obiekcj|too expensive|concern/i.test(prev.text);
-    return {turnId:t.turnId,speakerId:t.speakerId,startMs:t.startMs,endMs:t.endMs,
+    return {turnId:t.turnId,speakerId:t.speakerId,startMs:t.startMs,endMs:t.endMs,wordTimes,
       context:objection?{turnId:prev.turnId,timestampMs:prev.startMs,text:prev.text.slice(0,200)}:null,
       voice:notes.filter(o=>o.turnId===t.turnId),reaction:x.reaction,
       metrics:!r.voiceCoach?.audioQualityBlocked && r.voiceCoach?.status==='evaluated' ? windows.find(w=>w.turnId===t.turnId)?.metrics??null:null};

@@ -14,12 +14,26 @@ export function takeMetrics(analysis,transcript='',alignedWords=[]) {
   const aligned=words.length>0 && alignedWords.length===words.length &&
     alignedWords.every((w,i)=>fold(w.text)===words[i] && Number.isFinite(w.startMs) && w.startMs>=0 &&
       w.startMs<analysis.durationMs && (!i||w.startMs>alignedWords[i-1].startMs));
-  const thesis=aligned?alignedWords.find(w=>/^(rekomenduję|proponuję|decyduję|recommend|propose)$/i.test(w.text)):null;
-  return {status:'measured',durationSec,paceWpm:pace>0 && pace<=320?pace:null,
+  const thesis=aligned?alignedWords.find((w,i)=>/^(rekomenduję|proponuję|decyduję|recommend|propose)$/i.test(fold(w.text)) &&
+    !['nie','not','never','cannot'].includes(words[i-1])):null;
+  const hedges=words.filter(w=>['chyba','może','jakby','maybe','perhaps','probably'].includes(w)).length;
+  return {status:'measured',durationSec,hedgingPer100Words:words.length?Number((100*hedges/words.length).toFixed(2)):null,paceWpm:pace>0 && pace<=320?pace:null,
     blufLatencySec:thesis ? thesis.startMs/1000 : null,syllableRateHz:m.syllableRateHz,
     pauseCount600ms:m.pauseCount600ms,pitchMeanHz:m.pitchMeanHz,endingFadeCount:m.endingFadeCount,
     fadePct:m.evaluatedEndings ? m.endingCadenceDropPct:null, onset:m.phonation?.dominantOnset??null,
     hnrDb:m.phonation?.hnrDbMedian??null,integratedLufs:m.integratedLufs,rhetoricalPauseRatioPct:m.rhetoricalPauseRatioPct};
+}
+
+export function practiceMetricsFor(analysis,args={}){
+  const words=args.wordTimes;
+  const text=String(args.transcriptText||'').trim();
+  if(!Array.isArray(words)||!words.length)return takeMetrics(analysis,text);
+  if(words.length>1000||words.some((w,i)=>!w||typeof w.text!=='string'||!fold(w.text)||
+      !Number.isInteger(w.startMs)||w.startMs<0||!Number.isInteger(w.endMs)||w.endMs<=w.startMs||
+      w.endMs>analysis.durationMs||(i>0&&w.startMs<words[i-1].endMs)))throw Error('invalid_word_timing');
+  const fromWords=words.map(w=>w.text).join(' ');
+  if(text && fold(fromWords)!==fold(text))throw Error('no_matching_word_timing');
+  return takeMetrics(analysis,text||fromWords,words);
 }
 
 export function measureCandidates(windows,pcm,report,baseline) {
@@ -44,7 +58,7 @@ export function measureCandidates(windows,pcm,report,baseline) {
 export function compareTakes(a,b,{sameContent=false,sameSetup=false}={}) {
   const compatible=a?.status==='measured' && b?.status==='measured' && b.durationSec>=20 && b.durationSec<=40 &&
     a.durationSec>=0.5*b.durationSec && a.durationSec<=2*b.durationSec && sameContent===true && sameSetup===true;
-  const rows=['paceWpm','syllableRateHz','pauseCount600ms','fadePct','onset','hnrDb','blufLatencySec'].map(key=>({
+  const rows=['paceWpm','syllableRateHz','pauseCount600ms','fadePct','onset','hnrDb','blufLatencySec','hedgingPer100Words'].map(key=>({
     key,a:a?.[key]??null,b:b?.[key]??null,delta:compatible?delta(a[key],b[key]):null
   }));
   return {status:compatible?'comparable':'not_evaluated',rows,
@@ -63,7 +77,11 @@ export function lessonMemory(current,reports,baseline) {
     r.analysisMode===current.analysisMode && r.isSimulation===current.isSimulation && r.generatedAtUtc<current.generatedAtUtc &&
     r.language===current.language && r.evidence && !r.voiceCoach?.audioQualityBlocked)
     .sort((a,b)=>b.generatedAtUtc.localeCompare(a.generatedAtUtc));
-  const recent=previous.slice(0,3);
+  const ids=new Set();
+  const recent=previous.filter(r=>{
+    if(!r.meetingId||ids.has(r.meetingId)||r.audioCoverage?.complete===false)return false;
+    ids.add(r.meetingId); return true;
+  }).slice(0,3);
   const meetings=new Set();
   const past90=previous.filter(r=>{
     const days=(Date.parse(current.generatedAtUtc)-Date.parse(r.generatedAtUtc))/86400000;
@@ -90,12 +108,13 @@ export function lessonMemory(current,reports,baseline) {
   const recurringKinds=[...new Set((current.voiceReview?.signals||[]).map(s=>s.kind))]
     .filter(k=>recurrent.has(k)).map(kind=>({kind,previousCount:recurrent.get(kind)}));
   const trends=habits.map(([id,get,threshold,text])=>{
-    const values=recent.map(get).filter(Number.isFinite), before=median(values), now=get(current);
+    const compatible=recent.map(r=>id==='bluf' && r.meetingPerformanceCoach?.blufSource!==current.meetingPerformanceCoach?.blufSource?null:get(r));
+    const values=compatible.filter(Number.isFinite), before=median(values), now=get(current);
     return {id,before,now:now??null,n:values.length,delta:delta(before,now),text,
-      recurring:Number.isFinite(now) && now>=threshold && values.slice(0,2).some(x=>x>=threshold)};
+      recurring:Number.isFinite(now) && now>=threshold && compatible.slice(0,2).some(x=>Number.isFinite(x)&&x>=threshold)};
   }).filter(x=>Number.isFinite(x.now));
   const m=current.voiceCoach?.objectiveMeasurements;
   return {history90:{meetings:past90.length,history,recurringKinds},trends,open:trends.filter(t=>t.recurring).slice(0,2),
-    baseline:m && !current.voiceCoach?.audioQualityBlocked && baseline?{date:baseline.createdAtUtc,paceDelta:delta(baseline.map.wpm,m.paceWpm),
+    baseline:m && !current.voiceCoach?.audioQualityBlocked && baseline?.map?{date:baseline.createdAtUtc,paceDelta:delta(baseline.map.wpm,m.paceWpm),
     pitchDeltaHz:delta(baseline.map.pitchMeanHz,m.pitchMeanHz)}:null};
 }

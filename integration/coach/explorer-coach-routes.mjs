@@ -1,6 +1,6 @@
 import {reviewPractice} from './practice-review.mjs';
 import {audioPlan} from './audio-review.mjs';
-import {takeMetrics,compareTakes} from './lesson-practice.mjs';
+import {practiceMetricsFor,compareTakes} from './lesson-practice.mjs';
 import {blindCards,scoreBlind} from './blind-assessment.mjs';
 import {randomUUID} from 'node:crypto';
 import { safeForDelivery } from './coach-evidence.mjs';
@@ -402,7 +402,6 @@ export function createCoachApiHandler({
   autoRecoverSpools = false
 } = {}) {
   let activeCapture = null;
-  let lastTrainingWavPath = null;
   const trainingRecordingByProfile = new Map();
   const practicePairs = new Map();
   const reviewPairs = new Map();
@@ -483,7 +482,6 @@ export function createCoachApiHandler({
       results.push(res);
       if (res?.ok && res.outputPath) {
         recoveredRecordings.push({ outputPath: res.outputPath, profileId: res.profileId || null, startedAtUtc: res.startedAtUtc || null });
-        if (!lastTrainingWavPath) lastTrainingWavPath = res.outputPath;
         const recoveredProfile=normalizeProfileId(res.profileId);
         if(recoveredProfile&&!trainingRecordingByProfile.has(recoveredProfile))trainingRecordingByProfile.set(recoveredProfile,res.outputPath);
       }
@@ -611,6 +609,8 @@ export function createCoachApiHandler({
       return { ok: true, wallet: budgetGuard ? budgetGuard.getWalletStatus() : null };
     }
 
+    const profileId = args.profileId ? normalizeProfileId(args.profileId) : 'prywatne';
+    if (!profileId) throw Error('invalid_coach_profile');
     if (action === 'get_recording_status') {
       await recoveryReady;
       return {
@@ -618,22 +618,32 @@ export function createCoachApiHandler({
         recording: Boolean(activeCapture),
         activeProfileId: activeCapture?.profileId || null,
         startedAtUtc: activeCapture?.startedAtUtc || null,
-        activeWavPath: activeCapture?.wavPath || null,
+        activeWavPath: activeCapture?.profileId===profileId?activeCapture.wavPath:null,
         spool: activeCapture ? readCaptureSpoolStatus(activeCapture.spoolDir) : null,
-        recoveredRecordings: recoveredRecordings.slice(-5),
-        lastTrainingWavPath
+        recoveredRecordings: recoveredRecordings.filter(r=>normalizeProfileId(r.profileId)===profileId).slice(-5),
+        lastTrainingWavPath:trainingRecordingByProfile.get(profileId)||null
       };
     }
 
     if (action === 'recover_interrupted_recordings') {
       await recoveryReady;
       const results = await recoverInterrupted();
-      return { ok: true, results, recoveredRecordings: recoveredRecordings.slice(-5) };
+      return { ok: true, results:results.filter(r=>normalizeProfileId(r.profileId)===profileId), recoveredRecordings: recoveredRecordings.filter(r=>normalizeProfileId(r.profileId)===profileId).slice(-5) };
     }
 
-    const profileId = args.profileId ? normalizeProfileId(args.profileId) : 'prywatne';
-    if (!profileId) {
-      throw Error('invalid_coach_profile');
+    const lastTrainingWavPath=trainingRecordingByProfile.get(profileId) || null;
+    if(action==='withdraw_training_consent'){
+      if(activeCapture?.profileId===profileId){
+        const capture=activeCapture;
+        capture.revoked=true;
+        capture.stopping??=capture.stop();
+        try { await capture.stopping; } catch(err){capture.stopping=null;throw err;}
+        if(activeCapture===capture)activeCapture=null;
+      }
+      trainingRecordingByProfile.delete(profileId);
+      for(const key of practicePairs.keys())if(JSON.parse(key)[0]===profileId)practicePairs.delete(key);
+      for(const [id,p] of reviewPairs)if(p.profileId===profileId)reviewPairs.delete(id);
+      return {ok:true};
     }
 
     // FF-254: articulation drill base + A/B takes with local playback ($0.00).
@@ -872,6 +882,7 @@ export function createCoachApiHandler({
         localAudioAvailable: Boolean(localAudioPath),
         pendingHandoff: readFreshHandoff(),
         postMeetingQueue: readPostQueue().filter(q => (q.status || 'pending') === 'pending').map(summarizeQueueItem),
+        queueUnavailable:orchestrator?.queueMigration?.unavailable||0,
         pendingBatchJobs: orchestrator && typeof orchestrator.listQueuedBatchJobs === 'function'
           ? orchestrator.listQueuedBatchJobs({ profileId })
           : [],
@@ -1160,7 +1171,7 @@ export function createCoachApiHandler({
         try { baseRec = vault.readEncryptedRecord({ profileId, kind: 'reports', recordId: wantedId }); } catch {}
       }
       const selected=baseRec?.report?.lesson?.moments?.find(m=>m.turnId===args.turnId);
-      const practice=takeMetrics(practiceVad,args.transcriptText||'');
+      const practice=practiceMetricsFor(practiceVad,args);
       const pairKey=JSON.stringify([profileId,wantedId,args.turnId||null]);
       const capture=!args.wavPath&&trainingRecordingByProfile.get(profileId)===targetPath
         ? {path:targetPath,hash:crypto.createHash('sha256').update(Buffer.from(pcmObj.samples.buffer)).digest('hex')}:null;
@@ -1377,7 +1388,7 @@ export function createCoachApiHandler({
       }
       const jobId = String(args.jobId || '').trim();
       if (!jobId) throw Error('batch_job_id_required');
-      const result = await orchestrator.pollBatchJob({ jobId });
+      const result = await orchestrator.pollBatchJob({ jobId, profileId });
       return { ok: true, result };
     }
 
@@ -1404,7 +1415,7 @@ export function createCoachApiHandler({
         return { ok: true, evaluation: { status: 'not_evaluated', checks: [], reason: 'recording_data_missing' } };
       }
       const analysis=computeVadAndAcoustics({pcm16Samples:pcm.samples,sampleRateHz:pcm.sampleRateHz});
-      const measurements=takeMetrics(analysis);
+      const measurements=practiceMetricsFor(analysis,args);
       const evaluation = trainingPlanner.evaluateCard({ profileId, cardId, measurements });
       return { ok: true, evaluation };
     }
@@ -1458,7 +1469,7 @@ export function createCoachApiHandler({
             ok: false,
             streamDeckAction: sdAction,
             reason: 'recording_already_active',
-            wavPath: activeCapture.wavPath,
+            wavPath: activeCapture.profileId===profileId?activeCapture.wavPath:null,
             routedView: 'training_center'
           };
         }
@@ -1494,11 +1505,15 @@ export function createCoachApiHandler({
             routedView: 'training_center'
           };
         }
-        const stopped = await activeCapture.stop();
-        const savedWav = stopped?.wavPath || activeCapture.wavPath;
-        const recordingProfile = activeCapture.profileId;
+        const capture=activeCapture;
+        if(capture.profileId!==profileId)return {ok:false,reason:'other_profile_recording'};
+        capture.stopping??=capture.stop();
+        let stopped;
+        try {stopped=await capture.stopping;}catch(err){capture.stopping=null;throw err;}
+        if(capture!==activeCapture || capture.revoked)return {ok:false,reason:'recording_not_available'};
+        const savedWav = stopped?.wavPath || capture.wavPath;
+        const recordingProfile = capture.profileId;
         reviewPairs.forEach((value,k)=>{if(value.profileId===recordingProfile)reviewPairs.delete(k);});
-        lastTrainingWavPath = savedWav;
         if (savedWav && fs.existsSync(savedWav)) trainingRecordingByProfile.set(recordingProfile, savedWav);
         activeCapture = null;
         return {
@@ -1517,8 +1532,8 @@ export function createCoachApiHandler({
           ok: true,
           streamDeckAction: sdAction,
           routedView: 'dashboard',
-          topActions: latest?.report?.postMeetingSummary?.topActions || [],
-          nextDayDrill: latest?.report?.postMeetingSummary?.nextDayDrill || null
+          topActions: safeForDelivery(latest?.report)?.postMeetingSummary?.topActions || [],
+          nextDayDrill: safeForDelivery(latest?.report)?.postMeetingSummary?.nextDayDrill || null
         };
       }
       if (sdAction === 'analyze_last_utterance') {
