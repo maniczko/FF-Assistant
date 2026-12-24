@@ -883,6 +883,7 @@ export function createCoachApiHandler({
         pendingHandoff: readFreshHandoff(),
         postMeetingQueue: readPostQueue().filter(q => (q.status || 'pending') === 'pending').map(summarizeQueueItem),
         queueUnavailable:orchestrator?.queueMigration?.unavailable||0,
+        azureConfigured:Boolean(process.env.AZURE_SPEECH_KEY&&process.env.AZURE_SPEECH_REGION),
         pendingBatchJobs: orchestrator && typeof orchestrator.listQueuedBatchJobs === 'function'
           ? orchestrator.listQueuedBatchJobs({ profileId })
           : [],
@@ -1213,7 +1214,7 @@ export function createCoachApiHandler({
         recordingConsent: Boolean(args.recordingConsent),
         cloudAiAuthorized: Boolean(args.cloudAiAuthorized),
         audioFilePath: args.filePath ? String(args.filePath) : null,
-        deepReview:args.deepReview===true,wordTimes:args.wordTimes,
+        deepReview:args.deepReview===true,wordTimes:args.wordTimes,azureConsent:args.azureConsent===true,
         transcriptText: String(args.transcriptText || ''),
         userSpeaker: String(args.userSpeaker || 'Iwo'),
         language: args.language === 'en' ? 'en' : 'pl',
@@ -1349,7 +1350,7 @@ export function createCoachApiHandler({
           audioFilePath,
           spanMappings,
           sourceDurationMs, transcriptText: detail.transcriptText,
-          deepReview:args.deepReview===true,wordTimes:args.wordTimes,
+          deepReview:args.deepReview===true,wordTimes:args.wordTimes,azureConsent:args.azureConsent===true,
           sourceIntervals:detail.sentences.map(s=>({startMs:Math.round(s.start_time*1000),endMs:Math.round(s.end_time*1000),speaker:s.speaker_name})),
           userSpeaker: selectedSpeaker,
           language: args.language === 'en' ? 'en' : 'pl',

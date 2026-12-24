@@ -363,7 +363,9 @@ try {
     transcriptText:'Beta 00:01: Czy cena jest ostateczna?\nAlpha 00:04: Proponuję 20 PLN za test.\nBeta 00:28: Co obejmuje test?',
     rawAiReport:{executiveCoach:{rewrites:[{originalUtterance:'Proponuję 20 PLN za test.',improvedExecutiveVersion:'Za test proponuję 20 PLN.',weaknessReason:'Podaj zakres przed kwotą.'}]}}});
   sample.lesson.moments[0].wordTimes=['Proponuję','20','PLN','za','test.'].map((text,i)=>({text,startMs:4000+i*500,endMs:4400+i*500}));
-  sample.audioCoverage={complete:true,confirmed:false,minutes:0.5,parts:[{kind:'overview',startMs:0,endMs:30000,state:'response_only',modelId:'fixture'}]};
+  sample.focusPlan={items:[{title:'Utrzymaj głośność',exercise:'Powtórz odpowiedź',criterion:'Ostatnie słowo jest czytelne.'}],followUp:[]};
+  sample.lesson.moments[0].wordDiagnostics={source:'astra',count:5};
+  sample.audioCoverage={complete:true,confirmed:true,minutes:0.5,parts:[{kind:'overview',startMs:0,endMs:30000,state:'tokens',modelId:'fixture',audioTokens:200}]};
   sample.voiceReview={keep:[],practice:[{kind:'ending_fade',startMs:5000,endMs:5600,word:'test',source:'turn_checked',
     note:'Sprawdź energię frazy.',criterion:'Zachowaj słyszalność ostatniej sylaby.'}]};
   vault.saveEncryptedRecord({profileId,recordId:'smoke',payload:{report:sample,title:'Próba syntetyczna'}});
@@ -380,12 +382,13 @@ try {
     const button=panel.querySelector('.btn-primary');
     button.focus();
     result.keyboard=document.activeElement===button;
-    result.aligned=panel.querySelectorAll('[data-word-start]').length===5;
+    result.aligned=panel.querySelectorAll('[data-word-start]').length===5&&panel.innerText.includes('Czas oszacowany przez Astrę');
+    result.plan=document.querySelector('#viewBody').innerText.includes('Plan na jutro · 5 min');
     result.anchors=panel.innerText.includes('Potwierdzony czas i mówca');
     button.click();
     result.training=await until(()=>document.querySelector('#viewBody').innerText.includes('Nagraj próbę A'));
     document.querySelector('[data-view="voice_coach"]').click();
-    result.coverage=await until(()=>document.querySelector('#viewBody').innerText.includes('Brak pełnego potwierdzenia zużycia audio'));
+    result.coverage=await until(()=>document.querySelector('#viewBody').innerText.includes('API potwierdziło użycie audio'));
     result.cue=document.querySelector('#viewBody').innerText.includes('Zachowaj słyszalność ostatniej sylaby.');
     document.querySelector('[data-view="dashboard"]').click();
     await until(()=>document.querySelector('.lesson-panel'));
@@ -394,7 +397,7 @@ try {
     result.cleared=await until(()=>!document.querySelector('#viewBody').innerText.includes('Proponuję 20 PLN') && document.querySelector('#viewBody').childElementCount>0);
     return result;
   })()`);
-  assert.deepEqual(lesson,{overflow:false,focus:true,noFile:true,reaction:true,keyboard:true,aligned:true,anchors:true,training:true,coverage:true,cue:true,cleared:true});
+  assert.deepEqual(lesson,{overflow:false,focus:true,noFile:true,reaction:true,keyboard:true,aligned:true,plan:true,anchors:true,training:true,coverage:true,cue:true,cleared:true});
   console.log('PASS: lesson, source reaction, spoken version, no-file fallback, keyboard, A/B, coverage, cue and profile isolation at 520 px.');
 
   await cdp('Page.navigate', { url: baseUrl.replace('/#', '/?embedded=1#') });

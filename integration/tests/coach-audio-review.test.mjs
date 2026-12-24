@@ -82,15 +82,17 @@ test('multi-row batch matches custom ids out of order, purges all file IDs and r
     if(url.endsWith('/batch'))return {ok:true,json:async()=>({status:'completed',output_file_id:'out'})};
     if(url.endsWith('/content'))return {ok:true,text:async()=>lines.slice().reverse().map(x=>{
       const r=row(plan.find(p=>p.id===x.custom_id));
+      r.rawReport.voiceCoach.subjectiveObservations.timings=[{turnId:'t1',words:[{text:'test',startMs:1500,endMs:1900}]}];
       return JSON.stringify({custom_id:x.custom_id,response:{body:{usage:r.usage,output_text:JSON.stringify(r.rawReport)}}});
     }).join('\n')};
     throw Error('unexpected_request');
   }});
-  const q=await provider.analyzeAudioPlan({mode:'batch',plan,checkCancel:()=>{},inputFor:c=>({bytes:Buffer.alloc(13*1024*1024+c.index),responseSchema:AUDIO_SCHEMA})});
+  const q=await provider.analyzeAudioPlan({mode:'batch',plan,checkCancel:()=>{},inputFor:c=>{c.targetIds=['t1'];return {bytes:Buffer.alloc(13*1024*1024+c.index),responseSchema:AUDIO_SCHEMA};}});
   assert.equal(lines.length,2);
   assert.equal(lines[1].body.input[1].content[0].type,'input_audio');
   const res=await provider.fetchBatchResult(q);
   assert.equal(res.coverage.minutes,24);
+  assert.equal(res.timings[1].words[0].startMs,721500);
   assert.equal(res.rawReport.voiceCoach.subjectiveObservations.events[1].startMs,721500);
   assert.equal(new Set(deleted).size,4);
   lines.pop();
@@ -144,6 +146,12 @@ test('hybrid live-format path runs overview + focused pass and saves receipt wit
     const payload=JSON.parse(opts.body);
     requests.push(payload.input[1].content[0].type);
     const r=row(component(0,21000));
+    const off=requests.length===1?1400:400;
+    const obs=r.rawReport.voiceCoach.subjectiveObservations;
+    obs.timings=[{turnId:'t0',words:'Proponuję dziś ustalić datę i koszt'.split(' ').map((text,i)=>({
+      text,startMs:off+i*1000,endMs:off+i*1000+340}))}];
+    Object.assign(obs.events[0],{turnId:'t0',word:'Proponuję',startMs:off,endMs:off+340,
+      exercise:'Powtórz frazę',criterion:'Końcówka jest słyszalna.'});
     return {ok:true,json:async()=>({output_text:JSON.stringify(r.rawReport),usage:r.usage})};
   }});
   const orchestrator=new CoachOrchestrator({vault,budgetGuard:guard,audioProvider,provider:{providerName:'terra',analyze:async()=>({rawReport:{}})}});
@@ -152,6 +160,10 @@ test('hybrid live-format path runs overview + focused pass and saves receipt wit
   assert.equal(result.status,'completed');
   assert.deepEqual(requests,['input_audio','input_audio']);
   assert.equal(result.report.audioCoverage.confirmed,true);
+  assert.equal(result.report.voiceReview.wordTimes[0]?.source,'astra');
+  assert.equal(result.report.voiceReview.signals[0]?.repeated,true);
+  assert.equal(result.report.focusPlan?.items[0]?.id,'endings');
+  assert.equal(result.report.meetingPerformanceCoach.blufLatencyAvgSec,null);
   assert.doesNotMatch(JSON.stringify(result.report),/data:audio/);
 });
 

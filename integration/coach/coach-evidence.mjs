@@ -19,6 +19,8 @@ export function safeForDelivery(input) {
   const poor = weakSignal(m) || r.voiceCoach?.audioQualityBlocked;
   if (text || poor) {
     delete r.voiceReview;
+    delete r.independentReview;
+    delete r.focusPlan;
     if(text)delete r.audioCoverage;
     if(poor && r.audioCoverage){r.audioCoverage.confirmed=false;r.audioCoverage.complete=false;}
     if(r.evidence)r.evidence.notesByTurn=[];
@@ -49,7 +51,7 @@ export function safeForDelivery(input) {
     if (r.prosody?.status !== 'no_acoustic_measurement' || r.prosody?.logicalStress?.observations?.length) {
       r.prosody={status:'no_acoustic_measurement',label:'brak pomiaru akustycznego',priorities:[],logicalStress:{status:'not_measured',observations:[]}};
     }
-    if (r.lesson?.moments) for (const x of r.lesson.moments) { x.voice=[]; x.metrics=null; x.wordTimes=[]; }
+    if (r.lesson?.moments) for (const x of r.lesson.moments) { x.voice=[]; x.metrics=null; x.wordTimes=[]; delete x.wordDiagnostics; }
     if (r.lesson) {
       r.lesson.strengthToKeep=null;
       r.lesson.priorities=(r.lesson.priorities||[]).filter(p=>p.area!=='voice');
@@ -224,7 +226,7 @@ export function attachEvidence(r,{turns,durationMs,raw,windows=[]}) {
     const wordTimes=offsets.length===1 ? words.slice(offsets[0],offsets[0]+size).map(({text,startMs,endMs})=>({text,startMs,endMs})):[];
     const prev=turns[turns.indexOf(t)-1];
     const objection=prev && !prev.mine && prev.speaker && !prev.ambiguous && prev.startMs!=null && prev.startMs<t.startMs && /[?]|zastrze|za drogo|obiekcj|too expensive|concern/i.test(prev.text);
-    return {turnId:t.turnId,speakerId:t.speakerId,startMs:t.startMs,endMs:t.endMs,wordTimes,
+    return {turnId:t.turnId,speakerId:t.speakerId,startMs:t.startMs,endMs:t.endMs,wordTimes,timingSource:win?.timingSource||null,
       context:objection?{turnId:prev.turnId,timestampMs:prev.startMs,text:prev.text.slice(0,200)}:null,
       voice:notes.filter(o=>o.turnId===t.turnId),reaction:x.reaction,
       metrics:!r.voiceCoach?.audioQualityBlocked && r.voiceCoach?.status==='evaluated' ? windows.find(w=>w.turnId===t.turnId)?.metrics??null:null};

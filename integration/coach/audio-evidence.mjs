@@ -12,7 +12,8 @@ export const AUDIO_SCHEMA=obj({voiceCoach:obj({
     motorFixes:arr(obj({title:str,rootCause:str,drill:str,targetCue:str})),
     phonationOnset:obj({dominant:str,examples:arr(obj({time:str,type:str}))}),
     notes:arr(str),
-    events:arr(obj({turnId:{type:['string','null']},startMs:stamp,endMs:stamp,kind:str,word:str,expectedWord:str,note:str,
+    timings:arr(obj({turnId:str,words:arr(obj({text:str,startMs:stamp,endMs:stamp}))})),
+    events:arr(obj({targetSound:str,heardSound:str,turnId:{type:['string','null']},startMs:stamp,endMs:stamp,kind:str,word:str,expectedWord:str,note:str,
       correction:str,exercise:str,criterion:str,confidence:{type:'string',enum:['low','high']},asrSuspect:{type:'boolean'}}))
   })
 })});

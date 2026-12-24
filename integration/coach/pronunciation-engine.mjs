@@ -133,7 +133,7 @@ export function analyzeEnglishPronunciationLocal({
  * Fails closed to not_configured when speechKey or region are absent.
  */
 export async function assessWithAzureSpeech({
-  wavPath,
+  wavPath, wavBytes=null,
   referenceText = '',
   speechKey = process.env.AZURE_SPEECH_KEY || '',
   region = process.env.AZURE_SPEECH_REGION || '',
@@ -145,19 +145,23 @@ export async function assessWithAzureSpeech({
   if (!key || !reg) {
     return { ok: false, reason: 'azure_speech_not_configured' };
   }
-  if (!wavPath || !fs.existsSync(wavPath)) {
+  if (!/^[a-z0-9-]+$/i.test(reg) || !['en-US','pl-PL'].includes(language))return {ok:false,reason:'invalid_speech_settings'};
+  if (!wavBytes && (!wavPath || !fs.existsSync(wavPath))) {
     return { ok: false, reason: 'azure_wav_missing' };
   }
-  const wavBuf = fs.readFileSync(wavPath);
+  const wavBuf = wavBytes||fs.readFileSync(wavPath);
+  if(!Buffer.isBuffer(wavBuf)||wavBuf.length<45||wavBuf.length>960044||wavBuf.readUInt32LE(24)!==16000||
+    wavBuf.readUInt16LE(22)!==1||wavBuf.readUInt16LE(34)!==16||!referenceText.trim()||referenceText.length>1000)
+    return {ok:false,reason:'invalid_pronunciation_clip'};
   const paParams = {
     ReferenceText: String(referenceText || '').slice(0, 1000),
     GradingSystem: 'HundredMark',
     Granularity: 'Phoneme',
     Dimension: 'Comprehensive',
-    EnableProsodyAssessment: 'True'
+    EnableMiscue:'True',...(language==='en-US'?{PhonemeAlphabet:'IPA',EnableProsodyAssessment:'True'}:{})
   };
   const headerB64 = Buffer.from(JSON.stringify(paParams), 'utf8').toString('base64');
-  const url = `https://${encodeURIComponent(reg)}.stt.speech.microsoft.com/speech/recognition/conversation/cognitiveservices/v1?language=${encodeURIComponent(language)}`;
+  const url = `https://${encodeURIComponent(reg)}.stt.speech.microsoft.com/speech/recognition/conversation/cognitiveservices/v1?language=${encodeURIComponent(language)}&format=detailed`;
 
   const res = await fetchImpl(url, {
     method: 'POST',
@@ -167,28 +171,31 @@ export async function assessWithAzureSpeech({
       Accept: 'application/json',
       'Pronunciation-Assessment': headerB64
     },
-    body: wavBuf
+    body: wavBuf,signal:AbortSignal.timeout(25000),redirect:'error'
   });
   if (!res.ok) {
     return { ok: false, reason: `azure_http_${res.status}`, httpStatus: res.status };
   }
   const data = await res.json();
   const best = Array.isArray(data?.NBest) ? data.NBest[0] : null;
-  const pa = best?.PronunciationAssessment || best || {};
+  if(!best||!Array.isArray(best.Words)||!best.Words.length||best.Words.length>120)return {ok:false,reason:'no_word_result'};
+  const pa=best.PronunciationAssessment||best;
+  const score=x=>Number.isFinite(x)&&x>=0&&x<=100?x:null;
+  const stamp=x=>Number.isFinite(x)&&x>=0?Math.round(x/10000):null;
   return {
-    ok: true,
-    scores: {
-      accuracyScore: Number(pa.AccuracyScore ?? 0),
-      fluencyScore: Number(pa.FluencyScore ?? 0),
-      prosodyScore: Number(pa.ProsodyScore ?? 0),
-      pronScore: Number(pa.PronScore ?? 0)
-    },
-    words: Array.isArray(best?.Words)
-      ? best.Words.slice(0, 20).map(w => ({
-          word: w.Word,
-          accuracyScore: w.PronunciationAssessment?.AccuracyScore ?? null,
-          errorType: w.PronunciationAssessment?.ErrorType ?? null
-        }))
-      : []
+    ok:true,
+    scores:{accuracyScore:score(pa.AccuracyScore),fluencyScore:score(pa.FluencyScore),
+      prosodyScore:score(pa.ProsodyScore),pronScore:score(pa.PronScore)},
+    words:best.Words.map(w=>{
+      const startMs=stamp(w.Offset),length=stamp(w.Duration);
+      const phonemes=Array.isArray(w.Phonemes)?w.Phonemes.slice(0,40):[];
+      return {word:w.Word,startMs,endMs:startMs!=null&&length>0?startMs+length:null,
+        accuracyScore:score(w.PronunciationAssessment?.AccuracyScore??w.AccuracyScore),
+        errorType:w.PronunciationAssessment?.ErrorType??w.ErrorType??null,
+        phonemes:phonemes.map((p,i)=>({position:i+1,
+          symbol:language==='en-US'&&/^[\p{L}\p{M}ːˈˌ]{1,8}$/u.test(p.Phoneme||'')?p.Phoneme:null,
+          score:score(p.PronunciationAssessment?.AccuracyScore??p.AccuracyScore)
+        })).filter(p=>p.score!=null)};
+    })
   };
 }

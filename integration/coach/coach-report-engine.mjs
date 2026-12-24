@@ -475,8 +475,10 @@ export function buildLocalCoachDraft({
   const valid=wasteEvidence.every((p,i)=>!i||p.startMs>=wasteEvidence[i-1].endMs);
   const ceiling=valid?wasteEvidence.reduce((n,p)=>n+p.endMs-p.startMs,0)/60000:0;
   const wasteMinutes=waste===0?0:effectiveAudioMode && Number.isFinite(waste) && waste>0 && waste<=ceiling?waste:null;
-  const matchedTheses=effectiveAudioMode && !audioIsPoor ? windows.filter(w=>w.alignedWords?.length && w.metrics?.status==='measured')
-    .map(w=>w.metrics.blufLatencySec).filter(Number.isFinite):[];
+  const thesisWindows=effectiveAudioMode && !audioIsPoor ? windows.filter(w=>w.timingSource!=='astra' && w.alignedWords?.length && w.metrics?.status==='measured')
+    .filter(w=>Number.isFinite(w.metrics.blufLatencySec)):[];
+  const matchedTheses=thesisWindows.map(w=>w.metrics.blufLatencySec);
+  const timingMethod=[...new Set(thesisWindows.map(w=>w.timingSource||'import'))].sort().join('+')||null;
   const blufLatencyAvgSec=matchedTheses.length?Number((matchedTheses.reduce((s,n)=>s+n,0)/matchedTheses.length).toFixed(2)):null;
   rhetoricMetrics.blufLatencyAvgSec=blufLatencyAvgSec;
   const rawDrillStr = assertCleanText(
@@ -651,7 +653,7 @@ export function buildLocalCoachDraft({
         ? rawAiReport.meetingPerformanceCoach.openDecisions.slice(0, 6).map(x => assertCleanText(x, 'open_decision'))
         : [],
       estimatedWasteMinutes: wasteMinutes,wasteEvidence:wasteMinutes>0?wasteEvidence:[],
-      blufSource: blufLatencyAvgSec==null ? null : 'aligned_words',blufSamples:matchedTheses.length,
+      blufSource: blufLatencyAvgSec==null ? null : 'aligned_words',blufSamples:matchedTheses.length,timingMethod,
       estimatedWasteCostPln: wasteMinutes==null ? null : Number(((wasteMinutes / 60) * HOURLY_RATE_PLN).toFixed(2)),
       blufLatencyAvgSec,
       timeSavingTip: waste>0 && !wasteMinutes ? '' : assertCleanText(

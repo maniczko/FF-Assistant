@@ -253,7 +253,15 @@ export class TrainingPlanner {
       });
     }
 
-    for (const cand of candidateCards) {
+    const tomorrow=new Date(now);
+    tomorrow.setDate(tomorrow.getDate()+1);
+    tomorrow.setHours(0,0,0,0);
+    const priorities=(report?.focusPlan?.items||[]).slice(0,3).map(item=>({
+      category:'client_simulation',estimatedMinutes:5,prompt:[item.exercise,item.original].filter(Boolean).join(' · '),
+      referenceExcerpt:item.reference,passCriteria:item.criterion,targetDurationSec:30,
+      sourceReportId:report.reportId,priority:true,dueAtUtc:tomorrow.toISOString()
+    }));
+    for (const cand of [...priorities,...candidateCards]) {
       const fingerprint = crypto.createHash('sha256').update(`${cand.category}:${cand.prompt}`).digest('hex').slice(0, 12);
       if (deck.cards.some(c => c.fingerprint === fingerprint)) continue;
       const card = {
@@ -272,7 +280,8 @@ export class TrainingPlanner {
         intervalDays: 0,
         easeFactor: 2.5,
         createdAtUtc: now.toISOString(),
-        dueAtUtc: now.toISOString()
+        priority:cand.priority===true,
+        dueAtUtc: cand.dueAtUtc||now.toISOString()
       };
       deck.cards.push(card);
       added.push(card);
@@ -330,7 +339,7 @@ export class TrainingPlanner {
     const deck = this._loadDeck(profileId);
     const due = deck.cards
       .filter(c => (Date.parse(c.dueAtUtc || '') || 0) <= nowMs)
-      .sort((a, b) => Date.parse(a.dueAtUtc || '') - Date.parse(b.dueAtUtc || ''));
+      .sort((a, b) => Number(!!b.priority)-Number(!!a.priority)||Date.parse(a.dueAtUtc || '') - Date.parse(b.dueAtUtc || ''));
 
     const selected = [];
     let accumulatedMinutes = 0;

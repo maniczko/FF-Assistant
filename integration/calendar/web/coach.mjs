@@ -705,6 +705,12 @@ function renderLesson(rep,data,body){
     const actions=el('div','','btn-row');
     const play=el('button',data.localAudioAvailable?'Odsłuchaj 15 s':'Brak lokalnego audio','btn-accent');
     play.disabled=!data.localAudioAvailable;
+    const diag=m.wordDiagnostics;
+    if(diag){
+      const source=timingLabel(diag.source);
+      left.append(el('p',source+' · '+diag.count+' słów'+(diag.gapBeforeNumberMs!=null?
+        ' · '+(diag.quietGap?'Cisza':'Odstęp znaczników')+' przed „'+diag.number+'” · '+diag.gapBeforeNumberMs+' ms':''),'muted-text'));
+    }
     play.onclick=()=>playLessonClip({...m,startMs:m.wordTimes?.[0]?.startMs??m.startMs},original);
     const practice=el('button','Przećwicz teraz','btn-primary');
     practice.onclick=()=>launchAbTrainingFromReport({...rep.postMeetingSummary?.drillSpec,
@@ -809,6 +815,7 @@ function renderDashboard(data, body) {
   buildAudioPlayerBar(data, body);
 
   const detailed=renderLesson(rep,data,body);
+  renderFocusPlan(rep,data,body);
   if(detailed){
     const lower=el('details','','lesson-detail');
     lower.append(el('summary','Wszystkie wskaźniki i ćwiczenia'));
@@ -1190,7 +1197,7 @@ function buildBenchmarkRow({ title, value, unit, minOk, maxOk, maxScale }) {
   return row;
 }
 
-function reviewOptions(){
+function reviewOptions(azureConfigured=false){
   const panel=el('details','','lesson-detail');
   const deep=el('input'); deep.type='checkbox';
   const label=el('label','','form-inline');
@@ -1200,7 +1207,12 @@ function reviewOptions(){
     el('p','Dodatkowe odsłuchy są płatne. Sprawdź koszt przed wysłaniem.','muted-text'),
     el('p','Opcjonalnie wczytaj czasy słów z oryginalnego nagrania (JSON, milisekundy). Przykładowy format'),
     el('code','[{"text":"Proponuję","startMs":300,"endMs":850}]'),words);
-  return {panel,deep,async read(){
+  const azure=el('input');azure.type='checkbox';azure.disabled=!azureConfigured;
+  const opt=el('label','','form-inline');
+  opt.append(azure,el('span','Zezwalam na wysłanie do Azure Speech do dwóch fragmentów wraz z tekstem (maks. 30 s każdy). Osobna opłata poza budżetem OpenAI.'));
+  panel.append(el('p','Dla wybranych wypowiedzi Astra może oszacować czas słów. To przybliżenie.','muted-text'),opt);
+  if(!azureConfigured)panel.append(el('p','Do niezależnej oceny wymowy potrzebne są AZURE_SPEECH_KEY i AZURE_SPEECH_REGION.','muted-text'));
+  return {panel,deep,azure,takeConsent(){const value=azure.checked&&!azure.disabled;azure.checked=false;return value;},async read(){
     if(!words.files?.length)return null;
     const f=words.files[0];
     if(f.size>1500000)throw Error('invalid_word_timing');
@@ -1211,6 +1223,74 @@ function reviewOptions(){
     }catch{throw Error('invalid_word_timing');}
   }};
 }
+function timingLabel(source){
+  return ({import:'Czas z pliku słów',word_checked:'Czas z pliku słów',astra:'Czas oszacowany przez Astrę',
+    astra_estimate:'Czas oszacowany przez Astrę',azure:'Dopasowanie Azure',azure_checked:'Dopasowanie Azure',
+    turn_checked:'Czas AI w wypowiedzi'})[source]||'Czas AI bez transkrypcji';
+}
+
+function renderFocusPlan(rep,data,body){
+  const plan=rep.focusPlan;
+  if(!plan||!rep.audioCoverage?.confirmed||rep.isSimulation)return;
+  if(plan.followUp?.length){
+    const changes=el('div','','form-stack');
+    for(const f of plan.followUp){
+      const suffix=f.unit==='%'?' p.p.':' '+f.unit;
+      changes.append(el('p',f.label+' · '+f.before+f.unit+' → '+(f.now==null?'brak porównywalnego pomiaru':
+        f.now+f.unit+' ('+(f.change>0?'+':'')+f.change+suffix+')')));
+    }
+    changes.append(el('p','Poprzednia analiza z '+new Date(plan.followUp[0].previousDate).toLocaleDateString('pl-PL')+
+      ' · ten sam profil, język i tryb. Wynik AI dotyczy całej próbki.','muted-text'));
+    body.append(cardSection('Co zmieniło się od poprzedniej analizy',changes));
+  }
+  if(!plan.items?.length)return;
+  const stack=el('div','','form-stack');
+  for(const [index,item] of plan.items.entries()){
+    const card=el('div','','rewrite-card');
+    const lead=[Number.isFinite(item.startMs)?fmtMs(item.startMs):'',item.recurring?'Powraca w nagraniach':'',
+      item.repeated?'Dwa zgodne odsłuchy':''].filter(Boolean).join(' · ');
+    card.append(el('h3',(index+1)+'. '+item.title));
+    if(lead)card.append(el('div',lead,'wallet-title'));
+    if(item.observation)card.append(el('p',item.observation));
+    if(item.original)card.append(el('p','„'+item.original+'”','spoken-line'));
+    if(item.reference)card.append(speechLine(item.reference));
+    card.append(el('p',item.exercise),el('p','Sprawdź · '+item.criterion,'tip-box'));
+    if(Number.isFinite(item.value))card.append(el('p','Do porównania · '+item.label+' · '+item.value+item.unit,'muted-text'));
+    const practice=el('button','Przećwicz teraz · 5 min','mini-btn');
+    practice.onclick=()=>launchAbTrainingFromReport({title:item.title,recordId:data.activeRecordId,turnId:item.turnId,
+      hasA:!!rep.lesson?.moments?.some(m=>m.turnId===item.turnId&&m.metrics),targetDurationSec:30,
+      prompt:[item.exercise,item.original].filter(Boolean).join(' · '),referenceExcerpt:item.reference,passCriteria:item.criterion});
+    card.append(practice);stack.append(card);
+  }
+  body.append(cardSection('Plan na jutro · '+plan.items.length*5+' min',stack));
+}
+
+function renderIndependent(rep,body){
+  const review=rep.independentReview;
+  if(!review)return;
+  const stack=el('div','','form-stack');
+  const states={unavailable:'Brak wyniku. Sprawdź sygnał i połączenie z usługą.',not_configured:'Brak konfiguracji.',
+    mismatch:'Pominięto wynik z rozbieżnością tekstu lub czasu.',no_eligible_turn:'Brak odpowiedniego fragmentu mowy.',
+    matched:'Słowa z najniższym wynikiem w próbce. Odsłuchaj je przed wyciągnięciem wniosków.'};
+  stack.append(el('p',states[review.status]||'Brak wyniku.'));
+  for(const sample of review.samples||[]){
+    stack.append(el('div',fmtMs(sample.startMs)+' · '+sample.count+' słów','wallet-title'));
+    if(!sample.findings?.length)stack.append(el('p','Dopasowano czas słów. Brak ocen liczbowych.'));
+    for(const x of sample.findings||[]){
+      const phrase=el('strong',x.text+' · '+x.score+'/100');
+      const line=el('div','','rewrite-card');
+      line.append(phrase);
+      if(x.phonemes?.length)line.append(el('p',x.phonemes.map(p=>(p.symbol?'/'+p.symbol+'/':'Głoska nr '+p.position)+' · '+p.score+'/100').join('   '),'muted-text'));
+      if(activeAudioEl){
+        const play=el('button','Posłuchaj · '+fmtMs(x.startMs),'mini-btn');
+        play.onclick=()=>playLessonClip({...x,startMs:Math.max(0,x.startMs-1400)},phrase,x.startMs);line.append(play);
+      }
+      stack.append(line);
+    }
+  }
+  body.append(cardSection('Wymowa · Azure Speech',stack));
+}
+
 function renderListeningReport(rep,body){
   const c=rep?.audioCoverage;
   if(!c)return;
@@ -1224,6 +1304,7 @@ function renderListeningReport(rep,body){
   for(const p of c.parts)detail.append(el('p',(p.kind==='detail'?'Powtórka':'Fragment')+' · '+fmtMs(p.startMs)+'–'+fmtMs(p.endMs)+' · '+states[p.state]+(p.audioTokens>0?' ('+p.audioTokens+')':'')+' · '+(p.modelId||'brak modelu')));
   body.append(cardSection('Zakres analizy nagrania',el('p',status,c.confirmed?'tip-box':'diag-box'),
     el('p',full.length+' części · '+c.minutes.toFixed(1)+' min z wynikiem · '+extra.length+' dodatkowych odsłuchów'),detail));
+  renderIndependent(rep,body);
   const review=rep.voiceReview;
   if(!review)return;
   const labels={logical_stress:'Akcent logiczny',ending_swallowing:'Końcówki słów',nasal_endings:'Samogłoski nosowe',
@@ -1236,7 +1317,8 @@ function renderListeningReport(rep,body){
     for(const x of rows){
       const card=el('div','','rewrite-card');
       const phrase=el('strong','„'+x.word+'”');
-      card.append(el('div',labels[x.kind]+' · '+fmtMs(x.startMs)+' · '+(x.source==='word_checked'?'czas z pliku słów':x.source==='turn_checked'?'czas AI w wypowiedzi':'czas AI bez transkrypcji'),'muted-text'),phrase,el('p',x.note));
+      card.append(el('div',labels[x.kind]+' · '+fmtMs(x.startMs)+' · '+timingLabel(x.source),'muted-text'),phrase,el('p',x.note));
+      if(x.repeated)card.append(el('p',x.soundPair?'Hipoteza z dwóch odsłuchów · oczekiwane „'+x.soundPair.target+'”, słyszane „'+x.soundPair.heard+'”.':'Dwa zgodne odsłuchy tego samego fragmentu.','tip-box'));
       for(const [label,v] of [['Korekta',x.correction],['Ćwiczenie',x.exercise],['Sprawdź',x.criterion]])if(v)card.append(el('p',label+' · '+v));
       const play=el('button',activeAudioEl?'Posłuchaj w kontekście':'Brak lokalnego nagrania','mini-btn');
       play.disabled=!activeAudioEl;
@@ -1246,7 +1328,11 @@ function renderListeningReport(rep,body){
     body.append(cardSection(title,box));
   }
   const p=review.pressure;
-  if(review.wordTimes?.length)body.append(cardSection('Dopasowanie tekstu',el('p','Uzgodnione słowa · '+review.wordTimes.reduce((n,t)=>n+t.count,0)+' w '+review.wordTimes.length+' wypowiedziach.')));
+  if(review.wordTimes?.length){
+    const counts=new Map();
+    for(const x of review.wordTimes)counts.set(x.source||'import',(counts.get(x.source||'import')||0)+x.count);
+    body.append(cardSection('Dopasowanie tekstu',...[...counts].map(([key,n])=>el('p',timingLabel(key)+' · '+n+' słów'))));
+  }
   if(p) body.append(cardSection('Tempo po obiekcji',el('p','Po obiekcji klienta · '+p.challenge+' słów/min ('+p.n+' wypowiedzi). Pozostałe wypowiedzi · '+p.regular+' słów/min ('+p.other+').'),
     el('p','Przykłady · '+p.examples.map(x=>fmtMs(x.startMs)).join(', ')+'. Obiekcje rozpoznano po słowach rozmówcy. To porównanie tempa, bez oceny emocji.','muted-text')));
   if(p?.measures?.length){
@@ -2580,7 +2666,17 @@ function renderAudioLibrary(data, body) {
   for (const [val, txt] of [['auto', 'Automatycznie (MP3+Tekst jeśli dostępne, inaczej tekst)'], ['audio_required','Wymagaj audio · wstrzymaj przy braku nagrania'], ['text_only', 'Tylko tekst (gpt-6.1-terra, najtańsze)']]) {
     const o = el('option', txt); o.value = val; modePicker.append(o);
   }
-  const ffOptions=reviewOptions();
+  const ffOptions=reviewOptions(data.azureConfigured);
+  const ffLang=el('select');
+  for(const [code,name] of [['pl','Polski'],['en','Angielski']]){
+    const option=el('option',name);option.value=code;ffLang.append(option);
+  }
+  const ffLanguage=el('label','Język nagrania z Fireflies');ffLanguage.append(ffLang);
+  modePicker.addEventListener('change',()=>{
+    ffOptions.panel.hidden=modePicker.value==='text_only';
+    ffOptions.azure.checked=false;
+  });
+  for(const field of [spkPicker,ffLang])field.addEventListener('input',()=>{ffOptions.azure.checked=false;});
   const ffExecPicker = el('select');
   for (const [val, txt] of [['sync', 'Szybko (Sync — wynik od razu)'], ['batch', 'Oszczędnie (OpenAI Batch 24h · -50% ceny audio)']]) {
     const o = el('option', txt); o.value = val; ffExecPicker.append(o);
@@ -2602,7 +2698,7 @@ function renderAudioLibrary(data, body) {
   const c1 = el('label', '', 'form-inline'); c1.append(ffRecChk, el('span', 'Mam zgodę na nagrywanie/przetwarzanie w wybranym profilu'));
   const c2 = el('label', '', 'form-inline'); c2.append(ffAiChk, el('span', 'Zezwalam na wysyłkę do chmury OpenAI'));
   const pickedTitle = el('div', '', 'wallet-title');
-  ffSelectedBox.append(pickedTitle, spkLabel, modeLabel, ffExecLabel, ffOptions.panel, c1, c2, ffActionRow, ffEstBox);
+  ffSelectedBox.append(pickedTitle, spkLabel, ffLanguage, modeLabel, ffExecLabel, ffOptions.panel, c1, c2, ffActionRow, ffEstBox);
 
   const renderSessionTable = () => {
     sessionList.replaceChildren();
@@ -2620,6 +2716,7 @@ function renderAudioLibrary(data, body) {
       const pickBtn = el('button', isPicked ? '✓ Wybrano' : basePickLabel, isPicked ? 'btn-picked' : (s.driveMp3 && s.isNewUnanalyzed ? 'btn-accent' : ''));
       pickBtn.onclick = () => {
         pickedSession = s;
+        ffOptions.azure.checked=false;
         for (const rowEl of tbody.querySelectorAll('tr')) rowEl.classList.remove('row-selected');
         for (const btnEl of tbody.querySelectorAll('button[data-pick-btn]')) {
           btnEl.classList.remove('btn-picked');
@@ -2739,7 +2836,8 @@ function renderAudioLibrary(data, body) {
         driveFileId: pickedSession.driveMp3?.id || null,
         userSpeaker: spkPicker.value,
         speakerConfirmed: true,
-        mode: modePicker.value,deepReview:ffOptions.deep.checked,
+        mode: modePicker.value,deepReview:modePicker.value!=='text_only'&&ffOptions.deep.checked,
+        language:ffLang.value,azureConsent:modePicker.value!=='text_only'&&ffOptions.takeConsent(),
         wordTimes:modePicker.value==='text_only'?null:await ffOptions.read(),
         executionMode: ffExecPicker.value === 'batch' ? 'batch' : 'sync',
         recordingConsent: ffRecChk.checked,
@@ -2904,7 +3002,8 @@ function renderAudioLibrary(data, body) {
   const recLbl = el('label', '', 'form-inline'); recLbl.append(recChk, el('span', 'Mam zgodę na nagrywanie i analizę lokalną'));
   const aiLbl = el('label', '', 'form-inline'); aiLbl.append(aiChk, el('span', 'Zezwalam na wysyłkę do chmury OpenAI'));
 
-  const localOptions=reviewOptions();
+  const localOptions=reviewOptions(data.azureConfigured);
+  for(const field of [pathInput,textArea,speakerInput,langSelect])field.addEventListener('input',()=>{localOptions.azure.checked=false;});
   const localExecSel = el('select');
   for (const [val, txt] of [['sync', 'Szybko (Sync — wynik od razu)'], ['batch', 'Oszczędnie (OpenAI Batch 24h · -50% ceny audio)']]) {
     const o = el('option', txt); o.value = val; localExecSel.append(o);
@@ -2950,7 +3049,7 @@ function renderAudioLibrary(data, body) {
         transcriptText: textArea.value,
         userSpeaker: speakerInput.value.trim() || 'Iwo',
         language: langSelect.value,
-        deepReview:localOptions.deep.checked,wordTimes:await localOptions.read(),
+        deepReview:localOptions.deep.checked,wordTimes:await localOptions.read(),azureConsent:localOptions.takeConsent(),
         executionMode: localExecSel.value === 'batch' ? 'batch' : 'sync',
         recordingConsent: recChk.checked,
         cloudAiAuthorized: aiChk.checked

@@ -1,3 +1,4 @@
+import {chooseTimingTargets,timingRows} from './focus-review.mjs';
 import {randomUUID} from 'node:crypto';
 import {splitAudioIntoClips} from './speech-analysis-provider.mjs';
 import {matchEvent} from './audio-evidence.mjs';
@@ -44,7 +45,9 @@ export function clipWav(pcm,c) {
 }
 
 export function contextForClip(c,windows,transcript,language) {
+  c.targetIds=chooseTimingTargets(c,windows);
   const rows=windows.filter(w=>w.localStartMs<c.endMs && w.localEndMs>c.startMs)
+    .sort((a,b)=>Number(c.targetIds.includes(b.turnId))-Number(c.targetIds.includes(a.turnId)))
     .map(w=>[w.turnId,Math.max(0,w.localStartMs-c.startMs),Math.min(w.localEndMs,c.endMs)-c.startMs,w.text.slice(0,600)]);
   const selected=[];
   let size=0;
@@ -57,22 +60,25 @@ export function contextForClip(c,windows,transcript,language) {
     'Use only supplied IDs, do not infer missing words. All times are relative to clip start. If no rows, use null turnId for audible events, and treat any text as an unaligned hint. '+
     (language==='en'?'Listen for English vowel contrasts, final consonants, lexical stress and intelligibility. ':'Listen for Polish consonant clusters, sibilants, final nasal vowels, unclear vowels, lexical and logical stress. ')+
     (c.kind==='detail'?'Independent second listen. Closely inspect individual words. Give a correction, not a global score. ':'Assess delivery, articulation, loudness and phrasing. ')+
-    'Use at most 12 events. Kinds: '+speechEvents.join(', ')+'. For each quote the audible word, timestamp its audible span, give a Polish observation, correction, one retry exercise and a criterion for success. Report delivery_strength too. Skip doubtful events. Distinguish normal connected speech from unclear diction. Do not infer mental states, breathing technique or anatomy. Never fabricate word boundaries.'};
+    'For timings, return complete ordered words with integer startMs and endMs relative to this clip ONLY for '+(c.targetIds.join(', ')||'no turns')+'. Use [] if uncertain. No guessed or evenly spaced times. '+
+    'For clearly audible pronunciation issues only, supply targetSound and heardSound as a short IPA symbol or spelling, otherwise both empty strings. Do not equate transcript mismatch with pronunciation. '+
+    'Use at most '+(c.kind==='detail'?3:6)+' events. Kinds: '+speechEvents.join(', ')+'. For each quote the audible word, timestamp its audible span, give a Polish observation, correction, one retry exercise and a criterion for success. Report delivery_strength too. Skip doubtful events. Distinguish normal connected speech from unclear diction. Do not infer mental states, breathing technique or anatomy. Never fabricate word boundaries.'};
 }
 
 export function combineAudio(rows) {
   let submittedNotes=0,submittedEvents=0;
-  const parts=[],valid=[],details=[],notes=[],examples=[],events=[],seen=new Set();
+  const parts=[],valid=[],details=[],notes=[],examples=[],events=[],timings=[];
   for(const {clip:c,rawReport,usage,modelId,responseId} of rows){
     const vc=rawReport?.voiceCoach,o=vc?.subjectiveObservations;
     const tokens=usage?.input_tokens_details?.audio_tokens;
     const usable=vc?.status==='evaluated' && !!o && tokens!==0;
     const state=tokens===0?'no_audio':!usable?'not_evaluated':Number.isFinite(tokens)&&tokens>0?'tokens':'response_only';
     parts.push({kind:c.kind,startMs:c.startMs,endMs:c.endMs,modelId:modelId||null,
-      responseId:/^resp_[a-zA-Z0-9_-]+$/.test(responseId||'')?responseId:null,audioTokens:tokens??null,state});
+      focusId:c.focusId||null,reasons:c.reasons||[],responseId:/^resp_[a-zA-Z0-9_-]+$/.test(responseId||'')?responseId:null,audioTokens:tokens??null,state});
     submittedNotes+=o?.notes?.length||0;
     submittedEvents+=o?.events?.length||0;
     if(!usable) continue;
+    timings.push(...timingRows(c,o,tokens));
     const duration=c.endMs-c.startMs;
     if(c.kind==='overview') valid.push({o,vc,duration,start:c.startMs});
     else details.push(o);
@@ -86,10 +92,21 @@ export function combineAudio(rows) {
     }
     for(const e of o.events||[]){
       if(!speechEvents.includes(e.kind)||!Number.isInteger(e.startMs)||!Number.isInteger(e.endMs)||e.startMs<0||e.endMs>duration||e.endMs<=e.startMs)continue;
-      const key=[e.turnId,e.kind,fold(e.word),Math.round((e.startMs+c.startMs)/500)].join('/');
-      if(seen.has(key)){submittedEvents--;continue;}
-      seen.add(key);
-      events.push({...e,startMs:e.startMs+c.startMs,endMs:e.endMs+c.startMs,pass:c.kind});
+      const startMs=e.startMs+c.startMs,endMs=e.endMs+c.startMs;
+      const cleanSound=x=>typeof x==='string'&&/^[\p{L}\p{M}ːˈˌ/]{1,14}$/u.test(x)?x:'';
+      const validEvent=e.confidence==='high'&&e.asrSuspect===false&&e.note&&fold(e.word)&&!unsafeAdvice(JSON.stringify(e));
+      const twin=validEvent && events.find(x=>x.pass!==c.kind&&x.turnId===e.turnId&&x.kind===e.kind&&fold(x.word)===fold(e.word)&&
+        x.confirmable&&x.startMs<endMs&&x.endMs>startMs&&Math.abs(startMs-x.startMs)<=350&&!x.repeated);
+      if(twin&&tokens>0){
+        submittedEvents--;
+        twin.repeated=true;
+        const target=cleanSound(e.targetSound),heard=cleanSound(e.heardSound);
+        if(target&&heard&&target!==heard&&twin.targetSound===target&&twin.heardSound===heard)
+          twin.soundPair={target,heard};
+        if(c.kind==='detail'&&e.exercise&&e.criterion)Object.assign(twin,{exercise:e.exercise,criterion:e.criterion,correction:e.correction});
+        continue;
+      }
+      events.push({...e,startMs,endMs,pass:c.kind,confirmable:Boolean(validEvent&&tokens>0),repeated:false,soundPair:null});
     }
   }
   const main=parts.filter(p=>p.kind==='overview');
@@ -114,7 +131,7 @@ export function combineAudio(rows) {
   const usage=rows.every(r=>Number.isFinite(r.usage?.input_tokens)&&Number.isFinite(r.usage?.output_tokens))?
     {input_tokens:rows.reduce((s,r)=>s+r.usage.input_tokens,0),output_tokens:rows.reduce((s,r)=>s+r.usage.output_tokens,0)}:null;
   if(usage&&parts.every(p=>Number.isFinite(p.audioTokens)))usage.input_tokens_details={audio_tokens:parts.reduce((s,p)=>s+p.audioTokens,0)};
-  return {coverage,usage,rawReport:{voiceCoach}};
+  return {coverage,usage,timings,rawReport:{voiceCoach}};
 }
 
 export function enrichReview(report,coverage,rawVoice,windows,turns,spans) {
@@ -144,7 +161,8 @@ export function enrichReview(report,coverage,rawVoice,windows,turns,spans) {
     if(signals.some(s=>s.kind===e.kind && s.word===e.word && Math.abs(startMs-s.startMs)<800))continue;
     signals.push({kind:e.kind,turnId:w?.turnId??null,startMs,endMs,word:e.word.slice(0,90),note:e.note.slice(0,400),
       correction:e.correction?.slice(0,260),exercise:e.exercise?.slice(0,300),criterion:e.criterion?.slice(0,240),
-      pass:e.pass,source:match?.word?'word_checked':w?'turn_checked':'audio_only'});
+      pass:e.pass,repeated:e.repeated===true&&!!w,soundPair:w&&e.repeated===true?e.soundPair:null,
+      source:match?.word?(w.timingSource==='astra'?'astra_estimate':w.timingSource==='azure'?'azure_checked':'word_checked'):w?'turn_checked':'audio_only'});
   }
   const spoken=windows.filter(w=>w.metrics?.status==='measured' && Number.isFinite(w.metrics.paceWpm));
   const contexts=spoken.map(w=>{
@@ -168,10 +186,10 @@ export function enrichReview(report,coverage,rawVoice,windows,turns,spans) {
   const rank=positive=>{
     const used=new Set();
     return signals.filter(s=>(s.kind==='delivery_strength')===positive)
-      .sort((a,b)=>Number(!!b.criterion)-Number(!!a.criterion)||Number(b.pass==='detail')-Number(a.pass==='detail')||a.startMs-b.startMs)
+      .sort((a,b)=>Number(!!b.repeated)-Number(!!a.repeated)||Number(!!b.criterion)-Number(!!a.criterion)||Number(b.pass==='detail')-Number(a.pass==='detail')||a.startMs-b.startMs)
       .filter(s=>{const id=s.turnId??s.startMs;if(used.has(id))return false;used.add(id);return true;}).slice(0,5);
   };
-  for(const w of windows)if(w.words?.length)wordTimes.push({turnId:w.turnId,count:w.words.length});
+  for(const w of windows)if(w.words?.length)wordTimes.push({turnId:w.turnId,count:w.words.length,source:w.timingSource||'import'});
   report.voiceReview={signals,pressure,wordTimes,keep:rank(true),practice:rank(false)};
 }
 
@@ -213,6 +231,7 @@ export function alignWordTimes(windows,input) {
     }
     if(!words.length || fold(words.map(x=>x.text).join(' '))!==fold(w.text))continue;
     w.words=words;
+    w.timingSource='import';
     w.alignedWords=words.map(x=>({...x,startMs:x.startMs-w.sourceStartMs,endMs:x.endMs-w.sourceStartMs}));
     matched++;
   }

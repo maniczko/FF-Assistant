@@ -1,3 +1,5 @@
+import {buildFocusPlan} from './focus-plan.mjs';
+import {prioritizeTurns,selectReplays,independentReview,applyTimings,wordDiagnostics} from './focus-review.mjs';
 import { lessonMemory, measureCandidates } from './lesson-practice.mjs';
 /**
  * FF-214 / FF-215 / FF-216: 17-Stage Executive Communication Coach Orchestrator & Resilient Pipeline.
@@ -360,6 +362,7 @@ export class CoachOrchestrator {
     stateDir,
     notionSyncFn = null,
     onProgressUpdated = null,
+    assessPronunciation = assessWithAzureSpeech,
     mediaConvertFn = extractAudioTrackWithWmf
   } = {}) {
     if (!budgetGuard) throw Error('coach_orchestrator_budget_guard_required');
@@ -372,6 +375,7 @@ export class CoachOrchestrator {
     this.notionSyncFn = notionSyncFn;
     this.onProgressUpdated = onProgressUpdated;
     this.mediaConvertFn = mediaConvertFn;
+    this.assessPronunciation=assessPronunciation;
     this.activeJobs = new Set();
     this.queueMigration = this._protectLegacyQueue();
   }
@@ -521,11 +525,17 @@ export class CoachOrchestrator {
     if(!state.sealed && state.profileId)this.vault.deleteEncryptedRecord({profileId:state.profileId,kind:'job_state',recordId:jobId});
   }
 
-  _finalize(report, review, windows, turns, spans, language, transcriptText) {
+  _finalize(report, review, windows, turns, spans, language, transcriptText, independent=null) {
+    if(independent)report.independentReview=independent;
+    for(const moment of report.lesson?.moments||[]){
+      const w=windows.find(x=>x.turnId===moment.turnId);
+      if(w)moment.wordDiagnostics=wordDiagnostics(w);
+    }
     enrichReview(report,review?.coverage,review?.rawReport?.voiceCoach,windows,turns,spans);
     alignOnsets(report,spans,windows);
     report.language=language||'pl';
     this._getLatestVaultReport(report.profileId,report);
+    report.focusPlan??=buildFocusPlan(report);
     const result=safeForDelivery(report);
     if(result.audioCoverage && result.evidence){
       const c=result.evidence.notes;
@@ -563,7 +573,10 @@ export class CoachOrchestrator {
           recs.push(safeForDelivery(r));
         } catch {}
       }
-      if(current) current.memory=lessonMemory(current,recs,this._baseline(profileId));
+      if(current){
+        current.memory=lessonMemory(current,recs,this._baseline(profileId));
+        current.focusPlan=buildFocusPlan(current,recs);
+      }
       if (!recs.length) return null;
       recs.sort((a, b) => String(a.generatedAtUtc || '').localeCompare(String(b.generatedAtUtc || '')));
       return recs[recs.length - 1];
@@ -600,7 +613,7 @@ export class CoachOrchestrator {
     userSpeaker = null,
     language = 'pl',
     mode = 'audio_plus_transcript',
-    executionMode = 'batch', deepReview = false, wordTimes = null,
+    executionMode = 'batch', deepReview = false, wordTimes = null, azureConsent=false,
     isPoc = false,
     retentionDays = 7,
     signal = null
@@ -732,7 +745,7 @@ export class CoachOrchestrator {
     const contentHash = crypto
       .createHash('sha256')
       .update(`${audioMeta?.contentSha256 || 'no-audio'}:${crypto.createHash('sha256').update(transcriptText).digest('hex')}`)
-      .update(JSON.stringify([profileId,userSpeaker,language,Boolean(deepReview),effectiveMode,windows.map(w=>w.words??null)]))
+      .update(JSON.stringify([profileId,userSpeaker,language,Boolean(deepReview),azureConsent===true,effectiveMode,windows.map(w=>w.words??null)]))
       .digest('hex');
 
     // Stage 10-11: Pre-Estimate & Budget Reservation
@@ -851,7 +864,7 @@ export class CoachOrchestrator {
     // Stage 12-13: Analysis + Anti-Hallucination Validation
     let aiResult;
     let terraUsage = null;
-    let audioReview=null;
+    let audioReview=null,independent=null;
     let sentAudio=false, sentText=false;
     try {
       checkCancel();
@@ -870,8 +883,15 @@ export class CoachOrchestrator {
         checkCancel();
         const personalBase=this._baseline(profileId);
         measureCandidates(windows,pcmObj,terraOut.rawReport,personalBase);
+        if(deepReview||wordTimes?.length||azureConsent===true)measureTurns(windows,pcmObj,allTurns,personalBase);
+        prioritizeTurns(windows,allTurns,terraOut.rawReport,vad?.segments||[]);
+        selectReplays(plan,windows);
+        if(azureConsent===true&&cloudAiAuthorized===true&&recordingConsent===true){
+          independent=await independentReview({consent:true,pcm:pcmObj,windows,language,metrics:vad?.objectiveMetrics,
+            assess:this.assessPronunciation,clipWav,checkCancel});
+        }
+        checkCancel();
         sentAudio=true;
-        if(deepReview||wordTimes?.length)measureTurns(windows,pcmObj,allTurns,personalBase);
         const astraOut = await sendAudio(this.audioProvider);
         audioReview=astraOut;
         if (astraOut?.queued) {
@@ -881,7 +901,7 @@ export class CoachOrchestrator {
             batchStatus: astraOut.batchStatus || 'validating',
             inputFileId: astraOut.inputFileId || null,
             uploadedFileId: astraOut.uploadedFileId || null,
-            reservationId, deepReview,
+            reservationId, deepReview, independent,
             profileId,
             meetingId,
             title: title || meetingId,
@@ -910,6 +930,7 @@ export class CoachOrchestrator {
             estimate: est
           };
         }
+        applyTimings(windows,astraOut,vad?.objectiveMetrics);
         aiResult = {
           provider: astraOut?.provider || null, modelId: astraOut?.modelId || null,
           rawReport: mergeAudio(terraOut?.rawReport,astraOut?.rawReport?.voiceCoach,spanMappings,windows,vad?.objectiveMetrics,durationMs),
@@ -933,8 +954,11 @@ export class CoachOrchestrator {
           responseSchema: TERRA_REPORT_JSON_SCHEMA
         });
       } else {
+        prioritizeTurns(windows,allTurns,null,vad?.segments||[]);
+        selectReplays(plan,windows);
         sentAudio=true;
         audioReview = await sendAudio(activeProvider);
+        applyTimings(windows,audioReview,vad?.objectiveMetrics);
         aiResult=audioReview.queued?audioReview:{...audioReview,rawReport:mergeAudio(null,audioReview.rawReport?.voiceCoach,spanMappings,windows,vad?.objectiveMetrics,durationMs)};
         if (aiResult?.queued) {
           const queuedState = {
@@ -1000,25 +1024,8 @@ export class CoachOrchestrator {
       this.budgetGuard.settle({reservationId,usage:aiResult?.usage||null,failed:false,reportId:meetingId});
       reservationId=null;
     }
-    let azureAssessment = null;
-    if (audioMeta?.format === 'wav' && process.env.AZURE_SPEECH_KEY && process.env.AZURE_SPEECH_REGION && cloudAiAuthorized) {
-      try {
-        const refSample = wordsText.slice(0, 900);
-        if (/\b(?:the|and|we|with|for)\b/i.test(refSample)) {
-          azureAssessment = await assessWithAzureSpeech({
-            wavPath: audioMeta.filePath,
-            referenceText: refSample,
-            speechKey: process.env.AZURE_SPEECH_KEY,
-            region: process.env.AZURE_SPEECH_REGION
-          });
-        }
-      } catch {}
-    }
     const pronunciationProfile = analyzeEnglishPronunciationLocal({
-      transcriptText,
-      userSpeaker,
-      acousticMetrics: acousticWithPace,
-      azureAssessment
+      transcriptText,userSpeaker,acousticMetrics:acousticWithPace
     });
 
     const previousReport = this._getLatestVaultReport(profileId,null,{meetingId,language,mode:effectiveMode});
@@ -1039,7 +1046,7 @@ export class CoachOrchestrator {
       aiProvider: aiResult?.provider || activeProvider?.providerName || null
     });
 
-    const validatedReport=this._finalize(draft,audioReview,windows,allTurns,spanMappings,language,transcriptText);
+    const validatedReport=this._finalize(draft,audioReview,windows,allTurns,spanMappings,language,transcriptText,independent);
     validatedReport.analysisProvider = aiResult?.provider || activeProvider.providerName || null;
     validatedReport.analysisModelId = typeof aiResult?.modelId === 'string' ? aiResult.modelId : null;
 
@@ -1153,6 +1160,7 @@ export class CoachOrchestrator {
     }
 
     if(st.reservationId) this.budgetGuard.settle({reservationId:st.reservationId,usage:fetched.usage||null,failed:false,reportId:st.meetingId});
+    applyTimings(st.windows||[],fetched,st.vadMetrics);
     const combinedRaw = mergeAudio(st.terraRawReport || fetched.rawReport,fetched.rawReport?.voiceCoach,st.spanMappings,st.windows||[],st.vadMetrics,st.durationMs);
     const draft = buildLocalCoachDraft({
       meetingId: st.meetingId,
@@ -1167,7 +1175,7 @@ export class CoachOrchestrator {
       previousReport: this._getLatestVaultReport(st.profileId,null,{meetingId:st.meetingId,language:st.language||'pl',mode:st.effectiveMode})
     });
     const validatedReport=this._finalize(draft,fetched,st.windows||[],
-      timeline(extractSpeakerTurnSpans(st.transcriptText||''),st.userSpeaker,st.sourceDurationMs||st.durationMs,st.sourceIntervals||[]),st.spanMappings,st.language,st.transcriptText||'');
+      timeline(extractSpeakerTurnSpans(st.transcriptText||''),st.userSpeaker,st.sourceDurationMs||st.durationMs,st.sourceIntervals||[]),st.spanMappings,st.language,st.transcriptText||'',st.independent);
     validatedReport.analysisProvider = fetched?.provider || null;
     validatedReport.analysisModelId = typeof fetched?.modelId === 'string' ? fetched.modelId : null;
 
