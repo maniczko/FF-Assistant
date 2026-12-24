@@ -141,7 +141,7 @@ export function attachEvidence(r,{turns,durationMs,raw,windows=[]}) {
     });
   }
   for(const [key,d] of Object.entries(ex.dimensions||{})) {
-    const t=findSource(d.evidenceQuote,turns); 
+    const t=findSource(d.evidenceQuote,turns);
     if(!t || durationMs && t.startMs>durationMs) { delete ex.dimensions[key]; errors.add('dimension_without_evidence'); }
     else d.turnId=t.turnId;
   }

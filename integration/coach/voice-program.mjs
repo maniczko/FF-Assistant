@@ -182,7 +182,7 @@ export function adjustProgram(state, delta, now = new Date()) {
  * priorities of the latest voice map; the previous session's drill is skipped when another candidate
  * exists. Unverified practice sessions do not advance the exercise level.
  */
-export function buildDailySession({ state, baseline = null, now = new Date() } = {}) {
+export function buildDailySession({ state, baseline = null, habit = null, now = new Date() } = {}) {
   const pos = computeProgramPosition(state, now);
   if (!pos) return null;
   const stage = PROGRAM_STAGES[pos.stage - 1];
@@ -215,11 +215,11 @@ export function buildDailySession({ state, baseline = null, now = new Date() } =
     stageTitle: pos.stageTitle,
     totalMinutes: Math.min(15, Math.max(10, minutes + 2)),
     elements: [
-      { kind: 'diagnosis', title: 'Priorytet z Mapy głosu', minutes: 2,
-        text: diagnosis ? diagnosis.text : 'Brak Mapy głosu — zrób diagnozę startową (3 próby), aby dopasować ćwiczenia.',
+      { kind: 'diagnosis', title: habit ? 'Nawyk z ostatnich spotkań' : 'Priorytet z Mapy głosu', minutes: 2,
+        text: habit?.text || (diagnosis ? diagnosis.text : 'Brak Mapy głosu — zrób diagnozę startową (3 próby), aby dopasować ćwiczenia.'),
         priorityId: diagnosis?.id || null },
       { kind: 'drill', title: ex.title, minutes: ex.minutes, exerciseId: ex.id, level, levelCount: ex.levels.length,
-        text: ex.levels[level - 1], matchedPriority: matched?.id || null },
+        text: (habit ? habit.text+" " : "")+ex.levels[level - 1], matchedPriority: matched?.id || null },
       { kind: 'comparison_take', title: 'Nagranie porównawcze', minutes: 3,
         text: `Nagraj 30–45 s Przed i Po ćwiczeniu „${ex.title}” (Training Center → nagranie) i odsłuchaj różnicę.` }
     ],

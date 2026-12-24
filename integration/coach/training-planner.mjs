@@ -187,7 +187,12 @@ export class TrainingPlanner {
     const deck = this._loadDeck(profileId);
     const added = [];
 
-    const candidateCards = [];
+    const candidateCards = (report?.memory?.open || []).slice(0,2).map(h=>({
+      category:'client_simulation',estimatedMinutes:5,prompt:h.text,referenceAnswer:report.postMeetingSummary?.drillSpec?.referenceExcerpt,
+      targetDurationSec:30,sourceReportId:report.reportId,passCriteria:'20–40 s. Porównaj zmianę na tej samej wypowiedzi.',
+      validationRules:[{metric:'durationSec',operator:'min',value:20},{metric:'durationSec',operator:'max',value:40},
+        h.id==='endings'?{metric:'fadePct',operator:'max',value:25}:h.id==='bluf'?{metric:'blufLatencySec',operator:'max',value:5}:{metric:'hedgingPer100Words',operator:'max',value:2}]
+    }));
     if (report?.postMeetingSummary?.nextDayDrill) {
       const ds = report.postMeetingSummary.drillSpec || {};
       candidateCards.push({
@@ -196,24 +201,24 @@ export class TrainingPlanner {
         prompt: report.postMeetingSummary.nextDayDrill,
         referenceAnswer: ds.referenceExcerpt || null,
         passCriteria: ds.passCriteria || 'Czas <= 35 s · tempo 130–155 WPM · min. 2 pauzy >= 600 ms.',
-        validationRules: ds.passCriteria ? null : [
+        validationRules: ds.validationRules ?? (ds.passCriteria ? null : [
           { metric: 'durationSec', operator: 'max', value: 35 },
           { metric: 'paceWpm', operator: 'min', value: 130 },
           { metric: 'paceWpm', operator: 'max', value: 155 },
           { metric: 'pauseCount600ms', operator: 'min', value: 2 }
-        ],
+        ]),
         targetDurationSec: Number(ds.targetDurationSec || 35),
         referenceExcerpt: ds.referenceExcerpt || null,
         sourceReportId: report.reportId
       });
     }
-    for (const item of (report?.englishCoach?.items || []).slice(0, 3)) {
+    for (const item of (report?.englishCoach?.items || []).filter(i=>!i.asrSuspect).slice(0, 3)) {
       candidateCards.push({
         category: 'english_grammar',
         estimatedMinutes: 4,
         prompt: item.drillExercise || `Rewrite to Executive English: "${item.originalUtterance}"`,
         referenceAnswer: item.executiveVersion || item.correctedVersion,
-        passCriteria: 'Wypowiedz bez błędu kolokacji i zatrzymaj głos w dół na ostatnim słowie.',
+        passCriteria: 'Wypowiedz bez błędu kolokacji i zachowaj naturalny ton i zaznacz sens zdania.',
         targetDurationSec: 25,
         referenceExcerpt: item.executiveVersion || item.correctedVersion,
         sourceReportId: report.reportId

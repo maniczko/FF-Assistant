@@ -464,7 +464,7 @@ export function buildLocalCoachDraft({
     });
   }
 
-  
+
   const waste = rawAiReport?.meetingPerformanceCoach?.estimatedWasteMinutes;
   const wasteMinutes = Number.isFinite(waste) && waste>=0 && (!sourceDurationMs || waste<=sourceDurationMs/60000) ? waste : null;
   const blufLatencyAvgSec = rhetoricMetrics.blufLatencyAvgSec;
@@ -545,6 +545,8 @@ export function buildLocalCoachDraft({
             endingCadenceDropPct: acousticMetrics?.endingCadenceDropPct ?? null,
             endingFadeDbAvg: acousticMetrics?.endingFadeDbAvg ?? null,
             hesitationCount: acousticMetrics?.hesitationCount ?? null,
+            endingFadePct: acousticMetrics?.evaluatedEndings ? acousticMetrics.endingCadenceDropPct : null,
+            pauseCount600ms: acousticMetrics?.pauseCount600ms ?? null,
             rhetoricalCount: acousticMetrics?.rhetoricalCount ?? null,
             rhetoricalPauseRatioPct: acousticMetrics?.rhetoricalPauseRatioPct ?? null,
             syllableRateHz: acousticMetrics?.syllableRateHz ?? null,
@@ -806,6 +808,12 @@ export function validateAndNormalizeCoachReport(report, {
     const lead=cleaned.lesson?.moments?.[0];
     const rw=cleaned.executiveCoach?.rewrites?.find(x=>x.turnId===lead?.turnId);
     drill.referenceExcerpt=rw?.delivery?.improvedExecutiveVersion || '';
+    drill.validationRules=[{metric:'durationSec',operator:'min',value:20},{metric:'durationSec',operator:'max',value:40}];
+    if(rw) {
+      drill.passCriteria='20–40 s, pauza co najmniej 600 ms. Sprawdź ręcznie sens, liczby i warunki.';
+      drill.validationRules.push({metric:'pauseCount600ms',operator:'min',value:1});
+      cleaned.postMeetingSummary.nextDayDrill='5 minut. Odsłuchaj lub przeczytaj oryginał (1 min). Powtórz wersję z pauzą (2 min). Nagraj odpowiedź (1 min). Porównaj i powtórz bez czytania (1 min).';
+    }
     drill.targetDurationSec=Math.max(20,Math.min(40,drill.targetDurationSec||30));
   }
   cleaned.quality=auditCoachReportQuality(cleaned,{transcriptText,durationMs});

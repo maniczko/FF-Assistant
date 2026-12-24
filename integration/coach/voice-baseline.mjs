@@ -164,22 +164,23 @@ export function buildVoiceBaselineProfile({ profileId, trials = [], now = new Da
   const missing = TRIAL_IDS.filter(id => !ids.includes(id));
   if (missing.length) throw Error(`voice_diagnosis_incomplete:${missing.join(',')}`);
   const ordered = TRIAL_IDS.map(id => trials.find(t => t.trialId === id));
-  const mins = ordered.map(t => t.pitchMinHz).filter(v => v !== null);
-  const maxs = ordered.map(t => t.pitchMaxHz).filter(v => v !== null);
+  const usable=ordered.filter(t=>t.qualityGrade!=='poor');
+  const mins = usable.map(t => t.pitchMinHz).filter(v => v !== null);
+  const maxs = usable.map(t => t.pitchMaxHz).filter(v => v !== null);
   const pitchMinHz = mins.length ? Math.min(...mins) : null;
   const pitchMaxHz = maxs.length ? Math.max(...maxs) : null;
-  const byId = Object.fromEntries(ordered.map(t => [t.trialId, t]));
+  const byId = Object.fromEntries(usable.map(t => [t.trialId, t]));
   const spontaneous = byId.spontaneous?.wpm ?? null;
   const pressure = byId.pressure?.wpm ?? null;
   const map = {
     pitchMinHz,
     pitchMaxHz,
-    pitchMeanHz: round(weightedMean(ordered, 'pitchMeanHz', 'speechSec'), 1),
-    pitchStdDevHz: round(weightedMean(ordered, 'pitchStdDevHz', 'speechSec'), 2),
-    pitchComfortLowHz: round(mean(ordered.map(t => t.pitchComfortLowHz)), 1),
-    pitchComfortHighHz: round(mean(ordered.map(t => t.pitchComfortHighHz)), 1),
+    pitchMeanHz: round(weightedMean(usable, 'pitchMeanHz', 'speechSec'), 1),
+    pitchStdDevHz: round(weightedMean(usable, 'pitchStdDevHz', 'speechSec'), 2),
+    pitchComfortLowHz: round(mean(usable.map(t => t.pitchComfortLowHz)), 1),
+    pitchComfortHighHz: round(mean(usable.map(t => t.pitchComfortHighHz)), 1),
     pitchRangeSemitones: pitchMinHz && pitchMaxHz ? round(12 * Math.log2(pitchMaxHz / pitchMinHz), 1) : null,
-    wpm: round(mean(ordered.map(t => t.wpm)), 0),
+    wpm: round(mean(usable.map(t => t.wpm)), 0),
     wpmByTrial: Object.fromEntries(ordered.map(t => [t.trialId, t.wpm])),
     pressureWpmShiftPct: spontaneous && pressure ? Math.round(((pressure - spontaneous) / spontaneous) * 100) : null
   };

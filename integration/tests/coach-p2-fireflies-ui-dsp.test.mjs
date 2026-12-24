@@ -297,6 +297,8 @@ test('Voice Coach MP3 WMF fallback & zero-cost analyze_ab_practice route compare
   });
   assert.equal(abRes.ok, true);
   assert.match(abRes.comparisonWarning, /Warunki i źródła/);
-  assert.ok(abRes.practice.pitchMeanHz > 100);
+  assert.equal(abRes.practice.status,'not_evaluated','continuous tone has no reliable speech/noise contrast');
+  assert.equal(abRes.matched.status,'not_evaluated');
+  assert.equal(abRes.baseline,null);
   assert.ok(abRes.comparison && abRes.comparison.deltas);
 });

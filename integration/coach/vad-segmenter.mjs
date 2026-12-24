@@ -12,7 +12,7 @@ import { analyzePhonation } from './phonation-onset.mjs';
  */
 export const COACH_VOICE_THRESHOLDS = Object.freeze({
   shortPauseMinMs: 300,
-  shortPauseMaxMs: 650,
+  shortPauseMaxMs: 599,
   longPauseMinMs: 600,
   endingFadeDropDb: 6,
   paceFastWpmBaseline: 170,
@@ -221,7 +221,7 @@ export function computeVadAndAcoustics({
   speechThresholdDb = -38,
   minSilencePauseMs = 300,
   hangoverMs = 120,
-  minPitchSnrDb = 10,
+  minPitchSnrDb = 10, cutPointsMs = [],
   adaptiveNoiseThreshold = false,
   adaptiveMarginDb = COACH_VOICE_THRESHOLDS.defaultAdaptiveMarginDb
 } = {}) {
@@ -349,6 +349,12 @@ export function computeVadAndAcoustics({
     pauseRangesMs.push({ startMs: silStart, endMs: totalMs, durationMs: totalMs - silStart });
   }
 
+  // A break between two concatenated speaker slices is not a rhetorical pause.
+  const cuts=[...cutPointsMs].sort((a,b)=>a-b);
+  for(let i=pauseRangesMs.length-1;i>=0;i--){
+    const p=pauseRangesMs[i];
+    if(p.startMs<=0 || p.endMs>=totalMs || cuts.some(c=>c>=p.startMs && c<=p.endMs)) pauseRangesMs.splice(i,1);
+  }
   const speechMs = segments.reduce((acc, s) => acc + s.durationMs, 0);
   const silenceMs = Math.max(0, totalMs - speechMs);
   const speechRatio = totalMs > 0 ? Number((speechMs / totalMs).toFixed(4)) : 0;
@@ -774,7 +780,7 @@ export function computeVadAndAcoustics({
       endingCadenceDropPct,
       endingFadeDbAvg,
       hesitationCount,
-      rhetoricalCount,
+      rhetoricalCount, pauseCount600ms:rhetoricalCount, evaluatedEndings,
       rhetoricalPauseRatioPct,
       syllableRateHz,
       syllableRateStdDev,
@@ -839,7 +845,7 @@ export function compareVoiceAcoustics(before = {}, after = {}) {
     if (deltas.endingFadeCountDelta < 0) {
       improvements.push(`Mniej opadających końcówek zdań (${deltas.endingFadeCountDelta}).`);
     } else if (Number(after?.endingFadeCount) > 0 && deltas.endingFadeCountDelta > 0) {
-      watchouts.push(`Przybyło cichnących końcówek zdań (+${deltas.endingFadeCountDelta}) — dopchnij wydechem ostatnie słowo.`);
+      watchouts.push(`Przybyło cichnących końcówek zdań (+${deltas.endingFadeCountDelta}) — porównaj czytelność ostatniego słowa po krótkiej pauzie.`);
     }
   }
   if (deltas.rhetoricalPauseRatioDelta !== null && deltas.rhetoricalPauseRatioDelta >= 10) {

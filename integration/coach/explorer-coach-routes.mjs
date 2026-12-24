@@ -1,3 +1,6 @@
+import {takeMetrics,compareTakes} from './lesson-practice.mjs';
+import {blindCards,scoreBlind} from './blind-assessment.mjs';
+import {randomUUID} from 'node:crypto';
 import { safeForDelivery } from './coach-evidence.mjs';
 /**
  * FF-220 / FF-224: Coach UI Views Registry (11 views) & Stream Deck Command Handler (6 actions).
@@ -399,6 +402,7 @@ export function createCoachApiHandler({
   let activeCapture = null;
   let lastTrainingWavPath = null;
   const trainingRecordingByProfile = new Map();
+  const practicePairs = new Map();
   const pendingVoiceTrials = new Map();
   const readVoiceBaselineState = (profileId) => {
     const ids = vault.listProfileRecordIds({ profileId, kind: VOICE_BASELINE_KIND }).sort();
@@ -437,7 +441,7 @@ export function createCoachApiHandler({
       started: Boolean(state?.startedAtUtc),
       startedAtUtc: state?.startedAtUtc || null,
       position: state ? computeProgramPosition(state) : null,
-      today: state?.startedAtUtc ? buildDailySession({ state, baseline: latest }) : null,
+      today: state?.startedAtUtc ? buildDailySession({ state, baseline: latest, habit:orchestrator?._getLatestVaultReport?.(profileId)?.memory?.open?.[0] }) : null,
       sessionsDone: state?.sessions?.length || 0,
       lastSessionAtUtc: state?.sessions?.length ? state.sessions[state.sessions.length - 1].atUtc : null,
       checkpoints: state?.startedAtUtc ? buildProgramCheckpoints({ state, baselines }) : null,
@@ -1077,6 +1081,17 @@ export function createCoachApiHandler({
       };
     }
 
+    if(action==='export_blind_cards'){
+      const {key,cards}=blindCards(args.samples);
+      const recordId=randomUUID();
+      vault.saveEncryptedRecord({profileId,kind:'blind_key',recordId,payload:{key,ai:args.samples.map(x=>x.scores??{})}});
+      return {ok:true,recordId,cards};
+    }
+    if(action==='evaluate_blind_cards'){
+      const entry=vault.readEncryptedRecord({profileId,kind:'blind_key',recordId:args.recordId});
+      if(!entry) throw Error('blind_key_missing');
+      return {ok:true,comparison:scoreBlind(entry.key,args.decks,entry.ai)};
+    }
     if (action === 'analyze_ab_practice') {
       const targetPath = args.wavPath ? String(args.wavPath) : trainingRecordingByProfile.get(profileId);
       if (!targetPath || !fs.existsSync(targetPath)) {
@@ -1112,8 +1127,15 @@ export function createCoachApiHandler({
       if (wantedId) {
         try { baseRec = vault.readEncryptedRecord({ profileId, kind: 'reports', recordId: wantedId }); } catch {}
       }
-      const baselineMetrics = baseRec?.report?.voiceCoach?.objectiveMeasurements || {};
-      const comparison = compareVoiceAcoustics(baselineMetrics, practiceMetrics);
+      const selected=baseRec?.report?.lesson?.moments?.find(m=>m.turnId===args.turnId);
+      const practice=takeMetrics(practiceVad,args.transcriptText||'');
+      const pairKey=JSON.stringify([profileId,wantedId,args.turnId||null]);
+      if(args.newPair===true && practice.status==='measured') practicePairs.set(pairKey,{take:practice,path:targetPath});
+      const saved=practicePairs.get(pairKey);
+      const baselineMetrics=saved?.take ?? selected?.metrics ?? null;
+      const matched=compareTakes(baselineMetrics,practice,{sameContent:args.sameContent===true && saved?.path!==targetPath,sameSetup:args.sameSetup});
+      const comparison={deltas:{},improvements:[],watchouts:[]};
+      if(matched.status==='comparable') comparison.deltas=Object.fromEntries(matched.rows.map(x=>[x.key+'Delta',x.delta]));
 
       return {
         ok: true,
@@ -1121,8 +1143,8 @@ export function createCoachApiHandler({
         practiceDurationSec: Number((practiceVad.durationMs / 1000).toFixed(1)),
         baselineRecordId: wantedId,
         comparisonWarning: 'Warunki i źródła nagrania bazowego oraz próby nie są potwierdzone. Różnice mogą wynikać ze sprzętu lub otoczenia, a nie zmiany głosu.',
-        baseline: baselineMetrics,
-        practice: practiceMetrics,
+        baseline: baselineMetrics, matched, savedA:args.newPair===true && saved?.path===targetPath,
+        practice: practice.status==='measured'?{...practice,pitchMeanHz:practiceMetrics.pitchMeanHz,contour:practiceMetrics.contour}:practice,
         comparison
       };
     }
@@ -1334,10 +1356,9 @@ export function createCoachApiHandler({
       if (!pcm?.samples?.length || !pcm.sampleRateHz) {
         return { ok: true, evaluation: { status: 'not_evaluated', checks: [], reason: 'recording_data_missing' } };
       }
-      const durationSec = pcm.samples.length / pcm.sampleRateHz;
-      // Pace and qualifying pauses need a trusted transcript/alignment and validated VAD.
-      // Do not infer either from a reference text or from unvalidated silence.
-      const evaluation = trainingPlanner.evaluateCard({ profileId, cardId, measurements: { durationSec } });
+      const analysis=computeVadAndAcoustics({pcm16Samples:pcm.samples,sampleRateHz:pcm.sampleRateHz});
+      const measurements=takeMetrics(analysis);
+      const evaluation = trainingPlanner.evaluateCard({ profileId, cardId, measurements });
       return { ok: true, evaluation };
     }
 

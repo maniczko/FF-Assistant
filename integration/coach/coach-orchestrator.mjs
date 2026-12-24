@@ -1,3 +1,4 @@
+import { lessonMemory, measureCandidates } from './lesson-practice.mjs';
 /**
  * FF-214 / FF-215 / FF-216: 17-Stage Executive Communication Coach Orchestrator & Resilient Pipeline.
  */
@@ -477,7 +478,15 @@ export class CoachOrchestrator {
     }, null, 2), { encoding: 'utf8', mode: 0o600 });
   }
 
-  _getLatestVaultReport(profileId) {
+  _baseline(profileId) {
+    const kind='voice_baseline';
+    const id=this.vault.listProfileRecordIds({profileId,kind}).sort().at(-1);
+    if(!id) return null;
+    const base=this.vault.readEncryptedRecord({profileId,kind,recordId:id});
+    return base?.trials?.some(t=>t.qualityGrade==='poor') ? null : base;
+  }
+
+  _getLatestVaultReport(profileId, current=null) {
     try {
       const ids = this.vault.listProfileRecordIds({ profileId, kind: 'reports' });
       const recs = [];
@@ -488,6 +497,7 @@ export class CoachOrchestrator {
           if (rec?.report) recs.push(rec.report);
         } catch {}
       }
+      if(current) current.memory=lessonMemory(current,recs,this._baseline(profileId));
       if (!recs.length) return null;
       recs.sort((a, b) => String(a.generatedAtUtc || '').localeCompare(String(b.generatedAtUtc || '')));
       return recs[recs.length - 1];
@@ -585,10 +595,10 @@ export class CoachOrchestrator {
 
     // Stage 4-9: Audio Acquisition + Transcript + VAD + Clips + Quality Check
     let audioMeta = null;
-    let vad = null;
+    let vad = null, pcmObj=null;
     if (audioFilePath && mode !== 'text_only' && mode !== 'pdf_only') {
       audioMeta = ingestManualMediaFile({ filePath: audioFilePath });
-      let pcmObj = audioMeta.format === 'wav' ? readWavPcm16FromFile(audioMeta.filePath, audioMeta.sampleRateHz) : null;
+      pcmObj = audioMeta.format === 'wav' ? readWavPcm16FromFile(audioMeta.filePath, audioMeta.sampleRateHz) : null;
       if (!pcmObj && this.mediaConvertFn) {
         const tmpWavDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ff-coach-dsp-'));
         const tmpWav = path.join(tmpWavDir, 'decoded.wav');
@@ -602,7 +612,8 @@ export class CoachOrchestrator {
         }
       }
       if (pcmObj?.samples) {
-        vad = computeVadAndAcoustics({ pcm16Samples: pcmObj.samples, sampleRateHz: pcmObj.sampleRateHz });
+        vad = computeVadAndAcoustics({ pcm16Samples: pcmObj.samples, sampleRateHz: pcmObj.sampleRateHz,cutPointsMs:spanMappings?.slice(1).map(s=>s.slicedStartMs) || [] });
+        if(!spanMappings?.length) vad.objectiveMetrics.segments=vad.segments;
       }
     }
 
@@ -748,6 +759,7 @@ export class CoachOrchestrator {
         terraReservationId = null;
 
         checkCancel();
+        measureCandidates(windows,pcmObj,terraOut.rawReport,this._baseline(profileId));
         const astraOut = await this.audioProvider.analyzeAudioClip({
           filePath: audioMeta.filePath,
           transcriptText: transcriptText.slice(0, 12000),
@@ -775,7 +787,7 @@ export class CoachOrchestrator {
             clipsCount: clips.length,
             spanMappings,
             transcriptText,
-            vadMetrics: vad?.objectiveMetrics || null, windows, sourceDurationMs,
+            vadMetrics: vad?.objectiveMetrics || null, windows, sourceDurationMs, language,
             terraRawReport: terraOut?.rawReport || {},
             estimate: est,
             allowNotionSync: Boolean(allowNotionSync)
@@ -838,7 +850,7 @@ export class CoachOrchestrator {
             clipsCount: clips.length,
             spanMappings,
             transcriptText,
-            vadMetrics: vad?.objectiveMetrics || null, windows, sourceDurationMs,
+            vadMetrics: vad?.objectiveMetrics || null, windows, sourceDurationMs, language,
             terraRawReport: null,
             estimate: est,
             allowNotionSync: Boolean(allowNotionSync)
@@ -958,6 +970,8 @@ export class CoachOrchestrator {
       aiProvider: aiResult?.provider || activeProvider?.providerName || null
     });
 
+    validatedReport.language=language;
+    this._getLatestVaultReport(profileId,validatedReport);
     validatedReport.analysisProvider = aiResult?.provider || activeProvider.providerName || null;
     validatedReport.analysisModelId = typeof aiResult?.modelId === 'string' ? aiResult.modelId : null;
 
@@ -1090,6 +1104,8 @@ export class CoachOrchestrator {
       hasAudio: true,
       previousReport: this._getLatestVaultReport(st.profileId)
     });
+    validatedReport.language=st.language || "pl";
+    this._getLatestVaultReport(st.profileId,validatedReport);
     validatedReport.analysisProvider = fetched?.provider || null;
     validatedReport.analysisModelId = typeof fetched?.modelId === 'string' ? fetched.modelId : null;
 
