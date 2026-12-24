@@ -135,23 +135,69 @@ function Get-FfTranscriptTokens {
             else { $rootKind = 'panel_multi_scroll' }
         }
 
-        $found = $null
-        $activation = $script:FfTokCacheReq.Activate()
-        try { $found = $root.FindAll($scope::Descendants, $script:FfTokTextCond) } finally { $activation.Dispose() }
-        # Walk backwards so only the newest tail tokens up to MaxTokens / MaxChars are materialized.
-        $pieces = [Collections.Generic.List[string]]::new([Math]::Min($MaxTokens, [Math]::Max(1, $found.Count)))
-        $chars = 0; $sawNonEmpty = $false; $tooLong = $false
-        for ($i = $found.Count - 1; $i -ge 0; $i--) {
-            $name = [string]$found[$i].Cached.Name
-            if ([string]::IsNullOrWhiteSpace($name)) { continue }
-            $sawNonEmpty = $true
-            if ($pieces.Count -ge $MaxTokens) { break }
-            if ($chars + $name.Length -gt $MaxChars) {
-                if ($pieces.Count -eq 0) { $tooLong = $true }
-                break
+        $pieces = [Collections.Generic.List[string]]::new([Math]::Min($MaxTokens, 64))
+        $chars = 0; $sawNonEmpty = $false; $tooLong = $false; $usedTailWalk = $false
+        if ([string]$env:FF_CAPTURE_TAIL_WALK -eq '1' -and $rootKind -eq 'scroll') {
+            # Opt-in Hypothesis C prototype: walk only the newest row containers in scrollArea
+            # backwards so read_ms stays O(K_tail) instead of O(N_total) on long meetings.
+            try {
+                $rowParent = $root
+                $rows = @($rowParent.FindAll($scope::Children, [System.Windows.Automation.Condition]::TrueCondition))
+                if ($rows.Count -eq 1) {
+                    $innerRows = @($rows[0].FindAll($scope::Children, [System.Windows.Automation.Condition]::TrueCondition))
+                    if ($innerRows.Count -ge 6) { $rows = $innerRows }
+                }
+                if ($rows.Count -ge 6) {
+                    $tailPieces = [Collections.Generic.List[string]]::new([Math]::Min($MaxTokens, 256))
+                    $tailChars = 0; $tailNonEmpty = $false; $tailTooLong = $false
+                    for ($r = $rows.Count - 1; $r -ge 0; $r--) {
+                        $rowFound = $null
+                        $rowAct = $script:FfTokCacheReq.Activate()
+                        try { $rowFound = $rows[$r].FindAll($scope::Descendants, $script:FfTokTextCond) } finally { $rowAct.Dispose() }
+                        for ($j = $rowFound.Count - 1; $j -ge 0; $j--) {
+                            $name = [string]$rowFound[$j].Cached.Name
+                            if ([string]::IsNullOrWhiteSpace($name)) { continue }
+                            $tailNonEmpty = $true
+                            if ($tailPieces.Count -ge $MaxTokens) { break }
+                            if ($tailChars + $name.Length -gt $MaxChars) {
+                                if ($tailPieces.Count -eq 0) { $tailTooLong = $true }
+                                break
+                            }
+                            $tailPieces.Add($name)
+                            $tailChars += $name.Length
+                        }
+                        if ($tailTooLong -or $tailPieces.Count -ge $MaxTokens -or $tailChars -ge $MaxChars) { break }
+                    }
+                    if ($tailNonEmpty -and -not $tailTooLong -and $tailPieces.Count -ge 2) {
+                        $pieces = $tailPieces
+                        $chars = $tailChars
+                        $sawNonEmpty = $true
+                        $usedTailWalk = $true
+                    }
+                }
+            } catch {
+                $usedTailWalk = $false
             }
-            $pieces.Add($name)
-            $chars += $name.Length
+        }
+        if (-not $usedTailWalk) {
+            $found = $null
+            $activation = $script:FfTokCacheReq.Activate()
+            try { $found = $root.FindAll($scope::Descendants, $script:FfTokTextCond) } finally { $activation.Dispose() }
+            # Walk backwards so only the newest tail tokens up to MaxTokens / MaxChars are materialized.
+            $pieces = [Collections.Generic.List[string]]::new([Math]::Min($MaxTokens, [Math]::Max(1, $found.Count)))
+            $chars = 0; $sawNonEmpty = $false; $tooLong = $false
+            for ($i = $found.Count - 1; $i -ge 0; $i--) {
+                $name = [string]$found[$i].Cached.Name
+                if ([string]::IsNullOrWhiteSpace($name)) { continue }
+                $sawNonEmpty = $true
+                if ($pieces.Count -ge $MaxTokens) { break }
+                if ($chars + $name.Length -gt $MaxChars) {
+                    if ($pieces.Count -eq 0) { $tooLong = $true }
+                    break
+                }
+                $pieces.Add($name)
+                $chars += $name.Length
+            }
         }
         if (-not $sawNonEmpty) { return @{ ok = $false; code = 'source_unconfirmed'; diag = ('v2:empty,root=' + $rootKind) } }
         if ($tooLong -or $pieces.Count -eq 0) { return @{ ok = $false; code = 'source_unconfirmed'; diag = 'v2:too_long' } }
@@ -162,14 +208,30 @@ function Get-FfTranscriptTokens {
             return @{ ok = $false; code = 'source_unconfirmed'; diag = ('v2:insufficient_tokens,root=' + $rootKind + ',tokens=' + $tokens.Count) }
         }
 
-        # The recording and the Transcript tab must still be the same after the read.
-        $after = Get-FfTranscriptSurface -Window $Window -ExpectedPanel $panel
-        if (!$after.ok -or (Get-FfRuntimeId $after.stop) -ne $sourceId -or !$after.panel.Equals($panel)) {
-            return @{ ok = $false; code = 'source_changed'; diag = 'v2:changed' }
+        # Fast post-read verification: check locked stop/search/copy handles directly instead of
+        # re-scanning the entire Electron window DOM a second time (~150-250 ms saved per read).
+        $sameAfter = $false
+        try {
+            $stopAfterId = Get-FfRuntimeId $surface.stop
+            if ($stopAfterId -eq $sourceId -and [bool]$surface.stop.Current.IsEnabled) {
+                $walkerAfter = [System.Windows.Automation.TreeWalker]::RawViewWalker
+                $sOk = (Test-FfInChain (Get-FfAncestorChain $surface.search $walkerAfter $panel) $panel)
+                $cOk = (Test-FfInChain (Get-FfAncestorChain $surface.copy $walkerAfter $panel) $panel)
+                if ($sOk -and $cOk) { $sameAfter = $true }
+            }
+        } catch {
+            $sameAfter = $false
+        }
+        if (-not $sameAfter) {
+            # Fallback to full anchor scan only if direct handle check could not confirm.
+            $after = Get-FfTranscriptSurface -Window $Window -ExpectedPanel $panel
+            if (!$after.ok -or (Get-FfRuntimeId $after.stop) -ne $sourceId -or !$after.panel.Equals($panel)) {
+                return @{ ok = $false; code = 'source_changed'; diag = 'v2:changed' }
+            }
         }
         return @{
             ok = $true; code = $null
-            diag = ('v2:ok,root=' + $rootKind + ',tokens=' + $tokens.Count)
+            diag = ('v2:ok,root=' + $rootKind + ',tokens=' + $tokens.Count + $(if ($usedTailWalk) { ',tail=1' } else { '' }))
             sourceId = $sourceId
             tokens = $tokens
         }

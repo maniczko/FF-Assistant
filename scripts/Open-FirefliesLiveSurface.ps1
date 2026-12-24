@@ -3,6 +3,39 @@
 param([switch]$Daemon)
 $ErrorActionPreference = 'Stop'
 
+function Invoke-FfMinimizeLiveWindowOnce {
+    try {
+        $ids = @(Get-FfProcessIds)
+        if (-not $ids.Count) { return '{"ok":false,"code":"fireflies_not_running"}' }
+        Initialize-FfCollapseWin32
+        $pidCond = New-FfPidCondition -ProcessIds $ids
+        $wins = @([System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $pidCond))
+        $minimized = $false
+        foreach ($w in $wins) {
+            $name = ''
+            try { $name = [string]$w.Current.Name } catch { continue }
+            if ($name -notmatch '^Fireflies(?:\.ai)?$') { continue }
+            $rect = $w.Current.BoundingRectangle
+            if ([double]::IsInfinity($rect.Width) -or [double]::IsNaN($rect.Width) -or $rect.Width -lt 300) { continue }
+            $hwnd = [IntPtr]::Zero
+            try { $hwnd = [IntPtr][int64]$w.Current.NativeWindowHandle } catch { continue }
+            if ($hwnd -ne [IntPtr]::Zero) {
+                if ([string]$env:FF_CAPTURE_BG_ZORDER -eq '1') {
+                    # Opt-in Hypothesis A3/B mode: keep window non-minimized at HWND_BOTTOM (SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE)
+                    # so Chromium UIA stays live without flashing above user windows.
+                    [void][FfUiaCollapseWin32]::SetWindowPos($hwnd, [IntPtr]::new(1), 0, 0, 0, 0, [uint32]0x0013)
+                } else {
+                    [void][FfUiaCollapseWin32]::ShowWindowAsync($hwnd, 6)
+                }
+                $minimized = $true
+            }
+        }
+        return ('{"ok":' + $(if ($minimized) { 'true' } else { 'false' }) + '}')
+    } catch {
+        return '{"ok":false,"code":"minimize_failed"}'
+    }
+}
+
 function Invoke-FfOpenLiveSurfaceOnce {
     try {
         $ids = @(Get-FfProcessIds)
@@ -38,6 +71,9 @@ try {
                 [Console]::Out.Flush()
             } elseif ($cmd -eq 'open') {
                 [Console]::Out.WriteLine((Invoke-FfOpenLiveSurfaceOnce))
+                [Console]::Out.Flush()
+            } elseif ($cmd -eq 'minimize') {
+                [Console]::Out.WriteLine((Invoke-FfMinimizeLiveWindowOnce))
                 [Console]::Out.Flush()
             } elseif ($cmd -eq 'exit' -or $cmd -eq 'quit') {
                 break

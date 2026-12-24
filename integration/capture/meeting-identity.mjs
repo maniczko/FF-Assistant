@@ -45,18 +45,23 @@ export function createMeetingIdentityResolver({ maxGapSameSourceMs = 30 * 60 * 1
     lastLineHashes = new Set(hashes.slice(-12));
   }
 
-  // UIA can recycle a RuntimeId. Only the operator can bridge an ambiguous boundary.
+  // UIA can recycle a RuntimeId. Require strong multi-line SHA-256 overlap (>=3 distinct lines)
+  // before bridging a recycled RuntimeId automatically; otherwise ask the operator.
   function needsConfirmation({sourceId, text, externalMeetingId, nowMs = Date.now()}) {
     if (!currentMeetingId || extractExternalMeetingId(externalMeetingId)) return false;
     const source = typeof sourceId === 'string' ? sourceId.trim() : '';
-    if (lastExternalId || !source || source !== lastSourceId ||
+    if (lastExternalId || !source ||
         !Number.isFinite(nowMs) || nowMs < lastCapturedAt || nowMs - lastCapturedAt > maxGapSameSourceMs) return true;
     if (lastLineHashes.size === 0) return true;
+    const sourceChanged = (source !== lastSourceId);
     const currentHashes = normalizeSentenceFingerprints(text);
     let matches = 0;
-    const required = lastLineHashes.size >= 2 ? 2 : 1;
+    const seen = new Set();
+    const required = sourceChanged ? 3 : (lastLineHashes.size >= 2 ? 2 : 1);
+    if (sourceChanged && lastLineHashes.size < required) return true;
     for (const h of currentHashes) {
-      if (lastLineHashes.has(h)) {
+      if (lastLineHashes.has(h) && !seen.has(h)) {
+        seen.add(h);
         matches++;
         if (matches >= required) return false;
       }

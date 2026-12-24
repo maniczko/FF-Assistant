@@ -156,27 +156,33 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     if (signal.aborted) return { ok: false, code: 'cancelled' };
     if (!opened?.ok) return cap;
 
-    cap = await reader.capture({ signal, onCaptured, maxTokens, maxChars });
-    let retried = false;
-    if (!signal.aborted && !cap?.ok && (cap?.code === 'user_changed' || cap?.code === 'transcript_tab_required')) {
-      // Fireflies may still be finishing its own open animation or tab hydration right after openLiveSurface().
-      // Wait briefly (abort-aware) and retry once; still fail closed if state keeps changing or stays unconfirmed.
-      await new Promise(resolve => {
-        const timer = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve(); }, 250);
-        const onAbort = () => { clearTimeout(timer); resolve(); };
-        signal?.addEventListener('abort', onAbort, { once: true });
-      });
-      if (!signal.aborted) {
-        retried = true;
-        cap = await reader.capture({ signal, onCaptured, maxTokens, maxChars });
+    try {
+      cap = await reader.capture({ signal, onCaptured, maxTokens, maxChars });
+      let retried = false;
+      if (!signal.aborted && !cap?.ok && (cap?.code === 'user_changed' || cap?.code === 'transcript_tab_required')) {
+        // Fireflies may still be finishing its own open animation or tab hydration right after openLiveSurface().
+        // Wait briefly (abort-aware) and retry once; still fail closed if state keeps changing or stays unconfirmed.
+        await new Promise(resolve => {
+          const timer = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve(); }, 250);
+          const onAbort = () => { clearTimeout(timer); resolve(); };
+          signal?.addEventListener('abort', onAbort, { once: true });
+        });
+        if (!signal.aborted) {
+          retried = true;
+          cap = await reader.capture({ signal, onCaptured, maxTokens, maxChars });
+        }
+      }
+      if (cap && typeof cap === 'object') {
+        const suffix = retried ? 'auto_open_live=1,uc_retry=1' : 'auto_open_live=1';
+        const nextDiag = safeDiag(cap.diag ? `${cap.diag},${suffix}` : suffix);
+        if (nextDiag) cap = { ...cap, diag: nextDiag };
+      }
+      return cap;
+    } finally {
+      if (typeof reader.minimizeLiveSurface === 'function') {
+        Promise.resolve(reader.minimizeLiveSurface()).catch(() => {});
       }
     }
-    if (cap && typeof cap === 'object') {
-      const suffix = retried ? 'auto_open_live=1,uc_retry=1' : 'auto_open_live=1';
-      const nextDiag = safeDiag(cap.diag ? `${cap.diag},${suffix}` : suffix);
-      if (nextDiag) cap = { ...cap, diag: nextDiag };
-    }
-    return cap;
   }
 
   function tryAcquireOperation(operationId) {

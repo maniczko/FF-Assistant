@@ -302,6 +302,32 @@ export function createDesktopReader({env = process.env, spawnProcess = spawn, pr
     });
   }
 
+  function minimizeLiveSurface() {
+    if (warmOpenChild && warmOpenReady && !warmOpenPending && warmOpenChild.stdin) {
+      return new Promise(resolve => {
+        let settled = false;
+        const finish = payload => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve(payload);
+        };
+        const timer = setTimeout(() => {
+          if (warmOpenPending === finish) warmOpenPending = null;
+          finish({ok: false, code: 'minimize_timeout'});
+        }, 1500);
+        warmOpenPending = finish;
+        try {
+          warmOpenChild.stdin.write('{"cmd":"minimize"}\n');
+        } catch {
+          if (warmOpenPending === finish) warmOpenPending = null;
+          finish({ok: false, code: 'minimize_failed'});
+        }
+      });
+    }
+    return Promise.resolve({ok: false, code: 'daemon_not_ready'});
+  }
+
   return {
     ...recoverable,
     warmUp() {
@@ -313,6 +339,7 @@ export function createDesktopReader({env = process.env, spawnProcess = spawn, pr
       return await recoverable.stop();
     },
     openLiveSurface,
+    minimizeLiveSurface,
     writeDiag
   };
 }

@@ -27,6 +27,8 @@ public static class FfUiaCollapseWin32 {
     [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr l);
     [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr p, EnumProc cb, IntPtr l);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h, int nCmdShow);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr hAfter, int x, int y, int cx, int cy, uint flags);
     [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr h, StringBuilder s, int n);
@@ -393,8 +395,10 @@ function Get-FfRuntimeId {
 function Get-FfExplicitMeetingIdHint {
     param($Window, [string]$CacheKey = '')
     if ($null -eq $Window) { return '' }
-    if ($CacheKey -and $script:FfMeetingIdHintCache.ContainsKey($CacheKey)) {
-        $entry = $script:FfMeetingIdHintCache[$CacheKey]
+    $effectiveKey = $CacheKey
+    if ($effectiveKey -match '^([^|]+)\|') { $effectiveKey = 'win:' + $Matches[1] }
+    if ($effectiveKey -and $script:FfMeetingIdHintCache.ContainsKey($effectiveKey)) {
+        $entry = $script:FfMeetingIdHintCache[$effectiveKey]
         if ($entry.hint -or ([DateTime]::UtcNow -lt $entry.until)) { return [string]$entry.hint }
     }
     $foundHint = ''
@@ -406,8 +410,9 @@ function Get-FfExplicitMeetingIdHint {
             }
         }
         if (-not $foundHint) {
+            $hintRoot = Resolve-FfSurfaceScanRoot -Window $Window
             $hlCond = [System.Windows.Automation.PropertyCondition]::new($script:FfAE::ControlTypeProperty, $script:FfCT::Hyperlink)
-            $links = @($Window.FindAll($script:FfScope::Descendants, $hlCond))
+            $links = @($hintRoot.FindAll($script:FfScope::Descendants, $hlCond))
             foreach ($lnk in $links) {
                 $cand = [string]$lnk.Current.Name
                 if ($cand -match 'fireflies\.ai/(?:view|live)/([A-Za-z0-9_-]{8,64})') { $foundHint = $Matches[1]; break }
@@ -419,9 +424,9 @@ function Get-FfExplicitMeetingIdHint {
             }
         }
     } catch { }
-    if ($CacheKey) {
+    if ($effectiveKey) {
         if ($script:FfMeetingIdHintCache.Count -gt 32) { $script:FfMeetingIdHintCache.Clear() }
-        $script:FfMeetingIdHintCache[$CacheKey] = @{ hint = $foundHint; until = [DateTime]::UtcNow.AddSeconds(15) }
+        $script:FfMeetingIdHintCache[$effectiveKey] = @{ hint = $foundHint; until = [DateTime]::UtcNow.AddSeconds(60) }
     }
     return $foundHint
 }
@@ -754,15 +759,16 @@ function Get-FfObservation {
     $tabType = $script:FfCT::TabItem
     $buckets = Find-FfSurfaceBucketed -Window $window
     if (!$buckets.stops.Count) {
+        # Fast-path docked 2.1.2 Live Assist pill before running the 10-scan named fallback.
+        if (Test-FfDockedOpenFirefliesPill -Window $window) {
+            $dockProbe = $(if ($SkipMissingProbe) { 'dock=open_fireflies' } else { 'dock=open_fireflies,' + (Get-FfStopMissingProbe -Window $window -ProcessIds $ProcessIds) })
+            return @{ok = $false; code = 'no_active_recording'; detail = 'live_panel_closed'; probe = $dockProbe }
+        }
         $fallback = Find-FfSurfaceNamedFallback -Window $window
         if ($fallback.stops.Count) { $buckets = $fallback }
     }
     $stops = $buckets.stops
     if (!$stops.Count) {
-        if (Test-FfDockedOpenFirefliesPill -Window $window) {
-            $dockProbe = $(if ($SkipMissingProbe) { 'dock=open_fireflies' } else { 'dock=open_fireflies,' + (Get-FfStopMissingProbe -Window $window -ProcessIds $ProcessIds) })
-            return @{ok = $false; code = 'no_active_recording'; detail = 'live_panel_closed'; probe = $dockProbe }
-        }
         if (Test-FfPausedRecording -Window $window) {
             return @{ok = $false; code = 'no_active_recording'; detail = 'recording_paused'; probe = $(if ($SkipMissingProbe) { '' } else { (Get-FfStopMissingProbe -Window $window -ProcessIds $ProcessIds) }) }
         }
@@ -1295,6 +1301,10 @@ function Invoke-FfOpenLiveSurface {
             if ($sawWindowAt -eq [DateTime]::MinValue) { $sawWindowAt = [DateTime]::UtcNow }
             foreach ($lw in $liveNow) {
                 try {
+                    # Get-FfLiveAssistWindows already verified FfAnyStopEnabledCond on Fireflies.ai candidates.
+                    if ([string]$lw.Cached.Name -eq 'Fireflies.ai') {
+                        return @{ ok = $true; code = $null }
+                    }
                     if ($null -ne $lw.FindFirst($script:FfScope::Descendants, $script:FfAnyStopEnabledCond)) {
                         return @{ ok = $true; code = $null }
                     }
