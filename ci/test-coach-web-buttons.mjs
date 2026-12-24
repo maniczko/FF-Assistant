@@ -383,7 +383,9 @@ try {
     button.focus();
     result.keyboard=document.activeElement===button;
     result.aligned=panel.querySelectorAll('[data-word-start]').length===5&&panel.innerText.includes('Czas oszacowany przez Astrę');
-    result.plan=document.querySelector('#viewBody').innerText.includes('Plan na jutro · 5 min');
+    const focusTitle=[...document.querySelectorAll('#viewBody .section-title')].find(h=>h.textContent==='Plan na jutro · 5 min');
+    result.plan=!!focusTitle?.getClientRects().length&&focusTitle.parentElement.innerText.includes('Powtórz odpowiedź')&&
+      !!focusTitle.parentElement.querySelector('button:not([disabled])');
     result.anchors=panel.innerText.includes('Potwierdzony czas i mówca');
     button.click();
     result.training=await until(()=>document.querySelector('#viewBody').innerText.includes('Nagraj próbę A'));
