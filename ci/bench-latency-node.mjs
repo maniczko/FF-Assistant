@@ -10,6 +10,7 @@ import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { LiveBudgetGuard, readLiveBudgetConfig } from '../integration/live/budget-guard.mjs';
 import { createCaptureJournal } from '../integration/capture/capture-journal.mjs';
+import { validateDesktopCapture } from '../integration/capture/windows-text-reader.mjs';
 
 const repo = resolve(import.meta.dirname, '..');
 const scratch = mkdtempSync(join(tmpdir(), 'ff-bench-node-'));
@@ -70,6 +71,23 @@ try {
     journal.read();
     journal.clear();
     walTimes.push(performance.now() - t0);
+  }
+
+  // Benchmark segmentTranscriptTokens + validateDesktopCapture on 1,500 realistic tokens (~500 utterances).
+  const benchTokens = [];
+  for (let u = 0; u < 500; u++) {
+    const mins = Math.floor((u * 5) / 60);
+    const secs = String((u * 5) % 60).padStart(2, '0');
+    benchTokens.push(u % 2 === 0 ? 'Speaker 1' : 'Speaker 2');
+    benchTokens.push(`${mins}:${secs}`);
+    benchTokens.push(`Ustaliliśmy harmonogram wdrożenia etapu numer ${u} oraz warunki akceptacji dla klienta.`);
+  }
+  const segTimes = [];
+  for (let i = 0; i < 20; i++) {
+    const t0 = performance.now();
+    const res = validateDesktopCapture({ ok: true, sourceId: '42.100.1', tokens: benchTokens }, { maxChars: 12000 });
+    if (!res.ok) throw Error('bench_segment_failed');
+    segTimes.push(performance.now() - t0);
   }
 
   const tSpawn = performance.now();
@@ -140,6 +158,7 @@ try {
     budget_reserve_ms: summarize(reserveTimes),
     budget_settle_ms: summarize(settleTimes),
     capture_journal_cycle_ms: summarize(walTimes),
+    segment_tokens_1500_ms: summarize(segTimes),
     capture_worker_cold_first_reply_ms: workerColdMs,
     capture_worker_warm_verify_ms: summarize(warmRuns),
     node_worker_startup_to_ready_ms: nodeReadyMs,

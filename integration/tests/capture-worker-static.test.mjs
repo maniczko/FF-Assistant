@@ -406,3 +406,15 @@ test('Stage 1 capture latency optimizations preserve fail-closed safety and clea
   assert.doesNotMatch(worker, /RestoreFg\(\$foreground\)[\s\S]{0,80}Start-Sleep -Milliseconds 100/);
   assert.match(worker, /obs:live_panel_closed,dock=open_fireflies\*[\s\S]{0,80}Get-FfDiagMeta/);
 });
+
+test('Stage 2 prototypes (tail walk & bg z-order) stay opt-in behind flags and window probe leaks no text', () => {
+  const openScript = read('scripts/Open-FirefliesLiveSurface.ps1');
+  const probeScript = read('scripts/Test-FirefliesWindowStates.ps1');
+  assert.match(tokens, /\$env:FF_CAPTURE_TAIL_WALK -eq '1'/);
+  assert.match(tokens, /if \(-not \$usedTailWalk\)/);
+  assert.match(openScript, /\$env:FF_CAPTURE_BG_ZORDER -eq '1'/);
+  assert.match(common, /SetWindowPos\(IntPtr h, IntPtr hAfter/);
+  assert.doesNotMatch(probeScript, /Write-Output[\s\S]{0,80}\.tokens\b|Write-Host/);
+  assert.match(probeScript, /hypothesisC_scrollHierarchy/);
+  assert.match(probeScript, /hypothesisA_windowStates/);
+});

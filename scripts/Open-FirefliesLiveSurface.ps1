@@ -20,7 +20,13 @@ function Invoke-FfMinimizeLiveWindowOnce {
             $hwnd = [IntPtr]::Zero
             try { $hwnd = [IntPtr][int64]$w.Current.NativeWindowHandle } catch { continue }
             if ($hwnd -ne [IntPtr]::Zero) {
-                [void][FfUiaCollapseWin32]::ShowWindowAsync($hwnd, 6)
+                if ([string]$env:FF_CAPTURE_BG_ZORDER -eq '1') {
+                    # Opt-in Hypothesis A3/B mode: keep window non-minimized at HWND_BOTTOM (SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE)
+                    # so Chromium UIA stays live without flashing above user windows.
+                    [void][FfUiaCollapseWin32]::SetWindowPos($hwnd, [IntPtr]::new(1), 0, 0, 0, 0, [uint32]0x0013)
+                } else {
+                    [void][FfUiaCollapseWin32]::ShowWindowAsync($hwnd, 6)
+                }
                 $minimized = $true
             }
         }
