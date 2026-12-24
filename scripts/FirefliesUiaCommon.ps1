@@ -381,8 +381,41 @@ function Test-FfActiveRecording {
     return @{ ok = $false; code = 'no_active_recording' }
 }
 
+$script:FfLastOpenLiveWindow = $null
+
 function Get-FfProcessIds {
     @(Get-Process -Name Fireflies -ErrorAction SilentlyContinue | ForEach-Object { [int]$_.Id })
+}
+
+function Invoke-FfMinimizeLiveWindow {
+    param([int[]]$ProcessIds)
+    try {
+        $ids = if ($ProcessIds -and $ProcessIds.Count -gt 0) { @($ProcessIds) } else { @(Get-FfProcessIds) }
+        if (-not $ids.Count) { return @{ ok = $false; code = 'fireflies_not_running' } }
+        Initialize-FfCollapseWin32
+        $pidCond = New-FfPidCondition -ProcessIds $ids
+        $wins = @($script:FfAE::RootElement.FindAll($script:FfScope::Children, $pidCond))
+        $minimized = $false
+        $rect = New-Object FfUiaCollapseWin32+RECT
+        foreach ($w in $wins) {
+            $name = ''
+            try { $name = [string]$w.Current.Name } catch { continue }
+            if ($name -notmatch '^Fireflies(?:\.ai)?$') { continue }
+            $hwnd = [IntPtr]::Zero
+            try { $hwnd = [IntPtr][int64]$w.Current.NativeWindowHandle } catch { continue }
+            if ($hwnd -eq [IntPtr]::Zero) { continue }
+            if (-not [FfUiaCollapseWin32]::GetWindowRect($hwnd, [ref]$rect) -or ($rect.R - $rect.L) -lt 300) { continue }
+            if ([string]$env:FF_CAPTURE_MINIMIZE_LEGACY -eq '1') {
+                [void][FfUiaCollapseWin32]::ShowWindowAsync($hwnd, 6)
+            } else {
+                [void][FfUiaCollapseWin32]::SetWindowPos($hwnd, [IntPtr]::new(1), 0, 0, 0, 0, [uint32]0x0013)
+            }
+            $minimized = $true
+        }
+        return @{ ok = $minimized; code = $(if ($minimized) { $null } else { 'minimize_failed' }) }
+    } catch {
+        return @{ ok = $false; code = 'minimize_failed' }
+    }
 }
 
 function Get-FfRuntimeId {
@@ -755,7 +788,21 @@ function Resolve-FfTabListScope {
 function Get-FfObservation {
     param([int[]]$ProcessIds, [string]$WindowId = '', [switch]$SkipTabName, [switch]$SkipMissingProbe)
     if (!$ProcessIds.Count) { return @{ok = $false; code = 'fireflies_not_running' } }
-    $windows = @(Get-FfLiveAssistWindows -ProcessIds $ProcessIds -WindowId $WindowId)
+    $fastWinId = $WindowId
+    $usedOpenHint = $false
+    if (-not $fastWinId -and $null -ne $script:FfLastOpenLiveWindow) {
+        $hintAge = ([DateTime]::UtcNow - $script:FfLastOpenLiveWindow.at).TotalMilliseconds
+        $hintId = [string]$script:FfLastOpenLiveWindow.windowId
+        $script:FfLastOpenLiveWindow = $null
+        if ($hintAge -ge 0 -and $hintAge -le 600 -and $hintId) {
+            $fastWinId = $hintId
+            $usedOpenHint = $true
+        }
+    }
+    $windows = @(Get-FfLiveAssistWindows -ProcessIds $ProcessIds -WindowId $fastWinId)
+    if ($usedOpenHint -and !$windows.Count) {
+        $windows = @(Get-FfLiveAssistWindows -ProcessIds $ProcessIds -WindowId $WindowId)
+    }
     if ($WindowId -and !$windows.Count) { return @{ok = $false; code = 'target_gone' } }
     if (!$windows.Count) { return @{ok = $false; code = 'no_active_recording'; detail = (Get-FfNoWindowDetail $ProcessIds) } }
     if ($windows.Count -gt 1) { return @{ok = $false; code = 'multiple_windows' } }
@@ -1335,6 +1382,9 @@ function Invoke-FfOpenLiveSurface {
                                 continue
                             }
                         }
+                        try {
+                            $script:FfLastOpenLiveWindow = @{ at = [DateTime]::UtcNow; windowId = (Get-FfRuntimeId $lw) }
+                        } catch { $script:FfLastOpenLiveWindow = $null }
                         return @{ ok = $true; code = $null }
                     }
                     if ($null -ne $lw.FindFirst($script:FfScope::Descendants, $script:FfAnyStopEnabledCond)) {

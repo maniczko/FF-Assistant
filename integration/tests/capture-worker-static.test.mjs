@@ -78,7 +78,7 @@ test('worker error codes are known to the host and translated in the UI', () => 
 });
 
 test('protocol event names match the host', () => {
-  for (const ev of ['observed', 'intent', 'mutated', 'checkpoint', 'result', 'verified']) assert.match(worker, new RegExp(`ev = '${ev}'`));
+  for (const ev of ['observed', 'intent', 'mutated', 'checkpoint', 'result', 'verified', 'opened', 'minimized']) assert.match(worker, new RegExp(`ev = '${ev}'`));
   assert.match(restorer, /ev = 'restore'/);
 });
 
@@ -311,7 +311,8 @@ test('Fireflies 2.0.13 adapters support Fireflies.ai main embed, Copy transcript
   assert.match(common, /NameProperty, 'Show meeting controls'/);
   assert.match(common, /return \('live_panel_closed,windows=' \+ \$all\.Count\)/);
   assert.match(tokens, /\$compactLiveView[\s\S]+Find in transcript/);
-  assert.doesNotMatch(worker, /Invoke-FfOpenLiveSurface/);
+  const captureFn = worker.slice(worker.indexOf('function Invoke-FfCapture'), worker.indexOf('function Invoke-FfVerify'));
+  assert.doesNotMatch(captureFn, /Invoke-FfOpenLiveSurface/);
   assert.doesNotMatch(restorer, /Invoke-FfOpenLiveSurface/);
   assert.match(ui, /obs:live_panel_closed/);
   assert.match(ui, /open_fireflies_live/);
@@ -351,8 +352,15 @@ test('Fireflies collapsed Open Fireflies dock pill reports live_panel_closed pas
   assert.match(common, /if \(Test-FfDockedOpenFirefliesPill -Window \$window\)[\s\S]{0,220}dock=open_fireflies[\s\S]{0,250}detail = 'live_panel_closed'/);
   assert.match(common, /function Invoke-FfOpenLiveSurface[\s\S]{0,900}Test-FfDockedOpenFirefliesPill -Window \$existing\[0\][\s\S]{0,320}\$script:FfOpenFirefliesBtnCond[\s\S]{0,320}\$openedFromDock = \$true/);
   assert.match(common, /if \(\$openedFromDock\)[\s\S]{0,360}FindFirst\(\$script:FfScope::Descendants,\s*\$script:FfAnyStopEnabledCond\)[\s\S]{0,300}code = 'open_failed'/);
-  assert.doesNotMatch(worker, /Invoke-FfOpenLiveSurface/);
+  const captureFn2 = worker.slice(worker.indexOf('function Invoke-FfCapture'), worker.indexOf('function Invoke-FfVerify'));
+  assert.doesNotMatch(captureFn2, /Invoke-FfOpenLiveSurface/);
   assert.doesNotMatch(restorer, /Invoke-FfOpenLiveSurface/);
+  assert.match(worker, /'open_live'\s*\{\s*Invoke-FfOpenLive \$request\s*\}/);
+  assert.match(worker, /'minimize_live'\s*\{\s*Invoke-FfMinimizeLive \$request\s*\}/);
+  const readerJs2 = read('integration/capture/desktop-reader.mjs');
+  assert.doesNotMatch(readerJs2, /startOpenDaemon|warmOpenChild/, 'Stage 3 consolidates open_live into the single warm STA capture worker');
+  assert.match(readerJs2, /recoverable\.openLive/);
+  assert.match(readerJs2, /recoverable\.minimizeLive/);
   assert.match(ui, /\^obs:live_panel_closed\(\?:\[,;\]\|\$\)/);
 });
 

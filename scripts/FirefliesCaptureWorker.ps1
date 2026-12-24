@@ -494,6 +494,43 @@ function Invoke-FfVerify {
     Send-FfFrame $frame
 }
 
+function Invoke-FfOpenLive {
+    param($Request)
+    $op = [string]$Request.op
+    $frame = [ordered]@{ ev = 'opened'; op = $op; ok = $false; code = 'open_failed' }
+    try {
+        $ids = @(Get-FfProcessIds)
+        if (-not $ids.Count) {
+            $frame.code = 'fireflies_not_running'
+        } else {
+            $useBg = ([string]$env:FF_CAPTURE_MINIMIZE_LEGACY -ne '1')
+            $res = Invoke-FfOpenLiveSurface -ProcessIds $ids -TimeoutMs 4500 -Background:$useBg
+            $frame.ok = [bool]$res.ok
+            $frame.code = $(if ($res.code) { [string]$res.code } else { $null })
+            if ($null -ne $res.meta) { $frame.meta = $res.meta }
+        }
+    } catch {
+        $frame.ok = $false
+        $frame.code = 'open_failed'
+    }
+    Send-FfFrame $frame
+}
+
+function Invoke-FfMinimizeLive {
+    param($Request)
+    $op = [string]$Request.op
+    $frame = [ordered]@{ ev = 'minimized'; op = $op; ok = $false; code = 'minimize_failed' }
+    try {
+        $res = Invoke-FfMinimizeLiveWindow
+        $frame.ok = [bool]$res.ok
+        $frame.code = $(if ($res.code) { [string]$res.code } else { $null })
+    } catch {
+        $frame.ok = $false
+        $frame.code = 'minimize_failed'
+    }
+    Send-FfFrame $frame
+}
+
 while ($null -ne ($line = [Console]::ReadLine())) {
     if ($line.Length -gt 4096) { break }
     try { $request = $line | ConvertFrom-Json } catch { break }
@@ -502,6 +539,8 @@ while ($null -ne ($line = [Console]::ReadLine())) {
         'ping' { Send-FfFrame ([ordered]@{ ev = 'pong'; op = [string]$request.op }) }
         'capture' { Invoke-FfCapture $request }
         'verify' { Invoke-FfVerify $request }
+        'open_live' { Invoke-FfOpenLive $request }
+        'minimize_live' { Invoke-FfMinimizeLive $request }
         default { exit 0 }
     }
     $request = $null

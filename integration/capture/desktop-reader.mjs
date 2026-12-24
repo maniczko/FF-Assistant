@@ -1,7 +1,6 @@
 /** Windows wiring for the recoverable Fireflies desktop reader. No network, no secrets. */
 import {spawn} from 'node:child_process';
 import {appendFileSync, mkdirSync, readFileSync, statSync, writeFileSync} from 'node:fs';
-import {createInterface} from 'node:readline';
 import {fileURLToPath} from 'node:url';
 import {dirname, join} from 'node:path';
 import {createCaptureJournal, defaultJournalPath} from './capture-journal.mjs';
@@ -133,110 +132,14 @@ export function createDesktopReader({env = process.env, spawnProcess = spawn, pr
     }
   });
 
-  let warmOpenChild = null;
-  let warmOpenRl = null;
-  let warmOpenReady = false;
-  let warmOpenPending = null;
-  let warmOpenStderr = '';
-
-  function stopOpenDaemon() {
-    const pending = warmOpenPending;
-    warmOpenPending = null;
-    warmOpenReady = false;
-    try { warmOpenRl?.close?.(); } catch {}
-    warmOpenRl = null;
-    if (warmOpenChild) {
-      try { warmOpenChild.stdin?.write?.('{"cmd":"exit"}\n'); } catch {}
-      try { warmOpenChild.kill?.(); } catch {}
-      warmOpenChild = null;
-    }
-    if (pending) pending({ok: false, code: 'open_failed'}, null);
-  }
-
-  function startOpenDaemon() {
-    if (warmOpenChild || spawnProcess !== spawn || process.platform !== 'win32') return false;
-    try {
-      warmOpenStderr = '';
-      const child = launch(openSurfaceScript, ['-Daemon']);
-      if (!child?.stdin || !child?.stdout) return false;
-      warmOpenChild = child;
-      attachStderr(child, chunk => {
-        if (warmOpenStderr.length < 1024) warmOpenStderr += chunk;
-      });
-      warmOpenRl = createInterface({input: child.stdout});
-      warmOpenRl.on('line', line => {
-        let parsed;
-        try { parsed = JSON.parse(line); } catch { return; }
-        if (parsed?.ev === 'ready') {
-          warmOpenReady = true;
-          return;
-        }
-        if (warmOpenPending && parsed && typeof parsed.ok === 'boolean') {
-          const cb = warmOpenPending;
-          warmOpenPending = null;
-          cb({
-            ok: parsed.ok,
-            code: typeof parsed.code === 'string' && /^[a-z0-9_]+$/.test(parsed.code) ? parsed.code : null
-          }, parsed.meta ?? null);
-        }
-      });
-      child.on('exit', () => {
-        if (warmOpenChild === child) stopOpenDaemon();
-      });
-      child.on('error', () => {
-        if (warmOpenChild === child) stopOpenDaemon();
-      });
-      child.stdin?.on?.('error', () => {});
-      return true;
-    } catch {
-      stopOpenDaemon();
-      return false;
-    }
-  }
+  const useSingleWorkerOpen = (spawnProcess === spawn && process.platform === 'win32');
 
   function openLiveSurface({signal = null, timeoutMs = 8000} = {}) {
     if (signal?.aborted) return Promise.resolve({ok: false, code: 'cancelled'});
-    const started = performance.now();
-    if (warmOpenChild && warmOpenReady && !warmOpenPending && warmOpenChild.stdin) {
-      return new Promise(resolve => {
-        let settled = false;
-        let timer = null;
-        const done = (payload, meta = null) => {
-          if (settled) return;
-          settled = true;
-          if (timer) clearTimeout(timer);
-          if (signal) signal.removeEventListener('abort', onAbort);
-          writeDiag({
-            kind: 'open_live',
-            ok: Boolean(payload?.ok),
-            code: payload?.code ?? null,
-            timing: {open_live_ms: Math.round((performance.now() - started) * 100) / 100, warm: true},
-            meta,
-            stderr: payload?.ok ? '' : warmOpenStderr
-          });
-          resolve(payload);
-        };
-        const onAbort = () => {
-          stopOpenDaemon();
-          startOpenDaemon();
-          done({ok: false, code: 'cancelled'});
-        };
-        if (signal) signal.addEventListener('abort', onAbort, {once: true});
-        timer = setTimeout(() => {
-          stopOpenDaemon();
-          startOpenDaemon();
-          done({ok: false, code: 'open_timeout'});
-        }, Math.max(1000, timeoutMs));
-        warmOpenPending = (payload, meta) => done(payload, meta);
-        try {
-          warmOpenStderr = '';
-          warmOpenChild.stdin.write('{"cmd":"open"}\n');
-        } catch {
-          stopOpenDaemon();
-          done({ok: false, code: 'open_failed'});
-        }
-      });
+    if (useSingleWorkerOpen && typeof recoverable.openLive === 'function') {
+      return recoverable.openLive({signal, timeoutMs});
     }
+    const started = performance.now();
     return new Promise(resolve => {
       let settled = false;
       let stdout = '';
@@ -290,7 +193,6 @@ export function createDesktopReader({env = process.env, spawnProcess = spawn, pr
         try {
           const parsed = JSON.parse(last);
           if (parsed && typeof parsed === 'object' && typeof parsed.ok === 'boolean') {
-            if (!warmOpenChild && spawnProcess === spawn) startOpenDaemon();
             return done({
               ok: parsed.ok,
               code: typeof parsed.code === 'string' && /^[a-z0-9_]+$/.test(parsed.code) ? parsed.code : null
@@ -303,27 +205,8 @@ export function createDesktopReader({env = process.env, spawnProcess = spawn, pr
   }
 
   function minimizeLiveSurface() {
-    if (warmOpenChild && warmOpenReady && !warmOpenPending && warmOpenChild.stdin) {
-      return new Promise(resolve => {
-        let settled = false;
-        const finish = payload => {
-          if (settled) return;
-          settled = true;
-          clearTimeout(timer);
-          resolve(payload);
-        };
-        const timer = setTimeout(() => {
-          if (warmOpenPending === finish) warmOpenPending = null;
-          finish({ok: false, code: 'minimize_timeout'});
-        }, 1500);
-        warmOpenPending = finish;
-        try {
-          warmOpenChild.stdin.write('{"cmd":"minimize"}\n');
-        } catch {
-          if (warmOpenPending === finish) warmOpenPending = null;
-          finish({ok: false, code: 'minimize_failed'});
-        }
-      });
+    if (useSingleWorkerOpen && typeof recoverable.minimizeLive === 'function') {
+      return recoverable.minimizeLive();
     }
     return Promise.resolve({ok: false, code: 'daemon_not_ready'});
   }
@@ -331,11 +214,9 @@ export function createDesktopReader({env = process.env, spawnProcess = spawn, pr
   return {
     ...recoverable,
     warmUp() {
-      startOpenDaemon();
       return typeof recoverable.warmUp === 'function' ? recoverable.warmUp() : true;
     },
     async stop() {
-      stopOpenDaemon();
       return await recoverable.stop();
     },
     openLiveSurface,
