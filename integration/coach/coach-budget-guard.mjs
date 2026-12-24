@@ -367,7 +367,13 @@ export class CoachBudgetGuard {
   _writeLedger(ledger) {
     const tmpPath = `${this.ledgerPath}.${process.pid}.tmp`;
     fs.writeFileSync(tmpPath, JSON.stringify(ledger, null, 2), { encoding: 'utf8', mode: 0o600 });
-    fs.renameSync(tmpPath, this.ledgerPath);
+    for (let i=0;;i++) {
+      try {fs.renameSync(tmpPath,this.ledgerPath); break;}
+      catch(err) {
+        if(i>=5 || !['EPERM','EBUSY','EACCES'].includes(err.code)) throw err;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,10*2**i);
+      }
+    }
   }
 
   _computeWalletView(ledger) {
@@ -543,7 +549,8 @@ export class CoachBudgetGuard {
         }
       }
 
-      const meetingUsedMicros = (ledger.meetings?.[meetingHash]?.micros || 0);
+      const meetingUsedMicros = (ledger.meetings?.[meetingHash]?.micros || 0)
+        + Object.values(ledger.pending||{}).filter(x=>x.meetingHash===meetingHash).reduce((s,x)=>s+x.heldMicros,0);
       if (meetingUsedMicros + est.micros > toMicros(this.config.limits.perMeetingUsd)) {
         return { allowed: false, reason: 'meeting_budget_exceeded', requiredUsd: est.usd, wallet: view };
       }
@@ -602,12 +609,12 @@ export class CoachBudgetGuard {
         const modelSpec = this.config.models[pend.modelId];
         const actual = computeCoachCallUsd({
           modelSpec,
-          textInputTokens: Number(usage.input_tokens ?? usage.prompt_tokens ?? 0),
-          audioMinutes: pend.audioMinutes,
+          textInputTokens: Math.max(0,Number(usage.input_tokens ?? usage.prompt_tokens ?? 0)-Number(usage.input_tokens_details?.audio_tokens || 0)),
+          audioMinutes: usage.input_tokens_details?.audio_tokens!=null && modelSpec.audioTokensPerMinute ? usage.input_tokens_details.audio_tokens/modelSpec.audioTokensPerMinute : pend.audioMinutes,
           outputTokens: Number(usage.output_tokens ?? usage.completion_tokens ?? 0),
           mode: pend.mode
         });
-        chargeMicros = Math.min(pend.heldMicros, actual.micros > 0 ? actual.micros : pend.heldMicros);
+        chargeMicros = actual.micros > 0 ? actual.micros : pend.heldMicros;
       } else if (failed && (httpStatus === 400 || httpStatus === 401 || httpStatus === 402 || httpStatus === 403 || httpStatus === 404 || httpStatus === 429 || errorCode === 'insufficient_quota')) {
         chargeMicros = 0;
         if (errorCode === 'insufficient_quota' || httpStatus === 402) {

@@ -173,8 +173,8 @@ test('Settings, retention purge, Stream Deck .cmd generator & 20-sample Go/No-Go
   assert.equal(benchRes.ok, true);
   assert.equal(benchRes.benchmark.datasetCount, 20);
   assert.equal(benchRes.benchmark.calibratedZeroToHundredReady, false, 'Offline benchmark must never unlock 0-100 scale');
-  assert.equal(benchRes.benchmark.variants.transcript_only.goNoGo, 'GO');
-  assert.equal(benchRes.benchmark.variants.specialist_acoustics.goNoGo, 'GO');
+  assert.equal(benchRes.benchmark.variants.transcript_only.goNoGo, 'NOT_EVALUATED');
+  assert.equal(benchRes.benchmark.variants.specialist_acoustics.goNoGo, 'NOT_EVALUATED');
 
   const viewData = await api({ action: 'get_view_data', view: 'api_usage', profileId: 'prywatne' });
   assert.ok(viewData.latestBenchmark && viewData.latestBenchmark.variants);
@@ -729,6 +729,10 @@ test('FF-249: 13 MiB WAV uploads via /v1/files and OpenAI Batch API uses .jsonl 
 
   assert.equal(queued.status, 'queued_batch');
   assert.equal(queued.batchId, 'batch_ff249_1');
+  const publicState=fs.readFileSync(path.join(dir,'state',queued.jobId+'.state.json'),'utf8');
+  assert.equal(JSON.parse(publicState).sealed,true);
+  assert.doesNotMatch(publicState,/Testujemy|terraRawReport|transcriptText|batch_ff249_1/);
+  assert.equal(orch.listQueuedBatchJobs().length,1);
   assert.deepEqual(uploadedPurposes, ['user_data', 'batch']);
   assert.deepEqual(batchCreatePayload, { input_file_id: 'file-batch-jsonl-1', endpoint: '/v1/responses', completion_window: '24h' });
   const jsonlObj = JSON.parse(uploadedJsonlBody.trim());
@@ -745,7 +749,8 @@ test('FF-249: 13 MiB WAV uploads via /v1/files and OpenAI Batch API uses .jsonl 
   assert.equal(donePoll.status, 'completed');
   assert.equal(donePoll.report.analysisProvider, 'openai_astra_batch');
   assert.equal(donePoll.report.analysisModelId, 'gpt-6.3-astra');
-  assert.equal(donePoll.report.voiceCoach.subjectiveObservations.dictionScore, 4.5);
+  assert.equal(donePoll.report.voiceCoach.audioQualityBlocked,true);
+  assert.equal(donePoll.report.voiceCoach.subjectiveObservations.dictionScore, null);
   assert.ok(deletedFileIds.includes('file-batch-jsonl-1'));
   assert.ok(deletedFileIds.includes('file-out-249'));
   assert.ok(deletedFileIds.includes('file-audio-13mb'));
@@ -803,7 +808,7 @@ test('FF-241/242/243: rhetoric metrics, waste fallback, bilingual PL/EN AI rewri
   assert.ok(rm.hedgingPer100Words > 5);
   assert.equal(rm.openQuestionCount, 1);
   assert.ok(rm.longestMonologueSec >= 20);
-  assert.ok(rm.blufLatencyAvgSec >= 1);
+  assert.equal(rm.blufLatencyAvgSec,null);
 
   const prevReport = {
     reportId: 'rep-prev',
@@ -911,11 +916,10 @@ test('FF-241/242/243: rhetoric metrics, waste fallback, bilingual PL/EN AI rewri
   // Continuity auto-filled from previousReport
   assert.equal(draft.executiveCoach.continuityCheck.previousFocus, 'Hedging przed teza');
   assert.equal(draft.executiveCoach.continuityCheck.verdict, 'Poprawa');
-  // Waste minutes auto-computed > 0 when AI returned 0 despite high hedging + open decision
-  assert.ok(draft.meetingPerformanceCoach.estimatedWasteMinutes > 0);
-  assert.ok(draft.meetingPerformanceCoach.estimatedWasteCostPln > 0);
+  assert.equal(draft.meetingPerformanceCoach.estimatedWasteMinutes,0);
+  assert.equal(draft.meetingPerformanceCoach.estimatedWasteCostPln,0);
   // Polish & English coaching fields
-  assert.equal(draft.polishCoach.dictionScore, 4.2);
+  assert.equal(draft.polishCoach.dictionScore, 4);
   assert.equal(draft.polishCoach.rewrites.length, 1);
   assert.equal(draft.polishCoach.rewrites[0].timestampMs, 10_000);
   assert.ok(draft.englishCoach.items.some(i => /Present Perfect Continuous/i.test(i.grammarRule)));
@@ -923,14 +927,15 @@ test('FF-241/242/243: rhetoric metrics, waste fallback, bilingual PL/EN AI rewri
   assert.ok(draft.postMeetingSummary.drillSpec.passCriteria.length > 10);
   assert.ok(draft.postMeetingSummary.drillSpec.targetDurationSec >= 15);
 
-  // FF-245 Paid-Coach Quality Rubric Audit must return GO
+  // FF-245 must reject a foreign quote and a fabricated time.
   const passAudit = auditCoachReportQuality(draft, {
     transcriptText: transcript,
     durationMs: 60_000,
     requireContinuity: true
   });
-  assert.equal(passAudit.goNoGo, 'GO', `Expected GO, got violations: ${passAudit.violations.join(', ')}`);
-  assert.ok(passAudit.overallScore >= 4.0);
+  assert.equal(passAudit.goNoGo,'NO_GO');
+  assert.ok(passAudit.violations.includes('evidence:dimension_without_evidence'));
+  assert.ok(passAudit.violations.includes('evidence:coverage_notes'));
 });
 
 test('FF-244 / FF-245: TrainingPlanner persists passCriteria and rubric auditor rejects flat 3/5 or leaked text_only metrics', () => {

@@ -142,12 +142,12 @@ export async function runCoachBenchmark({
           totalCostUsd += Number(output?.costUsd ?? 0);
         }
 
-        const accuracy = Number(output?.expertAgreementScore ?? 0);
+        const accuracy = Number.isFinite(output?.expertAgreementScore) ? output.expertAgreementScore : null;
         if (runIdx === 0) {
-          accuracies.push(accuracy);
+          if(accuracy!=null) accuracies.push(accuracy);
           evaluatedCount += 1;
         }
-        scoresForSample.push(accuracy);
+        if(accuracy!=null) scoresForSample.push(accuracy);
 
         const qCheck = verifyQuotesAgainstTranscript(output?.citedQuotes, sample.transcriptText);
         totalQuotes += qCheck.total;
@@ -164,9 +164,9 @@ export async function runCoachBenchmark({
     }
 
     const totalIterations = Math.max(1, evaluatedCount * Math.max(1, repeatRuns));
-    const avgAccuracy = evaluatedCount
+    const avgAccuracy = accuracies.length===evaluatedCount && evaluatedCount
       ? Number((accuracies.reduce((a, b) => a + b, 0) / evaluatedCount).toFixed(3))
-      : 0;
+      : null;
     const quoteMatchRate = totalQuotes > 0
       ? Number((matchedQuotes / totalQuotes).toFixed(4))
       : 0;
@@ -193,7 +193,7 @@ export async function runCoachBenchmark({
       p95LatencyMs: p95(latencies),
       totalCostUsd: Number(totalCostUsd.toFixed(6)),
       avgCostUsd: evaluatedCount ? Number((totalCostUsd / evaluatedCount).toFixed(6)) : 0,
-      goNoGo: passesGates ? 'GO' : 'NO_GO'
+      goNoGo: avgAccuracy==null ? 'NOT_EVALUATED' : passesGates ? 'GO' : 'NO_GO'
     };
   }
 

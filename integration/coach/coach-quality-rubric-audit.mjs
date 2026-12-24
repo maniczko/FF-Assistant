@@ -1,3 +1,4 @@
+import { unsafeAdvice, speakable, parseRange, weakSignal } from './coach-evidence.mjs';
 /**
  * FF-245: Automated Paid-Coach Quality Rubric Auditor (6 Categories, 1-5 Scale + Go/No-Go Gate).
  * Prevents regressions below paid 1-on-1 executive & vocal coaching standards.
@@ -30,6 +31,9 @@ export function auditCoachReportQuality(report, {
       violations.push('text_only_voice_metrics_not_blocked');
       voiceScore = 1.0;
     }
+  } else if (weakSignal(report.voiceCoach?.objectiveMeasurements) || report.voiceCoach?.audioQualityBlocked) {
+    violations.push('signal_unreliable');
+    voiceScore=1;
   } else {
     const vc = report.voiceCoach;
     const obj = vc?.objectiveMeasurements || {};
@@ -60,7 +64,7 @@ export function auditCoachReportQuality(report, {
         const msHits = [...String(note).matchAll(/\b(\d{1,2}):(\d{2})\b/g)];
         for (const m of msHits) {
           const sec = Number.parseInt(m[1], 10) * 60 + Number.parseInt(m[2], 10);
-          if (sec * 1000 > durationMs + 2000) {
+          if (sec * 1000 > durationMs) {
             violations.push(`voice_note_timestamp_out_of_bounds:${m[0]}`);
             voiceScore -= 1.0;
           }
@@ -115,7 +119,7 @@ export function auditCoachReportQuality(report, {
   const pl = report.polishCoach || {};
   if (en.status === 'evaluated') {
     for (const it of (en.items || [])) {
-      const hasAll = Boolean(it.originalUtterance && it.correctedVersion && it.professionalVersion && it.executiveVersion && it.errorExplanation && it.grammarRule && it.drillExercise);
+      const hasAll = Boolean(it.originalUtterance && it.correctedVersion && it.professionalVersion && it.executiveVersion && it.errorExplanation && it.grammarRule && it.drillExercise && it.additionalExamples?.length && typeof it.asrSuspect==="boolean" && !it.asrSuspect);
       if (!hasAll) {
         violations.push('incomplete_8_field_english_item');
         langScore -= 1.0;
@@ -157,11 +161,39 @@ export function auditCoachReportQuality(report, {
   if (hasTimestampsInTranscript && rewrites.length > 0) {
     const withTs = rewrites.filter(r => r.timestampMs !== null && r.timestampMs !== undefined).length;
     const rate = withTs / rewrites.length;
-    if (rate < 0.9) {
+    if (rate < 0.95) {
       violations.push(`low_rewrite_timestamp_anchoring_rate:${round2(rate)}`);
       safetyScore -= 1.5;
     }
   }
+  const failures = new Set(report.evidence?.errors || []);
+  const duration=durationMs || report.sourceDurationMs;
+  const validTime=t=>Number.isFinite(t) && t>=0 && duration>0 && t<duration;
+  const all=[...rewrites,...(pl.rewrites||[]),...(en.items||[])];
+  if(unsafeAdvice(serialized)) failures.add('unsafe_advice');
+  if (isTextOnly && (pl.dictionScore!=null || pl.orthophony?.acoustic?.items?.length || en.pronunciationProfile?.azureScores || en.pronunciationProfile?.paceHint || report.prosody?.status==='measured')) failures.add('acoustic_leak');
+  for(const d of Object.values(dims)) if(!d?.evidenceQuote || !d?.turnId) failures.add('dimension_without_evidence');
+  for(const score of [...dimValues,report.executiveCoach?.overallScore,pl.overallScore,mp.overallScore]) {
+    if(score!=null && (!Number.isFinite(score) || score<1 || score>5 || !Number.isInteger(2*score))) failures.add('invalid_score');
+  }
+  for(const x of all) {
+    if(!validTime(x.timestampMs) || !x.anchorVerified || !x.turnId) failures.add('unverified_time');
+    for(const k of ['improvedExecutiveVersion','directiveVersion','collaborativeVersion','powerPhrase','conciseVersion','executiveVersion','professionalVersion','correctedVersion'])
+      if(x[k] && !speakable(x.originalUtterance,x[k],k==='powerPhrase'?12:18)) failures.add('invalid_rewrite');
+  }
+  const obs=report.voiceCoach?.subjectiveObservations;
+  if(obs?.strengthToKeep && (!report.lesson?.strengthToKeep || obs.strengthToKeep.split(/\s+/).length<4)) failures.add('empty_praise');
+  for(const note of obs?.notes||[]) {
+    const t=parseRange(note);
+    if(!t || !validTime(t.startMs) || t.endMs>duration) failures.add('invalid_note_time');
+  }
+  for(const key of ['notes','rewrites']) {
+    const c=report.evidence?.[key];
+    if(c?.total && (!duration || c.anchored/c.total<0.95)) failures.add('coverage_'+key);
+  }
+  if(!report.lesson?.moments?.length) failures.add('missing_lesson_evidence');
+  if(!isTextOnly && !report.lesson?.moments?.some(m=>m.voice.some(v=>v.turnId===m.turnId && v.startMs>=m.startMs && v.endMs<=m.endMs))) failures.add('no_correlated_audio');
+  if(failures.size) { safetyScore=1; violations.push(...[...failures].map(x=>'evidence:'+x)); }
   safetyScore = Math.max(1.0, round2(safetyScore));
 
   const categoryScores = {
@@ -177,6 +209,7 @@ export function auditCoachReportQuality(report, {
   );
 
   const criticalViolations = violations.filter(v =>
+    v.startsWith('evidence:') || v==='signal_unreliable' || v==='incomplete_8_field_english_item' || v==='insufficient_executive_dimensions' ||
     v.startsWith('text_only_') ||
     v.startsWith('flat_3_of_5') ||
     v.startsWith('forbidden_') ||

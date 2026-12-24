@@ -188,7 +188,7 @@ export function phonationMotorFixes(phonation) {
   if (phonation.dominantOnset === 'hard') {
     out.push({
       title: 'Twardy atak głosowy',
-      rootCause: 'Fraza startuje z zaciśniętej krtani i żuchwy — dźwięk zaczyna się „uderzeniem”.',
+      rootCause: 'Energia szybko narasta na początku frazy. Sprawdź w odsłuchu, czy start jest nagły.',
       drill: 'Rozluźnij żuchwę (3 ziewnięcia z opuszczoną szczęką), potem „h-ala, h-ola” z lekkim wydechem przed samogłoską i przejście do „ala, ola” bez uderzenia.',
       targetCue: 'Luźna szczęka, start na wydechu.',
       source: 'local_dsp'
@@ -196,7 +196,7 @@ export function phonationMotorFixes(phonation) {
   } else if (phonation.dominantOnset === 'breathy') {
     out.push({
       title: 'Chuchający atak głosowy',
-      rootCause: 'Powietrze ucieka przed domknięciem fałdów — początek frazy jest szumiący i cichy.',
+      rootCause: 'Początek frazy ma więcej szumu. Porównaj dwa swobodne powtórzenia.',
       drill: 'Mruczanka „mmm” przechodząca w samogłoskę („mmm-ama”, „mmm-oko”); start dźwięku w tym samym momencie co wydech.',
       targetCue: 'Dźwięk razem z oddechem, nie po nim.',
       source: 'local_dsp'

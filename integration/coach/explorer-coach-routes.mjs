@@ -1,3 +1,4 @@
+import { safeForDelivery } from './coach-evidence.mjs';
 /**
  * FF-220 / FF-224: Coach UI Views Registry (11 views) & Stream Deck Command Handler (6 actions).
  * Mounted alongside Calendar Explorer /productivity & /brief endpoints without altering Live P0 UI.
@@ -882,7 +883,7 @@ export function createCoachApiHandler({
           azureSpeechConfigured: Boolean(process.env.AZURE_SPEECH_KEY && process.env.AZURE_SPEECH_REGION)
         },
         latestRecordMeta: activeRecord ? { title: activeRecord.title || null, estimate: activeRecord.estimate || null, speakerMinutesAnalyzed: activeRecord.speakerMinutesAnalyzed ?? null } : null,
-        latestReport: activeRecord?.report || null,
+        latestReport: safeForDelivery(activeRecord?.report || null),
         reportCount: reportsIndex.length,
         notionSyncConfigured: Boolean(notionSync),
         notionTargets: (Array.isArray(notionSources) ? notionSources : [])
@@ -1213,7 +1214,7 @@ export function createCoachApiHandler({
       if (!speakerExists) return { ok: false, reason: 'speaker_selection_invalid' };
       const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ff-coach-ui-run-'));
       let audioFilePath = null;
-      let slicedDurationMin = null;
+      let slicedDurationMin = null, sourceDurationMs = detail.durationSeconds * 1000 || null;
       let spanMappings = null;
       let audioFallbackReason = null;
       const requestedMode = String(args.mode || 'auto');
@@ -1241,6 +1242,7 @@ export function createCoachApiHandler({
             });
             audioFilePath = sliced.outWavPath;
             slicedDurationMin = Number((sliced.slicedDurationMs / 60_000).toFixed(2));
+            sourceDurationMs = sliced.sourceDurationMs || sourceDurationMs;
             spanMappings = sliced.spanMappings || null;
           } catch (audioErr) {
             const msg = String(audioErr?.message || '');
@@ -1268,7 +1270,7 @@ export function createCoachApiHandler({
           cloudAiAuthorized: Boolean(args.cloudAiAuthorized),
           audioFilePath,
           spanMappings,
-          transcriptText: detail.transcriptText,
+          sourceDurationMs, transcriptText: detail.transcriptText,
           userSpeaker: selectedSpeaker,
           language: args.language === 'en' ? 'en' : 'pl',
           mode: audioFilePath ? 'audio_plus_transcript' : 'text_only',
@@ -1555,7 +1557,7 @@ export function createCoachApiHandler({
         ...notionSync.prepareSyncPreview({
           profileId,
           meetingTitle: chosen.title || chosen.report.meetingId,
-          report: chosen.report,
+          report: safeForDelivery(chosen.report),
           target: args.target
         })
       };
@@ -1570,7 +1572,7 @@ export function createCoachApiHandler({
       const commitRes = await notionSync.commitConfirmedSummary({
         profileId,
         meetingTitle: chosen.title || chosen.report.meetingId,
-        report: chosen.report,
+        report: safeForDelivery(chosen.report),
         target: args.target,
         token: String(args.token || notionToken || ''),
         demo: args.demo !== undefined ? Boolean(args.demo) : !notionToken,
@@ -1670,7 +1672,7 @@ export function createCoachApiHandler({
       if (useCloud && !orchestrator) {
         return { ok: false, reason: 'orchestrator_not_attached' };
       }
-      const variants = useCloud ? ['transcript_only', 'hybrid'] : ['transcript_only', 'specialist_acoustics'];
+      const variants = useCloud ? ['transcript_only'] : ['transcript_only', 'specialist_acoustics'];
       const benchOut = await runCoachBenchmark({
         dataset,
         variants,
@@ -1693,8 +1695,8 @@ export function createCoachApiHandler({
             return {
               latencyMs: Date.now() - t0,
               usage: out?.usage || { input_tokens: sample.textTokens, output_tokens: 450 },
-              expertAgreementScore: draft.executiveCoach?.overallScore || 4.0,
-              citedQuotes: rw?.originalUtterance ? [rw.originalUtterance] : [sample.anchorQuote],
+              expertAgreementScore: null,
+              citedQuotes: rw?.originalUtterance ? [rw.originalUtterance] : [],
               containsMedicalDiagnosis: false
             };
           }
@@ -1718,13 +1720,13 @@ export function createCoachApiHandler({
           return {
             latencyMs: Math.max(2, Date.now() - t0),
             costUsd: 0,
-            expertAgreementScore: dsp ? 4.35 : 4.15,
+            expertAgreementScore: null,
             citedQuotes: [sample.anchorQuote],
             containsMedicalDiagnosis: false
           };
         }
       });
-      const calibratedZeroToHundredReady = Boolean(useCloud && args.cloudAiAuthorized && benchOut.recommendedVariant && dataset.length >= 20);
+      const calibratedZeroToHundredReady = false;
       const recordPayload = {
         mode: useCloud ? 'cloud_poc_20' : 'offline_dsp_20',
         datasetCount: dataset.length,

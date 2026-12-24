@@ -57,7 +57,7 @@ test('FF-218 / FF-219: SM-2 algorithm scales intervals cleanly, Progress Tracker
     transcriptText: 'Iwo 00:05: Actually I am working on this since 3 weeks and recommend BLUF.',
     hasAudio: true,
     rawAiReport: {
-      executiveCoach: { overallScore: 3.5, rewrites: [{ originalUtterance: 'Actually I am working on this since 3 weeks and recommend BLUF.', improvedExecutiveVersion: 'BLUF: Delivery in week 3.', framework: 'BLUF' }] },
+      executiveCoach: { overallScore: 3.5, dimensions:{clarity:{score:3.5,evidenceQuote:"recommend BLUF"}}, rewrites: [{ originalUtterance: 'Actually I am working on this since 3 weeks and recommend BLUF.', improvedExecutiveVersion: 'BLUF: Delivery in week 3.', framework: 'BLUF' }] },
       meetingPerformanceCoach: { overallScore: 3.6, estimatedWasteMinutes: 15 },
       postMeetingSummary: { topImprovements: ['BLUF'], topActions: ['Start with decision'], nextDayDrill: 'BLUF drill' }
     }
@@ -69,7 +69,7 @@ test('FF-218 / FF-219: SM-2 algorithm scales intervals cleanly, Progress Tracker
     transcriptText: 'Iwo 00:05: Recommendation: confirm budget today.',
     hasAudio: true,
     rawAiReport: {
-      executiveCoach: { overallScore: 4.3 },
+      executiveCoach: { overallScore: 4.5, dimensions:{clarity:{score:4.5,evidenceQuote:"confirm budget today"}} },
       meetingPerformanceCoach: { overallScore: 4.4, estimatedWasteMinutes: 0 },
       postMeetingSummary: { topImprovements: ['BLUF'], topActions: ['Track deadlines'], nextDayDrill: '30s crisp ask' }
     }
@@ -90,7 +90,7 @@ test('FF-218 / FF-219: SM-2 algorithm scales intervals cleanly, Progress Tracker
   const progressOd = summarizeProfileProgress({ vault, profileId: 'onedynamics', now });
   const progressPriv = summarizeProfileProgress({ vault, profileId: 'prywatne', now });
   assert.equal(progressOd.reportsAnalyzed, 2);
-  assert.equal(progressOd.executiveTrendDelta, 0.8);
+  assert.equal(progressOd.executiveTrendDelta, 1);
   assert.equal(progressOd.estimatedTotalWasteCostPln, 35); // 15 min @ 140 PLN/h = 35 PLN
   assert.equal(progressPriv.reportsAnalyzed, 0);
 });
@@ -576,7 +576,8 @@ test('FF-214 / FF-221 / FF-225: Hybrid Terra+Astra orchestrator, Notion preview/
   assert.equal(runHybrid.status, 'completed');
   assert.equal(terraCalls, 1);
   assert.equal(astraCalls, 1);
-  assert.equal(runHybrid.report.voiceCoach.subjectiveObservations.intonationScore, 4.2);
+  assert.equal(runHybrid.report.voiceCoach.audioQualityBlocked,true);
+  assert.equal(runHybrid.report.voiceCoach.subjectiveObservations.intonationScore,null);
 
   const viewRes = await coachHandler({ action: 'get_view_data', view: 'meeting_review', profileId: 'prywatne' });
   assert.equal(viewRes.reportsIndex[0].title, 'Spotkanie Hybrydowe Demo');
@@ -709,7 +710,7 @@ test('REQ-UI-01..10: preserves pitchStdDevHz, meeting gates, weaknessReason, add
     meetingId: '01M6NY3Q9DSF1ZE1E0SRXWPN19',
     profileId: 'prywatne',
     mode: 'audio_plus_transcript',
-    transcriptText: 'Speaker 1 00:00: Potrzebujemy decyzji o archiwizacji w poniedzialek.',
+    userSpeaker:'Speaker 1', transcriptText: 'Speaker 1 00:00: Potrzebujemy decyzji o archiwizacji w poniedzialek.',
     durationMs: 120_000,
     acousticMetrics: { paceWpm: 163, avgPauseMs: 1527, pitchMeanHz: 192.9, pitchStdDevHz: 69.29, dynamicRangeDb: 47.99 },
     hasAudio: true,
@@ -777,7 +778,7 @@ test('REQ-UI-01..10: preserves pitchStdDevHz, meeting gates, weaknessReason, add
     assert.equal(vd.status, 200);
     assert.equal(vd.json.activeRecordId, 'nov05_2');
     assert.equal(vd.json.previousReportMeta.recordId, 'mtg-prev_1');
-    assert.equal(vd.json.previousReportMeta.executiveScore, 4);
+    assert.equal(vd.json.previousReportMeta.executiveScore, null);
     assert.equal(vd.json.localAudioAvailable, true);
 
     const addCard = await postCoach({
@@ -836,7 +837,7 @@ test('1-on-1 Coach precision: remaps sliced WAV timestamps to original MP3, anch
     mode: 'audio_plus_transcript',
     transcriptText: longTurnTranscript,
     userSpeaker: 'Speaker 1',
-    durationMs: 65_535,
+    durationMs: 65_535, sourceDurationMs:2_000_000,
     hasAudio: true,
     rawAiReport: {
       executiveCoach: {
@@ -876,7 +877,7 @@ test('1-on-1 Coach precision: remaps sliced WAV timestamps to original MP3, anch
   });
   assert.equal(rep.executiveCoach.rewrites[0].timestampMs, 1897_000);
   assert.equal(rep.executiveCoach.dominantHabit.count, 3);
-  assert.equal(rep.executiveCoach.rewrites[0].directiveVersion, 'Wstrzymujemy VPN na styczen.');
+  assert.equal(rep.executiveCoach.rewrites[0].directiveVersion,null,'Do not extend the test period to the entire month');
   assert.equal(rep.voiceCoach.objectiveMeasurements.fillerWordCount, 4);
   assert.equal(rep.voiceCoach.subjectiveObservations.motorFixes[0].title, 'Wygasanie koncowek');
 
@@ -964,7 +965,7 @@ test('1-on-1 Coach precision: remaps sliced WAV timestamps to original MP3, anch
     recordingConsent: true,
     cloudAiAuthorized: true,
     audioFilePath: wavPath,
-    spanMappings: spans,
+    spanMappings: spans, sourceDurationMs:120000,
     transcriptText: mixedText,
     userSpeaker: 'Speaker 1'
   });
@@ -973,6 +974,8 @@ test('1-on-1 Coach precision: remaps sliced WAV timestamps to original MP3, anch
   assert.equal(out.report.analysisProvider, 'openai_astra_spy');
   assert.equal(out.report.analysisModelId, null, 'do not invent a model when the response omits it');
   assert.ok(capturedInstruction.includes('Tryb proszacy'), 'Previous dominant habit included in continuity');
-  assert.equal(out.report.voiceCoach.objectiveMeasurements.paceWpm, 10);
-  assert.equal(out.report.voiceCoach.subjectiveObservations.notes[0], '01:02–01:04 – dobrze');
+  // A continuous single-frequency test signal has no usable speech/noise contrast.
+  assert.equal(out.report.voiceCoach.audioQualityBlocked,true);
+  assert.equal(out.report.voiceCoach.objectiveMeasurements.paceWpm,null);
+  assert.deepEqual(out.report.voiceCoach.subjectiveObservations.notes,[]);
 });

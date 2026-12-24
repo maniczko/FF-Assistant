@@ -11,7 +11,8 @@ import { computeVadAndAcoustics, readWavPcm16FromFile } from './vad-segmenter.mj
 import { splitAudioIntoClips, MockOfflineProvider } from './speech-analysis-provider.mjs';
 import { preEstimateCoachCost } from './coach-budget-guard.mjs';
 import { buildLocalCoachDraft, extractSpeakerTurnSpans } from './coach-report-engine.mjs';
-import { remapSlicedNotesToOriginal } from './session-catalog.mjs';
+import { AUDIO_SCHEMA, mergeAudio } from './audio-evidence.mjs';
+import { timeline } from './coach-evidence.mjs';
 import { analyzeEnglishPronunciationLocal, assessWithAzureSpeech } from './pronunciation-engine.mjs';
 
 const DIMENSION_ENTRY_SCHEMA = {
@@ -19,7 +20,7 @@ const DIMENSION_ENTRY_SCHEMA = {
   additionalProperties: false,
   required: ['score', 'evidenceQuote', 'assessment'],
   properties: {
-    score: { type: 'number', minimum: 1, maximum: 5 },
+    score: { type: ['number','null'], enum:[null,1,1.5,2,2.5,3,3.5,4,4.5,5] },
     evidenceQuote: { type: 'string' },
     assessment: { type: 'string' }
   }
@@ -43,7 +44,7 @@ export const TERRA_REPORT_JSON_SCHEMA = {
         'rewrites'
       ],
       properties: {
-        overallScore: { type: 'number', minimum: 1, maximum: 5 },
+        overallScore: { type: ['number','null'], enum:[null,1,1.5,2,2.5,3,3.5,4,4.5,5] },
         summary: { type: 'string' },
         recommendedFrameworks: { type: 'array', items: { type: 'string' } },
         dimensions: {
@@ -84,7 +85,7 @@ export const TERRA_REPORT_JSON_SCHEMA = {
             type: 'object',
             additionalProperties: false,
             required: [
-              'timestampMs',
+              'turnId', 'timestampMs',
               'originalUtterance',
               'improvedExecutiveVersion',
               'directiveVersion',
@@ -97,7 +98,7 @@ export const TERRA_REPORT_JSON_SCHEMA = {
               'rationale'
             ],
             properties: {
-              timestampMs: { type: ['integer', 'null'] },
+              turnId: {type:'string'}, timestampMs: { type: ['integer', 'null'] },
               originalUtterance: { type: 'string' },
               improvedExecutiveVersion: { type: 'string' },
               directiveVersion: { type: 'string' },
@@ -155,9 +156,9 @@ export const TERRA_REPORT_JSON_SCHEMA = {
       required: ['status', 'overallScore', 'dictionScore', 'clarityScore', 'corpSpeakCount', 'observations', 'rewrites'],
       properties: {
         status: { type: 'string', enum: ['evaluated', 'not_applicable'] },
-        overallScore: { type: 'number', minimum: 1, maximum: 5 },
+        overallScore: { type: ['number','null'], enum:[null,1,1.5,2,2.5,3,3.5,4,4.5,5] },
         dictionScore: { type: 'null' },
-        clarityScore: { type: 'number', minimum: 1, maximum: 5 },
+        clarityScore: { type: ['number','null'], enum:[null,1,1.5,2,2.5,3,3.5,4,4.5,5] },
         corpSpeakCount: { type: 'integer' },
         observations: { type: 'array', items: { type: 'string' } },
         rewrites: {
@@ -183,7 +184,7 @@ export const TERRA_REPORT_JSON_SCHEMA = {
       additionalProperties: false,
       required: ['overallScore', 'goalAchieved', 'ownersAssigned', 'deadlinesSpecified', 'openDecisions', 'estimatedWasteMinutes', 'blufLatencyAvgSec', 'timeSavingTip'],
       properties: {
-        overallScore: { type: 'number', minimum: 1, maximum: 5 },
+        overallScore: { type: ['number','null'], enum:[null,1,1.5,2,2.5,3,3.5,4,4.5,5] },
         goalAchieved: { type: 'boolean' },
         ownersAssigned: { type: 'boolean' },
         deadlinesSpecified: { type: 'boolean' },
@@ -263,13 +264,16 @@ Return STRICT JSON matching the schema with keys:
 - polishCoach: { status: "evaluated", overallScore (1.0-5.0 step 0.5), dictionScore: null, clarityScore (1.0-5.0 step 0.5), corpSpeakCount, observations (array of rhetorical/stylistic/hedging findings in Polish — NEVER rate ASR transcription typos as diction errors!), rewrites: [{ timestampMs, originalUtterance (EXACT verbatim Polish quote from ${userSpeaker}), conciseVersion, executiveVersion, category ("skladnia"|"korpokalka"|"powtorzenie"|"precyzja"), rationale }] }
 - meetingPerformanceCoach: { overallScore (1.0-5.0 step 0.5), goalAchieved (bool), ownersAssigned (bool), deadlinesSpecified (bool), openDecisions (array of 0-4 unclosed decisions in Polish), estimatedWasteMinutes (realistic integer minutes recoverable from digressions/repeats/late BLUF, 0 only if zero digressions), blufLatencyAvgSec (estimated average seconds before main point/recommendation), timeSavingTip (concrete Polish sentence explaining how to shorten this meeting by X min) }
 - postMeetingSummary: { topImprovements (array of 3 in Polish), topActions (array of 3 actionable steps in Polish), nextDayDrill (1 concrete 5-min exercise in Polish), drillSpec: { title, passCriteria (measurable targets e.g. "czas <= 30 s, tempo 135-155 WPM, min. 2 pauzy >= 600 ms"), targetDurationSec (integer 20-90), referenceExcerpt (target script to speak aloud) } }
-- prosody: { observations (array of 0-5 { kind: "logical_stress", quote (verbatim sentence from SOURCE_TEXT), sentenceIndex (1-based within the user's turns), stressedWord (word the speaker stressed, present in quote), expectedWord (word carrying new information, present in quote) }) } — only when audio is available; leave empty otherwise
+
+Assess transcript content only. Never infer sound, heard stress or physiology.
+Use zero-based turnId t0, t1 etc. counting all source turns. For the strongest objection identify the exact reply and only the observed next turn. No causal claims. Missing evidence means null score. No generic praise.
+All rewrites: max 18 words per sentence. Preserve conditions, uncertainty, commitments, dates, currency, negation and numbers exactly. Mark a natural pause | and **one focus word**. Do not invent examples as evidence. Flag doubtful ASR. Select one mechanism as a hypothesis and one five minute drill on the quoted sentence.
 Rules: NEVER invent quotes not present verbatim in SOURCE_TEXT; preserve all numbers/dates; NEVER output medical diagnoses; do not expose personal or client names.`;
 }
 
 export function buildHybridAstraInstruction({ userSpeaker = 'Speaker 1', vadMetrics = null } = {}) {
   const qualityWarn = vadMetrics?.qualityGrade === 'poor'
-    ? '\nAUDIO_QUALITY_POOR: Input audio has severe noise or clipping. Do NOT fabricate acoustic praise; report the recording issue in timbreSummary and keep scores conservative.'
+    ? '\nAUDIO_QUALITY_POOR: Input audio has severe noise or clipping. Do NOT fabricate acoustic praise; report the recording issue in timbreSummary and leave all scores null.'
     : '';
   const dspHint = vadMetrics
     ? `\nObjective DSP telemetry for this clip (use only as factual grounding, zero medical diagnoses): avgPause=${vadMetrics.avgPauseMs}ms, shortHesitations=${vadMetrics.hesitationCount ?? 0}, rhetoricalPauses=${vadMetrics.rhetoricalCount ?? 0}, longestBreathRun=${((vadMetrics.maxBreathRunMs || 0) / 1000).toFixed(1)}s, sentenceEndVolumeDrops=${vadMetrics.endingFadeCount ?? 0}, terminalUptalk=${vadMetrics.endingUptalkCount ?? 0}, pitchStdDev=${vadMetrics.pitchStdDevHz ?? 'n/a'}Hz, pitchStabilityPct=${vadMetrics.pitchStabilityPct ?? 'n/a'}%, spectralCentroidHz=${vadMetrics.spectralCentroidHz ?? 'n/a'}, warmthLowBandRatio=${vadMetrics.warmthLowBandRatio ?? 'n/a'}, paceSpreadPct=${vadMetrics.paceVariabilityPct ?? 'n/a'}%, paceSpikes=${vadMetrics.paceSpikeCount ?? 0}.${vadMetrics.phonation ? ` Phonation estimate: dominantOnset=${vadMetrics.phonation.dominantOnset ?? 'n/a'} (soft=${vadMetrics.phonation.counts.soft}, hard=${vadMetrics.phonation.counts.hard}, breathy=${vadMetrics.phonation.counts.breathy}), hnrDb=${vadMetrics.phonation.hnrDbMedian ?? 'n/a'}.` : ''}${qualityWarn}`
@@ -288,7 +292,7 @@ Return STRICT JSON with key:
       strengthToKeep (1 concise Polish strength the speaker should preserve),
       motorFixes: [{
         title (Polish vocal/breathing issue name),
-        rootCause (physical/breathing/tempo cause, zero medical diagnosis),
+        rootCause (testable hypothesis, no anatomical claims or diagnosis),
         drill (concrete 1-minute vocal/breathing exercise),
         targetCue (short verbal anchor before speaking)
       }] (at most 2 top fixes; for a hard or breathy attack or jaw/larynx tension prefer jaw and larynx release drills),
@@ -296,6 +300,7 @@ Return STRICT JSON with key:
       notes (array of 3-5 concrete Polish observations formatted strictly as "MM:SS–MM:SS – observation" relative to this clip)
     }
   }
+Include strengthTimeMs in local clip time, or null without evidence. Use natural relaxed delivery. Describe audible signals only. Physical causes are unverified hypotheses. Return not_evaluated and null scores on noisy clips. Include events with local startMs/endMs and supplied turnId only for clear logical_stress (word and expectedWord), ending_swallowing, nasal_endings, sibilant_series_merge or consonant_cluster_reduction. Mark ASR uncertainty, never penalize a national accent. Use [] without proof.
 Rules: NEVER recommend speaking lower, lowering the pitch or register, a "deeper" voice to sound more serious or authoritative, or pressing/forcing the larynx; work within the speaker's natural range. Zero medical diagnoses.`;
 }
 
@@ -371,7 +376,11 @@ export class CoachOrchestrator {
   }
 
   _readJobState(jobId) {
-    try { return JSON.parse(fs.readFileSync(path.join(this.stateDir, `${jobId}.state.json`), 'utf8')); } catch { return null; }
+    try {
+      if(!/^[a-zA-Z0-9._-]+$/.test(jobId)) return null;
+      const st=JSON.parse(fs.readFileSync(path.join(this.stateDir, jobId+'.state.json'),'utf8'));
+      return st.sealed ? this.vault.readEncryptedRecord({profileId:st.profileId,kind:'job_state',recordId:jobId}) : st;
+    } catch { return null; }
   }
 
   // A run is recorded before it starts and forgotten when it ends in any way. What is left behind
@@ -453,7 +462,15 @@ export class CoachOrchestrator {
   _saveJobState(jobId, state) {
     if (!this.stateDir) return;
     fs.mkdirSync(this.stateDir, { recursive: true });
-    const filePath = path.join(this.stateDir, `${jobId}.state.json`);
+    if(!/^[a-zA-Z0-9._-]+$/.test(jobId)) throw Error('invalid_job_id');
+    const filePath = path.join(this.stateDir, jobId+'.state.json');
+    if(state.profileId && ['running','queued_batch'].includes(state.status)){
+      this.vault.saveEncryptedRecord({profileId:state.profileId,kind:'job_state',recordId:jobId,payload:{...state,updatedAtUtc:new Date().toISOString()}});
+      state={status:state.status,profileId:state.profileId,sealed:true};
+    } else {
+      if(state.profileId) this.vault.deleteEncryptedRecord({profileId:state.profileId,kind:'job_state',recordId:jobId});
+      state={status:state.status,profileId:state.profileId};
+    }
     fs.writeFileSync(filePath, JSON.stringify({
       ...state,
       updatedAtUtc: new Date().toISOString()
@@ -502,7 +519,7 @@ export class CoachOrchestrator {
     cloudAiAuthorized = false,
     allowNotionSync = false,
     audioFilePath = null,
-    spanMappings = null,
+    spanMappings = null, sourceDurationMs = null,
     transcriptText = '',
     userSpeaker = 'Iwo',
     language = 'pl',
@@ -591,6 +608,14 @@ export class CoachOrchestrator {
 
     const effectiveMode = !audioMeta ? (mode === 'pdf_only' ? 'pdf_only' : 'text_only') : mode;
     const durationMs = audioMeta?.durationMs || 0;
+    sourceDurationMs ||= spanMappings?.length ? 0 : durationMs;
+    const windows = timeline(speakerTurns,userSpeaker,sourceDurationMs).filter(t=>t.mine && t.startMs!=null && t.endMs>t.startMs).flatMap(t=>{
+      const sp=spanMappings?.find(s=>s.originalStartMs<=t.startMs && t.startMs<s.originalEndMs);
+      if(spanMappings?.length && !sp) return [];
+      const offset=sp ? sp.slicedStartMs-sp.originalStartMs : 0;
+      const localStartMs=t.startMs+offset, localEndMs=Math.min(t.endMs+offset,sp?.slicedEndMs??durationMs);
+      return localEndMs>localStartMs ? [{turnId:t.turnId,text:t.text,localStartMs,localEndMs}] : [];
+    });
     const clips = audioMeta && durationMs > 0
       ? splitAudioIntoClips({ durationMs, pauseRangesMs: vad?.pauseRangesMs || [] })
       : [{ clipIndex: 0, startMs: 0, endMs: durationMs, toOriginalMs: x => x }];
@@ -635,13 +660,13 @@ export class CoachOrchestrator {
     let terraReservationId = null;
     if (isPaidCloud && isHybridAudioAndText) {
       const terraResv = this.budgetGuard.reserve({
-        meetingId: `${meetingId}-terra`,
+        meetingId,
         contentHash: `${contentHash}:terra`,
         modelId: textModelId,
         audioMinutes: 0,
         textInputTokens: Math.max(400, Math.round(transcriptText.length / 4)),
         maxOutputTokens: 4500,
-        mode: executionMode,
+        mode: 'sync',
         isPoc
       });
       if (!terraResv.allowed) {
@@ -658,12 +683,12 @@ export class CoachOrchestrator {
       terraReservationId = terraResv.reservationId;
 
       const astraResv = this.budgetGuard.reserve({
-        meetingId: `${meetingId}-astra`,
+        meetingId,
         contentHash: `${contentHash}:astra`,
         modelId: audioModelId,
-        audioMinutes: Math.min(20, est.audioMinutesAfterVad),
+        audioMinutes: audioMinutesTotal,
         textInputTokens: Math.max(300, Math.round(Math.min(12000, transcriptText.length) / 4)),
-        maxOutputTokens: 3500,
+        maxOutputTokens: 6000,
         mode: executionMode,
         isPoc
       });
@@ -685,10 +710,10 @@ export class CoachOrchestrator {
         meetingId,
         contentHash,
         modelId,
-        audioMinutes: effectiveMode === 'text_only' || effectiveMode === 'pdf_only' ? 0 : Math.min(20, est.audioMinutesAfterVad),
+        audioMinutes: effectiveMode === 'text_only' || effectiveMode === 'pdf_only' ? 0 : audioMinutesTotal,
         textInputTokens: Math.max(300, Math.round(transcriptText.length / 4)),
-        maxOutputTokens: 4000,
-        mode: executionMode,
+        maxOutputTokens: audioMeta?6000:4500,
+        mode: audioMeta?executionMode:'sync',
         isPoc
       });
       if (!resv.allowed) {
@@ -719,7 +744,7 @@ export class CoachOrchestrator {
           responseSchema: TERRA_REPORT_JSON_SCHEMA
         });
         terraUsage = terraOut?.usage || null;
-        this.budgetGuard.settle({ reservationId: terraReservationId, usage: terraUsage, failed: false, reportId: `${meetingId}-terra` });
+        this.budgetGuard.settle({ reservationId: terraReservationId, usage: terraUsage, failed: false, reportId: `${meetingId}-terra`  });
         terraReservationId = null;
 
         checkCancel();
@@ -727,7 +752,10 @@ export class CoachOrchestrator {
           filePath: audioMeta.filePath,
           transcriptText: transcriptText.slice(0, 12000),
           mode: executionMode,
-          instruction: buildHybridAstraInstruction({ userSpeaker, vadMetrics: vad?.objectiveMetrics || null })
+          responseSchema:AUDIO_SCHEMA,
+          instruction: buildHybridAstraInstruction({ userSpeaker, vadMetrics: vad?.objectiveMetrics || null })+
+            '\nLocal clip windows (turnId, startMs, endMs): '+JSON.stringify(windows.filter(w=>
+              terraOut.rawReport?.executiveCoach?.rewrites?.some(x=>x.turnId===w.turnId)).slice(0,12).map(w=>[w.turnId,w.localStartMs,w.localEndMs]))
         });
         if (astraOut?.queued) {
           const queuedState = {
@@ -747,7 +775,7 @@ export class CoachOrchestrator {
             clipsCount: clips.length,
             spanMappings,
             transcriptText,
-            vadMetrics: vad?.objectiveMetrics || null,
+            vadMetrics: vad?.objectiveMetrics || null, windows, sourceDurationMs,
             terraRawReport: terraOut?.rawReport || {},
             estimate: est,
             allowNotionSync: Boolean(allowNotionSync)
@@ -765,17 +793,9 @@ export class CoachOrchestrator {
             estimate: est
           };
         }
-        const rawVc = structuredClone(astraOut?.rawReport?.voiceCoach || { status: 'not_evaluated', subjectiveObservations: null });
-        if (Array.isArray(spanMappings) && spanMappings.length && Array.isArray(rawVc?.subjectiveObservations?.notes)) {
-          rawVc.subjectiveObservations.notes = remapSlicedNotesToOriginal(rawVc.subjectiveObservations.notes, spanMappings);
-        }
         aiResult = {
-          provider: astraOut?.provider || null,
-          modelId: astraOut?.modelId || null,
-          rawReport: {
-            ...(terraOut?.rawReport || {}),
-            voiceCoach: rawVc
-          },
+          provider: astraOut?.provider || null, modelId: astraOut?.modelId || null,
+          rawReport: mergeAudio(terraOut?.rawReport,astraOut?.rawReport?.voiceCoach,spanMappings,windows,vad?.objectiveMetrics,durationMs),
           usage: astraOut?.usage || null
         };
       } else if (activeProvider.providerName === 'mock_offline') {
@@ -818,7 +838,7 @@ export class CoachOrchestrator {
             clipsCount: clips.length,
             spanMappings,
             transcriptText,
-            vadMetrics: vad?.objectiveMetrics || null,
+            vadMetrics: vad?.objectiveMetrics || null, windows, sourceDurationMs,
             terraRawReport: null,
             estimate: est,
             allowNotionSync: Boolean(allowNotionSync)
@@ -864,12 +884,13 @@ export class CoachOrchestrator {
     const userTurnsForWpm = turnsForWpm.filter(t => !speakerWantedLower || String(t.speaker || '').trim().toLowerCase() === speakerWantedLower);
     const wordsText = userTurnsForWpm.length
       ? userTurnsForWpm.map(t => t.text).join(' ')
-      : transcriptText;
+      : turnsForWpm.length ? '' : transcriptText;
     const wordCount = wordsText ? wordsText.trim().split(/\s+/).filter(Boolean).length : 0;
-    const computedPaceWpm = audioMeta && audioMeta.durationMinutes > 0 && wordCount > 0
+    const paceEstimate = audioMeta && audioMeta.durationMinutes > 0 && wordCount > 0
       ? Math.round(wordCount / Math.max(0.5, audioMeta.durationMinutes))
       : null;
 
+    const computedPaceWpm=paceEstimate>0 && paceEstimate<=320 ? paceEstimate : null;
     // Per-turn WPM variance across consecutive timestamped user turns (2s..90s windows)
     const turnWpms = [];
     for (let i = 0; i < turnsForWpm.length - 1; i += 1) {
@@ -926,7 +947,7 @@ export class CoachOrchestrator {
       mode: effectiveMode,
       transcriptText,
       userSpeaker,
-      durationMs,
+      durationMs, sourceDurationMs, windows,
       acousticMetrics: activeProvider.providerName === 'mock_offline' && acousticWithPace
         ? { ...acousticWithPace, paceWpm: null, pitchMeanHz: null }
         : acousticWithPace,
@@ -1009,7 +1030,7 @@ export class CoachOrchestrator {
     for (const f of fs.readdirSync(this.stateDir)) {
       if (!f.endsWith('.state.json')) continue;
       try {
-        const st = JSON.parse(fs.readFileSync(path.join(this.stateDir, f), 'utf8'));
+        const st = this._readJobState(f.slice(0,-11));
         if (st?.status === 'queued_batch' && (!profileId || st.profileId === profileId)) {
           out.push({
             jobId: f.replace(/\.state\.json$/, ''),
@@ -1030,7 +1051,8 @@ export class CoachOrchestrator {
     if (!this.stateDir) throw Error('state_dir_required');
     const stateFile = path.join(this.stateDir, `${jobId}.state.json`);
     if (!fs.existsSync(stateFile)) throw Error('batch_job_not_found');
-    const st = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+    const st = this._readJobState(jobId);
+    if(!st) throw Error('batch_state_unavailable');
     if (st.status !== 'queued_batch') return st;
 
     const batchProvider = this.audioProvider || this.provider;
@@ -1055,24 +1077,14 @@ export class CoachOrchestrator {
       return { status: 'queued_batch', jobId, batchId: st.batchId, batchStatus: fetched?.status || st.batchStatus };
     }
 
-    const rawVc = structuredClone(fetched.rawReport?.voiceCoach || {
-      status: 'not_evaluated',
-      subjectiveObservations: null
-    });
-    if (Array.isArray(st.spanMappings) && st.spanMappings.length && Array.isArray(rawVc?.subjectiveObservations?.notes)) {
-      rawVc.subjectiveObservations.notes = remapSlicedNotesToOriginal(rawVc.subjectiveObservations.notes, st.spanMappings);
-    }
-    const combinedRaw = st.terraRawReport
-      ? { ...st.terraRawReport, voiceCoach: rawVc }
-      : (fetched.rawReport || { voiceCoach: rawVc });
-
+    const combinedRaw = mergeAudio(st.terraRawReport || fetched.rawReport,fetched.rawReport?.voiceCoach,st.spanMappings,st.windows||[],st.vadMetrics,st.durationMs);
     const validatedReport = buildLocalCoachDraft({
       meetingId: st.meetingId,
       profileId: st.profileId,
       mode: st.effectiveMode || 'audio_plus_transcript',
       transcriptText: st.transcriptText || '',
       userSpeaker: st.userSpeaker || 'Speaker 1',
-      durationMs: st.durationMs || 0,
+      durationMs: st.durationMs || 0, sourceDurationMs: st.sourceDurationMs ?? st.durationMs, windows:st.windows||[],
       acousticMetrics: st.vadMetrics || null,
       rawAiReport: combinedRaw,
       hasAudio: true,

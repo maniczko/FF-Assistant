@@ -283,7 +283,8 @@ test('Voice Coach MP3 WMF fallback & zero-cost analyze_ab_practice route compare
   assert.equal(stored.report.voiceCoach.objectiveMeasurements.pitchMeanHz, null);
   assert.equal(stored.report.voiceCoach.subjectiveObservations.dictionScore, null);
   assert.equal(stored.report.voiceCoach.subjectiveObservations.intonationScore, null);
-  assert.ok(stored.report.voiceCoach.objectiveMeasurements.pitchStdDevHz > 20, 'MP3 transcoded via mediaConvertFn yields real F0 modulation metrics');
+  assert.equal(stored.report.voiceCoach.audioQualityBlocked,true);
+  assert.equal(stored.report.voiceCoach.objectiveMeasurements.pitchStdDevHz,null);
 
   const practiceWav = path.join(dir, 'practice-b.wav');
   fs.writeFileSync(practiceWav, wavBuf);
