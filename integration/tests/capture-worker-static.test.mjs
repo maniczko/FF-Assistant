@@ -415,7 +415,9 @@ test('Stage 2 prototypes (tail walk & bg z-order) stay safe and window probe lea
   assert.match(tokens, /\$env:FF_CAPTURE_TAIL_WALK -eq '1'/);
   assert.match(tokens, /if \(-not \$usedTailWalk\)/);
   assert.match(openScript, /\$env:FF_CAPTURE_MINIMIZE_LEGACY -eq '1'/);
+  assert.match(openScript, /-Background:\$useBg/);
   assert.match(common, /SetWindowPos\(IntPtr h, IntPtr hAfter/);
+  assert.match(common, /\[switch\]\$Background/);
   assert.doesNotMatch(probeScript, /Write-Output[\s\S]{0,80}\.tokens\b|Write-Host/);
   assert.match(probeScript, /hypothesisC_scrollHierarchy/);
   assert.match(probeScript, /hypothesisA_windowStates/);

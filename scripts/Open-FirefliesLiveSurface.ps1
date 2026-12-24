@@ -43,7 +43,8 @@ function Invoke-FfOpenLiveSurfaceOnce {
         if (-not $ids.Count) {
             return '{"ok":false,"code":"fireflies_not_running"}'
         }
-        $res = Invoke-FfOpenLiveSurface -ProcessIds $ids -TimeoutMs 4500
+        $useBg = ([string]$env:FF_CAPTURE_MINIMIZE_LEGACY -ne '1')
+        $res = Invoke-FfOpenLiveSurface -ProcessIds $ids -TimeoutMs 4500 -Background:$useBg
         $payload = [ordered]@{
             ok = [bool]$res.ok
             code = $(if ($res.code) { [string]$res.code } else { $null })

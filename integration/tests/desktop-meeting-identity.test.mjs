@@ -189,3 +189,79 @@ test('FF-070: JS transcript token & row validator supports Fireflies 2.0.9 / 2.0
   assert.equal(broken.ok, false);
   assert.equal(broken.code, 'source_unconfirmed');
 });
+
+test('FF-060 / FF-196: bridges Fireflies 2.1.2 same-WebContentsView AX node churn on short meetings while blocking cross-client greetings', () => {
+  const t0 = 1_700_000_000_000;
+
+  // Case 1: 2-line short meeting where Fireflies 2.1.2 reparented live_window on blur (only trailing AX node ID changed)
+  const r2 = createMeetingIdentityResolver();
+  const m1 = r2.resolve({
+    sourceId: '42.461720.4.14.1.4476',
+    text: 'Dzień dobry wszystkim.\nUstalono kod projektu ALFA731 na czwartek.',
+    nowMs: t0
+  });
+  // Exact same 2 lines on Click #2 (7s later, new AX node ID .4899) -> auto-continues without boundary modal
+  assert.equal(r2.needsConfirmation({
+    sourceId: '42.461720.4.14.1.4899',
+    text: 'Dzień dobry wszystkim.\nUstalono kod projektu ALFA731 na czwartek.\nSprawdzamy status wdrożenia.',
+    nowMs: t0 + 7000
+  }), false);
+  // Different meeting sharing only the 1-line greeting (ALFA731 gone) -> MUST ask boundary modal (FF-196!)
+  assert.equal(r2.needsConfirmation({
+    sourceId: '42.461720.4.14.1.5100',
+    text: 'Dzień dobry wszystkim.\nJaki jest termin projektu Beta?',
+    nowMs: t0 + 7000
+  }), true);
+  // Different Chromium WebContentsView (different HWND 999999) with only 2 lines -> MUST still require >=3 lines
+  assert.equal(r2.needsConfirmation({
+    sourceId: '42.999999.4.14.1.4899',
+    text: 'Dzień dobry wszystkim.\nUstalono kod projektu ALFA731 na czwartek.',
+    nowMs: t0 + 7000
+  }), true);
+  const m1Cont = r2.resolve({
+    sourceId: '42.461720.4.14.1.4899',
+    text: 'Dzień dobry wszystkim.\nUstalono kod projektu ALFA731 na czwartek.',
+    nowMs: t0 + 7000
+  });
+  assert.equal(m1Cont.changed, false);
+  assert.equal(m1Cont.meetingId, m1.meetingId);
+
+  // Case 2: 1-line short meeting repeated on Click #2 (e.g. Podsumuj -> Odpowiedz krótko 7s later)
+  const r1 = createMeetingIdentityResolver();
+  r1.resolve({
+    sourceId: '42.461720.4.14.1.4476',
+    text: 'Dzień dobry wszystkim.',
+    nowMs: t0
+  });
+  // Exact same 1-line transcript within 3 min -> auto-continues
+  assert.equal(r1.needsConfirmation({
+    sourceId: '42.461720.4.14.1.4899',
+    text: 'Dzień dobry wszystkim.',
+    nowMs: t0 + 7000
+  }), false);
+  // Short generic greeting (<30 chars) followed by a brand new 2nd line -> MUST still ask boundary modal (FF-196!)
+  assert.equal(r1.needsConfirmation({
+    sourceId: '42.461720.4.14.1.4899',
+    text: 'Dzień dobry wszystkim.\nUstalono kod projektu BETA999.',
+    nowMs: t0 + 7000
+  }), true);
+  // Gap > 3 min on 1-line transcript -> MUST ask boundary modal
+  assert.equal(r1.needsConfirmation({
+    sourceId: '42.461720.4.14.1.4899',
+    text: 'Dzień dobry wszystkim.',
+    nowMs: t0 + 200_000
+  }), true);
+
+  // Case 3: 1 substantive utterance (>=30 chars) growing to 2 utterances within 3 min
+  const r1Long = createMeetingIdentityResolver();
+  r1Long.resolve({
+    sourceId: '42.461720.4.14.1.4476',
+    text: 'Omówmy szczegółowy harmonogram migracji serwerów bazodanowych.',
+    nowMs: t0
+  });
+  assert.equal(r1Long.needsConfirmation({
+    sourceId: '42.461720.4.14.1.4899',
+    text: 'Omówmy szczegółowy harmonogram migracji serwerów bazodanowych.\nTermin testów to piątek.',
+    nowMs: t0 + 10_000
+  }), false);
+});
