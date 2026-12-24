@@ -529,6 +529,11 @@ function Get-FfLiveAssistWindows {
         $ffById = @($all | Where-Object { [string]$_.Cached.Name -eq 'Fireflies.ai' -and -not $_.Cached.IsOffscreen })
         return @($laVisible + $ffById)
     }
+    if ($laVisible.Count -eq 1 -and (Test-FfDockedOpenFirefliesPill -Window $laVisible[0])) {
+        # In Fireflies 2.1.2 Electron reparents live_window into the docked Live Assist bar on blur;
+        # avoid scanning the background Fireflies.ai workspace Dashboard DOM (saves ~50-80 ms per probe).
+        return $laVisible
+    }
     $ffLive = @()
     $ffCandidates = @($all | Where-Object { [string]$_.Cached.Name -eq 'Fireflies.ai' -and -not $_.Cached.IsOffscreen })
     foreach ($w in $ffCandidates) {
@@ -1293,6 +1298,7 @@ function Invoke-FfOpenLiveSurface {
     $sawWindowAt = [DateTime]::MinValue
     $openDelays = @(15, 20, 35, 50)
     $openStep = 0
+    $stableRid = ''
     while ([DateTime]::UtcNow -lt $deadline) {
         Start-Sleep -Milliseconds $openDelays[[Math]::Min($openStep, 3)]
         $openStep++
@@ -1303,22 +1309,31 @@ function Invoke-FfOpenLiveSurface {
                 try {
                     # Get-FfLiveAssistWindows already verified FfAnyStopEnabledCond on Fireflies.ai candidates.
                     if ([string]$lw.Cached.Name -eq 'Fireflies.ai') {
-                        if ($openedFromDock) {
-                            # Wait for the live sidebar/panel controls (Transcript or collapsed toggle) to finish
-                            # hydrating so the immediately following capture does not hit a transient user_changed race.
-                            $lwObs = Get-FfObservation -ProcessIds $ProcessIds -WindowId (Get-FfRuntimeId $lw) -SkipTabName -SkipMissingProbe
-                            if (-not $lwObs.ok -or ($lwObs.state.panel -eq 'expanded' -and $null -eq $lwObs.transcript)) { continue }
-                        }
                         if ($Background) {
                             try {
                                 $bgHwnd = [IntPtr][int64]$lw.Cached.NativeWindowHandle
                                 if ($bgHwnd -ne [IntPtr]::Zero) {
                                     Initialize-FfCollapseWin32
                                     # Push behind user windows immediately without changing focus so Fireflies 2.1.2
-                                    # keeps live_window mounted while tab_switch/read/restore run invisibly behind UI.
+                                    # keeps live_window mounted while hydration + tab_switch/read/restore run behind UI.
                                     [void][FfUiaCollapseWin32]::SetWindowPos($bgHwnd, [IntPtr]::new(1), 0, 0, 0, 0, [uint32]0x0013)
                                 }
                             } catch { }
+                        }
+                        if ($openedFromDock) {
+                            # Single-scan check on the cached live_window scan root: confirm panel controls are hydrated
+                            # and Recording RuntimeId is settled across one tick so capture does not hit user_changed.
+                            $lwBuckets = Find-FfSurfaceBucketed -Window $lw
+                            if ($lwBuckets.stops.Count -ne 1 -or
+                                ($lwBuckets.transcript.Count -ne 1 -and $lwBuckets.showSidebar.Count -ne 1 -and $lwBuckets.notes.Count -ne 1)) {
+                                $stableRid = ''
+                                continue
+                            }
+                            $curRid = Get-FfRuntimeId $lwBuckets.stops[0]
+                            if ($stableRid -ne $curRid) {
+                                $stableRid = $curRid
+                                continue
+                            }
                         }
                         return @{ ok = $true; code = $null }
                     }

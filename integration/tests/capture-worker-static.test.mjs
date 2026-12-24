@@ -422,3 +422,20 @@ test('Stage 2 prototypes (tail walk & bg z-order) stay safe and window probe lea
   assert.match(probeScript, /hypothesisC_scrollHierarchy/);
   assert.match(probeScript, /hypothesisA_windowStates/);
 });
+
+test('Non-blocking WPF boundary prompt & Fireflies 2.1.2 docked fast-path + open hydration invariants', () => {
+  const wpf = read('apps/desktop-windows-test/WpfNotification.ps1');
+  assert.match(wpf, /x:Name="BoundaryDecisionBar"/);
+  assert.match(wpf, /\[scriptblock\]\$OnBoundaryDecision/);
+  assert.match(wpf, /SetBoundaryPrompt = \$setBoundaryPromptImpl/);
+  assert.match(ui, /-OnBoundaryDecision/);
+  assert.match(ui, /& \$wpfNotice\.SetBoundaryPrompt/);
+  const bIdx = ui.indexOf("elseif ($isDesktop -and $msg.type -eq 'desktop.boundary')");
+  const nmIdx = ui.indexOf("elseif ($isDesktop -and $msg.type -eq 'desktop.newMeeting')", bIdx);
+  assert.ok(bIdx > 0 && nmIdx > bIdx);
+  const boundaryBlock = ui.slice(bIdx, nmIdx);
+  assert.doesNotMatch(boundaryBlock, /MessageBox\]::Show/, 'desktop.boundary must use non-blocking WPF card instead of modal MessageBox');
+  const getWins = common.slice(common.indexOf('function Get-FfLiveAssistWindows'), common.indexOf('function Find-FfMainOpenLiveState'));
+  assert.match(getWins, /Test-FfDockedOpenFirefliesPill -Window \$laVisible\[0\]/);
+  assert.match(common, /Find-FfSurfaceBucketed -Window \$lw[\s\S]{0,600}\$stableRid\b/);
+});

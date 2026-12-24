@@ -90,6 +90,9 @@ function global:Register-FfLiveManualUi {
         StartDeadlineUtc = [DateTime]::MinValue
         Closing = $false
         InModalDialog = $false
+        PendingBoundaryId = ''
+        PendingBoundaryOp = ''
+        DecideBoundaryFn = $null
         FullForm = $null
         LastAnswer = ''
         LastMarkdown = ''
@@ -920,8 +923,15 @@ public static class FfStdoutWakeup {
     }.GetNewClosure()) -OnSelectAmbiguousClient ({
         param([string]$cand)
         if ($null -ne $state.SelectAmbiguousClientFn) { & $state.SelectAmbiguousClientFn $cand }
+    }.GetNewClosure()) -OnBoundaryDecision ({
+        param([string]$bid, [string]$answer)
+        if ($null -ne $state.DecideBoundaryFn) { & $state.DecideBoundaryFn $bid $answer }
     }.GetNewClosure()) -OnClose ({
         if ($state.Closing -or $Form.IsDisposed) { return }
+        if ($state.PendingBoundaryId -and $null -ne $state.DecideBoundaryFn) {
+            & $state.DecideBoundaryFn ([string]$state.PendingBoundaryId) 'cancel'
+            return
+        }
         $hasInFlight = (($isDesktop -and $state.DesktopRequest) -or ($state.Connected -and $state.ActiveHint -and -not $state.CancelRequested))
         if ($hasInFlight -and $btnCancel.Enabled) {
             $btnCancel.PerformClick()
@@ -3123,6 +3133,26 @@ public static class FfStdoutWakeup {
             }
         }
     }.GetNewClosure()
+    $state.DecideBoundaryFn = {
+        param([string]$BoundaryId, [string]$Answer)
+        $cleanId = ([string]$BoundaryId).Trim()
+        $cleanAns = if ($Answer -ceq 'continue' -or $Answer -ceq 'new') { $Answer } else { 'cancel' }
+        if (-not $cleanId -or $cleanId -cne [string]$state.PendingBoundaryId) { return }
+        $pendingOp = [string]$state.PendingBoundaryOp
+        $state.PendingBoundaryId = ''
+        $state.PendingBoundaryOp = ''
+        & $wpfNotice.SetBoundaryPrompt ''
+        if ($cleanAns -ne 'cancel') {
+            $contMsg = if ($cleanAns -eq 'new') { 'Rozpoczynam nową rozmowę i pobieram podpowiedź…' } else { 'Kontynuuję rozmowę i pobieram podpowiedź…' }
+            $Status.Text = $contMsg
+            if (-not $state.AutoQuestionsOperation -or $state.AutoQuestionsOperation -cne $pendingOp) {
+                & $presentNotice ($state.LastCommandTitle) $contMsg 'Fireflies Desktop' $false $false $true ($state.LastCommandId) $false
+            }
+        } else {
+            $Status.Text = 'Anulowano próbę na granicy spotkania.'
+        }
+        [void](& $sendCommand ('boundary ' + $cleanId + ' ' + $cleanAns))
+    }.GetNewClosure()
     $focusCardAdHoc = {
         if (-not $state.Connected -or $state.Stopping) { return }
         if ($state.DesktopRequest -or $state.ActiveHint) {
@@ -3562,6 +3592,9 @@ public static class FfStdoutWakeup {
         $state.ComparePreviewPending = $false
         if ($isDesktop -and $state.DesktopRequest -and (& $sendCommand 'cancel')) {
             $state.CancelRequested = $true
+            $state.PendingBoundaryId = ''
+            $state.PendingBoundaryOp = ''
+            & $wpfNotice.SetBoundaryPrompt ''
             $state.ApprovalId = ''
             $state.FullCapturedPreview = ''
             $state.PreviewSlice = $null
@@ -3845,32 +3878,17 @@ public static class FfStdoutWakeup {
                         -not $state.CancelRequested -and -not $state.SessionLocked -and
                         [string]$msg.boundaryId -match '^[0-9a-f-]{36}$') {
                         $state.LastHeartbeatUtc = [DateTime]::UtcNow
-                        $state.InModalDialog = $true
-                        $boundMsg = 'Potwierdź ciągłość spotkania w oknie głównym…'
-                        $Status.Text = $boundMsg
-                        if (-not $state.AutoQuestionsOperation -or $state.AutoQuestionsOperation -cne [string]$msg.operationId) {
-                            & $presentNotice ($state.LastCommandTitle) $boundMsg 'Fireflies Desktop' $false $false $true ($state.LastCommandId) $false
-                        }
-                        try {
-                            if ($Form.WindowState -eq [Windows.Forms.FormWindowState]::Minimized) { $Form.WindowState = [Windows.Forms.FormWindowState]::Normal }
-                            if (-not $Form.Visible) { $Form.Show() }
-                            $Form.Activate()
-                            $pick = [Windows.Forms.MessageBox]::Show($Form, 'Nie potwierdzono ciągłości spotkania. Czy to ta sama rozmowa z tym samym klientem? Tak zachowa pamięć. Nie rozpocznie nową rozmowę. Anuluj wycofa próbę.', 'FF Assistant — granica spotkania', [Windows.Forms.MessageBoxButtons]::YesNoCancel, [Windows.Forms.MessageBoxIcon]::Question, [Windows.Forms.MessageBoxDefaultButton]::Button3)
-                        } finally {
-                            $state.InModalDialog = $false
-                            $state.LastHeartbeatUtc = [DateTime]::UtcNow
-                        }
-                        $answer = if ($pick -eq 'Yes') { 'continue' } elseif ($pick -eq 'No') { 'new' } else { 'cancel' }
-                        if ($answer -ne 'cancel') {
-                            $contMsg = 'Kontynuuję pobieranie podpowiedzi…'
-                            $Status.Text = $contMsg
-                            if (-not $state.AutoQuestionsOperation -or $state.AutoQuestionsOperation -cne [string]$msg.operationId) {
-                                & $presentNotice ($state.LastCommandTitle) $contMsg 'Fireflies Desktop' $false $false $true ($state.LastCommandId) $false
-                            }
-                        }
-                        [void](& $sendCommand ('boundary ' + $msg.boundaryId + ' ' + $answer))
+                        $state.PendingBoundaryId = [string]$msg.boundaryId
+                        $state.PendingBoundaryOp = [string]$msg.operationId
+                        $boundBody = 'Nie potwierdzono ciągłości spotkania. Czy to ta sama rozmowa z tym samym klientem? „Ta sama rozmowa” zachowa pamięć, „Nowa rozmowa” wyczyści kontekst, a „Anuluj” wycofa próbę.'
+                        $Status.Text = 'Potwierdź ciągłość spotkania na karcie podpowiedzi…'
+                        & $presentNotice 'FF Assistant — granica spotkania' $boundBody 'Fireflies Desktop' $false $false $true ($state.LastCommandId) $false
+                        & $wpfNotice.SetBoundaryPrompt ([string]$msg.boundaryId)
                     }
                 } elseif ($isDesktop -and $msg.type -eq 'desktop.newMeeting') {
+                    $state.PendingBoundaryId = ''
+                    $state.PendingBoundaryOp = ''
+                    & $wpfNotice.SetBoundaryPrompt ''
                     & $closeDeltaReview
                     $state.LastCommittedDeltaState = $null
                     $state.PendingApprovedDelta = $null
@@ -3982,6 +4000,9 @@ public static class FfStdoutWakeup {
                             if ($state.WpfMainSurface) { $state.WpfMainSurface.Controls.BtnAutoQuestions.Content = 'Auto pytania: wyl.' }
                         }
                         $state.DesktopRequest = ''
+                        $state.PendingBoundaryId = ''
+                        $state.PendingBoundaryOp = ''
+                        & $wpfNotice.SetBoundaryPrompt ''
                         $state.ApprovalId = ''
                         $state.FullCapturedPreview = ''
                         $state.PreviewSlice = $null
@@ -4796,6 +4817,9 @@ public static class FfStdoutWakeup {
         if ($state.WpfMainSurface) { $state.WpfMainSurface.Controls.BtnAutoQuestions.Content = 'Auto pytania: wyl.' }
         & $resetStream
         & $clearAnswerHistory
+        $state.PendingBoundaryId = ''
+        $state.PendingBoundaryOp = ''
+        & $wpfNotice.SetBoundaryPrompt ''
         $state.ApprovalId = ''
         $state.FullCapturedPreview = ''
         $state.PreviewSlice = $null

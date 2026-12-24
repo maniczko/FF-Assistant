@@ -1643,6 +1643,7 @@ function global:New-FfWpfNotification {
         [scriptblock]$OnSubmitAdHoc,
         [scriptblock]$OnHistoryStep,
         [scriptblock]$OnSelectAmbiguousClient,
+        [scriptblock]$OnBoundaryDecision,
         [scriptblock]$OnCalendar,
         [scriptblock]$OnCoach,
         [scriptblock]$OnAutoAction
@@ -1891,6 +1892,16 @@ function global:New-FfWpfNotification {
       </Border>
       <!-- Footer -->
       <StackPanel Grid.Row="6">
+        <Border x:Name="BoundaryDecisionBar" Background="#2C213D" BorderBrush="#F59E0B" BorderThickness="1" CornerRadius="8" Padding="9,7" Margin="0,0,0,8" Visibility="Collapsed">
+          <StackPanel>
+            <TextBlock x:Name="BoundaryDecisionLabel" Text="Granica spotkania:" Foreground="#FDE68A" FontSize="11" FontWeight="SemiBold" Margin="0,0,0,6" TextWrapping="Wrap"/>
+            <WrapPanel Orientation="Horizontal">
+              <Button x:Name="BoundaryContinueBtn" Style="{StaticResource FfActionBtn}" Background="#5B3DB8" BorderBrush="#8B6EFF" Padding="9,4" Margin="0,0,6,4" Content="Ta sama rozmowa"/>
+              <Button x:Name="BoundaryNewBtn" Style="{StaticResource FfActionBtn}" Background="#2C2742" BorderBrush="#64588F" Padding="9,4" Margin="0,0,6,4" Content="Nowa rozmowa"/>
+              <Button x:Name="BoundaryCancelBtn" Style="{StaticResource FfActionBtn}" Background="#4A2736" BorderBrush="#F87171" Foreground="#FFE4E6" Padding="9,4" Margin="0,0,0,4" Content="Anuluj"/>
+            </WrapPanel>
+          </StackPanel>
+        </Border>
         <Border x:Name="NotionAmbiguousBar" Background="#251C3D" BorderBrush="#9F7AEA" BorderThickness="1" CornerRadius="8" Padding="8,6" Margin="0,0,0,8" Visibility="Collapsed">
           <StackPanel>
             <TextBlock x:Name="NotionAmbiguousLabel" Text="Wybierz klienta Notion:" Foreground="#DDD6FE" FontSize="11" FontWeight="SemiBold" Margin="0,0,0,5"/>
@@ -1975,6 +1986,11 @@ function global:New-FfWpfNotification {
     $adHocFollowUpToggle = $win.FindName('AdHocFollowUpToggle')
     $adHocNotionToggle = $win.FindName('AdHocNotionToggle')
     $adHocSendBtn = $win.FindName('AdHocSendBtn')
+    $boundaryDecisionBar = $win.FindName('BoundaryDecisionBar')
+    $boundaryDecisionLabel = $win.FindName('BoundaryDecisionLabel')
+    $boundaryContinueBtn = $win.FindName('BoundaryContinueBtn')
+    $boundaryNewBtn = $win.FindName('BoundaryNewBtn')
+    $boundaryCancelBtn = $win.FindName('BoundaryCancelBtn')
     $notionAmbiguousBar = $win.FindName('NotionAmbiguousBar')
     $notionAmbiguousLabel = $win.FindName('NotionAmbiguousLabel')
     $notionCandidatesPanel = $win.FindName('NotionCandidatesPanel')
@@ -2047,6 +2063,7 @@ function global:New-FfWpfNotification {
         LastPillAllowClick = $null
         Desktop = [bool]$Desktop
         ErrorActionId = ''
+        PendingBoundaryId = ''
         EditingAdHoc = $false
         UseNotionForAdHoc = $false
         FollowUpForAdHoc = $false
@@ -2319,6 +2336,40 @@ function global:New-FfWpfNotification {
         $vis = if ([string]::IsNullOrWhiteSpace($TextValue)) { [System.Windows.Visibility]::Collapsed } else { [System.Windows.Visibility]::Visible }
         if ($sourceText.Visibility -ne $vis) { $sourceText.Visibility = $vis }
     }.GetNewClosure()
+
+    $setBoundaryPromptImpl = {
+        param([string]$BoundaryId = '')
+        $ctx.PendingBoundaryId = ([string]$BoundaryId).Trim()
+        if ($null -eq $boundaryDecisionBar) { return }
+        if ([string]::IsNullOrWhiteSpace($ctx.PendingBoundaryId)) {
+            $boundaryDecisionBar.Visibility = [System.Windows.Visibility]::Collapsed
+            return
+        }
+        if ($null -ne $boundaryDecisionLabel) {
+            $boundaryDecisionLabel.Text = ('Granica spotkania ' + [char]0x2014 + ' potwierd' + [char]0x017A + ', jak kontynuowa' + [char]0x0107 + ':')
+        }
+        $boundaryDecisionBar.Visibility = [System.Windows.Visibility]::Visible
+        $timer.Stop()
+    }.GetNewClosure()
+
+    $dispatchBoundaryChoice = {
+        param([string]$Answer)
+        $bid = [string]$ctx.PendingBoundaryId
+        & $setBoundaryPromptImpl ''
+        if ($bid -and $OnBoundaryDecision) {
+            & $OnBoundaryDecision $bid $Answer
+        }
+    }.GetNewClosure()
+
+    if ($null -ne $boundaryContinueBtn) {
+        $boundaryContinueBtn.Add_Click({ & $dispatchBoundaryChoice 'continue' }.GetNewClosure())
+    }
+    if ($null -ne $boundaryNewBtn) {
+        $boundaryNewBtn.Add_Click({ & $dispatchBoundaryChoice 'new' }.GetNewClosure())
+    }
+    if ($null -ne $boundaryCancelBtn) {
+        $boundaryCancelBtn.Add_Click({ & $dispatchBoundaryChoice 'cancel' }.GetNewClosure())
+    }
 
     $setNotionCandidatesImpl = {
         param([object[]]$Candidates = @())
@@ -2637,6 +2688,7 @@ function global:New-FfWpfNotification {
                 $adHocFollowUpToggle.Visibility = [System.Windows.Visibility]::Collapsed
             }
             $notionSourcesPanel.Children.Clear()
+            & $setBoundaryPromptImpl ''
             $titleText.Text = 'FF Assistant'
             & $setCardSource ''
             Set-FfWpfFormattedBody -Panel $bodyPanel -Text $ReasonText
@@ -2713,6 +2765,7 @@ function global:New-FfWpfNotification {
             & $syncAdHocNotionUi
             $adHocPanel.Opacity = if ($Busy) { 0.68 } else { 1.0 }
             & $setNotionCandidatesImpl @()
+            & $setBoundaryPromptImpl ''
             $adHocSendBtn.ToolTip = if ($ctx.FollowUpForAdHoc) {
                 'Dopytaj o bie' + [char]0x017C + [char]0x0105 + 'c' + [char]0x0105 + ' odpowied' + [char]0x017A + ' z karty'
             } elseif ($AllowSwitch) {
@@ -2823,6 +2876,7 @@ function global:New-FfWpfNotification {
             if ($null -ne $adHocFollowUpToggle) { $adHocFollowUpToggle.IsEnabled = $false }
             $adHocPanel.Opacity = 0.68
             & $setNotionCandidatesImpl @()
+            & $setBoundaryPromptImpl ''
             $errorActionBtn.Content = ''
             $errorActionBtn.Visibility = [System.Windows.Visibility]::Collapsed
             if ($titleText.Text -cne $Title) { $titleText.Text = $Title }
@@ -2853,6 +2907,7 @@ function global:New-FfWpfNotification {
             & $syncAdHocNotionUi
         }.GetNewClosure()
         SetNotionCandidates = $setNotionCandidatesImpl
+        SetBoundaryPrompt = $setBoundaryPromptImpl
         SetActionShortcuts = $applyActionShortcuts
         TogglePin = $togglePin
         SubmitAdHoc = $submitAdHocPrompt
