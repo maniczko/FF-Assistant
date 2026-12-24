@@ -452,6 +452,57 @@ export function createRecoverableReader({spawnWorker, spawnRestorer, journal, va
     });
   }
 
+  function runSimpleWorkerCmd({cmd, expectEv, signal = null, timeoutMs = 8000, failCode = 'open_failed', timeoutCode = 'open_timeout', telemetryKind = null}) {
+    return new Promise(resolve => {
+      const op = newOp();
+      const done = deferred();
+      const started = performance.now();
+      const wasWarm = Boolean(child);
+      const j = {op, finished: false, settled: done.promise};
+      const finish = (result, meta = null) => {
+        if (j.finished) return;
+        j.finished = true;
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', onAbort);
+        if (job === j) job = null;
+        if (telemetryKind && typeof onTelemetry === 'function') {
+          try {
+            onTelemetry({
+              kind: telemetryKind,
+              ok: Boolean(result?.ok),
+              code: result?.code ?? null,
+              timing: {
+                open_live_ms: Math.round((performance.now() - started) * 100) / 100,
+                warm: wasWarm,
+                single_worker: true
+              },
+              ...(meta ? {meta} : {})
+            });
+          } catch {}
+        }
+        done.resolve();
+        resolve(result);
+      };
+      const onAbort = () => { killWorker(); finish({ok: false, code: 'cancelled'}); };
+      const timer = setTimeout(() => { killWorker(); finish({ok: false, code: timeoutCode}); }, Math.max(1000, timeoutMs));
+      j.cancel = onAbort;
+      j.onLost = () => finish({ok: false, code: failCode});
+      j.onProtocolError = () => { killWorker(); finish({ok: false, code: failCode}); };
+      j.onMessage = msg => {
+        if (msg.ev !== expectEv) return;
+        const cleanCode = typeof msg.code === 'string' && /^[a-z0-9_]+$/.test(msg.code) ? msg.code : null;
+        finish({ok: msg.ok === true, code: msg.ok === true ? null : (cleanCode || failCode)}, msg.meta ?? null);
+      };
+      job = j;
+      signal?.addEventListener('abort', onAbort, {once: true});
+      try {
+        if (!child) startWorker();
+        if (!send({cmd, op})) finish({ok: false, code: failCode});
+      } catch { finish({ok: false, code: failCode}); }
+      if (signal?.aborted) onAbort();
+    });
+  }
+
   return {
     get busy() { return busy; },
     /** Capture once; the lock covers restoration. Trials may pin the state/target before any intent. */
@@ -487,6 +538,41 @@ export function createRecoverableReader({spawnWorker, spawnRestorer, journal, va
       if (typeof sourceId !== 'string' || !ID.test(sourceId)) return {ok: false, code: 'source_unconfirmed'};
       busy = true;
       try { return await runVerify(sourceId, signal); } finally { busy = false; }
+    },
+    /** Explicit manual-only open of a docked Fireflies live surface inside the same warm STA worker. */
+    async openLive({signal = null, timeoutMs = 8000} = {}) {
+      if (signal?.aborted) return {ok: false, code: 'cancelled'};
+      if (busy || stopping) return {ok: false, code: 'busy'};
+      busy = true;
+      try {
+        return await runSimpleWorkerCmd({
+          cmd: 'open_live',
+          expectEv: 'opened',
+          signal,
+          timeoutMs,
+          failCode: 'open_failed',
+          timeoutCode: 'open_timeout',
+          telemetryKind: 'open_live'
+        });
+      } finally {
+        busy = false;
+      }
+    },
+    /** Push auto-opened Fireflies window behind user windows inside the same warm STA worker. */
+    async minimizeLive({timeoutMs = 1500} = {}) {
+      if (busy || stopping) return {ok: false, code: 'busy'};
+      busy = true;
+      try {
+        return await runSimpleWorkerCmd({
+          cmd: 'minimize_live',
+          expectEv: 'minimized',
+          timeoutMs,
+          failCode: 'minimize_failed',
+          timeoutCode: 'minimize_timeout'
+        });
+      } finally {
+        busy = false;
+      }
     },
     /** Run journal recovery explicitly, e.g. at application start. */
     async recover() {

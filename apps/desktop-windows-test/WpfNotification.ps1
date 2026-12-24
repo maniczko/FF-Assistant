@@ -1894,7 +1894,7 @@ function global:New-FfWpfNotification {
       <StackPanel Grid.Row="6">
         <Border x:Name="BoundaryDecisionBar" Background="#2C213D" BorderBrush="#F59E0B" BorderThickness="1" CornerRadius="8" Padding="9,7" Margin="0,0,0,8" Visibility="Collapsed">
           <StackPanel>
-            <TextBlock x:Name="BoundaryDecisionLabel" Text="Granica spotkania:" Foreground="#FDE68A" FontSize="11" FontWeight="SemiBold" Margin="0,0,0,6" TextWrapping="Wrap"/>
+            <TextBlock x:Name="BoundaryDecisionLabel" Text="" Foreground="#FDE68A" FontSize="11" FontWeight="SemiBold" Margin="0,0,0,6" TextWrapping="Wrap"/>
             <WrapPanel Orientation="Horizontal">
               <Button x:Name="BoundaryContinueBtn" Style="{StaticResource FfActionBtn}" Background="#5B3DB8" BorderBrush="#8B6EFF" Padding="9,4" Margin="0,0,6,4" Content="Ta sama rozmowa"/>
               <Button x:Name="BoundaryNewBtn" Style="{StaticResource FfActionBtn}" Background="#2C2742" BorderBrush="#64588F" Padding="9,4" Margin="0,0,6,4" Content="Nowa rozmowa"/>
@@ -2342,6 +2342,7 @@ function global:New-FfWpfNotification {
         $ctx.PendingBoundaryId = ([string]$BoundaryId).Trim()
         if ($null -eq $boundaryDecisionBar) { return }
         if ([string]::IsNullOrWhiteSpace($ctx.PendingBoundaryId)) {
+            if ($null -ne $boundaryDecisionLabel) { $boundaryDecisionLabel.Text = '' }
             $boundaryDecisionBar.Visibility = [System.Windows.Visibility]::Collapsed
             return
         }
