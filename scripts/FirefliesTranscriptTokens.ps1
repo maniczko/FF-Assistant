@@ -25,7 +25,7 @@ function Test-FfInChain {
 
 # Check the same scoped anchors used by the token reader, without reading any text.
 function Get-FfTranscriptSurface {
-    param($Window, $ExpectedPanel = $null, $Buckets = $null)
+    param($Window, $ExpectedPanel = $null, $Buckets = $null, [switch]$TokenRead)
     try {
         if ($null -eq $Window) { return @{ ok = $false; code = 'source_unconfirmed'; diag = 'v2:window' } }
         $buckets = if ($null -ne $Buckets -and $null -eq $ExpectedPanel) { $Buckets } else { Find-FfSurfaceBucketed -Window $Window }
@@ -60,6 +60,19 @@ function Get-FfTranscriptSurface {
         $copyChain = Get-FfAncestorChain $copy[0] $walker $Window
         $tabChain = if ($compactLiveView) { $null } else { Get-FfAncestorChain $tabs[0] $walker $Window }
         $stopChain = Get-FfAncestorChain $stops[0] $walker $Window
+        # Fireflies 2.1.3: the selector is outside the tab panel. Short lists do not scroll.
+        if ($TokenRead -and $Window.Current.Name -eq 'Fireflies.ai' -and
+            $search[0].Current.Name -eq 'Find in transcript' -and $copy[0].Current.IsEnabled) {
+            foreach ($candidate in $searchChain) {
+                if ($candidate.Equals($Window) -or (Test-FfInChain $stopChain $candidate)) { break }
+                if ($candidate.Current.Name -ne 'Transcript' -or !(Test-FfInChain $copyChain $candidate)) { continue }
+                $regions = @(Find-FfNamed $candidate 'Transcript' | Where-Object {
+                    $_.Current.ControlType -eq $script:FfTokCT::Group -and !$_.Current.IsOffscreen
+                })
+                if ($regions.Count -ne 1) { return @{ok=$false; code='source_unconfirmed'; diag='v2:region_count'} }
+                return @{ok=$true; diag='v2:region'; region=$regions[0]; panel=$candidate; stop=$stops[0]; search=$search[0]; copy=$copy[0]}
+            }
+        }
         $panel = $null
         foreach ($node in $searchChain) {
             if ($node.Equals($Window) -or (Test-FfInChain $stopChain $node)) { break }
@@ -88,7 +101,7 @@ function Get-FfTranscriptTokens {
     param($Window, [string]$ExpectedRecordingId = '', [int]$MaxTokens = 600, [int]$MaxChars = 36000, $SurfaceBuckets = $null)
     $scope = $script:FfTokScope
     try {
-        $surface = Get-FfTranscriptSurface -Window $Window -Buckets $SurfaceBuckets
+        $surface = Get-FfTranscriptSurface -Window $Window -Buckets $SurfaceBuckets -TokenRead
         if (!$surface.ok) { return $surface }
         $sourceId = Get-FfRuntimeId $surface.stop
         if ($ExpectedRecordingId -and $sourceId -ne $ExpectedRecordingId) {
@@ -98,55 +111,60 @@ function Get-FfTranscriptTokens {
         # panel; in Fireflies.ai 2.1.2 RootView holds 10 scrollers while the transcript root holds 1.
         $panel = $surface.panel
         $root = $panel; $rootKind = 'panel'
-        $scrollers = @()
-        $sChain = $surface.searchChain
-        $cChain = $surface.copyChain
-        if (($null -eq $sChain -or $null -eq $cChain) -and $null -ne $surface.search -and $null -ne $surface.copy) {
-            $walker = [System.Windows.Automation.TreeWalker]::RawViewWalker
-            $sChain = Get-FfAncestorChain $surface.search $walker $panel
-            $cChain = Get-FfAncestorChain $surface.copy $walker $panel
-        }
-        if ($null -ne $sChain -and $null -ne $cChain) {
-            $lowestCommon = $panel
-            foreach ($node in $sChain) {
-                if (Test-FfInChain $cChain $node) {
-                    $lowestCommon = $node
-                    break
-                }
-                if ($node.Equals($panel)) { break }
+        if ($surface.ContainsKey('region')) {
+            $root = $surface.region
+            $rootKind = 'transcript_region'
+        } else {
+            $scrollers = @()
+            $sChain = $surface.searchChain
+            $cChain = $surface.copyChain
+            if (($null -eq $sChain -or $null -eq $cChain) -and $null -ne $surface.search -and $null -ne $surface.copy) {
+                $walker = [System.Windows.Automation.TreeWalker]::RawViewWalker
+                $sChain = Get-FfAncestorChain $surface.search $walker $panel
+                $cChain = Get-FfAncestorChain $surface.copy $walker $panel
             }
-            if ($null -ne $lowestCommon) {
-                $candScrollers = @($lowestCommon.FindAll($scope::Descendants, $script:FfTokScrollCond))
-                if ($candScrollers.Count -eq 1) {
-                    $scrollers = $candScrollers
-                } elseif ($candScrollers.Count -gt 1) {
-                    $scrollers = $candScrollers
-                    $root = $lowestCommon
+            if ($null -ne $sChain -and $null -ne $cChain) {
+                $lowestCommon = $panel
+                foreach ($node in $sChain) {
+                    if (Test-FfInChain $cChain $node) {
+                        $lowestCommon = $node
+                        break
+                    }
+                    if ($node.Equals($panel)) { break }
+                }
+                if ($null -ne $lowestCommon) {
+                    $candScrollers = @($lowestCommon.FindAll($scope::Descendants, $script:FfTokScrollCond))
+                    if ($candScrollers.Count -eq 1) {
+                        $scrollers = $candScrollers
+                    } elseif ($candScrollers.Count -gt 1) {
+                        $scrollers = $candScrollers
+                        $root = $lowestCommon
+                    }
                 }
             }
-        }
-        if ($scrollers.Count -eq 0) {
-            $scrollers = @($panel.FindAll($scope::Descendants, $script:FfTokScrollCond))
-        }
-        # Ignore accessibility live-region scrollers (e.g. Fireflies 2.1.2 StatusBar screen-reader-announcer)
-        # that otherwise hijack $root on short meetings before the real transcript list overflows.
-        if ($scrollers.Count -gt 0) {
-            $statusCt = $script:FfTokCT::StatusBar
-            $scrollers = @($scrollers | Where-Object {
-                try {
-                    if ($_.Current.ControlType -eq $statusCt) { return $false }
-                    if ([string]$_.Current.ClassName -like '*screen-reader-announcer*') { return $false }
-                    return $true
-                } catch { return $false }
-            })
-        }
-        if ($scrollers.Count -eq 1) { $root = $scrollers[0]; $rootKind = 'scroll' }
-        elseif ($scrollers.Count -gt 1) {
-            $visScrollers = @($scrollers | Where-Object { try { -not [bool]$_.Current.IsOffscreen } catch { $false } })
-            if ($visScrollers.Count -eq 1) { $root = $visScrollers[0]; $rootKind = 'scroll' }
-            else { $rootKind = 'panel_multi_scroll' }
-        }
+            if ($scrollers.Count -eq 0) {
+                $scrollers = @($panel.FindAll($scope::Descendants, $script:FfTokScrollCond))
+            }
+            # Ignore accessibility live-region scrollers (e.g. Fireflies 2.1.2 StatusBar screen-reader-announcer)
+            # that otherwise hijack $root on short meetings before the real transcript list overflows.
+            if ($scrollers.Count -gt 0) {
+                $statusCt = $script:FfTokCT::StatusBar
+                $scrollers = @($scrollers | Where-Object {
+                    try {
+                        if ($_.Current.ControlType -eq $statusCt) { return $false }
+                        if ([string]$_.Current.ClassName -like '*screen-reader-announcer*') { return $false }
+                        return $true
+                    } catch { return $false }
+                })
+            }
+            if ($scrollers.Count -eq 1) { $root = $scrollers[0]; $rootKind = 'scroll' }
+            elseif ($scrollers.Count -gt 1) {
+                $visScrollers = @($scrollers | Where-Object { try { -not [bool]$_.Current.IsOffscreen } catch { $false } })
+                if ($visScrollers.Count -eq 1) { $root = $visScrollers[0]; $rootKind = 'scroll' }
+                else { $rootKind = 'panel_multi_scroll' }
+            }
 
+        }
         $pieces = [Collections.Generic.List[string]]::new([Math]::Min($MaxTokens, 64))
         $chars = 0; $sawNonEmpty = $false; $tooLong = $false; $usedTailWalk = $false
         if ([string]$env:FF_CAPTURE_TAIL_WALK -eq '1' -and $rootKind -eq 'scroll') {
@@ -220,6 +238,18 @@ function Get-FfTranscriptTokens {
             return @{ ok = $false; code = 'source_unconfirmed'; diag = ('v2:insufficient_tokens,root=' + $rootKind + ',tokens=' + $tokens.Count) }
         }
 
+        if ($rootKind -eq 'transcript_region') {
+            $timed = $false
+            for ($i=0; $i -lt $tokens.Count-1; $i++) {
+                if ($tokens[$i].Trim() -match '^(?:\d{1,3}:)?\d{1,3}:[0-5]\d$' -and $tokens[$i+1] -match '\p{L}') { $timed=$true; break }
+            }
+            if (!$timed) { return @{ok=$false; code='source_unconfirmed'; diag='v2:region_time'} }
+            $confirmed = Get-FfTranscriptSurface -Window $Window -TokenRead
+            if (!$confirmed.ok -or !$confirmed.ContainsKey('region') -or !$confirmed.region.Equals($root) -or
+                !$confirmed.panel.Equals($panel) -or (Get-FfRuntimeId $confirmed.stop) -ne $sourceId) {
+                return @{ok=$false; code='source_changed'; diag='v2:region_changed'}
+            }
+        }
         # Fast post-read verification: check locked stop/search/copy handles directly instead of
         # re-scanning the entire Electron window DOM a second time (~150-250 ms saved per read).
         $sameAfter = $false
