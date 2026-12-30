@@ -14,6 +14,12 @@ if ([string]::IsNullOrWhiteSpace($env:FF_LAUNCH_T0_MS)) {
  $env:FF_LAUNCH_T0_MS = [string][DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
 }
 $root = Split-Path -Parent $PSScriptRoot
+# Monotonic elapsed times only. Nothing here records commands, contacts or transcripts.
+$global:FfBootClock = [Diagnostics.Stopwatch]::StartNew()
+$global:FfBootStages = [ordered]@{}
+$global:FfBootPrepared = $false
+$global:FfBootBudgetReady = $false
+$global:FfActivateName = ''
 $isHiddenHost = [string]$env:FF_HIDDEN_HOST -eq '1'
 try {
 function Stop-FfDesktopLiveInstances {
@@ -117,8 +123,19 @@ function Stop-FfDesktopLiveInstances {
 }
 
 if ($DesktopMode -eq 'Live') {
+ if (!$FullPreflight -and !$env:FF_INSTANCE_MUTEX_NAME -and !$env:FF_STARTUP_BENCH_EXIT -and $env:FF_FULL_PREFLIGHT -ne '1') {
+  # Only reuse an instance launched from this installation. Other versions retain the existing upgrade flow.
+  $global:FfActivateName = 'Local\FfAssistant-Show-' + [IO.Path]::GetFullPath($root).ToUpperInvariant().Replace('\','|')
+  $existing = $null
+  try {
+   if ([Threading.EventWaitHandle]::TryOpenExisting($global:FfActivateName,[ref]$existing)) {
+    if ($existing.Set()) { return }
+   }
+  } catch {} finally { if ($existing) { $existing.Dispose() } }
+ }
  Stop-FfDesktopLiveInstances
 }
+$global:FfBootStages.instance_ms = $global:FfBootClock.ElapsedMilliseconds
 
 # Always check local dependencies and PowerShell syntax before creating the UI.
 # The preflight is read-only and makes no Fireflies/OpenAI requests.
@@ -145,6 +162,7 @@ if (-not $fastDesktopReady) {
   throw 'Nie uruchomiono Ff Assistant: preflight niezaliczony. Uruchom RUN-WINDOWS-PREFLIGHT.cmd aby zobaczyć przyczynę.'
  }
 }
+$global:FfBootStages.preflight_ms = $global:FfBootClock.ElapsedMilliseconds
 $entry = Join-Path $root 'apps\desktop-windows-test\FirefliesGPT.ps1'
 if (-not (Test-Path -LiteralPath $entry -PathType Leaf)) { throw 'Brak wersji testowej Ff Assistant' }
 $args = @('-NoLogo','-NoProfile','-STA','-File',$entry)
@@ -191,6 +209,7 @@ if ($DesktopMode) {
     . $lifecycleHelper
     [void](Clear-FfCoachPendingHandoff)
     [void](Invoke-FfPendingAudioDuckCleanup -Root $root)
+    $global:FfBootPrepared = $true
    } catch {}
   }
   $commandsHelper = Join-Path $root 'apps\desktop-windows-test\Commands.ps1'
@@ -198,6 +217,7 @@ if ($DesktopMode) {
    try {
     . $commandsHelper
     [void](Initialize-FfUserBudgetConfig -Root $root)
+    $global:FfBootBudgetReady = $true
    } catch {}
   }
   $ffEnsure = Join-Path $root 'scripts\Start-FirefliesWithFlag.ps1'
@@ -213,6 +233,7 @@ if ($DesktopMode) {
 # The desktop shortcut already starts Windows PowerShell with -STA. Use the
 # current process in that case. Other callers can still rely on the STA child.
 if ($DesktopMode -and [Threading.Thread]::CurrentThread.ApartmentState -eq 'STA') {
+ $global:FfBootStages.host_ms = $global:FfBootClock.ElapsedMilliseconds
  $global:LASTEXITCODE = 0
  & $entry -DesktopMode $DesktopMode
 } else {

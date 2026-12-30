@@ -13,7 +13,7 @@ export const LEVELS = Object.freeze(['off', 'offer', 'auto']);
 export const THRESHOLDS = Object.freeze(['strict', 'balanced', 'sensitive']);
 export const DETAILS = Object.freeze(['brief', 'standard', 'detailed']);
 export const PROFILE_LANGUAGES = Object.freeze(['auto', 'pl', 'en', 'fr']);
-export const PROFILE_SECONDS = Object.freeze([30, 60, 180]);
+export const PROFILE_SECONDS = Object.freeze([2, 30, 60, 180]);
 const OFF_BY_DEFAULT = new Set(['english']);
 const MAX_ARG_CHARS = 4096;
 

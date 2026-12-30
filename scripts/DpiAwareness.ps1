@@ -7,6 +7,7 @@
 # neither toolkit rescales on .NET Framework when a window moves to a monitor with another scale.
 # FF_DPI_AWARENESS=unaware keeps the old behaviour (escape hatch).
 
+param([switch]$DesktopHost)
 $dpiAndShellTypesMissing = (-not ('FfDpiAwarenessWin32' -as [type]))
 if ($dpiAndShellTypesMissing) {
     $batchedWin32Cs = @'
@@ -115,7 +116,21 @@ public static class FfDwmChromeWin32 {
     [DllImport("user32.dll", SetLastError=true)] public static extern bool DestroyIcon(IntPtr hIcon);
 }
 '@
-    Add-Type -TypeDefinition $batchedWin32Cs
+    # Reuse the host's literal C# block, also compiled separately in the standalone UI test.
+    # No DLLs are loaded from writable user caches.
+    $compiledHost = $false
+    if ($DesktopHost -and !('FfLiveHotkeyFilter' -as [type]) -and !('FfChildJobManager' -as [type])) {
+        $uiPath = Join-Path (Split-Path -Parent $PSScriptRoot) 'apps\desktop-windows-test\LiveManualUi.ps1'
+        if ([IO.File]::Exists($uiPath)) {
+            $native = [regex]::Match([IO.File]::ReadAllText($uiPath), "(?s)Add-Type\s+-TypeDefinition\s+@'\s*\n(.*?)\r?\n'@")
+            if ($native.Success -and $native.Groups[1].Value.Contains('class FfLiveHotkeyFilter')) {
+                $shellTypes = $batchedWin32Cs.Substring($batchedWin32Cs.IndexOf('public static class FfDpiAwarenessWin32'))
+                Add-Type -TypeDefinition ($native.Groups[1].Value + [Environment]::NewLine + $shellTypes) -ReferencedAssemblies @('System.Windows.Forms','System.Drawing') -ErrorAction Stop
+                $compiledHost = $true
+            }
+        }
+    }
+    if (!$compiledHost) { Add-Type -TypeDefinition $batchedWin32Cs }
 }
 
 # Returns the awareness of the calling thread: 0 unaware, 1 system aware, 2 per-monitor aware, -1 unknown.

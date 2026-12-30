@@ -18,7 +18,7 @@ function global:New-FfUnifiedEditorView {
         [scriptblock]$OnSettingsFirefliesKey,
         [scriptblock]$OnSettingsBudget
     )
-    . (Join-Path $Root 'scripts\EmbeddedCommandEditor.ps1')
+
     $workspace = $Surface.Root.FindName('MainWorkspace')
     $shell = $Surface.Root.FindName('MainShell')
     if ($null -eq $workspace -or $null -eq $shell) { throw 'Main workspace not found.' }
@@ -105,6 +105,7 @@ function global:New-FfUnifiedEditorView {
         if ($state.IsOpen) { return $true }
         try {
             if ($null -eq $state.Editor) {
+                if (!(Test-Path 'Function:\New-FfEmbeddedCommandEditor')) { . (Join-Path $Root 'scripts\EmbeddedCommandEditor.ps1') }
                 $state.Editor = New-FfEmbeddedCommandEditor -Root $Root -ConfigPath $ConfigPath -AskOnLeave $AskOnLeave -OwnerForm $OwnerForm -OnError $OnError -OnSaved $OnApply
             }
             if ($state.IsKnowledge -or $state.IsTone -or $state.IsCalendar -or $state.IsCoach -or $state.IsProductivity -or $state.IsSettings) { if ($state.IsSettings) { & $restoreSessionRail }; & $releaseWebPage; $page.Content = $null; $page.ClearValue([Windows.FrameworkElement]::MinHeightProperty); $state.IsKnowledge = $false; $state.IsTone = $false; $state.IsCalendar = $false; $state.IsCoach = $false; $state.IsProductivity = $false; $state.IsSettings = $false }

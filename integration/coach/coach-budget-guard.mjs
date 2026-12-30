@@ -367,7 +367,13 @@ export class CoachBudgetGuard {
   _writeLedger(ledger) {
     const tmpPath = `${this.ledgerPath}.${process.pid}.tmp`;
     fs.writeFileSync(tmpPath, JSON.stringify(ledger, null, 2), { encoding: 'utf8', mode: 0o600 });
-    fs.renameSync(tmpPath, this.ledgerPath);
+    for (let i=0;;i++) {
+      try {fs.renameSync(tmpPath,this.ledgerPath); break;}
+      catch(err) {
+        if(i>=5 || !['EPERM','EBUSY','EACCES'].includes(err.code)) throw err;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,10*2**i);
+      }
+    }
   }
 
   _computeWalletView(ledger) {
@@ -397,7 +403,9 @@ export class CoachBudgetGuard {
     const now = this.nowFn();
     return this._withLock(() => {
       const ledger = this._readLedger(now);
-      return this._computeWalletView(ledger);
+      const pricingUntil = this.config.validUntil;
+      const pricingDaysLeft = (Date.parse(pricingUntil) - Date.parse(utcDay(now))) / 86400000;
+      return { ...this._computeWalletView(ledger), pricingUntil, pricingDaysLeft };
     });
   }
 
@@ -467,7 +475,7 @@ export class CoachBudgetGuard {
     maxOutputTokens = this.config.limits.maxOutputTokens,
     mode = this.config.defaults.executionMode,
     isPoc = false,
-    allowDuplicate = false
+    allowDuplicate = false, audioPlan = null
   } = {}) {
     const now = this.nowFn();
     validateCoachBudgetConfig(this.config, { today: utcDay(now) });
@@ -479,7 +487,13 @@ export class CoachBudgetGuard {
     if (!modelSpec) {
       return { allowed: false, reason: 'unpriced_coach_model' };
     }
-    if (Number(audioMinutes) > this.config.limits.maxAudioMinutesPerClip) {
+    const parts=audioPlan?.length ? audioPlan : null;
+    if (parts && (!Array.isArray(parts) || parts.some(p=>!Number.isInteger(p.limit)||p.limit<1||p.limit>modelSpec.maxOutputTokens||
+      !Number.isFinite(p.endMs-p.startMs)||p.endMs<=p.startMs||p.endMs-p.startMs>this.config.limits.maxAudioMinutesPerClip*60000))) {
+      return {allowed:false,reason:'invalid_audio_plan'};
+    }
+    if (parts) audioMinutes=parts.reduce((s,p)=>s+(p.endMs-p.startMs)/60000,0);
+    if (!parts && Number(audioMinutes) > this.config.limits.maxAudioMinutesPerClip) {
       return { allowed: false, reason: 'clip_exceeds_20m_limit' };
     }
     if (Number(maxOutputTokens) > modelSpec.maxOutputTokens) {
@@ -488,9 +502,9 @@ export class CoachBudgetGuard {
 
     const est = computeCoachCallUsd({
       modelSpec,
-      textInputTokens,
+      textInputTokens:parts?textInputTokens*parts.length:textInputTokens,
       audioMinutes,
-      outputTokens: maxOutputTokens,
+      outputTokens: parts?parts.reduce((s,p)=>s+p.limit,0):maxOutputTokens,
       mode
     });
     if (est.totalInputTokens > this.config.limits.maxInputTokens) {
@@ -507,6 +521,7 @@ export class CoachBudgetGuard {
       if (ledger.wallet.pausedReason) {
         return { allowed: false, reason: ledger.wallet.pausedReason, wallet: view };
       }
+      if(parts && dedupKey && Object.values(ledger.pending||{}).some(p=>p.dedupKey===dedupKey))return {allowed:false,reason:'analysis_in_progress'};
       if (dedupKey && !allowDuplicate && ledger.analyzedSignatures?.[dedupKey]) {
         return {
           allowed: false,
@@ -543,7 +558,8 @@ export class CoachBudgetGuard {
         }
       }
 
-      const meetingUsedMicros = (ledger.meetings?.[meetingHash]?.micros || 0);
+      const meetingUsedMicros = (ledger.meetings?.[meetingHash]?.micros || 0)
+        + Object.values(ledger.pending||{}).filter(x=>x.meetingHash===meetingHash).reduce((s,x)=>s+x.heldMicros,0);
       if (meetingUsedMicros + est.micros > toMicros(this.config.limits.perMeetingUsd)) {
         return { allowed: false, reason: 'meeting_budget_exceeded', requiredUsd: est.usd, wallet: view };
       }
@@ -602,13 +618,13 @@ export class CoachBudgetGuard {
         const modelSpec = this.config.models[pend.modelId];
         const actual = computeCoachCallUsd({
           modelSpec,
-          textInputTokens: Number(usage.input_tokens ?? usage.prompt_tokens ?? 0),
-          audioMinutes: pend.audioMinutes,
+          textInputTokens: Math.max(0,Number(usage.input_tokens ?? usage.prompt_tokens ?? 0)-Number(usage.input_tokens_details?.audio_tokens || 0)),
+          audioMinutes: usage.input_tokens_details?.audio_tokens!=null && modelSpec.audioTokensPerMinute ? usage.input_tokens_details.audio_tokens/modelSpec.audioTokensPerMinute : pend.audioMinutes,
           outputTokens: Number(usage.output_tokens ?? usage.completion_tokens ?? 0),
           mode: pend.mode
         });
-        chargeMicros = Math.min(pend.heldMicros, actual.micros > 0 ? actual.micros : pend.heldMicros);
-      } else if (failed && (httpStatus === 400 || httpStatus === 401 || httpStatus === 402 || httpStatus === 403 || httpStatus === 404 || httpStatus === 429 || errorCode === 'insufficient_quota')) {
+        chargeMicros = actual.micros > 0 ? actual.micros : pend.heldMicros;
+      } else if (failed && (errorCode === "cancelled_before_send" || httpStatus === 400 || httpStatus === 401 || httpStatus === 402 || httpStatus === 403 || httpStatus === 404 || httpStatus === 429 || errorCode === 'insufficient_quota')) {
         chargeMicros = 0;
         if (errorCode === 'insufficient_quota' || httpStatus === 402) {
           ledger.wallet.pausedReason = 'insufficient_quota';

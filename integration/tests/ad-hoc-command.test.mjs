@@ -146,7 +146,7 @@ test('adhoc rerun evaluates new instruction on already-captured transcript witho
   assert.equal(captureCount, 1);
   await desktop.rerun('adhoc', 'b'.repeat(32), { adHocInstruction: 'ocen speakera 2' });
   assert.equal(captureCount, 1);
-  assert.equal(verifyCount, 1);
+  assert.equal(verifyCount, 2, 'includes the first verification after capture');
   assert.equal(instructions.at(-1), 'ocen speakera 2');
   const lastEvt = events.at(-1);
   assert.equal(lastEvt.type, 'hint.ready');

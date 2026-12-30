@@ -249,7 +249,7 @@ test('FF-208: text_only gates null voice metrics, enforces quote/number/diagnosi
         { originalUtterance: 'we need confirm till 15 May for 140 PLN', improvedExecutiveVersion: 'Decision requested by 15 May at 140 PLN/h.' }
       ]
     }
-  }, { transcriptText: transcript, mode: 'audio_plus_transcript', durationMs: 60000 });
+  }, { transcriptText: transcript, userSpeaker:'Iwo', mode: 'audio_plus_transcript', durationMs: 60000 });
 
   assert.equal(sanitized.executiveCoach.rewrites.length, 1);
   assert.ok(sanitized.executiveCoach.rewrites[0].improvedExecutiveVersion.includes('140 PLN'));

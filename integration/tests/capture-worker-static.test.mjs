@@ -396,7 +396,8 @@ test('Fireflies 2.1.2 Recording control, collapsed sidebar recovery, lazy Win32 
   assert.match(ui, /\$chkFastMode\.Checked = \$defaultFastMode/);
   assert.match(common, /\[switch\]\$AllowDockedV2/);
   assert.match(common, /Test-FfDockedOpenFirefliesPill -Window \$windows\[0\]/);
-  assert.match(worker, /Invoke-FfVerify[\s\S]{0,480}-AllowDockedV2:\$allowV2/);
+  const verifyBody = worker.slice(worker.indexOf('function Invoke-FfVerify {'),worker.indexOf('function Invoke-FfOpenLive {'));
+  assert.match(verifyBody, /Test-FfActiveRecording .*?-AllowDockedV2:\$allowV2 -WindowId \$verifyWindow/);
 });
 
 test('Stage 1 capture latency optimizations preserve fail-closed safety and clean Win32 minimize', () => {

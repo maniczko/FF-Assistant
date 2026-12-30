@@ -107,7 +107,7 @@ test('FF-228: Red-team prompt injection, secret leakage block, 3-profile AES-GCM
     hasAudio: false,
     rawAiReport: { executiveCoach: { overallScore: 99, rewrites: [] } }
   });
-  assert.equal(clamped.executiveCoach.overallScore, 5);
+  assert.equal(clamped.executiveCoach.overallScore, null);
 
   const hardened = validateAndNormalizeCoachReport({
     schemaVersion: '1.0',

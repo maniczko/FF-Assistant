@@ -1,3 +1,4 @@
+import {readTranscript} from '../capture/capture-policy.mjs';
 import {createHash} from 'node:crypto';
 import {createMeetingIdentityResolver,extractExternalMeetingId} from '../capture/meeting-identity.mjs';
 import {evaluateNegotiationUtterance} from '../productivity/negotiation-assistant.mjs';
@@ -151,9 +152,11 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
     emit({type:'auto.offer.withdraw',token:r.token,offerId:r.offer.offerId,reason});
     r.offer=null;
   }
+  const ratings={helpful:0,unhelpful:0};
   function stop(reason='stopped',extra) {
     clearTimer(timer);
     withdrawOffer(run,reason);
+    if(run?.interval===2000)reader.resetPassive?.();
     if(run){run.controller.abort();status(run,'off',reason,extra);}
     run=null;
     if(!meetingIdentity)identity.reset();
@@ -163,6 +166,7 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
     run.resumeRequested=false;
     if(run.paused)return;
     withdrawOffer(run,'paused');
+    if(run.interval===2000&&reason!=='manual_priority')reader.resetPassive?.();
     run.paused=true;clearTimer(timer);run.controller.abort();status(run,'paused',reason);
   }
   function schedule(r,delay){
@@ -187,9 +191,22 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
       });
     return pending;
   }
+  function readFrame(r,signal){
+    return readTranscript(reader,{signal,maxChars:12000,maxTokens:600},{mode:r.interval===2000?'passive':'standard'});
+  }
   async function cycle(r,signal){
-    const frame=await reader.capture({signal,maxChars:12000,maxTokens:600});
+    if(r.interval===2000&&r.lastRead!=null&&(now()<r.lastRead||now()-r.lastRead>30000)){
+      withdrawOffer(r,'expired');r.needsBaseline=true;r.ratable=false;r.visible=null;
+    }
+    r.lastRead=now();
+    const frame=await readFrame(r,signal);
     if(signal.aborted)return;
+    if(frame?.quiet&&r.interval===2000){r.misses=0;if(r.offer)withdrawOffer(r,'expired');return;}
+    if(!frame&&r.interval===2000){
+      if(++r.misses>=5)pause('read_error');
+      return;
+    }
+    r.misses=0;
     if(!frame.ok||!frame.sourceId||!Number.isFinite(frame.capturedAt)||!['restored','not_needed'].includes(frame.restore?.panel)||
        frame.effects?.clipboard!=='untouched'||frame.notices?.length){stop('source_or_restore');return;}
     const input={sourceId:frame.sourceId,text:frame.text,externalMeetingId:frame.meetingHint,nowMs:frame.capturedAt};
@@ -212,16 +229,28 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
     }
     let overlap=Math.min(r.previous.length,signatures.length);
     while(overlap&&!r.previous.slice(-overlap).every((x,i)=>x===signatures[i]))overlap--;
+    // Only tolerate edits after two unchanged anchors within the same verified meeting.
+    if(!overlap){
+      for(let changed=1;changed<=2;changed++){
+        const prefix=r.previous.slice(0,-changed);
+        if(prefix.length>=2&&prefix.every((v,i)=>v===signatures[i])){overlap=prefix.length;break;}
+      }
+    }
     r.previous=signatures;
     if(!overlap){stop('continuity_lost');return;}
     if(r.offer&&!current.includes(r.offer.line))withdrawOffer(r,'source_corrected');
     const fresh=current.slice(overlap);
+    if(r.interval===2000&&fresh.length&&classifyEnding(fresh.at(-1))==='incomplete'){
+      // Reconsider the last line after Fireflies finishes it, even with only one earlier anchor.
+      r.previous=signatures.slice(0,-1);
+      fresh.pop();
+    }
     const at=now();
     if(r.offer&&at>=r.offer.expiresAt)withdrawOffer(r,'expired');
     r.recent=r.recent.filter(x=>at-x.at<600000);
     r.seen=r.seen.filter(x=>at-x.at<600000);
     r.offered=r.offered.filter(x=>at-x<600000);
-    if(r.recent.length>=3)return;
+
     // Who said each line, from the speaker labels on screen (memory only).
     const speakerOf=new Map();
     for(const pair of Array.isArray(frame.speakers)?frame.speakers:[]){
@@ -229,16 +258,28 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
     }
     const participants=[...new Set(speakerOf.values())];
     const self={selfNames:r.selfNames,selfLabels:r.selfLabels};
-    let selected;
+    const answered=line=>current.slice(current.lastIndexOf(line)+1).some(x=>isOwnLabel(speakerOf.get(x),self));
+    if(r.offer&&answered(r.offer.line))withdrawOffer(r,'source_corrected');
+    if(r.visible&&(!current.includes(r.visible)||answered(r.visible))){
+      r.visible=null;r.ratable=false;
+      emit({type:'auto.suggestion.withdrawn',token:r.token,reason:'superseded'});
+    }
+    if(r.recent.length>=3)return;
+    let selected,priority=-1;
     for(let i=fresh.length-1;i>=0;i--){
       const line=fresh[i];
+      if(isOwnLabel(speakerOf.get(line),self))break;
       const rule=classifyWithSpeaker(line,r.enabled,{speaker:speakerOf.get(line)??null,...self,participants,thresholdOf:r.thresholdOf});
       if(!rule || r.muted.has(rule[0]))continue;
       const topic=describeTopic(line,rule[0]);
       const duplicate=r.seen.find(item=>sameTopic(item.topic,topic));
       if(duplicate){duplicate.at=at;continue;}
-      selected={line,rule,topic,speaker:speakerOf.get(line)??null};
-      break;
+      const related=r.recent.some(entry=>[...topic.subjects].some(word=>entry.topic.subjects.has(word)));
+      const score=(r.interval===2000?1:0)*(
+        (autoConfident(line,{speaker:speakerOf.get(line)??null,...self,participants})?4:0)+
+        (['risk','conflict'].includes(rule[0])?2:0)+(line.includes('?')?1:0)+(related?0.5:0));
+      if(score>priority){priority=score;selected={line,rule,topic,speaker:speakerOf.get(line)??null};}
+      if(r.interval!==2000)break;
     }
     if(!selected)return;
     const {line,rule:[category,,localText],topic}=selected;
@@ -281,6 +322,7 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
       if(result.isCurrent&&!result.isCurrent()){pause('stale_notion_index');return;}
     }
     r.recent.push({topic,at});r.seen.push({topic,at});r.lastCategory=category;
+    r.visible=line;r.ratable=true;
     emit({type:'auto.suggestion',token:r.token,category,text:result.text,sources:result.sources||[]});
   }
   async function verifyInFlightTranscript(r,signal,targetLine,offerId=null,{preferCaptureOnly=false}={}){
@@ -291,17 +333,17 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
       else emit({type:'auto.suggestion.withdrawn',token:r.token,reason});
       return {ok:false,reason};
     };
-    const needVerify=!preferCaptureOnly||!canRead()||typeof reader.capture!=='function';
+    const needVerify=!preferCaptureOnly||!canRead()||typeof (r.interval===2000?reader.readPassive:reader.capture)!=='function';
     const final=(needVerify&&typeof reader.verify==='function')?await reader.verify({signal,sourceId:r.source}):null;
     if(!activeNow())return {ok:false,reason:'aborted'};
     if(final&&!final.ok){stop('source_changed');return {ok:false,reason:'source_changed'};}
     if(final&&typeof final.text==='string'){
       return extractLines(final.text).includes(targetLine)?{ok:true}:rejectStale('source_corrected');
     }
-    if(!canRead()||typeof reader.capture!=='function'){
+    if(!canRead()||typeof (r.interval===2000?reader.readPassive:reader.capture)!=='function'){
       return rejectStale('source_unconfirmed');
     }
-    const freshFrame=await reader.capture({signal,maxChars:12000,maxTokens:600});
+    const freshFrame=await readFrame(r,signal);
     if(!activeNow())return {ok:false,reason:'aborted'};
     if(!freshFrame?.ok||(freshFrame.sourceId&&freshFrame.sourceId!==r.source)){stop('source_changed');return {ok:false,reason:'source_changed'};}
     if((freshFrame.restore&&!['restored','not_needed'].includes(freshFrame.restore?.panel))||
@@ -309,7 +351,9 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
       stop('source_or_restore');return {ok:false,reason:'source_or_restore'};
     }
     const freshLines=extractLines(freshFrame.text);
-    if(!freshLines.length||!freshLines.includes(targetLine)){
+    const ownLines=new Set((Array.isArray(freshFrame.speakers)?freshFrame.speakers:[])
+      .filter(pair=>Array.isArray(pair)&&isOwnLabel(pair[0],r)).map(pair=>String(pair[1]).trim()));
+    if(!freshLines.includes(targetLine)||freshLines.slice(freshLines.lastIndexOf(targetLine)+1).some(line=>ownLines.has(line))){
       r.previous=freshLines.map(hash);
       return rejectStale('source_corrected');
     }
@@ -321,6 +365,10 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
     const checked=await reader.verify({signal,sourceId:r.source});
     if(!valid())return;
     if(!checked.ok){stop('source_changed');return;}
+    if(r.interval===2000){
+      const current=await verifyInFlightTranscript(r,signal,offer.line,offer.offerId,{preferCaptureOnly:true});
+      if(!valid()||!current.ok)return;
+    }
     const result=await generate({context:offer.line.slice(-3000),meetingId:r.meeting,epoch:offer.epoch,category:offer.category,notion:r.notion,signal,...r.styleOf(offer.category)});
     if(!valid())return;
     if(result.attempted)r.requests++;
@@ -335,6 +383,7 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
     if(!fresh.ok||!valid())return;
     if(result.isCurrent&&!result.isCurrent()){pause('stale_notion_index');return;}
     r.recent.push({topic:offer.topic,at:now()});r.lastCategory=offer.category;
+    r.visible=offer.line;r.ratable=true;
     emit({type:'auto.suggestion',token:r.token,category:offer.category,text:result.text,sources:result.sources||[],offerId:offer.offerId});
   }
   return {
@@ -343,15 +392,20 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
     start({token,seconds,paid=false,notion=false,enabled=categories,confirm=false,offerTtlMs=30000,maxOffers=10,selfNames=[],selfLabels=[],profile=null,autoCooldownMs=90000,maxAuto=20}){
       const prof=profile?normalizeSuggestionProfile(profile):null;
       if(prof)enabled=enabledCategories(prof);
-      if(run||pending||!/^[a-f0-9]{32}$/.test(token)||![30,60,180].includes(seconds)||!enabled.length||enabled.some(x=>!allCategories.includes(x)))return false;
-      run={token,interval:seconds*1000,paid,notion:paid&&notion,enabled,confirm:paid&&confirm,profile:prof,
+      if(run||pending||!/^[a-f0-9]{32}$/.test(token)||![2,30,60,180].includes(seconds)||!enabled.length||enabled.some(x=>!allCategories.includes(x)))return false;
+      run={token,misses:0,interval:seconds*1000,paid,notion:paid&&notion,enabled,confirm:paid&&confirm,profile:prof,
         thresholdOf:c=>prof?.categories[c]?.threshold??'balanced',
-        confirmOf:c=>paid&&(prof?prof.categories[c]?.level!=='auto':confirm),
+        confirmOf:c=>paid&&(prof?prof.categories[c]?.level!=='auto':(seconds===2||confirm)),
         styleOf:c=>prof?{detail:prof.categories[c].detail,language:prof.categories[c].language}:{},
         offerTtlMs,maxOffers,selfNames,selfLabels,autoCooldownMs,maxAuto,autoCount:0,lastAutoAt:null,offer:null,offerSeq:0,offered:[],controller:new AbortController(),paused:false,recent:[],seen:[],muted:new Set(),requests:0};
       status(run,'active','starting');schedule(run,0);return true;
     },
     pause,stop,
+    ratings:()=>({...ratings}),
+    rate(value){
+      if(!run?.ratable||!['helpful','unhelpful'].includes(value))return false;
+      run.ratable=false;ratings[value]++;return true;
+    },
     /** FF-125: running and not paused (by the user, a failure or Pause Live). */
     isActive:()=>Boolean(run&&!run.paused),
     resume(){

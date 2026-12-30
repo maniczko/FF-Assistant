@@ -1,5 +1,5 @@
 /** Evaluate only explicit numerical criteria; unavailable evidence never passes. */
-const METRICS = new Set(['durationSec', 'paceWpm', 'pauseCount600ms', 'endingFadeCount', 'integratedLufs', 'rhetoricalPauseRatioPct']);
+const METRICS = new Set(['hedgingPer100Words','blufLatencySec','hnrDb','fadePct','durationSec', 'paceWpm', 'pauseCount600ms', 'endingFadeCount', 'integratedLufs', 'rhetoricalPauseRatioPct']);
 const OPERATORS = new Set(['min', 'max']);
 
 export function evaluateTrainingCriteria(criteria, measurements) {

@@ -1,5 +1,5 @@
 import {spawn} from 'node:child_process';
-import {createInterface} from 'node:readline';
+import {readFrames} from './capture-policy.mjs';
 import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
 import {selectTranscriptContext} from '../live/transcript-context.mjs';
@@ -109,7 +109,7 @@ export function segmentTranscriptTokens(tokens) {
   return rows.slice(-MAX_ROWS);
 }
 
-export function validateDesktopCapture(data, { maxChars = 3000 } = {}) {
+export function validateDesktopCapture(data, { maxChars = 3000, timed=false } = {}) {
   const boundedMax = Number.isInteger(maxChars) ? Math.min(24000, Math.max(100, maxChars)) : 3000;
   if (data?.ok !== true) return {ok:false,code:errors.has(data?.code) ? data.code : 'capture_unavailable'};
   const unconfirmed = {ok:false,code:'source_unconfirmed'};
@@ -123,11 +123,12 @@ export function validateDesktopCapture(data, { maxChars = 3000 } = {}) {
   if (Object.hasOwn(data, 'tokens')) {
     const rows = segmentTranscriptTokens(data.tokens);
     if (!rows) return unconfirmed;
-    return validateDesktopCapture({ok: true, sourceId: data.sourceId, rows}, { maxChars: boundedMax });
+    return validateDesktopCapture({ok: true, sourceId: data.sourceId, rows}, { maxChars: boundedMax, timed });
   }
   if (!/^-?\d+(?:\.-?\d+)*$/.test(data.sourceId ?? '') || !Array.isArray(data.rows) || !data.rows.length) return unconfirmed;
   let lastSeconds = -1;
   const utterances = [];
+  const timedRows=[];
   const speakers = [];
   for (const raw of data.rows) {
     if (!Array.isArray(raw) || raw.some(x => typeof x !== 'string' || x.includes('\0') || x.length > 1000)) return unconfirmed;
@@ -141,10 +142,11 @@ export function validateDesktopCapture(data, { maxChars = 3000 } = {}) {
     if (at < lastSeconds || row.slice(2).some(x => uiLabels.test(x))) return unconfirmed;
     utterances.push(row.slice(2).join(' '));
     speakers.push([row[0], utterances.at(-1)]);
+    if(timed)timedRows.push({sec:at,speaker:row[0],text:utterances.at(-1)});
     lastSeconds = at;
   }
   return {ok:true,sourceId:data.sourceId,text:selectTranscriptContext(utterances.join('\n'), boundedMax),
-    utteranceCount:utterances.length,lastSeconds,
+    ...(timed?{timedRows}:{}),utteranceCount:utterances.length,lastSeconds,
     // FF-114: [speaker label, utterance] pairs, kept in memory only, so automatic suggestions can tell
     // who asked. The label is a hint (Fireflies may mislabel), never proof.
     speakers:speakers.slice(-120)};
@@ -184,7 +186,7 @@ export function createWindowsTextReader({timeoutMs=20000, spawnReader} = {}) {
     process.once('error',lost);
     process.once('close',lost);
     process.stdin.on('error',lost);
-    createInterface({input:process.stdout,crlfDelay:Infinity}).on('line',line => {
+    readFrames(process.stdout,line => {
       if (child !== process || !pending) return;
       try {
         if (line.length > 650000) throw Error('invalid_frame');
@@ -192,17 +194,17 @@ export function createWindowsTextReader({timeoutMs=20000, spawnReader} = {}) {
         if (pending.command === 'verify' && data.ok === true) {
           finish(data.verifiedSourceId === pending.sourceId ? {ok:true} : {ok:false,code:'source_changed'});
         } else {
-          finish(validateDesktopCapture(data, 12000));
+          finish(validateDesktopCapture(data, {maxChars:pending.maxChars}));
         }
       } catch { stop('capture_unavailable'); }
-    });
+    },lost);
   }
-  function request(command, {signal, sourceId}={}) {
+  function request(command, {signal, sourceId, maxChars=3000}={}) {
     if (signal?.aborted) return Promise.resolve({ok:false,code:'cancelled'});
     if (pending) return Promise.resolve({ok:false,code:'busy'});
     return new Promise(resolve => {
       const abort = () => stop('cancelled');
-      pending = {resolve, signal, abort, command, sourceId, timer:setTimeout(() => stop('capture_timeout'),timeoutMs)};
+      pending = {resolve, signal, abort, command, sourceId, maxChars:Math.min(3000,maxChars), timer:setTimeout(() => stop('capture_timeout'),timeoutMs)};
       signal?.addEventListener('abort',abort,{once:true});
       try {
         if (!child) start();

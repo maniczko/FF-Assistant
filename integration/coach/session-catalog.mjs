@@ -457,6 +457,7 @@ export function sliceWavBySpeakerIntervals({
   fs.writeFileSync(outWavPath, Buffer.concat([hdr, slicedPcm]));
   return {
     outWavPath: path.resolve(outWavPath),
+    sourceDurationMs: Math.round(pcmFull.length/bytesPerMs),
     spanCount: safeSpans.length,
     slicedDurationMs: Math.round(slicedPcm.length / bytesPerMs),
     spanMappings

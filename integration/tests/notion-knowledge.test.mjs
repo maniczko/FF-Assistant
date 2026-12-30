@@ -555,7 +555,7 @@ test('FF-174 / FF-180 / REQ-N03 / REQ-N11: enforces client disambiguation, manua
   assert.equal(crossLeaks, 0, 'Cross-client search must leak zero chunks across 20 negative trials');
 });
 
-test('FF-175 / REQ-N04 / REQ-N13: 30 PL/EN/FR golden-set retrieval >= 27/30 in top 5 and 1000-note RAM search p95 <= 500 ms', () => {
+test('FF-175 / REQ-N04 / REQ-N13: 30 PL/EN/FR golden-set retrieval >= 27/30 in top 3 and 1000-note RAM search p95 <= 500 ms', () => {
   const index = createNotionKnowledgeIndex();
   const notes = [...buildDemoNotionNotes()];
   const src = { id: '416e1de1-f67a-8003-bce0-ff431967e1d3', label: 'PerfDB' };
@@ -612,15 +612,17 @@ test('FF-175 / REQ-N04 / REQ-N13: 30 PL/EN/FR golden-set retrieval >= 27/30 in t
   const latencies = [];
   for (const gt of goldenTargets) {
     const t0 = performance.now();
-    const res = index.search({ query: gt.q, client: gt.client, limit: 5, requireClientWhenTagged: true });
+    const res = index.search({ query: gt.q, client: gt.client, limit: 3, requireClientWhenTagged: true });
     latencies.push(performance.now() - t0);
+    assert.ok(res.items.every(it=>it.client===gt.client));
     if (res.items.some(it => it.pageId === gt.expectedId)) hits++;
   }
   latencies.sort((a, b) => a - b);
   const p95 = latencies[Math.min(latencies.length - 1, Math.ceil(latencies.length * 0.95) - 1)];
 
+  console.log('FF-294 top3',hits,'/30; P95 ms',p95);
   assert.equal(goldenTargets.length, 30);
-  assert.equal(hits >= 27, true, `Expected >= 27/30 top-5 retrieval hits, got ${hits}/30`);
+  assert.equal(hits >= 27, true, `Expected >= 27/30 top-3 retrieval hits, got ${hits}/30`);
   assert.equal(p95 <= 500, true, `Expected p95 <= 500ms on 1000 notes, got ${p95}ms`);
 });
 

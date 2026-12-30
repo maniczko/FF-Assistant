@@ -561,6 +561,12 @@ export function createNotionKnowledgeIndex({ now = () => Date.now() } = {}) {
       },
       listClients,
       listProjects,
+      projectNotes(client,project,{calendar=false}={}){
+        if(!client||(!calendar&&!project)||lastStatus!=='synced')return [];
+        return [...notesById.values()].filter(n=>n.client===client&&n.project&&(calendar||n.project===project))
+          .map(({pageId,meetingDate,startAt,url,client,project,chunks})=>({pageId,meetingDate,startAt,url,client,project,
+            chunks:calendar?[]:(chunks||[]).map(({text,reviewLines})=>({text:reviewLines||text}))}));
+      },
       listNotesSummary,
       resolveMeetingContext,
       search,

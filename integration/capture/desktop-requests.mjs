@@ -1,3 +1,4 @@
+import {createCaptureStats,readTranscript} from './capture-policy.mjs';
 import {createHash,randomUUID} from 'node:crypto';
 import {createPrivacyGate} from './privacy-gate.mjs';
 import {getCommand, createAdHocCommand, normalizeCommandRole} from '../live/commands.mjs';
@@ -67,7 +68,7 @@ function resolveDesktopCommand(commandId, commandRegistry, { adHocInstruction = 
   return baseCmd;
 }
 
-export function createDesktopRequests({reader, session, service, emit, demo=false, confirmBoundaries=false, approvalMs=60000, maxContextAgeMs=90000, now=() => Date.now(), commandRegistry=null, prewarmAi=null, notionService=null, meetingMemory=null, meetingIdentity=createMeetingIdentityResolver()}) {
+export function createDesktopRequests({monitor,reader, session, service, emit, demo=false, confirmBoundaries=false, approvalMs=60000, maxContextAgeMs=90000, now=() => Date.now(), commandRegistry=null, prewarmAi=null, notionService=null, meetingMemory=null, meetingIdentity=createMeetingIdentityResolver()}) {
   let active = null;
   let lastCaptured = null;
   let lastAutoContext = null;
@@ -140,7 +141,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     latency,
     automatic = false
   } = {}) {
-    let cap = await reader.capture({ signal, onCaptured, maxTokens, maxChars });
+    let cap = await readTranscript(reader,{ signal, onCaptured, maxTokens, maxChars });
     if (signal.aborted || cap?.ok) return cap;
     const diag = String(cap?.diag || '');
     const canAutoOpen = !automatic &&
@@ -157,32 +158,25 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     if (!opened?.ok) return cap;
 
     try {
-      cap = await reader.capture({ signal, onCaptured, maxTokens, maxChars });
-      let retried = false;
-      if (!signal.aborted && !cap?.ok && (cap?.code === 'user_changed' || cap?.code === 'transcript_tab_required')) {
-        // Fireflies may still be finishing its own open animation or tab hydration right after openLiveSurface().
-        // Wait briefly (abort-aware) and retry once; still fail closed if state keeps changing or stays unconfirmed.
-        await new Promise(resolve => {
-          const timer = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve(); }, 250);
-          const onAbort = () => { clearTimeout(timer); resolve(); };
-          signal?.addEventListener('abort', onAbort, { once: true });
-        });
-        if (!signal.aborted) {
-          retried = true;
-          cap = await reader.capture({ signal, onCaptured, maxTokens, maxChars });
-        }
-      }
+      cap = await readTranscript(reader,{ signal, onCaptured, maxTokens, maxChars });
+      // Only the worker retries reads, while pinned to the observed recording.
+      // Reopening here after user_changed could silently switch to another meeting.
       if (cap && typeof cap === 'object') {
-        const suffix = retried ? 'auto_open_live=1,uc_retry=1' : 'auto_open_live=1';
+        const suffix = 'auto_open_live=1';
         const nextDiag = safeDiag(cap.diag ? `${cap.diag},${suffix}` : suffix);
         if (nextDiag) cap = { ...cap, diag: nextDiag };
       }
-      return cap;
     } finally {
       if (typeof reader.minimizeLiveSurface === 'function') {
-        Promise.resolve(reader.minimizeLiveSurface()).catch(() => {});
+        // Keep the operation lock through hide. A verify on the same STA would otherwise race it.
+        const hidden = await Promise.resolve().then(()=>reader.minimizeLiveSurface()).catch(()=>null);
+        if (cap?.ok && !hidden?.ok) {
+          cap={ok:false,code:'restore_unconfirmed',diag:'hide:' +
+            (/^[a-z_]{1,40}$/.test(hidden?.code) ? hidden.code : 'failed')};
+        }
       }
     }
+    return cap;
   }
 
   function tryAcquireOperation(operationId) {
@@ -206,6 +200,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     usedIds.add(operationId);
     const job = { operationId, controller: new AbortController(), decision: null };
     active = job;
+    monitor?.begin(operationId);
     return job;
   }
 
@@ -403,6 +398,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     const hasSelectedChunks = selectedChunkIds !== null && selectedChunkIds !== undefined;
     if (hasSelectedChunks && (!Array.isArray(selectedChunkIds) || selectedChunkIds.length === 0 ||
         selectedChunkIds.some(id => typeof id !== 'string' || !id.trim()))) {
+      monitor?.end(active?.operationId);
       active = null;
       return error('empty_context');
     }
@@ -480,7 +476,11 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         }
       };
 
-      const captured = await captureWithAutoOpen({
+      // A translation may use a full panel sample only, never the two-minute dock preview.
+      const captureStart=performance.now();
+      const prefer = !automatic && !demo && !hasSelectedChunks &&
+        (commandId==='answer-short'||(commandId==='translate-fr' && maxContext<=12000));
+      const captured = await readTranscript(reader,{
         operationId,
         maxTokens: rawTokens,
         maxChars: rawChars,
@@ -488,7 +488,9 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         signal,
         latency,
         automatic
-      });
+      },{mode:prefer?'prefer':'standard',commandId,standard:captureWithAutoOpen});
+      if(signal.aborted)return error('cancelled');
+      stats.add(captured?.passiveMethod??'standard',captured?.ok,performance.now()-captureStart);
       if (!early) latency.capture_ms = performance.now() - started;
       mergeTiming(latency, captured?.timing);
 
@@ -607,7 +609,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
         // fail closed unless recording ID, source and preview still match.
         job.verifyPreview = async () => {
           if (idInfo.stability !== 'confirmed_cloud_id' || !captured.sourceId) return false;
-          const current = await reader.capture({ signal, maxTokens: rawTokens, maxChars: rawChars });
+          const current = await readTranscript(reader,{ signal, maxTokens: rawTokens, maxChars: rawChars });
           if (!current?.ok || current.sourceId !== captured.sourceId ||
               `ff-${extractExternalMeetingId(current.meetingHint)}` !== idInfo.meetingId ||
               (current.restore && !['restored', 'not_needed'].includes(current.restore.panel)) ||
@@ -656,13 +658,21 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
             if (signal.aborted) return error('cancelled');
             if (!current.ok) return error(current.code === 'source_changed' ? 'stale_context' : current.code, undefined, current.diag);
           } else {
-            const current = await reader.capture({signal});
+            const current = await readTranscript(reader,{signal});
             if (signal.aborted) return error('cancelled');
             if (!current.ok || current.sourceId !== captured.sourceId || current.lastSeconds !== captured.lastSeconds ||
                 selectTranscriptContext(current.text, maxContext) !== context) return error('stale_context');
           }
         }
       }
+      if (!demo && fast && typeof reader.verify === 'function') {
+        const age=now()-capTimestamp;
+        if (!Number.isFinite(age) || age<0 || age>maxContextAgeMs) return error('stale_context');
+        const verified=await reader.verify({signal,sourceId:captured.sourceId ?? early?.sourceId});
+        if (!verified?.ok) return error(verified?.code==='source_changed'?'stale_context':verified?.code||'source_unconfirmed');
+      }
+      if (signal.aborted) return error('cancelled');
+      if (!demo && (now()<capTimestamp || now()-capTimestamp>maxContextAgeMs)) return error('stale_context');
       const activeChunks = approvalSliced ? null : (finalChunkSelection.active ? finalChunkSelection.chunks : (Array.isArray(captured.chunks) ? captured.chunks : early?.chunks ?? null));
       if (!session.update(contextToSend, { meetingId: idInfo.meetingId, epoch: idInfo.epoch, ...(activeChunks ? { chunks: activeChunks } : {}) })) return error('empty_context');
       const memStats = meetingMemory
@@ -717,6 +727,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
       error(signal.aborted ? 'cancelled' : 'command_failed');
     } finally {
       session.clear();
+      monitor?.end(active?.operationId);
       active = null;
     }
   }
@@ -796,6 +807,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
       error(signal.aborted ? 'cancelled' : 'command_failed');
     } finally {
       session.clear();
+      monitor?.end(active?.operationId);
       active = null;
     }
   }
@@ -862,6 +874,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
       error(signal.aborted ? 'cancelled' : 'command_failed');
     } finally {
       session.clear();
+      monitor?.end(active?.operationId);
       active = null;
     }
   }
@@ -944,6 +957,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
       error(signal.aborted ? 'cancelled' : 'command_failed');
     } finally {
       session.clear();
+      monitor?.end(active?.operationId);
       active = null;
     }
   }
@@ -1032,6 +1046,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
       error(signal.aborted ? 'cancelled' : 'command_failed');
     } finally {
       session.clear();
+      monitor?.end(active?.operationId);
       active = null;
     }
   }
@@ -1170,6 +1185,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
       error(signal.aborted ? 'cancelled' : 'command_failed');
     } finally {
       session.clear();
+      monitor?.end(active?.operationId);
       active = null;
     }
   }
@@ -1186,7 +1202,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     const jobController = new AbortController();
     const task = (async () => {
       try {
-        const cap = await reader.capture({ signal: jobController.signal, maxTokens: 900, maxChars: 14000 });
+        const cap = await readTranscript(reader,{ signal: jobController.signal, maxTokens: 900, maxChars: 14000 });
         if (jobController.signal.aborted) {
           return { ok: false, skipped: 'cancelled' };
         }
@@ -1226,7 +1242,9 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     return await task;
   }
 
+  const stats=createCaptureStats();
   return {
+    captureStats:()=>stats.summary(),
     run,
     async verifyPreview(operationId, approvalId) {
       const job = active;
@@ -1256,6 +1274,7 @@ export function createDesktopRequests({reader, session, service, emit, demo=fals
     runWrapUp,
     refreshMemorySilently,
     resetMemory() {
+      reader.resetPassive?.();
       silentCaptureJob?.controller.abort();
       cancel();
       invalidateConversation();

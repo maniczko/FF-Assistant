@@ -1,3 +1,5 @@
+import {circuit} from './reliability.mjs';
+import {setTimeout as delayRetry} from 'node:timers/promises';
 /**
  * Recoverable desktop capture host (FF-009 / FF-010 / FF-011).
  *
@@ -22,7 +24,7 @@
  * source and the restoration of the Fireflies state are both confirmed.
  */
 import {randomBytes} from 'node:crypto';
-import {createInterface} from 'node:readline';
+import {readFrames} from './capture-policy.mjs';
 import {validTarget} from './capture-journal.mjs';
 
 const ID = /^-?\d+(?:\.-?\d+){0,15}$/;
@@ -40,7 +42,7 @@ const TIMING_NUM_KEYS = ['observe_ms', 'expand_ms', 'tab_switch_ms', 'read_ms', 
 export const WORKER_CODES = new Set(['fireflies_not_running', 'no_active_recording', 'transcript_closed',
   'transcript_tab_required', 'source_unconfirmed', 'capture_unavailable', 'multiple_windows',
   'multiple_controls', 'copy_unavailable', 'clipboard_unchanged', 'clipboard_changed',
-  'clipboard_owner_missing', 'clipboard_owner_mismatch', 'clipboard_empty', 'clipboard_rich_content',
+  'busy', 'clipboard_busy', 'clipboard_owner_missing', 'clipboard_owner_mismatch', 'clipboard_empty', 'clipboard_rich_content',
   'source_changed', 'panel_state_unknown', 'expand_failed', 'tab_switch_failed', 'user_changed',
   'capture_timeout', 'cancelled']);
 
@@ -98,7 +100,7 @@ function deferred() {
  */
 export function createRecoverableReader({spawnWorker, spawnRestorer, journal, validate,
   timeoutMs = 15000, graceMs = 3000, restoreTimeoutMs = 8000, verifyTimeoutMs = 5000,
-  preserveUnrestored = false, allowClipboard = false, onTelemetry = null, newOp = () => randomBytes(16).toString('hex'), now = () => Date.now()} = {}) {
+  onRetry=null, preserveUnrestored = false, allowClipboard = false, onTelemetry = null, newOp = () => randomBytes(16).toString('hex'), now = () => Date.now()} = {}) {
   if (typeof spawnWorker !== 'function' || typeof spawnRestorer !== 'function' || !journal || typeof validate !== 'function') {
     throw Error('invalid_reader_configuration');
   }
@@ -109,6 +111,9 @@ export function createRecoverableReader({spawnWorker, spawnRestorer, journal, va
   let busy = false;
   let stopping = false;
   let lastVerifiedCaptureMeta = null;
+  const breaker=circuit({now});
+  const retryable=new WeakSet();
+  let layoutFailures = 0;
 
   function send(message) {
     if (!child) return false;
@@ -117,16 +122,23 @@ export function createRecoverableReader({spawnWorker, spawnRestorer, journal, va
   function killWorker() {
     const p = child;
     child = null;
+    // Keep the last recording hint for verification by the replacement worker.
     try { p?.kill(); } catch { /* already gone */ }
   }
   function startWorker() {
     const p = spawnWorker();
     child = p;
-    const lost = () => { if (child === p) { child = null; job?.onLost(); } };
+    const lost = () => {
+      if (child !== p) return;
+      killWorker();
+      job?.onLost();
+    };
+    p.stdout.on('error', lost);
+    p.stdout.once('end', lost);
     p.once('error', lost);
     p.once('close', lost);
     p.stdin.on('error', lost);
-    createInterface({input: p.stdout, crlfDelay: Infinity}).on('line', line => {
+    readFrames(p.stdout,line => {
       if (child !== p || !job) return;
       let msg;
       try {
@@ -135,7 +147,7 @@ export function createRecoverableReader({spawnWorker, spawnRestorer, journal, va
       } catch { job.onProtocolError(); return; }
       if (!msg || typeof msg !== 'object' || msg.op !== job.op) return;
       job.onMessage(msg);
-    });
+    },lost);
   }
 
   /** Run the separate restore process for a journal entry. Never throws. */
@@ -155,12 +167,12 @@ export function createRecoverableReader({spawnWorker, spawnRestorer, journal, va
         p.once('error', () => finish({panel: 'unconfirmed'}));
         p.once('close', () => finish({panel: 'unconfirmed'}));
         p.stdin.on('error', () => finish({panel: 'unconfirmed'}));
-        createInterface({input: p.stdout, crlfDelay: Infinity}).once('line', line => {
+        readFrames(p.stdout,line => {
           try {
             const msg = JSON.parse(line);
             finish(msg?.ev === 'restore' && msg.op === entry.op ? msg : {panel: 'unconfirmed'});
           } catch { finish({panel: 'unconfirmed'}); }
-        });
+        },()=>finish({panel:'unconfirmed'}));
         p.stdin.write(JSON.stringify({cmd: 'restore', ...entry}) + '\n');
       } catch { finish({panel: 'unconfirmed'}); }
     });
@@ -269,8 +281,21 @@ export function createRecoverableReader({spawnWorker, spawnRestorer, journal, va
         signal?.removeEventListener('abort', onAbort);
         // Without a final frame the worker state is unknown: end it before any restore.
         if (!workerResult) killWorker();
-        const result = await settle(j, primary, workerResult);
+        const result = await settle(j, primary, workerResult).catch(() => ({
+          ok:false,code:'restore_unconfirmed',restore:{panel:'unconfirmed'}
+        }));
+        if (result.code==='capture_timeout' || result.code==='restore_unconfirmed') killWorker();
+        if(!workerResult&&!j.observedTarget&&!j.intentSent&&!j.cancelled&&result.code==='capture_unavailable'&&result.restore?.panel==='not_needed')retryable.add(result);
         if (startDiag) result.diag = startDiag;
+        // Only structural UI failures count. Empty speech, pauses and timeouts are not UI changes.
+        const structural = !result.ok && ['panel_state_unknown','multiple_controls','source_unconfirmed','no_active_recording'].includes(result.code)
+          && (['panel_state_unknown','multiple_controls'].includes(result.code) ||
+              /^(?:v2:(?:anchors|panel|stop|region_count)|obs:no_stop_button)(?:[,;]|$)/.test(result.diag||''));
+        layoutFailures = structural ? layoutFailures+1 : 0;
+        if (layoutFailures>=3) {
+          result.diag='layout:suspected;'+(result.diag||result.code).slice(0,260);
+          result.code='fireflies_layout_changed';
+        }
         if (job === j) job = null;
         if (typeof onTelemetry === 'function') {
           try {
@@ -283,13 +308,6 @@ export function createRecoverableReader({spawnWorker, spawnRestorer, journal, va
               meta: workerResult?.meta ?? null
             });
           } catch { /* diagnostics must never fail capture */ }
-        }
-        if (result?.ok) {
-          lastVerifiedCaptureMeta = {
-            sourceId: result.sourceId || null,
-            isV2: result?.timing?.reader === 'v2',
-            meetingHint: typeof result.meetingHint === 'string' ? result.meetingHint : ''
-          };
         }
         done.resolve();
         resolve(result);
@@ -414,13 +432,6 @@ export function createRecoverableReader({spawnWorker, spawnRestorer, journal, va
             onTelemetry({ kind: 'verify', ok: Boolean(result?.ok), code: result?.code ?? null });
           } catch { /* diagnostics must never fail verify */ }
         }
-        if (result?.ok) {
-          lastVerifiedCaptureMeta = {
-            sourceId: result.sourceId || null,
-            isV2: result?.timing?.reader === 'v2',
-            meetingHint: typeof result.meetingHint === 'string' ? result.meetingHint : ''
-          };
-        }
         done.resolve();
         resolve(result);
       };
@@ -472,7 +483,7 @@ export function createRecoverableReader({spawnWorker, spawnRestorer, journal, va
               ok: Boolean(result?.ok),
               code: result?.code ?? null,
               timing: {
-                open_live_ms: Math.round((performance.now() - started) * 100) / 100,
+                [telemetryKind==='hide_sidebar'?'hide_ms':'open_live_ms']: Math.round((performance.now() - started) * 100) / 100,
                 warm: wasWarm,
                 single_worker: true
               },
@@ -506,6 +517,7 @@ export function createRecoverableReader({spawnWorker, spawnRestorer, journal, va
   return {
     get busy() { return busy; },
     /** Capture once; the lock covers restoration. Trials may pin the state/target before any intent. */
+    resetCircuit(){breaker.reset()},
     async capture({signal, expectedStart, onCaptured, maxTokens, maxChars} = {}) {
       if (signal?.aborted) return {ok: false, code: 'cancelled'};
       if (busy || stopping) return {ok: false, code: 'busy'};
@@ -514,14 +526,23 @@ export function createRecoverableReader({spawnWorker, spawnRestorer, journal, va
       }
       busy = true;
       try {
-        const pre = await recoverJournal();
+        lastVerifiedCaptureMeta=null;
+        const pre = await recoverJournal().catch(()=>({panel:'unconfirmed'}));
         if (pre.panel === 'unconfirmed') return {ok: false, code: 'restore_unconfirmed', restore: {panel: 'unconfirmed'}, previous: true};
         if (signal?.aborted) return {ok: false, code: 'cancelled'};
-        const result = await runCapture(signal, expectedStart, onCaptured, {maxTokens, maxChars});
-        if (result?.ok) {
+        if(onRetry&&!breaker.ready())return {ok:false,code:'capture_unavailable',diag:'worker:cooldown'};
+        let result=await runCapture(signal,expectedStart,onCaptured,{maxTokens,maxChars});
+        if(onRetry&&!expectedStart&&retryable.has(result)&&!signal?.aborted&&!stopping){
+          await delayRetry(100,null,{signal:signal??undefined}).catch(()=>{});
+          if(signal?.aborted||stopping)return {ok:false,code:'cancelled'};
+          result=await runCapture(signal,expectedStart,onCaptured,{maxTokens,maxChars});
+          try{onRetry(result.ok===true)}catch{}
+        }
+        if(onRetry)breaker.finish(result);
+        if (result.ok) {
           lastVerifiedCaptureMeta = {
             sourceId: result.sourceId || null,
-            isV2: result?.timing?.reader === 'v2',
+            isV2: result.timing?.reader === 'v2',
             meetingHint: typeof result.meetingHint === 'string' ? result.meetingHint : ''
           };
         }
@@ -559,12 +580,12 @@ export function createRecoverableReader({spawnWorker, spawnRestorer, journal, va
       }
     },
     /** Push auto-opened Fireflies window behind user windows inside the same warm STA worker. */
-    async minimizeLive({timeoutMs = 1500} = {}) {
+    async minimizeLive({timeoutMs = 3500} = {}) {
       if (busy || stopping) return {ok: false, code: 'busy'};
       busy = true;
       try {
         return await runSimpleWorkerCmd({
-          cmd: 'minimize_live',
+          cmd: 'minimize_live', telemetryKind:'hide_sidebar',
           expectEv: 'minimized',
           timeoutMs,
           failCode: 'minimize_failed',

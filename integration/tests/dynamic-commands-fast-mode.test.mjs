@@ -103,7 +103,7 @@ test('desktop fast mode skips preview gate and rerun switches command without se
 
   await desktop.rerun('translate-fr', op2);
   assert.equal(captureCalls, 1);
-  assert.equal(verifyCalls, 1);
+  assert.equal(verifyCalls, 2, 'includes the first verification after capture');
   const secondReady = events.find(e => e.type === 'hint.ready' && e.operationId === op2);
   assert.ok(secondReady);
   assert.equal(secondReady.commandId, 'translate-fr');

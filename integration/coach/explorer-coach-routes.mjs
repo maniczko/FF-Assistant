@@ -1,3 +1,9 @@
+import {reviewPractice} from './practice-review.mjs';
+import {audioPlan} from './audio-review.mjs';
+import {practiceMetricsFor,compareTakes} from './lesson-practice.mjs';
+import {blindCards,scoreBlind} from './blind-assessment.mjs';
+import {randomUUID} from 'node:crypto';
+import { safeForDelivery } from './coach-evidence.mjs';
 /**
  * FF-220 / FF-224: Coach UI Views Registry (11 views) & Stream Deck Command Handler (6 actions).
  * Mounted alongside Calendar Explorer /productivity & /brief endpoints without altering Live P0 UI.
@@ -396,8 +402,9 @@ export function createCoachApiHandler({
   autoRecoverSpools = false
 } = {}) {
   let activeCapture = null;
-  let lastTrainingWavPath = null;
   const trainingRecordingByProfile = new Map();
+  const practicePairs = new Map();
+  const reviewPairs = new Map();
   const pendingVoiceTrials = new Map();
   const readVoiceBaselineState = (profileId) => {
     const ids = vault.listProfileRecordIds({ profileId, kind: VOICE_BASELINE_KIND }).sort();
@@ -436,7 +443,7 @@ export function createCoachApiHandler({
       started: Boolean(state?.startedAtUtc),
       startedAtUtc: state?.startedAtUtc || null,
       position: state ? computeProgramPosition(state) : null,
-      today: state?.startedAtUtc ? buildDailySession({ state, baseline: latest }) : null,
+      today: state?.startedAtUtc ? buildDailySession({ state, baseline: latest, habit:orchestrator?._getLatestVaultReport?.(profileId)?.memory?.open?.[0] }) : null,
       sessionsDone: state?.sessions?.length || 0,
       lastSessionAtUtc: state?.sessions?.length ? state.sessions[state.sessions.length - 1].atUtc : null,
       checkpoints: state?.startedAtUtc ? buildProgramCheckpoints({ state, baselines }) : null,
@@ -475,7 +482,8 @@ export function createCoachApiHandler({
       results.push(res);
       if (res?.ok && res.outputPath) {
         recoveredRecordings.push({ outputPath: res.outputPath, profileId: res.profileId || null, startedAtUtc: res.startedAtUtc || null });
-        if (!lastTrainingWavPath) lastTrainingWavPath = res.outputPath;
+        const recoveredProfile=normalizeProfileId(res.profileId);
+        if(recoveredProfile&&!trainingRecordingByProfile.has(recoveredProfile))trainingRecordingByProfile.set(recoveredProfile,res.outputPath);
       }
     }
     return results;
@@ -601,6 +609,8 @@ export function createCoachApiHandler({
       return { ok: true, wallet: budgetGuard ? budgetGuard.getWalletStatus() : null };
     }
 
+    const profileId = args.profileId ? normalizeProfileId(args.profileId) : 'prywatne';
+    if (!profileId) throw Error('invalid_coach_profile');
     if (action === 'get_recording_status') {
       await recoveryReady;
       return {
@@ -608,22 +618,32 @@ export function createCoachApiHandler({
         recording: Boolean(activeCapture),
         activeProfileId: activeCapture?.profileId || null,
         startedAtUtc: activeCapture?.startedAtUtc || null,
-        activeWavPath: activeCapture?.wavPath || null,
+        activeWavPath: activeCapture?.profileId===profileId?activeCapture.wavPath:null,
         spool: activeCapture ? readCaptureSpoolStatus(activeCapture.spoolDir) : null,
-        recoveredRecordings: recoveredRecordings.slice(-5),
-        lastTrainingWavPath
+        recoveredRecordings: recoveredRecordings.filter(r=>normalizeProfileId(r.profileId)===profileId).slice(-5),
+        lastTrainingWavPath:trainingRecordingByProfile.get(profileId)||null
       };
     }
 
     if (action === 'recover_interrupted_recordings') {
       await recoveryReady;
       const results = await recoverInterrupted();
-      return { ok: true, results, recoveredRecordings: recoveredRecordings.slice(-5) };
+      return { ok: true, results:results.filter(r=>normalizeProfileId(r.profileId)===profileId), recoveredRecordings: recoveredRecordings.filter(r=>normalizeProfileId(r.profileId)===profileId).slice(-5) };
     }
 
-    const profileId = args.profileId ? normalizeProfileId(args.profileId) : 'prywatne';
-    if (!profileId) {
-      throw Error('invalid_coach_profile');
+    const lastTrainingWavPath=trainingRecordingByProfile.get(profileId) || null;
+    if(action==='withdraw_training_consent'){
+      if(activeCapture?.profileId===profileId){
+        const capture=activeCapture;
+        capture.revoked=true;
+        capture.stopping??=capture.stop();
+        try { await capture.stopping; } catch(err){capture.stopping=null;throw err;}
+        if(activeCapture===capture)activeCapture=null;
+      }
+      trainingRecordingByProfile.delete(profileId);
+      for(const key of practicePairs.keys())if(JSON.parse(key)[0]===profileId)practicePairs.delete(key);
+      for(const [id,p] of reviewPairs)if(p.profileId===profileId)reviewPairs.delete(id);
+      return {ok:true};
     }
 
     // FF-254: articulation drill base + A/B takes with local playback ($0.00).
@@ -862,6 +882,8 @@ export function createCoachApiHandler({
         localAudioAvailable: Boolean(localAudioPath),
         pendingHandoff: readFreshHandoff(),
         postMeetingQueue: readPostQueue().filter(q => (q.status || 'pending') === 'pending').map(summarizeQueueItem),
+        queueUnavailable:orchestrator?.queueMigration?.unavailable||0,
+        azureConfigured:Boolean(process.env.AZURE_SPEECH_KEY&&process.env.AZURE_SPEECH_REGION),
         pendingBatchJobs: orchestrator && typeof orchestrator.listQueuedBatchJobs === 'function'
           ? orchestrator.listQueuedBatchJobs({ profileId })
           : [],
@@ -882,7 +904,7 @@ export function createCoachApiHandler({
           azureSpeechConfigured: Boolean(process.env.AZURE_SPEECH_KEY && process.env.AZURE_SPEECH_REGION)
         },
         latestRecordMeta: activeRecord ? { title: activeRecord.title || null, estimate: activeRecord.estimate || null, speakerMinutesAnalyzed: activeRecord.speakerMinutesAnalyzed ?? null } : null,
-        latestReport: activeRecord?.report || null,
+        latestReport: safeForDelivery(activeRecord?.report || null),
         reportCount: reportsIndex.length,
         notionSyncConfigured: Boolean(notionSync),
         notionTargets: (Array.isArray(notionSources) ? notionSources : [])
@@ -1068,6 +1090,20 @@ export function createCoachApiHandler({
         expectedOutputTokens: Number(args.expectedOutputTokens ?? 2500),
         mode: args.mode || undefined
       });
+      if(args.planEstimate===true){
+        const cfg=budgetGuard.config;
+        const minutes=audioMinutes*Math.min(1,Math.max(0,Number(args.speechRatio??1)));
+        const plan=minutes>0?audioPlan(Math.round(minutes*60000)):[];
+        const extra=minutes&&args.deepReview===true?2:0;
+        const text=preEstimateCoachCost({config:cfg,modelId:cfg.defaults.defaultTextModelId,audioMinutes:0,
+          textInputTokens:Math.max(400,Number(args.textInputTokens)||0),expectedOutputTokens:4500,mode:'sync'});
+        const audio=plan.length?preEstimateCoachCost({config:cfg,modelId:cfg.defaults.defaultAudioModelId,
+          audioMinutes:minutes+extra/2,vadSpeechRatio:1,textInputTokens:6200*(plan.length+extra),
+          expectedOutputTokens:(plan.length+extra>1?3200:6000)*plan.length+1800*extra,mode:args.mode}):null;
+        estimate.planUsd=text.selectedUsd+(audio?.selectedUsd||0);
+        estimate.clipCount=plan.length;
+        estimate.maxReplays=extra;
+      }
       return {
         ok: true,
         fileMeta,
@@ -1076,6 +1112,30 @@ export function createCoachApiHandler({
       };
     }
 
+    if(action==='export_blind_cards'){
+      const {key,cards}=blindCards(args.samples);
+      const recordId=randomUUID();
+      vault.saveEncryptedRecord({profileId,kind:'blind_key',recordId,payload:{key,ai:args.samples.map(x=>x.scores??{})}});
+      return {ok:true,recordId,cards,index:{recordId,order:Object.fromEntries(Object.entries(key).map(([code,x])=>[code,{sample:x.index+1,deck:x.rater==='a'?1:2}]))}};
+    }
+    if(action==='evaluate_blind_cards'){
+      const entry=vault.readEncryptedRecord({profileId,kind:'blind_key',recordId:args.recordId});
+      if(!entry) throw Error('blind_key_missing');
+      return {ok:true,comparison:scoreBlind(entry.key,args.decks,entry.ai)};
+    }
+    if(action==='review_training_pair'){
+      const id=String(args.pairId||'');
+      const pair=reviewPairs.get(id);
+      if(!pair||pair.profileId!==profileId||pair.busy)return {ok:false,reason:'pair_expired'};
+      if(args.cloudAiAuthorized!==true||args.recordingConsent!==true)return {ok:false,reason:'missing_cloud_consent'};
+      pair.busy=true;
+      try{
+        const result=await reviewPractice({vault,profileId,guard:budgetGuard,provider:orchestrator?.audioProvider,
+          recordingConsent:true,cloudAiAuthorized:true,pair,scenario:args.scenario});
+        if(result.ok||result.chargedUsd!=null)reviewPairs.delete(id);
+        return result;
+      }finally{pair.busy=false;}
+    }
     if (action === 'analyze_ab_practice') {
       const targetPath = args.wavPath ? String(args.wavPath) : trainingRecordingByProfile.get(profileId);
       if (!targetPath || !fs.existsSync(targetPath)) {
@@ -1111,17 +1171,34 @@ export function createCoachApiHandler({
       if (wantedId) {
         try { baseRec = vault.readEncryptedRecord({ profileId, kind: 'reports', recordId: wantedId }); } catch {}
       }
-      const baselineMetrics = baseRec?.report?.voiceCoach?.objectiveMeasurements || {};
-      const comparison = compareVoiceAcoustics(baselineMetrics, practiceMetrics);
+      const selected=baseRec?.report?.lesson?.moments?.find(m=>m.turnId===args.turnId);
+      const practice=practiceMetricsFor(practiceVad,args);
+      const pairKey=JSON.stringify([profileId,wantedId,args.turnId||null]);
+      const capture=!args.wavPath&&trainingRecordingByProfile.get(profileId)===targetPath
+        ? {path:targetPath,hash:crypto.createHash('sha256').update(Buffer.from(pcmObj.samples.buffer)).digest('hex')}:null;
+      if(args.newPair===true)practicePairs.delete(pairKey);
+      if(args.newPair===true && practice.status==='measured' && practice.durationSec>=20 && practice.durationSec<=40)
+        practicePairs.set(pairKey,{take:practice,path:targetPath,capture});
+      const saved=args.usePracticeA===true || args.newPair===true ? practicePairs.get(pairKey) : null;
+      const baselineMetrics=saved?.take ?? (args.usePracticeA||args.newPair?null:selected?.metrics) ?? null;
+      const matched=compareTakes(baselineMetrics,practice,{sameContent:args.sameContent===true && saved?.path!==targetPath,sameSetup:args.sameSetup});
+      let pairId=null;
+      for(const [id,p] of reviewPairs)if(p.expires<Date.now()||p.profileId===profileId)reviewPairs.delete(id);
+      if(matched.status==='comparable'&&saved?.capture&&capture&&capture.hash!==saved.capture.hash){
+        pairId=randomUUID();
+        reviewPairs.set(pairId,{a:saved.capture,b:capture,profileId,expires:Date.now()+15*60000});
+      }
+      const comparison={deltas:{},improvements:[],watchouts:[]};
+      if(matched.status==='comparable') comparison.deltas=Object.fromEntries(matched.rows.map(x=>[x.key+'Delta',x.delta]));
 
       return {
         ok: true,
-        practiceWavPath: targetPath,
+        practiceWavPath: targetPath,pairId,
         practiceDurationSec: Number((practiceVad.durationMs / 1000).toFixed(1)),
         baselineRecordId: wantedId,
         comparisonWarning: 'Warunki i źródła nagrania bazowego oraz próby nie są potwierdzone. Różnice mogą wynikać ze sprzętu lub otoczenia, a nie zmiany głosu.',
-        baseline: baselineMetrics,
-        practice: practiceMetrics,
+        baseline: baselineMetrics, matched, savedA:args.newPair===true && saved?.path===targetPath,
+        practice: practice.status==='measured'?{...practice,pitchMeanHz:practiceMetrics.pitchMeanHz,contour:practiceMetrics.contour}:practice,
         comparison
       };
     }
@@ -1137,6 +1214,7 @@ export function createCoachApiHandler({
         recordingConsent: Boolean(args.recordingConsent),
         cloudAiAuthorized: Boolean(args.cloudAiAuthorized),
         audioFilePath: args.filePath ? String(args.filePath) : null,
+        deepReview:args.deepReview===true,wordTimes:args.wordTimes,azureConsent:args.azureConsent===true,
         transcriptText: String(args.transcriptText || ''),
         userSpeaker: String(args.userSpeaker || 'Iwo'),
         language: args.language === 'en' ? 'en' : 'pl',
@@ -1213,10 +1291,11 @@ export function createCoachApiHandler({
       if (!speakerExists) return { ok: false, reason: 'speaker_selection_invalid' };
       const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ff-coach-ui-run-'));
       let audioFilePath = null;
-      let slicedDurationMin = null;
+      let slicedDurationMin = null, sourceDurationMs = detail.durationSeconds * 1000 || null;
       let spanMappings = null;
       let audioFallbackReason = null;
       const requestedMode = String(args.mode || 'auto');
+      if(requestedMode==='audio_required'&&!orchestrator.audioProvider)throw Error('openai_api_key_required');
 
       try {
         if (args.driveFileId && requestedMode !== 'text_only') {
@@ -1241,6 +1320,7 @@ export function createCoachApiHandler({
             });
             audioFilePath = sliced.outWavPath;
             slicedDurationMin = Number((sliced.slicedDurationMs / 60_000).toFixed(2));
+            sourceDurationMs = sliced.sourceDurationMs || sourceDurationMs;
             spanMappings = sliced.spanMappings || null;
           } catch (audioErr) {
             const msg = String(audioErr?.message || '');
@@ -1260,6 +1340,7 @@ export function createCoachApiHandler({
           }
         }
 
+        if(requestedMode==='audio_required'&&!audioFilePath)throw Error('audio_required');
         const result = await orchestrator.runPipeline({
           meetingId: detail.id,
           title: detail.title || detail.id,
@@ -1268,7 +1349,9 @@ export function createCoachApiHandler({
           cloudAiAuthorized: Boolean(args.cloudAiAuthorized),
           audioFilePath,
           spanMappings,
-          transcriptText: detail.transcriptText,
+          sourceDurationMs, transcriptText: detail.transcriptText,
+          deepReview:args.deepReview===true,wordTimes:args.wordTimes,azureConsent:args.azureConsent===true,
+          sourceIntervals:detail.sentences.map(s=>({startMs:Math.round(s.start_time*1000),endMs:Math.round(s.end_time*1000),speaker:s.speaker_name})),
           userSpeaker: selectedSpeaker,
           language: args.language === 'en' ? 'en' : 'pl',
           mode: audioFilePath ? 'audio_plus_transcript' : 'text_only',
@@ -1306,7 +1389,7 @@ export function createCoachApiHandler({
       }
       const jobId = String(args.jobId || '').trim();
       if (!jobId) throw Error('batch_job_id_required');
-      const result = await orchestrator.pollBatchJob({ jobId });
+      const result = await orchestrator.pollBatchJob({ jobId, profileId });
       return { ok: true, result };
     }
 
@@ -1332,10 +1415,9 @@ export function createCoachApiHandler({
       if (!pcm?.samples?.length || !pcm.sampleRateHz) {
         return { ok: true, evaluation: { status: 'not_evaluated', checks: [], reason: 'recording_data_missing' } };
       }
-      const durationSec = pcm.samples.length / pcm.sampleRateHz;
-      // Pace and qualifying pauses need a trusted transcript/alignment and validated VAD.
-      // Do not infer either from a reference text or from unvalidated silence.
-      const evaluation = trainingPlanner.evaluateCard({ profileId, cardId, measurements: { durationSec } });
+      const analysis=computeVadAndAcoustics({pcm16Samples:pcm.samples,sampleRateHz:pcm.sampleRateHz});
+      const measurements=practiceMetricsFor(analysis,args);
+      const evaluation = trainingPlanner.evaluateCard({ profileId, cardId, measurements });
       return { ok: true, evaluation };
     }
 
@@ -1388,7 +1470,7 @@ export function createCoachApiHandler({
             ok: false,
             streamDeckAction: sdAction,
             reason: 'recording_already_active',
-            wavPath: activeCapture.wavPath,
+            wavPath: activeCapture.profileId===profileId?activeCapture.wavPath:null,
             routedView: 'training_center'
           };
         }
@@ -1424,10 +1506,15 @@ export function createCoachApiHandler({
             routedView: 'training_center'
           };
         }
-        const stopped = await activeCapture.stop();
-        const savedWav = stopped?.wavPath || activeCapture.wavPath;
-        const recordingProfile = activeCapture.profileId;
-        lastTrainingWavPath = savedWav;
+        const capture=activeCapture;
+        if(capture.profileId!==profileId)return {ok:false,reason:'other_profile_recording'};
+        capture.stopping??=capture.stop();
+        let stopped;
+        try {stopped=await capture.stopping;}catch(err){capture.stopping=null;throw err;}
+        if(capture!==activeCapture || capture.revoked)return {ok:false,reason:'recording_not_available'};
+        const savedWav = stopped?.wavPath || capture.wavPath;
+        const recordingProfile = capture.profileId;
+        reviewPairs.forEach((value,k)=>{if(value.profileId===recordingProfile)reviewPairs.delete(k);});
         if (savedWav && fs.existsSync(savedWav)) trainingRecordingByProfile.set(recordingProfile, savedWav);
         activeCapture = null;
         return {
@@ -1446,15 +1533,15 @@ export function createCoachApiHandler({
           ok: true,
           streamDeckAction: sdAction,
           routedView: 'dashboard',
-          topActions: latest?.report?.postMeetingSummary?.topActions || [],
-          nextDayDrill: latest?.report?.postMeetingSummary?.nextDayDrill || null
+          topActions: safeForDelivery(latest?.report)?.postMeetingSummary?.topActions || [],
+          nextDayDrill: safeForDelivery(latest?.report)?.postMeetingSummary?.nextDayDrill || null
         };
       }
       if (sdAction === 'analyze_last_utterance') {
         if (!orchestrator) {
           return { ok: false, streamDeckAction: sdAction, reason: 'orchestrator_not_attached' };
         }
-        const targetWav = args.audioFilePath || lastTrainingWavPath;
+        const targetWav = args.audioFilePath || trainingRecordingByProfile.get(profileId);
         if (!targetWav && !args.transcriptText) {
           return {
             ok: false,
@@ -1471,7 +1558,8 @@ export function createCoachApiHandler({
           cloudAiAuthorized: Boolean(args.cloudAiAuthorized),
           audioFilePath: targetWav || null,
           transcriptText: args.transcriptText || '',
-          userSpeaker: String(args.userSpeaker || 'Iwo'),
+          userSpeaker: args.userSpeaker ? String(args.userSpeaker) : null,
+          executionMode:args.executionMode==='batch'?'batch':'sync',
           mode: targetWav ? (args.mode || 'audio_plus_transcript') : (args.mode || 'text_only')
         });
         return { ok: runRes.status === 'completed', streamDeckAction: sdAction, routedView: 'voice_coach', result: runRes };
@@ -1555,7 +1643,7 @@ export function createCoachApiHandler({
         ...notionSync.prepareSyncPreview({
           profileId,
           meetingTitle: chosen.title || chosen.report.meetingId,
-          report: chosen.report,
+          report: safeForDelivery(chosen.report),
           target: args.target
         })
       };
@@ -1570,7 +1658,7 @@ export function createCoachApiHandler({
       const commitRes = await notionSync.commitConfirmedSummary({
         profileId,
         meetingTitle: chosen.title || chosen.report.meetingId,
-        report: chosen.report,
+        report: safeForDelivery(chosen.report),
         target: args.target,
         token: String(args.token || notionToken || ''),
         demo: args.demo !== undefined ? Boolean(args.demo) : !notionToken,
@@ -1670,7 +1758,7 @@ export function createCoachApiHandler({
       if (useCloud && !orchestrator) {
         return { ok: false, reason: 'orchestrator_not_attached' };
       }
-      const variants = useCloud ? ['transcript_only', 'hybrid'] : ['transcript_only', 'specialist_acoustics'];
+      const variants = useCloud ? ['transcript_only'] : ['transcript_only', 'specialist_acoustics'];
       const benchOut = await runCoachBenchmark({
         dataset,
         variants,
@@ -1693,8 +1781,8 @@ export function createCoachApiHandler({
             return {
               latencyMs: Date.now() - t0,
               usage: out?.usage || { input_tokens: sample.textTokens, output_tokens: 450 },
-              expertAgreementScore: draft.executiveCoach?.overallScore || 4.0,
-              citedQuotes: rw?.originalUtterance ? [rw.originalUtterance] : [sample.anchorQuote],
+              expertAgreementScore: null,
+              citedQuotes: rw?.originalUtterance ? [rw.originalUtterance] : [],
               containsMedicalDiagnosis: false
             };
           }
@@ -1718,13 +1806,13 @@ export function createCoachApiHandler({
           return {
             latencyMs: Math.max(2, Date.now() - t0),
             costUsd: 0,
-            expertAgreementScore: dsp ? 4.35 : 4.15,
+            expertAgreementScore: null,
             citedQuotes: [sample.anchorQuote],
             containsMedicalDiagnosis: false
           };
         }
       });
-      const calibratedZeroToHundredReady = Boolean(useCloud && args.cloudAiAuthorized && benchOut.recommendedVariant && dataset.length >= 20);
+      const calibratedZeroToHundredReady = false;
       const recordPayload = {
         mode: useCloud ? 'cloud_poc_20' : 'offline_dsp_20',
         datasetCount: dataset.length,

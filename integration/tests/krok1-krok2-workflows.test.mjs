@@ -162,7 +162,7 @@ test('Krok 1 + Krok 2 desktop-requests: multi-turn follow-up, external clipboard
   await desktop.followup('3'.repeat(32), { adHocInstruction: 'Dodaj ryzyka' });
   assert.ok(calls.at(-1).followUpContext.turns.length >= 3);
   assert.equal(captureCalls, 1);
-  assert.equal(verifyCalls, 2);
+  assert.equal(verifyCalls, 3, 'includes the first verification after capture');
 
   // 4. External clipboard text in preview mode + rerun without Fireflies verify
   await desktop.runExternalText('summarize', '4'.repeat(32), {
@@ -174,12 +174,12 @@ test('Krok 1 + Krok 2 desktop-requests: multi-turn follow-up, external clipboard
   assert.equal(extReady.externalSource, true);
   assert.equal(extReady.sourceKind, 'selection');
   assert.equal(captureCalls, 1);
-  assert.equal(verifyCalls, 2);
+  assert.equal(verifyCalls, 3, 'includes the first verification after capture');
 
   await desktop.rerun('ask-risk', '5'.repeat(32));
   const rerunExt = events.findLast(e => e.type === 'hint.ready');
   assert.equal(rerunExt.externalSource, true);
-  assert.equal(verifyCalls, 2);
+  assert.equal(verifyCalls, 3, 'includes the first verification after capture');
 
   // 5. Wrap-up uses accumulated Running Context from meetingMemory even after clipboard assist
   await desktop.runWrapUp('6'.repeat(32), {});

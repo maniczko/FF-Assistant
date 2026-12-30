@@ -42,7 +42,7 @@ test('FF-281: computeLoudnessLufs computes deterministic ITU-R BS.1770 LUFS, pea
 
 test('FF-283: shared COACH_VOICE_THRESHOLDS define consistent canonical bounds', () => {
   assert.equal(COACH_VOICE_THRESHOLDS.shortPauseMinMs, 300);
-  assert.equal(COACH_VOICE_THRESHOLDS.shortPauseMaxMs, 650);
+  assert.equal(COACH_VOICE_THRESHOLDS.shortPauseMaxMs, 599);
   assert.equal(COACH_VOICE_THRESHOLDS.endingFadeDropDb, 6);
   assert.equal(COACH_VOICE_THRESHOLDS.paceFastWpmBaseline, 170);
   assert.equal(COACH_VOICE_THRESHOLDS.paceSlowWpmBaseline, 105);

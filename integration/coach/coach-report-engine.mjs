@@ -13,6 +13,8 @@ import { analyzePolishOrthophony, NO_ACOUSTIC_DATA_LABEL } from './polish-orthop
 import { analyzeJournalistProsody } from './prosody-score.mjs';
 import { containsForcedRegisterAdvice, phonationMotorFixes } from './phonation-onset.mjs';
 
+import { safeForDelivery, timeline, attachEvidence, weakSignal } from './coach-evidence.mjs';
+import { auditCoachReportQuality } from './coach-quality-rubric-audit.mjs';
 export const COACH_SCHEMA_VERSION = '1.0';
 export const HOURLY_RATE_PLN = 140;
 
@@ -104,9 +106,8 @@ export const MEETING_PERFORMANCE_DIMENSIONS = Object.freeze([
 
 function clampRubricScore(v) {
   if (v === null || v === undefined) return null;
-  const n = Number(v);
-  if (!Number.isFinite(n)) return null;
-  return Number(Math.min(5, Math.max(1, n)).toFixed(2));
+  if (!Number.isFinite(v) || v<1 || v>5) return null;
+  return Math.round(v*2)/2;
 }
 
 function normalizeTextForMatch(str) {
@@ -149,7 +150,7 @@ function extractNoteMaxMs(noteText) {
 
 export function filterVoiceNotesByDuration(notes = [], durationMs = 0) {
   const list = Array.isArray(notes) ? notes : [];
-  const capMs = Number(durationMs) > 0 ? Number(durationMs) + 2000 : 0;
+  const capMs = Number(durationMs) > 0 ? Number(durationMs) : 0;
   const cleaned = [];
   for (const n of list) {
     const txt = assertCleanText(n, 'voice_note');
@@ -163,8 +164,8 @@ export function filterVoiceNotesByDuration(notes = [], durationMs = 0) {
   return cleaned;
 }
 
-const HEDGING_RE = /\b(?:chyba|moze|może|w sumie|troszke|troszkę|jakby|ewentualnie|tak naprawde|tak naprawdę|szczerze mowiac|szczerze mówiąc|maybe|actually|sort of|kind of|just|i think|basically|probably)\b/gi;
-const BLUF_MARKER_RE = /\b(?:rekomenduj|proponuj|decyzja|podsumowuj|kluczow|najwazniejsz|wniosek|recommend|propose|decision|bottom line|conclusion|we should|need to)\b/i;
+const HEDGING_RE = /\b(?:wydaje mi si[eę]|tak jakby|przepraszam,? [żz]e|chyba|moze|może|w sumie|troszke|troszkę|jakby|ewentualnie|tak naprawde|tak naprawdę|szczerze mowiac|szczerze mówiąc|maybe|actually|sort of|kind of|just|i think|basically|probably)\b/gi;
+const BLUF_MARKER_RE = /\b(?:rekomenduj[ęe]|proponuj[ęe]|decyzja|podsumowuj|kluczow|najwazniejsz|wniosek|recommend|propose|decision|bottom line|conclusion|we should|need to)\b/i;
 
 export function computeRhetoricMetrics({ transcriptText = '', userSpeaker = 'Iwo', durationMs = 0 } = {}) {
   const turns = extractSpeakerTurnSpans(transcriptText);
@@ -182,7 +183,7 @@ export function computeRhetoricMetrics({ transcriptText = '', userSpeaker = 'Iwo
   const isUserTurn = t => {
     const spk = String(t.speaker || '').trim().toLowerCase();
     if (!wanted) return true;
-    return spk === wanted || spk.includes(wanted) || wanted.includes(spk);
+    return spk === wanted && !t.ambiguous;
   };
   let totalWords = 0;
   let userWords = 0;
@@ -215,14 +216,10 @@ export function computeRhetoricMetrics({ transcriptText = '', userSpeaker = 'Iwo
     }
     if (turnSec > longestMonologueSec) longestMonologueSec = turnSec;
 
-    if (wCount >= 18) {
-      const mBluf = BLUF_MARKER_RE.exec(t.text || '');
-      if (mBluf) {
-        const prefixWords = String(t.text || '').slice(0, mBluf.index).trim().split(/\s+/).filter(Boolean).length;
-        blufLatenciesSec.push(Math.max(1, Math.round((prefixWords / 140) * 60)));
-      } else {
-        blufLatenciesSec.push(Math.max(4, Math.min(45, turnSec)));
-      }
+    const marker = BLUF_MARKER_RE.exec(t.text || '');
+    if (marker && wCount && t.startMs != null && nextTurn?.startMs > t.startMs) {
+      const prefix = t.text.slice(0, marker.index).trim().split(/\s+/).filter(Boolean).length;
+      blufLatenciesSec.push(Math.round(turnSec * prefix / wCount));
     }
   }
 
@@ -306,7 +303,7 @@ export function extractSpeakerTurnSpans(transcriptText) {
     let text = t.text || '';
     let startMs = Number.isFinite(t.timestampSeconds) ? Math.round(t.timestampSeconds * 1000) : null;
     // Also parse "Speaker 1 31:37: tekst" (Fireflies Pro format)
-    const mFf = /^(.+?)\s+(\d{1,2}:\d{2}(?::\d{2})?):\s*(.+)$/.exec(String(t.raw || ''));
+    const mFf = /^(.+?)\s+(\d{1,3}:\d{2}(?::\d{2})?):\s*(.+)$/.exec(String(t.raw || ''));
     if (mFf) {
       speaker = sanitizePlain(mFf[1], 40);
       const parts = mFf[2].split(':').map(n => Number.parseInt(n, 10));
@@ -314,7 +311,7 @@ export function extractSpeakerTurnSpans(transcriptText) {
       if (Number.isFinite(sec)) startMs = sec * 1000;
       text = sanitizePlain(mFf[3], 1000);
     }
-    return { speaker, startMs, text };
+    return { speaker, startMs, text, ambiguous: !mFf && Boolean(t.ambiguousSpeaker) };
   });
 }
 
@@ -326,7 +323,7 @@ function enrichEnglishItemTo8Fields(item, speakerTurns = []) {
     ? item.additionalExamples
     : (Array.isArray(item?.examples) ? item.examples : []);
   return {
-    timestampMs: matchingTurn?.startMs ?? item?.timestampMs ?? null,
+    turnId:item?.turnId, timestampMs: matchingTurn?.startMs ?? item?.timestampMs ?? null,
     originalUtterance: rawOrig,
     correctedVersion: corrected,
     professionalVersion: sanitizePlain(item?.professionalVersion || item?.professional || corrected, 400),
@@ -337,6 +334,7 @@ function enrichEnglishItemTo8Fields(item, speakerTurns = []) {
       ? extraExamples.slice(0, 3).map(x => sanitizePlain(x, 220))
       : [`Use: "${corrected}" in C-level updates.`],
     drillExercise: sanitizePlain(item?.drillExercise || item?.drill || `Say "${corrected}" out loud 3 times focusing on stress and concise ending.`, 260),
+    incompleteSource:!((item?.grammarRule||item?.rule) && (item?.errorExplanation||item?.explanation||item?.reason) && extraExamples.length && (item?.drillExercise||item?.drill)),
     asrSuspect: Boolean(item?.asrSuspect)
   };
 }
@@ -353,10 +351,11 @@ export function buildLocalCoachDraft({
   hasAudio = true,
   pronunciationProfile = null,
   previousReport = null,
+  sourceDurationMs = durationMs, speakerDurationMs = durationMs, windows = [],
   aiProvider = null
 } = {}) {
   const turns = extractSpeakerTurnSpans(transcriptText);
-  const rhetoricMetrics = computeRhetoricMetrics({ transcriptText, userSpeaker, durationMs });
+  const rhetoricMetrics = computeRhetoricMetrics({ transcriptText, userSpeaker, durationMs:sourceDurationMs });
   const englishLegacy = analyzeEnglishCommunication({
     transcriptText,
     userSpeaker,
@@ -409,7 +408,7 @@ export function buildLocalCoachDraft({
   const dimScores = Object.values(normalizedDims).map(d => d.score).filter(s => Number.isFinite(s));
   const fallbackExecScore = dimScores.length
     ? Number((dimScores.reduce((a, b) => a + b, 0) / dimScores.length).toFixed(2))
-    : 3.8;
+    : null;
 
   const execOverall = clampRubricScore(rawAiReport?.executiveCoach?.overallScore ?? fallbackExecScore);
   const rawHabit = rawAiReport?.executiveCoach?.dominantHabit || (rhetoricMetrics.hedgingCount >= 2
@@ -427,8 +426,8 @@ export function buildLocalCoachDraft({
       || (previousReport.postMeetingSummary?.topImprovements || [])[0]
       || 'Skrócenie wstępów BLUF';
     const prevScore = Number(previousReport.executiveCoach?.overallScore);
-    const diff = Number.isFinite(execOverall) && Number.isFinite(prevScore) ? execOverall - prevScore : 0;
-    const verdict = diff >= 0.25 ? 'Poprawa' : (diff <= -0.25 ? 'Regres' : 'Bez zmian');
+    const diff = previousReport .executiveCoach?.overallScore != null && Number.isFinite(execOverall) && Number.isFinite(prevScore) ? execOverall - prevScore : 0;
+    const verdict = execOverall==null || previousReport.executiveCoach?.overallScore==null ? 'Brak danych' : diff >= 0.25 ? 'Poprawa' : (diff <= -0.25 ? 'Regres' : 'Bez zmian');
     rawCont = {
       previousFocus: prevFocus,
       observedOnThisMeeting: `Porównanie z poprzednim raportem (${prevScore || 'n/a'} -> ${execOverall}/5 · wypełniacze: ${rhetoricMetrics.hedgingPer100Words}/100 słów).`,
@@ -436,11 +435,9 @@ export function buildLocalCoachDraft({
     };
   }
 
-  const maxTurnMs = turns.reduce((mx, t) => Math.max(mx, Number(t?.startMs || 0)), 0);
-  const effectiveMeetingDurationMs = Math.max(Number(durationMs) || 0, maxTurnMs > 0 ? maxTurnMs + 60_000 : 0);
-
+  const effectiveMeetingDurationMs = sourceDurationMs;
   const isSimulation = aiProvider === 'mock_offline' || Boolean(rawAiReport?.isSimulation);
-  const audioIsPoor = effectiveAudioMode && acousticMetrics?.qualityGrade === 'poor';
+  const audioIsPoor = effectiveAudioMode && weakSignal(acousticMetrics);
   const rawVoiceSubj = aiVoice?.subjectiveObservations || null;
   const voiceDiction = effectiveAudioMode && rawVoiceSubj?.dictionScore !== null && rawVoiceSubj?.dictionScore !== undefined
     ? clampRubricScore(rawVoiceSubj.dictionScore)
@@ -458,7 +455,8 @@ export function buildLocalCoachDraft({
     if (normFullTranscript && !normFullTranscript.includes(key)) continue;
     const matchedTurn = findMatchingTurnForQuote(orig, turns);
     verifiedPolishRewrites.push({
-      timestampMs: matchedTurn?.startMs ?? rw?.timestampMs ?? null,
+      turnId:rw?.turnId, timestampMs: matchedTurn?.startMs ?? rw?.timestampMs ?? null,
+      professionalVersion:rw?.professionalVersion?assertCleanText(rw.professionalVersion,'polish_professional'):null,
       originalUtterance: orig,
       conciseVersion: assertCleanText(rw?.conciseVersion || orig, 'polish_concise'),
       executiveVersion: assertCleanText(rw?.executiveVersion || rw?.conciseVersion || orig, 'polish_exec'),
@@ -467,19 +465,22 @@ export function buildLocalCoachDraft({
     });
   }
 
-  const durationMin = durationMs > 0 ? Math.round(durationMs / 60000) : 0;
-  let wasteMinutes = Number(rawAiReport?.meetingPerformanceCoach?.estimatedWasteMinutes ?? 0);
-  if (wasteMinutes === 0 && (durationMin >= 10 || rhetoricMetrics.hedgingPer100Words >= 2.5 || rhetoricMetrics.longestMonologueSec >= 75)) {
-    const estHedgeWaste = Math.floor(rhetoricMetrics.hedgingCount * 0.4);
-    const estMonoWaste = rhetoricMetrics.longestMonologueSec >= 90 ? 2 : (rhetoricMetrics.longestMonologueSec >= 60 ? 1 : 0);
-    const estOpenWaste = Math.min(4, (Array.isArray(rawAiReport?.meetingPerformanceCoach?.openDecisions) ? rawAiReport.meetingPerformanceCoach.openDecisions.length : 0) * 2);
-    wasteMinutes = Math.max(2, estHedgeWaste + estMonoWaste + estOpenWaste);
-  }
-  const blufLatencyAvgSec = Number.isFinite(Number(rawAiReport?.meetingPerformanceCoach?.blufLatencyAvgSec))
-    ? Number(rawAiReport.meetingPerformanceCoach.blufLatencyAvgSec)
-    : rhetoricMetrics.blufLatencyAvgSec;
 
-  const firstRewrite = Array.isArray(rawAiReport?.executiveCoach?.rewrites) ? rawAiReport.executiveCoach.rewrites[0] : null;
+  const waste = rawAiReport?.meetingPerformanceCoach?.estimatedWasteMinutes;
+  const ids=rawAiReport?.meetingPerformanceCoach?.wasteTurnIds;
+  const wasteWindows=Array.isArray(ids)?[...new Set(ids)].map(id=>windows.find(w=>w.turnId===id)):[];
+  const bounded=wasteWindows.length>0 && wasteWindows.every(w=>w && w.sourceStartMs>=0 && w.sourceEndMs<=sourceDurationMs &&
+    w.sourceEndMs>w.sourceStartMs && w.localEndMs-w.localStartMs===w.sourceEndMs-w.sourceStartMs);
+  const wasteEvidence=bounded?wasteWindows.map(w=>({turnId:w.turnId,startMs:w.sourceStartMs,endMs:w.sourceEndMs})).sort((a,b)=>a.startMs-b.startMs):[];
+  const valid=wasteEvidence.every((p,i)=>!i||p.startMs>=wasteEvidence[i-1].endMs);
+  const ceiling=valid?wasteEvidence.reduce((n,p)=>n+p.endMs-p.startMs,0)/60000:0;
+  const wasteMinutes=waste===0?0:effectiveAudioMode && Number.isFinite(waste) && waste>0 && waste<=ceiling?waste:null;
+  const thesisWindows=effectiveAudioMode && !audioIsPoor ? windows.filter(w=>w.timingSource!=='astra' && w.alignedWords?.length && w.metrics?.status==='measured')
+    .filter(w=>Number.isFinite(w.metrics.blufLatencySec)):[];
+  const matchedTheses=thesisWindows.map(w=>w.metrics.blufLatencySec);
+  const timingMethod=[...new Set(thesisWindows.map(w=>w.timingSource||'import'))].sort().join('+')||null;
+  const blufLatencyAvgSec=matchedTheses.length?Number((matchedTheses.reduce((s,n)=>s+n,0)/matchedTheses.length).toFixed(2)):null;
+  rhetoricMetrics.blufLatencyAvgSec=blufLatencyAvgSec;
   const rawDrillStr = assertCleanText(
     rawAiReport?.postMeetingSummary?.nextDayDrill || 'Przeformułuj rekomendację projektową do formatu BLUF w 30 sekund.',
     'next_day_drill'
@@ -493,13 +494,14 @@ export function buildLocalCoachDraft({
     ),
     targetDurationSec: Math.max(15, Math.min(180, Math.round(Number(rawSpec?.targetDurationSec || 35)))),
     referenceExcerpt: assertCleanText(
-      rawSpec?.referenceExcerpt || firstRewrite?.improvedExecutiveVersion || 'Rekomenduję wariant A od najbliższego poniedziałku. Kluczowy zysk to stabilność i oszczędność 2 godzin tygodniowo.',
+      '',
       'drill_ref'
     )
   };
 
   const draft = {
     schemaVersion: COACH_SCHEMA_VERSION,
+    sourceDurationMs:sourceDurationMs || null, speakerDurationMs:effectiveAudioMode ? speakerDurationMs || null : null,
     reportId: `rep-${stableFingerprint(`${meetingId}:${profileId}`).slice(0, 12)}`,
     generatedAtUtc: new Date().toISOString(),
     meetingId,
@@ -510,7 +512,7 @@ export function buildLocalCoachDraft({
     calibratedZeroToHundredReady: false,
     executiveCoach: {
       overallScore: execOverall,
-      summary: assertCleanText(rawAiReport?.executiveCoach?.summary || 'Komunikat czytelny; warto zaczynac rekomendacje od BLUF.', 'executive_summary'),
+      summary: assertCleanText(rawAiReport?.executiveCoach?.summary || 'Brak uzasadnionej oceny.', 'executive_summary'),
       frameworksUsed: rawAiReport?.executiveCoach?.recommendedFrameworks || ['BLUF', 'PREP'],
       dimensions: normalizedDims,
       dominantHabit: rawHabit
@@ -556,6 +558,8 @@ export function buildLocalCoachDraft({
             endingCadenceDropPct: acousticMetrics?.endingCadenceDropPct ?? null,
             endingFadeDbAvg: acousticMetrics?.endingFadeDbAvg ?? null,
             hesitationCount: acousticMetrics?.hesitationCount ?? null,
+            endingFadePct: acousticMetrics?.evaluatedEndings ? acousticMetrics.endingCadenceDropPct : null,
+            pauseCount600ms: acousticMetrics?.pauseCount600ms ?? null,
             rhetoricalCount: acousticMetrics?.rhetoricalCount ?? null,
             rhetoricalPauseRatioPct: acousticMetrics?.rhetoricalPauseRatioPct ?? null,
             syllableRateHz: acousticMetrics?.syllableRateHz ?? null,
@@ -585,17 +589,9 @@ export function buildLocalCoachDraft({
             timbreScore: audioIsPoor || rawVoiceSubj?.timbreScore === null || rawVoiceSubj?.timbreScore === undefined
               ? null
               : clampRubricScore(rawVoiceSubj.timbreScore),
-            timbreSummary: audioIsPoor
-              ? 'Jakość toru audio (SNR/kliping) jest niewystarczająca do rzetelnej oceny barwy i rezonansu — powtórz nagranie w cichszym otoczeniu.'
-              : (aiVoice?.subjectiveObservations?.timbreSummary || Number.isFinite(acousticMetrics?.warmthLowBandRatio))
-                ? assertCleanText(
-                  aiVoice?.subjectiveObservations?.timbreSummary ||
-                    (acousticMetrics.warmthLowBandRatio >= 1.1
-                      ? 'Barwa osadzona w niskim rejestrze piersiowym; zachowuj stabilny wydech przy puentach.'
-                      : 'Warto pogłębić rezonans piersiowy i zwolnić przed kluczową rekomendacją.'),
-                  'voice_timbre'
-                ) : null,
-            strengthToKeep: aiVoice?.subjectiveObservations?.strengthToKeep
+            timbreSummary: rawVoiceSubj?.timbreSummary ? assertCleanText(rawVoiceSubj.timbreSummary,'voice_timbre') : null,
+        strengthTimeMs: rawVoiceSubj?.strengthTimeMs ?? null,
+        strengthToKeep: aiVoice?.subjectiveObservations?.strengthToKeep
               ? assertCleanText(aiVoice.subjectiveObservations.strengthToKeep, 'voice_strength')
               : null,
             motorFixes: [
@@ -637,9 +633,9 @@ export function buildLocalCoachDraft({
     },
     polishCoach: {
       status: polishStatus,
-      overallScore: clampRubricScore(aiPolish?.overallScore ?? 3.9),
+      overallScore: clampRubricScore(aiPolish?.overallScore ?? null),
       dictionScore: voiceDiction,
-      clarityScore: clampRubricScore(aiPolish?.clarityScore ?? 3.9),
+      clarityScore: clampRubricScore(aiPolish?.clarityScore ?? null),
       corpSpeakCount: Number(aiPolish?.corpSpeakCount ?? 0),
       observations: Array.isArray(aiPolish?.observations)
         ? aiPolish.observations.slice(0, 8).map(o => assertCleanText(o, 'polish_obs'))
@@ -649,17 +645,18 @@ export function buildLocalCoachDraft({
       orthophony
     },
     meetingPerformanceCoach: {
-      overallScore: clampRubricScore(rawAiReport?.meetingPerformanceCoach?.overallScore ?? perfLegacy?.overallScore ?? 3.8),
+      overallScore: clampRubricScore(rawAiReport?.meetingPerformanceCoach?.overallScore ?? null),
       goalAchieved: rawAiReport?.meetingPerformanceCoach?.goalAchieved ?? null,
       ownersAssigned: rawAiReport?.meetingPerformanceCoach?.ownersAssigned ?? null,
       deadlinesSpecified: rawAiReport?.meetingPerformanceCoach?.deadlinesSpecified ?? null,
       openDecisions: Array.isArray(rawAiReport?.meetingPerformanceCoach?.openDecisions)
         ? rawAiReport.meetingPerformanceCoach.openDecisions.slice(0, 6).map(x => assertCleanText(x, 'open_decision'))
         : [],
-      estimatedWasteMinutes: wasteMinutes,
-      estimatedWasteCostPln: Number(((wasteMinutes / 60) * HOURLY_RATE_PLN).toFixed(2)),
+      estimatedWasteMinutes: wasteMinutes,wasteEvidence:wasteMinutes>0?wasteEvidence:[],
+      blufSource: blufLatencyAvgSec==null ? null : 'aligned_words',blufSamples:matchedTheses.length,timingMethod,
+      estimatedWasteCostPln: wasteMinutes==null ? null : Number(((wasteMinutes / 60) * HOURLY_RATE_PLN).toFixed(2)),
       blufLatencyAvgSec,
-      timeSavingTip: assertCleanText(
+      timeSavingTip: waste>0 && !wasteMinutes ? '' : assertCleanText(
         rawAiReport?.meetingPerformanceCoach?.timeSavingTip ||
           (wasteMinutes > 0
             ? `Możliwe skrócenie spotkania o ~${wasteMinutes} min dzięki otwarciu rekomendacją BLUF i zamianie dygresji na listę opcji.`
@@ -689,21 +686,24 @@ export function buildLocalCoachDraft({
   return validateAndNormalizeCoachReport(draft, {
     transcriptText,
     mode: draft.analysisMode,
-    durationMs
+    durationMs:sourceDurationMs, userSpeaker, raw:rawAiReport, windows
   });
 }
 
 export function validateAndNormalizeCoachReport(report, {
   transcriptText = '',
-  mode = 'audio_plus_transcript',
+  mode = report?.analysisMode || 'audio_plus_transcript',
   durationMs = 0,
-  calibratedZeroToHundredReady = false
+  calibratedZeroToHundredReady = false, userSpeaker = "", raw = report, windows = []
 } = {}) {
   if (!report || typeof report !== 'object') {
     throw Error('invalid_coach_report_object');
   }
 
   const normalized = structuredClone(report);
+  if (normalized.executiveCoach) normalized.executiveCoach.overallScore=clampRubricScore(normalized.executiveCoach.overallScore);
+  normalized.analysisMode=mode;
+  normalized.sourceDurationMs=durationMs || null;
   const fullTextLower = String(transcriptText || '').toLowerCase();
 
   // Enforce null gating on audio/voice metrics when analyzing text/PDF only
@@ -789,18 +789,9 @@ export function validateAndNormalizeCoachReport(report, {
       if (!preservesCriticalNumbers(orig, imp)) {
         continue; // Drop rewrite that altered numeric commitments/dates
       }
-      const matchedTurn = findMatchingTurnForQuote(orig, parsedTurns);
-      let ts = null;
-      if (matchedTurn && matchedTurn.startMs !== null && matchedTurn.startMs !== undefined) {
-        ts = Math.max(0, Math.round(Number(matchedTurn.startMs)));
-      } else if (rw.timestampMs !== undefined && rw.timestampMs !== null && Number.isFinite(Number(rw.timestampMs))) {
-        const rawTs = Math.max(0, Math.round(Number(rw.timestampMs)));
-        const maxTurnMs = parsedTurns.reduce((mx, t) => Math.max(mx, Number(t.startMs || 0)), 0);
-        const capMs = Math.max(durationMs > 0 ? durationMs : 0, maxTurnMs);
-        ts = capMs > 0 ? Math.min(capMs, rawTs) : rawTs;
-      }
       verified.push({
-        timestampMs: ts,
+        timestampMs: null, turnId:rw.turnId,
+        supportQuotes:Array.isArray(rw.supportQuotes)?rw.supportQuotes.slice(0,3).map(q=>assertCleanText(q,'support')):[],
         originalUtterance: orig,
         improvedExecutiveVersion: imp,
         directiveVersion: rw?.directiveVersion ? assertCleanText(rw.directiveVersion, 'rewrite_directive') : null,
@@ -825,5 +816,23 @@ export function validateAndNormalizeCoachReport(report, {
     throw Error('forbidden_prompt_or_secret_leak_in_report');
   }
 
-  return normalized;
+  const cleaned=safeForDelivery(normalized);
+  attachEvidence(cleaned,{turns:timeline(parsedTurns,userSpeaker,durationMs),durationMs,raw,windows});
+  const drill=cleaned.postMeetingSummary?.drillSpec;
+  if(drill) {
+    const lead=cleaned.lesson?.moments?.[0];
+    const rw=cleaned.executiveCoach?.rewrites?.find(x=>x.turnId===lead?.turnId);
+    drill.referenceExcerpt=rw?.delivery?.improvedExecutiveVersion || '';
+    drill.validationRules=[{metric:'durationSec',operator:'min',value:20},{metric:'durationSec',operator:'max',value:40}];
+    if(rw) {
+      drill.passCriteria='20–40 s, pauza co najmniej 600 ms. Sprawdź ręcznie sens, liczby i warunki.';
+      drill.validationRules.push({metric:'pauseCount600ms',operator:'min',value:1});
+      cleaned.postMeetingSummary.nextDayDrill='5 minut. Odsłuchaj lub przeczytaj oryginał (1 min). Powtórz wersję z pauzą (2 min). Nagraj odpowiedź (1 min). Porównaj i powtórz bez czytania (1 min).';
+    }
+    drill.targetDurationSec=Math.max(20,Math.min(40,drill.targetDurationSec||30));
+  }
+  const finalReport = safeForDelivery(cleaned);
+  if (FORBIDDEN_LEAK_RE.test(JSON.stringify(finalReport))) throw Error('forbidden_prompt_or_secret_leak_in_report');
+  finalReport.quality = auditCoachReportQuality(finalReport, { transcriptText, durationMs });
+  return finalReport;
 }

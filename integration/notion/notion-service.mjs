@@ -592,6 +592,10 @@ export function createNotionService({
     resolveContextForPrompt,
     searchManual,
     buildBrief,
+    projectNotes(client,project,options){
+      if(!pinnedClient||client!==pinnedClient||lastErrorCode||lastSyncIncomplete)return [];
+      return index.projectNotes(client,project,options);
+    },
     getIndexVersion: () => index.status().indexVersion,
     getPinRevision: () => pinRevision,
     clear

@@ -77,7 +77,7 @@ export function summarizeProfileProgress({
   const series = [];
   const englishErrorCounts = new Map();
   const topImprovementCounts = new Map();
-  let totalWasteMinutes = 0;
+  let totalWasteMinutes = null;
 
   const optionalNumber = value => {
     if (value == null || typeof value === 'boolean' || (typeof value === 'string' && !value.trim())) return null;
@@ -108,8 +108,9 @@ export function summarizeProfileProgress({
       const key = String(imp);
       topImprovementCounts.set(key, (topImprovementCounts.get(key) || 0) + 1);
     }
-    const wasteMin = Number(r.meetingPerformanceCoach?.estimatedWasteMinutes ?? 0);
-    totalWasteMinutes += wasteMin;
+    const candidate=optionalNumber(r.meetingPerformanceCoach?.estimatedWasteMinutes);
+    const wasteMin=candidate===0 || (candidate>0 && r.meetingPerformanceCoach?.wasteEvidence?.length)?candidate:null;
+    if(wasteMin!==null) totalWasteMinutes=(totalWasteMinutes??0)+wasteMin;
     const rhetPct = optionalNumber(r.voiceCoach?.objectiveMeasurements?.rhetoricalPauseRatioPct);
     series.push({
       reportId: r.reportId,
@@ -153,7 +154,7 @@ export function summarizeProfileProgress({
       .sort((a, b) => b[1] - a[1])
       .slice(0, 5)
       .map(([area, count]) => ({ area, count })),
-    estimatedTotalWasteCostPln: Number(((totalWasteMinutes / 60) * HOURLY_RATE_PLN).toFixed(2))
+    estimatedTotalWasteCostPln: totalWasteMinutes===null?null:Number(((totalWasteMinutes / 60) * HOURLY_RATE_PLN).toFixed(2))
   };
 }
 
@@ -187,7 +188,12 @@ export class TrainingPlanner {
     const deck = this._loadDeck(profileId);
     const added = [];
 
-    const candidateCards = [];
+    const candidateCards = (report?.memory?.open || []).slice(0,2).map(h=>({
+      category:'client_simulation',estimatedMinutes:5,prompt:h.text,referenceAnswer:report.postMeetingSummary?.drillSpec?.referenceExcerpt,
+      targetDurationSec:30,sourceReportId:report.reportId,passCriteria:'20–40 s. Porównaj zmianę na tej samej wypowiedzi.',
+      validationRules:[{metric:'durationSec',operator:'min',value:20},{metric:'durationSec',operator:'max',value:40},
+        h.id==='endings'?{metric:'fadePct',operator:'max',value:25}:h.id==='bluf'?{metric:'blufLatencySec',operator:'max',value:5}:{metric:'hedgingPer100Words',operator:'max',value:2}]
+    }));
     if (report?.postMeetingSummary?.nextDayDrill) {
       const ds = report.postMeetingSummary.drillSpec || {};
       candidateCards.push({
@@ -196,24 +202,24 @@ export class TrainingPlanner {
         prompt: report.postMeetingSummary.nextDayDrill,
         referenceAnswer: ds.referenceExcerpt || null,
         passCriteria: ds.passCriteria || 'Czas <= 35 s · tempo 130–155 WPM · min. 2 pauzy >= 600 ms.',
-        validationRules: ds.passCriteria ? null : [
+        validationRules: ds.validationRules ?? (ds.passCriteria ? null : [
           { metric: 'durationSec', operator: 'max', value: 35 },
           { metric: 'paceWpm', operator: 'min', value: 130 },
           { metric: 'paceWpm', operator: 'max', value: 155 },
           { metric: 'pauseCount600ms', operator: 'min', value: 2 }
-        ],
+        ]),
         targetDurationSec: Number(ds.targetDurationSec || 35),
         referenceExcerpt: ds.referenceExcerpt || null,
         sourceReportId: report.reportId
       });
     }
-    for (const item of (report?.englishCoach?.items || []).slice(0, 3)) {
+    for (const item of (report?.englishCoach?.items || []).filter(i=>!i.asrSuspect && !i.incompleteSource).slice(0, 3)) {
       candidateCards.push({
         category: 'english_grammar',
         estimatedMinutes: 4,
         prompt: item.drillExercise || `Rewrite to Executive English: "${item.originalUtterance}"`,
         referenceAnswer: item.executiveVersion || item.correctedVersion,
-        passCriteria: 'Wypowiedz bez błędu kolokacji i zatrzymaj głos w dół na ostatnim słowie.',
+        passCriteria: 'Wypowiedz bez błędu kolokacji i zachowaj naturalny ton i zaznacz sens zdania.',
         targetDurationSec: 25,
         referenceExcerpt: item.executiveVersion || item.correctedVersion,
         sourceReportId: report.reportId
@@ -247,7 +253,15 @@ export class TrainingPlanner {
       });
     }
 
-    for (const cand of candidateCards) {
+    const tomorrow=new Date(now);
+    tomorrow.setDate(tomorrow.getDate()+1);
+    tomorrow.setHours(0,0,0,0);
+    const priorities=(report?.focusPlan?.items||[]).slice(0,3).map(item=>({
+      category:'client_simulation',estimatedMinutes:5,prompt:[item.exercise,item.original].filter(Boolean).join(' · '),
+      referenceExcerpt:item.reference,passCriteria:item.criterion,targetDurationSec:30,
+      sourceReportId:report.reportId,priority:true,dueAtUtc:tomorrow.toISOString()
+    }));
+    for (const cand of [...priorities,...candidateCards]) {
       const fingerprint = crypto.createHash('sha256').update(`${cand.category}:${cand.prompt}`).digest('hex').slice(0, 12);
       if (deck.cards.some(c => c.fingerprint === fingerprint)) continue;
       const card = {
@@ -266,7 +280,8 @@ export class TrainingPlanner {
         intervalDays: 0,
         easeFactor: 2.5,
         createdAtUtc: now.toISOString(),
-        dueAtUtc: now.toISOString()
+        priority:cand.priority===true,
+        dueAtUtc: cand.dueAtUtc||now.toISOString()
       };
       deck.cards.push(card);
       added.push(card);
@@ -324,7 +339,7 @@ export class TrainingPlanner {
     const deck = this._loadDeck(profileId);
     const due = deck.cards
       .filter(c => (Date.parse(c.dueAtUtc || '') || 0) <= nowMs)
-      .sort((a, b) => Date.parse(a.dueAtUtc || '') - Date.parse(b.dueAtUtc || ''));
+      .sort((a, b) => Number(!!b.priority)-Number(!!a.priority)||Date.parse(a.dueAtUtc || '') - Date.parse(b.dueAtUtc || ''));
 
     const selected = [];
     let accumulatedMinutes = 0;

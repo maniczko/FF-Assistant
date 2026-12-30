@@ -216,3 +216,40 @@ test('FF-166/FF-168 ManualHintService mid-stream cancel suppresses late deltas a
  assert.equal(forwarded.length, 1);
  assert.equal(forwarded[0].delta, 'Pierwszy ');
 });
+
+test('long streamed risk answers continue past 480 and 600 before hint.ready', async () => {
+  const {createDeltaEmitter}=await import('../live/manual-hint-service.mjs');
+  const events=[];
+  const stream=createDeltaEmitter({emit:x=>events.push(x),commandId:'assess-risk',intervalMs:0});
+  const text='Ryzyko: '.repeat(350);
+  for(let i=0;i<text.length;i+=40)stream.push({jobId:'live',delta:text.slice(i,i+40)});
+  assert.equal(events.map(x=>x.delta).join(''),text);
+  assert.ok(events.every((x,i)=>x.seq===i+1&&!x.truncated));
+  stream.stop();
+});
+test('large bursts fit the Windows protocol and preserve emoji and ordering',async()=>{
+  const {createDeltaEmitter}=await import('../live/manual-hint-service.mjs');
+  const events=[];
+  const stream=createDeltaEmitter({emit:x=>events.push(x),commandId:'translate-fr'});
+  const text='a'.repeat(1999)+'🚀'+'b'.repeat(3999);
+  stream.push({jobId:'live',delta:text});
+  assert.equal(events.map(x=>x.delta).join(''),text);
+  assert.ok(events.every(x=>x.delta.length<=2000 && x.delta.isWellFormed()&&!x.truncated));
+  stream.stop();
+});
+
+test('A-48: 100 consecutive synthetic hints with cancellations and changing commands',async()=>{
+ let clock=1000000,calls=0;
+ const service=new ManualHintService({session:makeSession(),enabled:true,maxRequests:100,cooldownMs:0,now:()=>clock,generate:async()=>{calls++;return 'Dopytaj o termin.'}});
+ for(let i=0;i<100;i++){
+   clock+=120000;
+   const commandId=i%2?'ask-risk':'answer-short';
+   if(i%10===0){
+     const signal=AbortSignal.abort();
+     assert.equal((await service.request({commandId,signal})).ok,false);
+   }
+   const result=await service.request({commandId});
+   assert.ok(result.ok,String(result.code));
+   assert.equal(calls,i+1);
+ }
+});

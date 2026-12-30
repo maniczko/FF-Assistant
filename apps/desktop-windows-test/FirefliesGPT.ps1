@@ -5,7 +5,7 @@ param([switch]$AllowLive,[switch]$OpenAITest,[ValidateSet('','Demo','Live')][str
 $ErrorActionPreference='Stop'
 if ([Threading.Thread]::CurrentThread.ApartmentState -ne 'STA') { throw 'Uruchom program z parametrem -STA.' }
 # R1-10: system DPI awareness before the first window, or Windows stretches the UI (blurry text).
-. (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'scripts\DpiAwareness.ps1')
+. (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'scripts\DpiAwareness.ps1') -DesktopHost:([bool]$DesktopMode)
 [void](Enable-FfProcessDpiAwareness)
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -15,7 +15,7 @@ using System.Runtime.InteropServices;
 public static class FFGV4Clipboard { [DllImport("user32.dll")] public static extern uint GetClipboardSequenceNumber(); }
 '@
 }
-. (Join-Path $PSScriptRoot 'Commands.ps1')
+if (!(Test-Path 'Function:\Read-FirefliesCommands')) { . (Join-Path $PSScriptRoot 'Commands.ps1') }
 $configPath=Join-Path (Join-Path $env:LOCALAPPDATA 'FirefliesGPT-v4') 'commands.json'
 $mutexName='Local\FirefliesGPT-V4'
 if ($DesktopMode) {
@@ -68,6 +68,7 @@ if(!$created){
 $copyProcess=$null;$apiWorker=$null;$apiRunspace=$null;$apiAsync=$null;$copyBefore=0;$apiBefore=0
 try {
  [Windows.Forms.Application]::EnableVisualStyles()
+ if ($ExecutionContext.SessionState.PSVariable.GetValue('global:FfBootClock')) { $global:FfBootStages.native_ms = $global:FfBootClock.ElapsedMilliseconds }
  $commands=@(Read-FirefliesCommands $configPath | Where-Object {$_.Enabled})
  if($commands.Count -eq 0){throw 'Nie ma włączonych poleceń.'}
  $form=New-Object Windows.Forms.Form;$form.Text='Ff Assistant — podpowiedzi (wersja testowa)';$form.StartPosition='CenterScreen';$form.ClientSize=New-Object Drawing.Size(700,540);$form.MinimumSize=New-Object Drawing.Size(700,540);$form.BackColor=[Drawing.Color]::FromArgb(28,27,37);$form.ForeColor=[Drawing.Color]::White;$form.Font=New-Object Drawing.Font('Segoe UI',10);$form.KeyPreview=$true
@@ -88,6 +89,7 @@ try {
  # Own taskbar identity (brand icon) instead of powershell.exe; must precede the first shown window.
  if (Test-Path 'Function:\Set-FfProcessAppIdentity') { [void](Set-FfProcessAppIdentity) }
  if (Test-Path 'Function:\Set-FfFormBrandIcon') { Set-FfFormBrandIcon -Form $form }
+ if ($ExecutionContext.SessionState.PSVariable.GetValue('global:FfBootClock')) { $global:FfBootStages.scripts_ms = $global:FfBootClock.ElapsedMilliseconds }
  Register-FfLiveManualUi -Form $form -Status $status -Root (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) -AllowLive:$AllowLive -OpenAITest:$OpenAITest -DesktopMode $DesktopMode -DesktopPreview $editor
  # Test-only derived app: disable all legacy actions that touch Fireflies, the clipboard or OpenAI.
  $capture.Enabled=$false;$submit.Enabled=$false;$copyAgain.Enabled=$false;$settings.Enabled=$false;$mode.Enabled=$false
@@ -137,6 +139,7 @@ try {
  if (-not (Test-Path 'Function:\Register-FfLiveManualUi')) {
   $form.Add_Shown({$timer.Start()})
  }
+ if ($ExecutionContext.SessionState.PSVariable.GetValue('global:FfBootClock')) { $global:FfBootStages.controls_ms = $global:FfBootClock.ElapsedMilliseconds }
  [void][Windows.Forms.Application]::Run($form)
 } finally {
  if($timer){$timer.Stop();$timer.Dispose()}

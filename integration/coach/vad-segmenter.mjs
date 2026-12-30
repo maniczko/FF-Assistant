@@ -12,7 +12,7 @@ import { analyzePhonation } from './phonation-onset.mjs';
  */
 export const COACH_VOICE_THRESHOLDS = Object.freeze({
   shortPauseMinMs: 300,
-  shortPauseMaxMs: 650,
+  shortPauseMaxMs: 599,
   longPauseMinMs: 600,
   endingFadeDropDb: 6,
   paceFastWpmBaseline: 170,
@@ -76,7 +76,7 @@ export function computeLoudnessLufs(pcm16Samples, sampleRateHz = 16000) {
   let z1a = 0, z1b = 0, z2a = 0, z2b = 0;
   const blockSamples = Math.max(1, Math.round(sr * 0.4));
   const stepSamples = Math.max(1, Math.round(sr * 0.1));
-  const sqBuf = new Float64Array(len);
+  const prefix = new Float64Array(len+1);
 
   for (let i = 0; i < len; i += 1) {
     const raw = pcm16Samples[i];
@@ -91,12 +91,14 @@ export function computeLoudnessLufs(pcm16Samples, sampleRateHz = 16000) {
     const y2 = s2b0 * y1 + z2a;
     z2a = s2b1 * y1 - s2a1 * y2 + z2b;
     z2b = s2b2 * y1 - s2a2 * y2;
-    sqBuf[i] = y2 * y2;
+    prefix[i+1]=prefix[i]+y2*y2;
+    // Flush subnormal IIR tails in long silent sections, far below the LUFS floor.
+    if((i&127)===0 && raw===0 && Math.max(Math.abs(z1a),Math.abs(z1b),Math.abs(z2a),Math.abs(z2b))<1e-100) {
+      z1a=z1b=z2a=z2b=0;
+    }
   }
 
   const peakDbfs = peakAbs > 0 ? Number((20 * Math.log10(peakAbs / 32768)).toFixed(2)) : -96;
-  const prefix = new Float64Array(len + 1);
-  for (let i = 0; i < len; i += 1) prefix[i + 1] = prefix[i] + sqBuf[i];
   const meanSqRange = (a, b) => (b > a ? (prefix[b] - prefix[a]) / (b - a) : 0);
   const toLufs = ms => (ms > 1e-12 ? -0.691 + 10 * Math.log10(ms) : -96);
 
@@ -181,6 +183,7 @@ export function readWavPcm16FromFile(filePath, declaredSampleRateHz = 16000) {
     const body = offset + 8;
     const next = body + sz + (sz % 2);
     if (id === 'fmt ' && body + 16 <= buf.length) {
+      if(buf.readUInt16LE(body)!==1 || buf.readUInt16LE(body+14)!==16)return null;
       channels = Math.max(1, buf.readUInt16LE(body + 2));
       sampleRateHz = Math.max(8000, buf.readUInt32LE(body + 4));
     } else if (id === 'data') {
@@ -221,7 +224,7 @@ export function computeVadAndAcoustics({
   speechThresholdDb = -38,
   minSilencePauseMs = 300,
   hangoverMs = 120,
-  minPitchSnrDb = 10,
+  minPitchSnrDb = 10, cutPointsMs = [],
   adaptiveNoiseThreshold = false,
   adaptiveMarginDb = COACH_VOICE_THRESHOLDS.defaultAdaptiveMarginDb
 } = {}) {
@@ -349,6 +352,12 @@ export function computeVadAndAcoustics({
     pauseRangesMs.push({ startMs: silStart, endMs: totalMs, durationMs: totalMs - silStart });
   }
 
+  // A break between two concatenated speaker slices is not a rhetorical pause.
+  const cuts=[...cutPointsMs].sort((a,b)=>a-b);
+  for(let i=pauseRangesMs.length-1;i>=0;i--){
+    const p=pauseRangesMs[i];
+    if(p.startMs<=0 || p.endMs>=totalMs || cuts.some(c=>c>=p.startMs && c<=p.endMs)) pauseRangesMs.splice(i,1);
+  }
   const speechMs = segments.reduce((acc, s) => acc + s.durationMs, 0);
   const silenceMs = Math.max(0, totalMs - speechMs);
   const speechRatio = totalMs > 0 ? Number((speechMs / totalMs).toFixed(4)) : 0;
@@ -409,6 +418,9 @@ export function computeVadAndAcoustics({
   });
   const bandPowerSums = new Array(spectralBandsHz.length).fill(0);
   let spectralFrameCount = 0;
+  // Reuse frame buffers. PCM16 integer products and energy sums are exact in Float64.
+  const energyPrefix=new Float64Array(samplesPerFrame+1);
+  const corrByLag=new Float64Array(maxLag+1);
 
   for (let f = 0; f < totalFrames; f += 1) {
     if (!active[f]) continue;
@@ -418,6 +430,7 @@ export function computeVadAndAcoustics({
     for (let i = 0; i < samplesPerFrame; i += 1) {
       const s = pcm16Samples[start + i] / 32768;
       energy0 += s * s;
+      energyPrefix[i+1]=energyPrefix[i]+pcm16Samples[start+i]*pcm16Samples[start+i];
       if (i > 0) {
         const prev = pcm16Samples[start + i - 1];
         if ((prev >= 0 && pcm16Samples[start + i] < 0) || (prev < 0 && pcm16Samples[start + i] >= 0)) {
@@ -447,21 +460,19 @@ export function computeVadAndAcoustics({
     if (energy0 > 1e-4 && maxLag > minLag) {
       let bestLag = -1;
       let bestCorr = 0.35;
-      const corrByLag = new Float64Array(maxLag + 1);
       for (let lag = minLag; lag <= maxLag; lag += 1) {
         let dot = 0;
-        let e1 = 0;
-        let e2 = 0;
-        const winLen = samplesPerFrame - lag;
-        for (let k = 0; k < winLen; k += 1) {
-          const a = pcm16Samples[start + k] / 32768;
-          const b = pcm16Samples[start + k + lag] / 32768;
-          dot += a * b;
-          e1 += a * a;
-          e2 += b * b;
+        const winLen=samplesPerFrame-lag;
+        const e1=energyPrefix[winLen],e2=energyPrefix[samplesPerFrame]-energyPrefix[lag];
+        const end=start+winLen;
+        let k=start;
+        for(;k+3<end;k+=4) {
+          dot+=pcm16Samples[k]*pcm16Samples[k+lag]+pcm16Samples[k+1]*pcm16Samples[k+lag+1]
+             +pcm16Samples[k+2]*pcm16Samples[k+lag+2]+pcm16Samples[k+3]*pcm16Samples[k+lag+3];
         }
-        const denom = Math.sqrt(e1 * e2);
-        const normCorr = denom > 1e-9 ? dot / denom : 0;
+        for(;k<end;k++) dot+=pcm16Samples[k]*pcm16Samples[k+lag];
+        const denom=Math.sqrt(e1*e2);
+        const normCorr = denom > 1e-9*32768*32768 ? dot / denom : 0;
         corrByLag[lag] = normCorr;
         if (normCorr > bestCorr) {
           bestCorr = normCorr;
@@ -774,7 +785,7 @@ export function computeVadAndAcoustics({
       endingCadenceDropPct,
       endingFadeDbAvg,
       hesitationCount,
-      rhetoricalCount,
+      rhetoricalCount, pauseCount600ms:rhetoricalCount, evaluatedEndings,
       rhetoricalPauseRatioPct,
       syllableRateHz,
       syllableRateStdDev,
@@ -839,7 +850,7 @@ export function compareVoiceAcoustics(before = {}, after = {}) {
     if (deltas.endingFadeCountDelta < 0) {
       improvements.push(`Mniej opadających końcówek zdań (${deltas.endingFadeCountDelta}).`);
     } else if (Number(after?.endingFadeCount) > 0 && deltas.endingFadeCountDelta > 0) {
-      watchouts.push(`Przybyło cichnących końcówek zdań (+${deltas.endingFadeCountDelta}) — dopchnij wydechem ostatnie słowo.`);
+      watchouts.push(`Przybyło cichnących końcówek zdań (+${deltas.endingFadeCountDelta}) — porównaj czytelność ostatniego słowa po krótkiej pauzie.`);
     }
   }
   if (deltas.rhetoricalPauseRatioDelta !== null && deltas.rhetoricalPauseRatioDelta >= 10) {

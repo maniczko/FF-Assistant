@@ -51,6 +51,19 @@ const VIEW_LABELS = {
 let currentView = 'dashboard';
 let selectedRecordId = '';
 let sdSessionConsent = false;
+async function changeRecordingConsent(checked){
+  sdSessionConsent=checked;
+  if(checked)return;
+  const profileId=$('profileSelect').value;
+  pendingTrainingScenario=null;
+  abPracticeByRecord.clear();
+  try{
+    const out=await coachApi({action:'withdraw_training_consent',profileId});
+    if(!out.ok)throw Error();
+    showToast('Zgoda wycofana. Zatrzymano trening. Wcześniej zapisane pliki pozostają na dysku.');
+    if(profileId===$('profileSelect').value)void loadView(currentView);
+  }catch{showToast('Nie potwierdzono zatrzymania. Sprawdź wskaźnik nagrywania i kliknij Stop.');}
+}
 let sdSessionCloudAi = false;
 let voiceBenchmarkMode = 'clevel';
 let activeFrameworkFilter = 'ALL';
@@ -155,6 +168,7 @@ function buildPostMeetingQueueSection(data) {
 
 function launchAbTrainingFromReport(spec = {}) {
   pendingTrainingScenario = {
+    scenario:spec.scenario||'practice',turnId:spec.turnId||null,hasA:Boolean(spec.hasA),profileId:$("profileSelect").value,
     title: spec.title || 'Ćwiczenie A/B z raportu',
     prompt: spec.prompt || '',
     referenceExcerpt: spec.referenceExcerpt || '',
@@ -437,6 +451,7 @@ function buildAudioPlayerBar(data, body) {
 }
 
 function playAtSeconds(sec) {
+  clipCleanup?.();
   if (!activeAudioEl) {
     showToast('Lokalny plik MP3/WAV dla tego spotkania nie jest dostępny na dysku.');
     return;
@@ -469,6 +484,17 @@ async function addRewriteToSm2({ category = 'client_simulation', prompt, referen
 function formatCoachError(raw) {
   const code = String(raw || '').trim();
   const map = {
+    meeting_budget_exceeded:'Przekroczono limit kosztu spotkania. Sprawdź koszt dla Batch lub krótszego nagrania.',
+    audio_required:'Brak ścieżki audio. Wybierz spotkanie z nagraniem.',
+    audio_decode_required:'Nie udało się podzielić ścieżki. Wczytaj WAV PCM 16-bit.',
+    audio_duration_unknown:'Nie można ustalić długości nagrania.',
+    invalid_word_timing:'Sprawdź format JSON i kolejność czasów słów.',
+    no_matching_word_timing:'Czasy słów nie pasują do żadnej pełnej wypowiedzi wybranego mówcy.',
+    pair_expired:'Próby wygasły lub nagranie zmieniło się. Nagraj nową parę.',
+    pair_unconfirmed:'Model nie potwierdził porównywalności lub zabrakło przykładów z obu prób.',
+    practice_signal:'Zbyt słaba jakość jednej z prób. Nagraj ją ponownie.',
+    analysis_in_progress:'Takie nagranie już czeka na wynik.',
+    batch_incomplete_audio_batch:'Brakuje części odpowiedzi z kolejki. Nie zapisano niepełnego raportu.',
     ai_request_timeout: 'Przekroczono limit czasu odpowiedzi AI (długie nagranie lub duży transkrypt). Spróbuj trybu „Tylko tekst” lub ponów analizę.',
     gdrive_auth_required: 'Brak autoryzacji Google Drive OAuth do pobrania MP3. Połącz Google Drive w Settings albo użyj trybu „Tylko tekst”.',
     gdrive_unauthorized: 'Sesja Google Drive wygasła — połącz Google Drive ponownie w zakładce Settings.',
@@ -542,6 +568,10 @@ function renderWallet(wallet) {
   $('walletBalance').textContent = `$${Number(wallet.availableForCoachUsd ?? 0).toFixed(2)}`;
   const pausedTxt = wallet.pausedReason ? ` · PAUZA: ${wallet.pausedReason}` : '';
   $('walletReserve').textContent = `Rezerwa asystenta na żywo: $${Number(wallet.hardFloorReserveUsd ?? 2.5).toFixed(2)} · Łącznie: $${Number(wallet.availableTotalUsd ?? 0).toFixed(2)}${pausedTxt}`;
+  if (wallet.pricingDaysLeft <= 14 && wallet.pricingUntil) {
+    const when = wallet.pricingDaysLeft < 0 ? 'wygasł' : wallet.pricingDaysLeft === 0 ? 'wygasa dziś' : 'wygasa za '+wallet.pricingDaysLeft+' dni';
+    $('walletReserve').textContent += ' · Cennik '+when+' ('+wallet.pricingUntil+' UTC). Sprawdź stawki przed kolejną analizą.';
+  }
 }
 
 function buildReportPicker(data, body) {
@@ -596,6 +626,171 @@ function renderSimulationBanner(rep, body) {
   body.append(el('div', 'Tryb podglądu offline (bez płatnego AI OpenAI): oceny komunikacji mają charakter poglądowy, a pomiary głosu pochodzą wyłącznie z lokalnego pliku audio.', 'diag-box'));
 }
 
+let clipCleanup=null;
+function playLessonClip(moment,phrase,highlightMs=moment.startMs) {
+  const audio=activeAudioEl;
+  if(!audio) return;
+  clipCleanup?.();
+  const start=moment.startMs/1000;
+  let frame=0;
+  function clear(){
+    cancelAnimationFrame(frame);
+    audio.removeEventListener('loadedmetadata',begin);
+    audio.removeEventListener('pause',clear);
+    phrase.classList.remove('hearing');
+    for(const word of phrase.querySelectorAll('[data-word-start]'))word.classList.remove('hearing');
+    clipCleanup=null;
+  }
+  function update(){
+    if(audio!==activeAudioEl || !audio.isConnected || audio.currentTime>=start+15 || audio.currentTime<start-0.1) {
+      audio.pause(); clear(); return;
+    }
+    const words=phrase.querySelectorAll('[data-word-start]');
+    for(const word of words)word.classList.toggle('hearing',audio.currentTime*1000>=Number(word.dataset.wordStart)&&audio.currentTime*1000<Number(word.dataset.wordEnd));
+    phrase.classList.toggle('hearing',!words.length && audio.currentTime>=highlightMs/1000 && audio.currentTime<moment.endMs/1000);
+    frame=requestAnimationFrame(update);
+  }
+  function begin(){
+    if(start>=audio.duration) {clear();showToast('Ten fragment wykracza poza lokalny plik.');return;}
+    audio.currentTime=start;
+    audio.addEventListener('pause',clear);
+    audio.play().then(()=>{if(clipCleanup===clear)update();}).catch(()=>{clear();showToast('Nie można odtworzyć fragmentu.');});
+  }
+  clipCleanup=clear;
+  if(audio.readyState>=1) begin(); else audio.addEventListener('loadedmetadata',begin,{once:true});
+}
+function speechLine(text){
+  const line=el('div','','spoken-line');
+  for(const [i,t] of String(text||'').split('**').entries()) {
+    if(i%2) line.append(el('strong',t));
+    else for(const piece of t.split(/(\|)/)) line.append(piece==='|'?el('span',' | ','pause-cue'):document.createTextNode(piece));
+  }
+  return line;
+}
+function renderLesson(rep,data,body){
+  const lesson=rep.lesson;
+  const moments=lesson?.moments||[];
+  if(!moments.length) {
+    body.append(el('p','Brak zweryfikowanego fragmentu. Poniżej dostępne informacje i ćwiczenia.','diag-box'));
+    return false;
+  }
+  const panel=el('section','','lesson-panel');
+  panel.setAttribute('aria-label','Lekcja z nagrania');
+  const controls=el('div','','btn-row');
+  const focus=el('div','','lesson-focus');
+  focus.setAttribute('aria-live','polite');
+  function choose(m) {
+    clipCleanup?.();
+    activeAudioEl?.pause();
+    focus.replaceChildren();
+    for(const btn of controls.children)btn.setAttribute('aria-pressed',String(btn.dataset.id===m.turnId));
+    const rw=rep.executiveCoach.rewrites.find(x=>x.turnId===m.turnId);
+    if(!rw) return;
+    const time=fmtMs(m.startMs)||'00:00';
+    const title=rw.weaknessReason||rw.rationale||lesson.mechanism||'Sprawdź, kiedy pada główna myśl.';
+    focus.append(el('div','Hipoteza do sprawdzenia · '+time,'wallet-title'),el('h2',title));
+    if(lesson.strengthToKeep) focus.append(el('p','Zachowaj · '+lesson.strengthToKeep.text+' ['+fmtMs(lesson.strengthToKeep.timestampMs)+']','lesson-keep'));
+    if(m.context) focus.append(el('p','Przed odpowiedzią · '+m.context.text,'muted-text'));
+    const columns=el('div','','lesson-columns'), left=el('div'),right=el('div');
+    const original=el('p',rw.originalUtterance,'lesson-original');
+    if(m.wordTimes?.length){
+      original.replaceChildren();
+      for(const token of m.wordTimes){
+        const word=el('span',token.text);
+        word.dataset.wordStart=String(token.startMs);word.dataset.wordEnd=String(token.endMs);
+        original.append(word,document.createTextNode(' '));
+      }
+    }
+    left.append(el('div',m.wordTimes?.length?'Z transkrypcji · czasy słów':'Z transkrypcji · cała fraza','wallet-title'),original);
+    right.append(el('div','Do powiedzenia · | pauza, pogrubienie oznacza akcent','wallet-title'),
+      speechLine(rw.delivery?.improvedExecutiveVersion||rw.improvedExecutiveVersion));
+    columns.append(left,right); focus.append(columns);
+    if(m.reaction) focus.append(el('p','Następna wypowiedź ['+fmtMs(m.reaction.timestampMs)+'] · '+m.reaction.text,'muted-text'));
+    const actions=el('div','','btn-row');
+    const play=el('button',data.localAudioAvailable?'Odsłuchaj 15 s':'Brak lokalnego audio','btn-accent');
+    play.disabled=!data.localAudioAvailable;
+    const diag=m.wordDiagnostics;
+    if(diag){
+      const source=timingLabel(diag.source);
+      left.append(el('p',source+' · '+diag.count+' słów'+(diag.gapBeforeNumberMs!=null?
+        ' · '+(diag.quietGap?'Cisza':'Odstęp znaczników')+' przed „'+diag.number+'” · '+diag.gapBeforeNumberMs+' ms':''),'muted-text'));
+    }
+    play.onclick=()=>playLessonClip({...m,startMs:m.wordTimes?.[0]?.startMs??m.startMs},original);
+    const practice=el('button','Przećwicz teraz','btn-primary');
+    practice.onclick=()=>launchAbTrainingFromReport({...rep.postMeetingSummary?.drillSpec,
+      title:'Próba z '+time,prompt:rw.originalUtterance,recordId:data.activeRecordId,turnId:m.turnId,hasA:Boolean(m.metrics),
+      referenceExcerpt:rw.delivery?.improvedExecutiveVersion||rw.improvedExecutiveVersion});
+    actions.append(play,practice);
+    focus.append(actions);
+    const variants=el('details','','lesson-detail');
+    variants.append(el('summary','Warianty odpowiedzi · zarząd, spotkanie, prezentacja'));
+    const expanded=el('div','','form-stack');
+    for(const [label,body] of [['30 s · Zarząd',rw.improvedExecutiveVersion],['3 min · Spotkanie',rw.collaborativeVersion],['10 min · Prezentacja',rw.directiveVersion]]){
+      const section=el('div');section.append(el('strong',label),speechLine(body||rw.improvedExecutiveVersion));
+      if(!label.startsWith('30')){
+        for(const q of rw.supportQuotes||[])section.append(el('p',q,'quote-box'));
+        section.append(el('p',label.startsWith('3')?'Wyjaśnij skutek dla rozmówcy i poproś o decyzję.':'Przedstaw kontekst, ryzyko, rekomendację i maksymalnie trzy argumenty. Zakończ pytaniem o decyzję.','muted-text'));
+      }
+      expanded.append(section);
+    }
+    variants.append(expanded);focus.append(variants);
+    const tips=el('div','','lesson-tips');
+    const priorities=m===moments[0]?lesson.priorities:[{area:'structure',text:rw.rationale},{area:'voice',text:m.voice?.[0]?.text}];
+    for(const p of priorities.filter(x=>x.text).slice(0,3)){
+      const tip=el('div');
+      tip.append(el('strong',({structure:'Struktura',voice:'Głos',language:'Język'})[p.area]),el('div',p.text));
+      tips.append(tip);
+    }
+    focus.append(tips);
+    const values=[];
+    if(m.metrics?.paceWpm) values.push('Tempo tej wypowiedzi ≈ '+m.metrics.paceWpm+' słów/min');
+    if(m.metrics?.paceDelta!=null) values.push('Różnica względem własnego tempa '+m.metrics.paceDelta+' słów/min');
+    if(m.metrics?.pitchDeltaHz!=null) values.push('Różnica F0 względem własnej bazy '+m.metrics.pitchDeltaHz+' Hz');
+    if(m.metrics?.blufLatencySec!=null)values.push('Do rekomendacji '+m.metrics.blufLatencySec+' s');
+    if(m.metrics?.pauseCount600ms!=null)values.push('Pauzy ≥600 ms · '+m.metrics.pauseCount600ms);
+    if(m.metrics?.fadePct!=null)values.push('Cichnące końcówki · '+m.metrics.fadePct+'%');
+    if(values.length){
+      const details=el('details','','lesson-detail');
+      details.append(el('summary','Pomiary tej odpowiedzi'),el('p',values.join(' · '),'muted-text'));
+      focus.append(details);
+    }
+    if(rep.evidence?.notes && rep.evidence?.rewrites){
+      const fraction=x=>x.total?x.anchored+'/'+x.total+' ('+(100*x.anchored/x.total).toFixed(1)+'%)':'brak przykładów';
+      focus.append(el('p','Potwierdzony czas i mówca · uwagi '+fraction(rep.evidence.notes)+' · przeredagowania '+fraction(rep.evidence.rewrites),'muted-text'));
+    }
+    if(rep.voiceCoach?.audioQualityBlocked) focus.append(el('p',rep.voiceCoach.subjectiveObservations.timbreSummary,'diag-box'));
+    if(rep.quality?.goNoGo!=='GO') focus.append(el('p','Ocena niepełna. Zweryfikuj wniosek w źródle.','muted-text'));
+  }
+  for(const m of moments.slice(0,3)){
+    const b=el('button',fmtMs(m.startMs)||'00:00','mini-btn');
+    b.dataset.id=m.turnId; b.onclick=()=>choose(m); controls.append(b);
+  }
+  panel.append(controls,focus);
+  choose(moments[0]);
+  for(const t of rep.memory?.trends||[]) if(t.n) {
+    const label=({hedging:'Zmiękczenia na 100 słów',endings:'Zanikające końcówki (%)',bluf:'Czas do tezy (s)'})[t.id];
+    panel.append(el('p',label+' · mediana z '+t.n+' spotkań '+t.before+' → '+t.now+' ('+(t.delta>0?'+':'')+t.delta+')','muted-text'));
+  }
+  body.append(panel);
+  return true;
+}
+
+function renderTakeResult(container,res){
+  const match=res.matched;
+  if(!match) return;
+  container.append(el('p',match.reason,match.status==='comparable'?'tip-box':'diag-box'));
+  const table=el('table','','data-table'),head=el('tr');
+  for(const k of ['Miara','A','B','Zmiana']) head.append(el('th',k));
+  table.append(head);
+  const names={paceWpm:'Słowa/min',syllableRateHz:'Sylaby/s',pauseCount600ms:'Pauzy ≥600 ms',fadePct:'Cichnące końcówki (%)',onset:'Początek frazy',hnrDb:'HNR (dB)',blufLatencySec:'Czas do tezy (s)',hedgingPer100Words:'Zmiękczenia na 100 słów'};
+  for(const x of match.rows){
+    const tr=el('tr');
+    for(const value of [names[x.key],x.a,x.b,x.delta]) tr.append(el('td',value==null?'—':String(value)));
+    table.append(tr);
+  }
+  container.append(table,el('p','— oznacza brak pomiaru lub nieporównywalne próby. Bez tekstu B brak WPM, bez wyrównania słów brak czasu do tezy.','muted-text'));
+}
+
 function renderDashboard(data, body) {
   const queueCard = buildPostMeetingQueueSection(data);
   if (queueCard) body.append(queueCard);
@@ -623,7 +818,15 @@ function renderDashboard(data, body) {
   renderSimulationBanner(rep, body);
   buildAudioPlayerBar(data, body);
 
-  const curExec = Number(rep.executiveCoach?.overallScore);
+  const detailed=renderLesson(rep,data,body);
+  renderFocusPlan(rep,data,body);
+  if(detailed){
+    const lower=el('details','','lesson-detail');
+    lower.append(el('summary','Wszystkie wskaźniki i ćwiczenia'));
+    body.append(lower);
+    body=lower;
+  }
+  const curExec = rep.executiveCoach?.overallScore;
   const prevExec = data.previousReportMeta?.executiveScore !== null && data.previousReportMeta?.executiveScore !== undefined
     ? Number(data.previousReportMeta.executiveScore)
     : null;
@@ -683,7 +886,7 @@ function renderDashboard(data, body) {
   k4.append(
     el('div', 'Skuteczność i trening', 'wallet-title'),
     el('div', `${perf.overallScore ?? '?'} / 5 · ${data.duePlan?.dueTotalCount ?? 0} ćwiczeń`, 'kpi-value'),
-    el('div', `Straty czasu: ${perf.estimatedWasteCostPln ?? 0} PLN (140 PLN/h)`, 'muted-text')
+    el('div', `Szacowany potencjał skrócenia · ${perf.estimatedWasteCostPln ?? '—'} PLN (140 PLN/h)`, 'muted-text')
   );
   kpis.append(k4);
   body.append(kpis);
@@ -920,22 +1123,24 @@ function renderMeetingReview(data, body) {
     gatesGrid.append(gc);
   }
   const wasteCard = el('div', '', 'gate-card');
-  const wasteMin = Number(perf.estimatedWasteMinutes ?? 0);
+  const wasteMin = perf.estimatedWasteMinutes ?? '—';
   wasteCard.append(
-    el('div', `${wasteMin} min / ${perf.estimatedWasteCostPln ?? 0} PLN`, `gate-badge ${wasteMin > 0 ? 'gate-warn' : 'gate-ok'}`),
+    el('div', `${wasteMin} min / ${perf.estimatedWasteCostPln ?? '—'} PLN`, `gate-badge ${wasteMin > 0 ? 'gate-warn' : 'gate-ok'}`),
     el('div', 'Potencjał skrócenia (140 PLN/h)')
   );
   gatesGrid.append(wasteCard);
 
   body.append(cardSection(`4 bramki prowadzenia spotkania (ocena ${perf.overallScore ?? 'brak'}/5)`,
     gatesGrid,
+    el('p',perf.evidenceQuote?'Podstawa oceny · „'+perf.evidenceQuote+'”':'','muted-text'),
+    el('p',perf.wasteEvidence?.length?'Fragmenty do sprawdzenia · '+perf.wasteEvidence.map(x=>fmtMs(x.startMs)+'–'+fmtMs(x.endMs)).join(', ')+'. Podany czas to szacunek modelu.':'','muted-text'),
     el('p', perf.timeSavingTip ? `Rekomendacja oszczędności czasu: ${perf.timeSavingTip}` : (rep.executiveCoach?.summary || ''), 'muted-text')
   ));
 
   const rm = rep.executiveCoach?.rhetoricMetrics || {};
   const rmParts = [];
-  if (perf.blufLatencyAvgSec !== null && perf.blufLatencyAvgSec !== undefined) rmParts.push(`BLUF latency: śr. ${perf.blufLatencyAvgSec} s`);
-  if (rm.talkSharePct !== null && rm.talkSharePct !== undefined) rmParts.push(`Udział mowy (Talk/Listen): ${rm.talkSharePct}%`);
+  if (perf.blufLatencyAvgSec !== null && perf.blufLatencyAvgSec !== undefined) rmParts.push(`Czas do tezy · ${perf.blufLatencyAvgSec} s (${perf.blufSource==='aligned_words'?'wg czasów słów, prób '+perf.blufSamples:'szacunek'})`);
+  if (rm.talkSharePct !== null && rm.talkSharePct !== undefined) rmParts.push(`Udział w liczbie słów · ${rm.talkSharePct}%`);
   if (rm.hedgingPer100Words !== undefined) rmParts.push(`Zmiękczenia / 100 słów: ${rm.hedgingPer100Words}`);
   if (rm.openQuestionCount !== undefined) rmParts.push(`Pytania otwarte: ${rm.openQuestionCount}`);
   if (rm.longestMonologueSec) rmParts.push(`Najdłuższy monolog: ${rm.longestMonologueSec} s`);
@@ -996,14 +1201,241 @@ function buildBenchmarkRow({ title, value, unit, minOk, maxOk, maxScale }) {
   return row;
 }
 
+function reviewOptions(azureConfigured=false){
+  const panel=el('details','','lesson-detail');
+  const deep=el('input'); deep.type='checkbox';
+  const label=el('label','','form-inline');
+  label.append(deep,el('span','Pogłębiona analiza · do dwóch dodatkowych odsłuchów po 30 s i porównanie tempa przy obiekcjach'));
+  const words=el('input');words.type='file';words.accept='.json';words.setAttribute('aria-label','Czasy słów JSON');
+  panel.append(el('summary','Dodatkowy odsłuch i czasy słów'),label,
+    el('p','Dodatkowe odsłuchy są płatne. Sprawdź koszt przed wysłaniem.','muted-text'),
+    el('p','Opcjonalnie wczytaj czasy słów z oryginalnego nagrania (JSON, milisekundy). Przykładowy format'),
+    el('code','[{"text":"Proponuję","startMs":300,"endMs":850}]'),words);
+  const azure=el('input');azure.type='checkbox';azure.disabled=!azureConfigured;
+  const opt=el('label','','form-inline');
+  opt.append(azure,el('span','Zezwalam na wysłanie do Azure Speech do dwóch fragmentów wraz z tekstem (maks. 30 s każdy). Osobna opłata poza budżetem OpenAI.'));
+  panel.append(el('p','Dla wybranych wypowiedzi Astra może oszacować czas słów. To przybliżenie.','muted-text'),opt);
+  if(!azureConfigured)panel.append(el('p','Do niezależnej oceny wymowy potrzebne są AZURE_SPEECH_KEY i AZURE_SPEECH_REGION.','muted-text'));
+  return {panel,deep,azure,takeConsent(){const value=azure.checked&&!azure.disabled;azure.checked=false;return value;},async read(){
+    if(!words.files?.length)return null;
+    const f=words.files[0];
+    if(f.size>1500000)throw Error('invalid_word_timing');
+    try{
+      const data=JSON.parse(await f.text());
+      if(!Array.isArray(data)||!data.length)throw Error();
+      return data.map(({text,startMs,endMs})=>({text,startMs,endMs}));
+    }catch{throw Error('invalid_word_timing');}
+  }};
+}
+function timingLabel(source){
+  return ({import:'Czas z pliku słów',word_checked:'Czas z pliku słów',astra:'Czas oszacowany przez Astrę',
+    astra_estimate:'Czas oszacowany przez Astrę',azure:'Dopasowanie Azure',azure_checked:'Dopasowanie Azure',
+    turn_checked:'Czas AI w wypowiedzi'})[source]||'Czas AI bez transkrypcji';
+}
+
+function renderFocusPlan(rep,data,body){
+  const plan=rep.focusPlan;
+  if(!plan||!rep.audioCoverage?.confirmed||rep.isSimulation)return;
+  if(plan.followUp?.length){
+    const changes=el('div','','form-stack');
+    for(const f of plan.followUp){
+      const suffix=f.unit==='%'?' p.p.':' '+f.unit;
+      changes.append(el('p',f.label+' · '+f.before+f.unit+' → '+(f.now==null?'brak porównywalnego pomiaru':
+        f.now+f.unit+' ('+(f.change>0?'+':'')+f.change+suffix+')')));
+    }
+    changes.append(el('p','Poprzednia analiza z '+new Date(plan.followUp[0].previousDate).toLocaleDateString('pl-PL')+
+      ' · ten sam profil, język i tryb. Wynik AI dotyczy całej próbki.','muted-text'));
+    body.append(cardSection('Co zmieniło się od poprzedniej analizy',changes));
+  }
+  if(!plan.items?.length)return;
+  const stack=el('div','','form-stack');
+  for(const [index,item] of plan.items.entries()){
+    const card=el('div','','rewrite-card');
+    const lead=[Number.isFinite(item.startMs)?fmtMs(item.startMs):'',item.recurring?'Powraca w nagraniach':'',
+      item.repeated?'Dwa zgodne odsłuchy':''].filter(Boolean).join(' · ');
+    card.append(el('h3',(index+1)+'. '+item.title));
+    if(lead)card.append(el('div',lead,'wallet-title'));
+    if(item.observation)card.append(el('p',item.observation));
+    if(item.original)card.append(el('p','„'+item.original+'”','spoken-line'));
+    if(item.reference)card.append(speechLine(item.reference));
+    card.append(el('p',item.exercise),el('p','Sprawdź · '+item.criterion,'tip-box'));
+    if(Number.isFinite(item.value))card.append(el('p','Do porównania · '+item.label+' · '+item.value+item.unit,'muted-text'));
+    const practice=el('button','Przećwicz teraz · 5 min','mini-btn');
+    practice.onclick=()=>launchAbTrainingFromReport({title:item.title,recordId:data.activeRecordId,turnId:item.turnId,
+      hasA:!!rep.lesson?.moments?.some(m=>m.turnId===item.turnId&&m.metrics),targetDurationSec:30,
+      prompt:[item.exercise,item.original].filter(Boolean).join(' · '),referenceExcerpt:item.reference,passCriteria:item.criterion});
+    card.append(practice);stack.append(card);
+  }
+  body.append(cardSection('Plan na jutro · '+plan.items.length*5+' min',stack));
+}
+
+function renderIndependent(rep,body){
+  const review=rep.independentReview;
+  if(!review)return;
+  const stack=el('div','','form-stack');
+  const states={unavailable:'Brak wyniku. Sprawdź sygnał i połączenie z usługą.',not_configured:'Brak konfiguracji.',
+    mismatch:'Pominięto wynik z rozbieżnością tekstu lub czasu.',no_eligible_turn:'Brak odpowiedniego fragmentu mowy.',
+    matched:'Słowa z najniższym wynikiem w próbce. Odsłuchaj je przed wyciągnięciem wniosków.'};
+  stack.append(el('p',states[review.status]||'Brak wyniku.'));
+  for(const sample of review.samples||[]){
+    stack.append(el('div',fmtMs(sample.startMs)+' · '+sample.count+' słów','wallet-title'));
+    if(!sample.findings?.length)stack.append(el('p','Dopasowano czas słów. Brak ocen liczbowych.'));
+    for(const x of sample.findings||[]){
+      const phrase=el('strong',x.text+' · '+x.score+'/100');
+      const line=el('div','','rewrite-card');
+      line.append(phrase);
+      if(x.phonemes?.length)line.append(el('p',x.phonemes.map(p=>(p.symbol?'/'+p.symbol+'/':'Głoska nr '+p.position)+' · '+p.score+'/100').join('   '),'muted-text'));
+      if(activeAudioEl){
+        const play=el('button','Posłuchaj · '+fmtMs(x.startMs),'mini-btn');
+        play.onclick=()=>playLessonClip({...x,startMs:Math.max(0,x.startMs-1400)},phrase,x.startMs);line.append(play);
+      }
+      stack.append(line);
+    }
+  }
+  body.append(cardSection('Wymowa · Azure Speech',stack));
+}
+
+function renderListeningReport(rep,body){
+  const c=rep?.audioCoverage;
+  if(!c)return;
+  const full=c.parts.filter(p=>p.kind==='overview');
+  const extra=c.parts.filter(p=>p.kind==='detail');
+  const status=c.confirmed?'API potwierdziło użycie audio dla wszystkich części':c.complete?
+    'Model zwrócił ocenę. Brak pełnego potwierdzenia zużycia audio w API.':'Niepełna ocena głosu. Sprawdź części nagrania.';
+  const detail=el('details','','lesson-detail');
+  detail.append(el('summary','Zakres odsłuchu · czas na ścieżce mówcy'));
+  const states={tokens:'potwierdzone tokeny audio',response_only:'odpowiedź bez licznika audio',not_evaluated:'brak oceny',no_audio:'zero tokenów audio'};
+  for(const p of c.parts)detail.append(el('p',(p.kind==='detail'?'Powtórka':'Fragment')+' · '+fmtMs(p.startMs)+'–'+fmtMs(p.endMs)+' · '+states[p.state]+(p.audioTokens>0?' ('+p.audioTokens+')':'')+' · '+(p.modelId||'brak modelu')));
+  body.append(cardSection('Zakres analizy nagrania',el('p',status,c.confirmed?'tip-box':'diag-box'),
+    el('p',full.length+' części · '+c.minutes.toFixed(1)+' min z wynikiem · '+extra.length+' dodatkowych odsłuchów'),detail));
+  renderIndependent(rep,body);
+  const review=rep.voiceReview;
+  if(!review)return;
+  const labels={logical_stress:'Akcent logiczny',ending_swallowing:'Końcówki słów',nasal_endings:'Samogłoski nosowe',
+    sibilant_series_merge:'Głoski syczące i szumiące',consonant_cluster_reduction:'Grupy spółgłosek',
+    vowel_reduction:'Samogłoski',lexical_stress:'Akcent wyrazowy',english_sound:'Wymowa angielska',
+    delivery_strength:'Mocna strona',pace_rush:'Przyspieszenie',ending_fade:'Cichnąca fraza',audible_breath:'Słyszalny wdech'};
+  for(const [title,rows] of [['Co warto zachować',review.keep],['Co przećwiczyć',review.practice]]){
+    if(!rows?.length)continue;
+    const box=el('div','','form-stack');
+    for(const x of rows){
+      const card=el('div','','rewrite-card');
+      const phrase=el('strong','„'+x.word+'”');
+      card.append(el('div',labels[x.kind]+' · '+fmtMs(x.startMs)+' · '+timingLabel(x.source),'muted-text'),phrase,el('p',x.note));
+      if(x.repeated)card.append(el('p',x.soundPair?'Hipoteza z dwóch odsłuchów · oczekiwane „'+x.soundPair.target+'”, słyszane „'+x.soundPair.heard+'”.':'Dwa zgodne odsłuchy tego samego fragmentu.','tip-box'));
+      for(const [label,v] of [['Korekta',x.correction],['Ćwiczenie',x.exercise],['Sprawdź',x.criterion]])if(v)card.append(el('p',label+' · '+v));
+      const play=el('button',activeAudioEl?'Posłuchaj w kontekście':'Brak lokalnego nagrania','mini-btn');
+      play.disabled=!activeAudioEl;
+      play.onclick=()=>playLessonClip({...x,startMs:Math.max(0,x.startMs-1800)},phrase,x.startMs);
+      card.append(play);box.append(card);
+    }
+    body.append(cardSection(title,box));
+  }
+  const p=review.pressure;
+  if(review.wordTimes?.length){
+    const counts=new Map();
+    for(const x of review.wordTimes)counts.set(x.source||'import',(counts.get(x.source||'import')||0)+x.count);
+    body.append(cardSection('Dopasowanie tekstu',...[...counts].map(([key,n])=>el('p',timingLabel(key)+' · '+n+' słów'))));
+  }
+  if(p) body.append(cardSection('Tempo po obiekcji',el('p','Po obiekcji klienta · '+p.challenge+' słów/min ('+p.n+' wypowiedzi). Pozostałe wypowiedzi · '+p.regular+' słów/min ('+p.other+').'),
+    el('p','Przykłady · '+p.examples.map(x=>fmtMs(x.startMs)).join(', ')+'. Obiekcje rozpoznano po słowach rozmówcy. To porównanie tempa, bez oceny emocji.','muted-text')));
+  if(p?.measures?.length){
+    const labels={pitchMeanHz:'Średnia wysokość głosu (Hz)',pitchDeltaHz:'Odchylenie od własnej bazy (Hz)',pauseCount600ms:'Pauzy ≥600 ms na odpowiedź',fadePct:'Cichnące końcówki (%)',blufLatencySec:'Czas do tezy (s)'};
+    body.append(cardSection('Po obiekcji a pozostałe odpowiedzi',...p.measures.map(x=>el('p',labels[x.key]+' · '+x.challenge+' (n='+x.n+') wobec '+x.regular+' (n='+x.other+')'))));
+  }
+  const h=rep.memory?.history90;
+  if(!h?.history?.length&&!h?.recurringKinds?.length&&!h?.sounds?.length&&!h?.checkpoints?.length&&!h?.profile?.n)return;
+  const hist=el('div','','form-stack');
+  const names={paceWpm:'Słów/min',fadePct:'Cichnące końcówki (%)',pressureWpm:'Słów/min po obiekcji',diction:'Dykcja',intonation:'Intonacja'};
+  if(h.profile?.n){
+    const labels={dictionScore:'Dykcja',intonationScore:'Intonacja',sentenceEndingsQualityScore:'Końcówki zdań',timbreScore:'Barwa głosu'};
+    const types={individual:'Rozmowy 1:1',status:'Spotkania statusowe',negotiation:'Negocjacje',steering:'Komitety sterujące',workshop:'Warsztaty',escalation:'Eskalacje'};
+    hist.append(el('strong','Twój profil głosowy · liczba spotkań: '+h.profile.n),
+      el('p','Mediany ocen AI w skali 1–5. Każda cecha wymaga co najmniej trzech ocen z różnych spotkań.','muted-text'));
+    const format=x=>x.value.toLocaleString('pl-PL')+'/5 (n = '+x.n+')';
+    if(!h.profile.scores.length)hist.append(el('p','Za mało ocen, aby wyznaczyć profil.'));
+    for(const x of h.profile.scores)hist.append(el('div',labels[x.key]+' · '+format(x)));
+    hist.append(el('strong','Porównanie typów spotkań'),el('p','Typ wynika z tytułu. Niejasne tytuły uwzględniamy tylko w profilu ogólnym.','muted-text'));
+    let compared=false;
+    for(const x of h.profile.scores){
+      const matches=h.groups.flatMap(g=>g.scores.filter(y=>y.key===x.key).map(y=>types[g.key]+' · '+format(y)));
+      if(matches.length<2)continue;
+      compared=true;
+      hist.append(el('strong',labels[x.key]),...matches.map(text=>el('div',text)));
+    }
+    if(!compared)hist.append(el('p','Potrzebujesz po trzy oceny tej samej cechy w dwóch typach spotkań.'));
+  }
+  if(h.sounds?.length){
+    hist.append(el('strong','Powtarzające się różnice w wymowie'));
+    for(const x of h.sounds)hist.append(el('p','„'+x.word+'” · oczekiwane „'+x.target+'”, słyszane „'+x.heard+'” · liczba spotkań z tą parą głosek: '+x.meetings));
+    hist.append(el('p','To hipotezy z dwóch odsłuchów każdego fragmentu. Odsłuchaj przykład i powtórz słowo w zdaniu.','muted-text'));
+  }
+  if(h.checkpoints?.length){
+    hist.append(el('strong','Zmiany względem wcześniejszych spotkań'),el('p','Porównanie z najbliższym dostępnym pomiarem. Różnice mogą wynikać także z tematu rozmowy.','muted-text'));
+    for(const point of h.checkpoints){
+      hist.append(el('strong','Około '+point.days+' dni temu · '+point.date));
+      for(const m of point.metrics)hist.append(el('div',names[m.key]+' · '+m.before+' → '+m.now+' ('+(m.change>0?'+':'')+m.change+(m.key==='fadePct'?' p.p.':'')+')'));
+    }
+  }
+  for(const m of h.history)hist.append(el('div',names[m.key]+' · mediana '+m.median+' z '+m.n+' spotkań → teraz '+m.now));
+  for(const r of h.recurringKinds)hist.append(el('p',labels[r.kind]+' · zauważono także na '+r.previousCount+' wcześniejszych spotkaniach.'));
+  body.append(cardSection('Ostatnie 90 dni · ten sam profil, język i tryb',hist));
+}
+
+const situations=[
+  ['negotiation','Negocjacje','Klient prosi o 20% rabatu przy tym samym zakresie. Zaproponuj warunek i ustal kolejny krok.'],
+  ['escalation','Eskalacja','Wdrożenie się opóźnia. Klient żąda gwarancji terminu. Podaj fakty, ryzyko i termin kolejnej informacji.'],
+  ['board','Zarząd','Masz 30 sekund na przedstawienie rekomendacji. Podaj ryzyko oraz decyzję, której potrzebujesz.'],
+  ['english','English · scope','Why should we pay for this change? Explain the impact and offer two options in English.']
+];
+function renderPairCoach(box,sc){
+  if(!sc.lastResult?.pairId)return;
+  if(sc.feedback){
+    const f=sc.feedback;
+    if(Number.isFinite(sc.chargedUsd))box.append(el('p','Rozliczono '+sc.chargedUsd.toFixed(4)+' USD.','muted-text'));
+    box.append(el('p','Porównanie AI · A '+fmtMs(f.aMs)+' / B '+fmtMs(f.bMs)+(sc.tokenProof?' · potwierdzone tokeny audio':' · brak potwierdzenia tokenów audio'),'muted-text'));
+    for(const [k,v] of [['Zachowaj',f.strength],['Różnica',f.change],['Ćwiczenie',f.exercise],['Kryterium',f.criterion]])box.append(el('p',k+' · '+v));
+    if(f.clientReply){
+      const next=el('button','Odpowiedz na kolejne pytanie','mini-btn');
+      next.onclick=()=>launchAbTrainingFromReport({title:sc.title,scenario:sc.scenario,prompt:f.clientReply,passCriteria:f.criterion});
+      box.append(el('p',f.clientReply,'quote-box'),next);
+    }
+    return;
+  }
+  const label=el('label','','form-inline'),consent=el('input');consent.type='checkbox';
+  label.append(consent,el('span','Zezwalam na jednorazowe wysłanie nagrań A i B do OpenAI. Koszt szacunkowy do 0,10 USD według konfiguracji.'));
+  const button=el('button','Porównaj oba nagrania w Astrze','mini-btn');button.disabled=true;
+  const note=el('p','','muted-text');
+  consent.onchange=()=>{button.disabled=!consent.checked;};
+  button.onclick=async()=>{
+    if(!consent.checked||sc!==pendingTrainingScenario||sc.profileId!==$('profileSelect').value)return;
+    button.disabled=consent.disabled=true;
+    note.textContent='Trwa porównanie obu prób…';
+    try{
+      const out=await coachApi({action:'review_training_pair',profileId:sc.profileId,pairId:sc.lastResult.pairId,
+        recordingConsent:true,cloudAiAuthorized:true,scenario:sc.scenario});
+      if(sc!==pendingTrainingScenario||sc.profileId!==$('profileSelect').value)return;
+      if(!out.ok){note.textContent=formatCoachError(out.reason)+(out.chargedUsd!=null?' Rozliczono '+out.chargedUsd.toFixed(4)+' USD.':'');return;}
+      sc.feedback=out.feedback;sc.chargedUsd=out.chargedUsd;sc.tokenProof=out.confirmed;void loadView('training_center');
+    }catch(e){note.textContent=formatCoachError(e.message);}
+    finally{consent.checked=false;consent.disabled=false;}
+  };
+  box.append(label,button,note);
+}
+
 function renderVoiceCoach(data, body) {
   const vc = data.latestReport?.voiceCoach;
+  if(vc?.status==='evaluated'&&!vc.audioQualityBlocked)buildAudioPlayerBar(data,body);
+  renderListeningReport(data.latestReport,body);
+  if(vc?.audioQualityBlocked) {
+    body.append(cardSection('Sprawdź mikrofon',el('p',vc.subjectiveObservations.timbreSummary,'diag-box')));
+    return;
+  }
   if (!vc || vc.status !== 'evaluated') {
     body.append(cardSection('Voice Coach niedostępny', el('p', `Powód: ${vc?.unavailableReason || 'brak toru audio (tryb tekstowy/PDF)'}. System nie generuje ocen akustycznych bez audio.`, 'muted-text')));
     return;
   }
   renderSimulationBanner(data.latestReport, body);
-  buildAudioPlayerBar(data, body);
   const obj = vc.objectiveMeasurements || {};
   const subj = vc.subjectiveObservations || {};
   const preset = VOICE_PRESETS[voiceBenchmarkMode] || VOICE_PRESETS.clevel;
@@ -1079,7 +1511,7 @@ function renderVoiceCoach(data, body) {
     el('span', obj.rhetoricalPauseRatioPct !== null && obj.rhetoricalPauseRatioPct !== undefined ? `Retoryczne: ${obj.rhetoricalPauseRatioPct}%` : 'Brak PCM', `gate-badge ${pauseBadgeCls}`),
     el('div', 'Długość pauz w nagraniu', 'wallet-title'),
     el('p', obj.hesitationCount !== null && obj.hesitationCount !== undefined
-      ? `Długie (>650 ms): ${obj.rhetoricalCount ?? 0} · Krótkie (300–650 ms): ${obj.hesitationCount ?? 0}. Długość pauzy nie rozpoznaje „yyy” ani intencji.`
+      ? `Długie (≥600 ms): ${obj.rhetoricalCount ?? 0} · Krótkie (300–599 ms): ${obj.hesitationCount ?? 0}. Długość pauzy nie rozpoznaje „yyy” ani intencji.`
       : 'Wymaga pełnego toru PCM.', 'muted-text')
   );
   phraseGrid.append(pauseCard);
@@ -1128,20 +1560,20 @@ function renderVoiceCoach(data, body) {
   const abConsentChk = el('input');
   abConsentChk.type = 'checkbox';
   abConsentChk.checked = sdSessionConsent;
-  abConsentChk.onchange = () => { sdSessionConsent = abConsentChk.checked; };
+  abConsentChk.onchange = () => changeRecordingConsent(abConsentChk.checked);
   const abConsentLbl = el('label', '', 'form-inline');
   abConsentLbl.append(abConsentChk, el('span', 'Zgoda na lokalne nagranie mikrofonem WASAPI (16 kHz WAV, $0.00, bez wysyłki do chmury)'));
 
   const abStatus = el('p', recSt.recording
     ? 'Nagrywanie próby B w toku… Wypowiedz poprawioną kwestię i kliknij Stop.'
-    : (recSt.lastTrainingWavPath ? `Ostatnie nagranie treningowe gotowe do porównania A/B.` : 'Nagraj krótką poprawkę (15–45 s) według ćwiczenia poniżej i porównaj parametry przed/po.'), 'muted-text');
+    : (recSt.lastTrainingWavPath ? `Ostatnie nagranie treningowe gotowe do porównania A/B.` : 'Nagraj krótką poprawkę (20–40 s) według ćwiczenia poniżej i porównaj parametry przed/po.'), 'muted-text');
 
   const abBtns = el('div', '', 'btn-row');
   const startB = el('button', recSt.recording ? 'Nagrywanie aktywne…' : '1. Nagraj próbę B (mikrofon)', 'btn-accent');
   startB.disabled = Boolean(recSt.recording);
   const stopB = el('button', '■ Stop nagrania B');
   stopB.disabled = !recSt.recording;
-  const cmpB = el('button', '2. Porównaj z nagraniem bazowym ($0.00)', 'btn-accent');
+  const cmpB = el('button', 'Zobacz pomiary próby', 'btn-accent');
   cmpB.disabled = Boolean(recSt.recording) || !recSt.lastTrainingWavPath;
 
   startB.onclick = async () => {
@@ -1151,7 +1583,7 @@ function renderVoiceCoach(data, body) {
       streamDeckAction: 'start_training',
       profileId: $('profileSelect').value,
       recordingConsent: abConsentChk.checked,
-      maxSeconds: 90
+      maxSeconds: 40
     });
     if (!res.ok) {
       showToast(`Wstrzymano nagranie: ${res.reason || 'zaznacz zgodę mikrofonu'}`);
@@ -1197,64 +1629,7 @@ function renderVoiceCoach(data, body) {
 
   const abSaved = abPracticeByRecord.get(recKey);
   if (abSaved && abSaved.practice && abSaved.comparison) {
-    abBox.append(el('p', abSaved.comparisonWarning || 'Warunki i źródła nagrań nie są potwierdzone; różnice mogą wynikać ze sprzętu lub otoczenia.', 'status-error'));
-    const d = abSaved.comparison.deltas || {};
-    const fmtDelta = (val, unit = '') => {
-      if (val === null || val === undefined) return 'n/a';
-      const sign = val > 0 ? '+' : '';
-      return `${sign}${val}${unit}`;
-    };
-    const tbl = el('table', '', 'data-table');
-    const thead = el('thead');
-    const hr = el('tr');
-    for (const h of ['Parametr emisji', 'Baza (przed)', 'Próba B (po)', 'Zmiana']) hr.append(el('th', h));
-    thead.append(hr);
-    const tbody = el('tbody');
-    const rows = [
-      ['Śr. pauza między frazami', abSaved.baseline?.avgPauseMs ?? 'n/a', abSaved.practice?.avgPauseMs ?? 'n/a', fmtDelta(d.avgPauseMsDelta, ' ms')],
-      ['Zmienność intonacji (F0 stdDev)', abSaved.baseline?.pitchStdDevHz ?? 'n/a', abSaved.practice?.pitchStdDevHz ?? 'n/a', fmtDelta(d.pitchStdDevHzDelta, ' Hz')],
-      ['Dynamika głośności (dB)', abSaved.baseline?.dynamicRangeDb ?? 'n/a', abSaved.practice?.dynamicRangeDb ?? 'n/a', fmtDelta(d.dynamicRangeDbDelta, ' dB')],
-      ['Opadające końcówki zdań', abSaved.baseline?.endingFadeCount ?? 'n/a', abSaved.practice?.endingFadeCount ?? 'n/a', fmtDelta(d.endingFadeCountDelta)],
-      ['Udział pauz retorycznych (%)', abSaved.baseline?.rhetoricalPauseRatioPct ?? 'n/a', abSaved.practice?.rhetoricalPauseRatioPct ?? 'n/a', fmtDelta(d.rhetoricalPauseRatioDelta, ' pp')],
-      ['Najdłuższy ciąg bez pauzy (ms)', abSaved.baseline?.maxBreathRunMs ?? 'n/a', abSaved.practice?.maxBreathRunMs ?? 'n/a', fmtDelta(d.maxBreathRunMsDelta, ' ms')]
-    ];
-    for (const r of rows) {
-      const tr = el('tr');
-      for (const cell of r) tr.append(el('td', String(cell)));
-      tbody.append(tr);
-    }
-    tbl.append(thead, tbody);
-    abBox.append(tbl);
-    for (const imp of (abSaved.comparison.improvements || [])) {
-      abBox.append(el('div', `Postęp: ${imp}`, 'tip-box'));
-    }
-    for (const w of (abSaved.comparison.watchouts || [])) {
-      abBox.append(el('div', `Uwaga: ${w}`, 'diag-box'));
-    }
-    const saveProgBtn = el('button', 'Zapisz wynik A/B do historii Progress', 'mini-btn btn-accent');
-    saveProgBtn.onclick = async () => {
-      const scoreFn = m => {
-        if (!m) return 2.5;
-        let s = 3.0;
-        if ((m.pitchStdDevHz ?? 0) >= 22) s += 0.6;
-        if ((m.rhetoricalPauseRatioPct ?? 0) >= 40) s += 0.6;
-        if ((m.endingFadeCount ?? 0) === 0) s += 0.6;
-        else s -= Math.min(1.0, (m.endingFadeCount ?? 0) * 0.25);
-        return Number(Math.max(1, Math.min(5, s)).toFixed(2));
-      };
-      const pre = scoreFn(abSaved.baseline);
-      const post = scoreFn(abSaved.practice);
-      const res = await coachApi({
-        action: 'record_comparison_benchmark',
-        profileId: $('profileSelect').value,
-        skillArea: 'Emisja głosu A/B',
-        preScore: pre,
-        postScore: post,
-        notes: (abSaved.comparison.improvements || [])[0] || 'Próba B po korekcie oddechowo-rytmicznej'
-      });
-      if (res.ok) showToast(`Zapisano postęp A/B (${pre} -> ${post}) w Progress.`);
-    };
-    abBox.append(saveProgBtn);
+    renderTakeResult(abBox,abSaved);
   }
   body.append(cardSection('Trening A/B — nagraj poprawkę i porównaj z oryginałem ($0.00)', abBox));
 
@@ -1308,12 +1683,12 @@ function renderVoiceCoach(data, body) {
   const hasVoiceObservation = [subj.dictionScore, subj.intonationScore, subj.sentenceEndingsQualityScore]
     .some(value => typeof value === 'number' && Number.isFinite(value)) || notes.length > 0;
   const confirmedOpenAiAudio = ['openai_astra', 'openai_astra_batch'].includes(data.latestReport?.analysisProvider)
-    && hasVoiceObservation;
+    && hasVoiceObservation && data.latestReport?.audioCoverage?.confirmed===true;
   const audioModelId = typeof data.latestReport?.analysisModelId === 'string' ? data.latestReport.analysisModelId.trim() : '';
   const voiceSectionTitle = data.latestReport?.isSimulation
     ? 'Ocena emisji głosu - tryb podglądu lokalnego (bez oceny AI audio)'
     : confirmedOpenAiAudio ? `Ocena AI emisji głosu - OpenAI audio${audioModelId ? ` · ${audioModelId}` : ''} (skala 1-5)`
-      : 'Emisja głosu - brak potwierdzonej oceny audio';
+      : hasVoiceObservation ? 'Wstępne obserwacje · brak pełnego potwierdzenia audio' : 'Emisja głosu - brak potwierdzonej oceny audio';
   body.append(cardSection(voiceSectionTitle,
     el('p', `Dykcja: ${subj.dictionScore == null ? 'brak pomiaru' : `${subj.dictionScore}/5`} · Intonacja: ${subj.intonationScore == null ? 'brak pomiaru' : `${subj.intonationScore}/5`} · Energia końcówek: ${subj.sentenceEndingsQualityScore == null ? 'brak pomiaru' : `${subj.sentenceEndingsQualityScore}/5`}`),
     notesWrap,
@@ -1357,8 +1732,8 @@ function renderExecutiveCoach(data, body) {
   const rm = ex.rhetoricMetrics || {};
   const perf = data.latestReport?.meetingPerformanceCoach || {};
   const exMeta = [];
-  if (perf.blufLatencyAvgSec !== null && perf.blufLatencyAvgSec !== undefined) exMeta.push(`BLUF latency: ${perf.blufLatencyAvgSec} s`);
-  if (rm.talkSharePct !== null && rm.talkSharePct !== undefined) exMeta.push(`Talk/Listen: ${rm.talkSharePct}%`);
+  if (perf.blufLatencyAvgSec !== null && perf.blufLatencyAvgSec !== undefined) exMeta.push(`Czas do tezy · ${perf.blufLatencyAvgSec} s (${perf.blufSource==='aligned_words'?'wg czasów słów':'szacunek'})`);
+  if (rm.talkSharePct !== null && rm.talkSharePct !== undefined) exMeta.push(`Udział w liczbie słów · ${rm.talkSharePct}%`);
   if (rm.hedgingPer100Words !== undefined) exMeta.push(`Zmiękczenia/100 słów: ${rm.hedgingPer100Words}`);
   if (exMeta.length) execHeaderChildren.push(el('p', exMeta.join(' · '), 'muted-text'));
   if (ex.dominantHabit?.name) {
@@ -1401,7 +1776,8 @@ function renderExecutiveCoach(data, body) {
     tryBtn.onclick = () => launchAbTrainingFromReport({
       title: `Rewrite A/B (${rw.framework || 'BLUF'})`,
       prompt: `Powiedz wersję Executive zamiast oryginału (${tsLabel || 'bez znacznika'})`,
-      referenceExcerpt: rw.improvedExecutiveVersion,
+      referenceExcerpt: rw.delivery?.improvedExecutiveVersion||rw.improvedExecutiveVersion,
+      turnId:rw.turnId,hasA:Boolean(data.latestReport?.lesson?.moments?.find(m=>m.turnId===rw.turnId)?.metrics),
       passCriteria: 'Czas <= 25 s · zachowane liczby i terminy · start od tezy (BLUF)',
       targetDurationSec: 25,
       recordId: data.activeRecordId
@@ -1446,6 +1822,7 @@ function renderEnglishCoach(data, body) {
     body.append(cardSection('English Coach', el('p', 'W tym spotkaniu nie wykryto błędów anglojęzycznych lub nagranie było po polsku.', 'muted-text')));
     return;
   }
+  for(const u of en.uncertain||[]) body.append(el('p','Sprawdź transkrypcję'+(u.timestampMs!=null?' ['+fmtMs(u.timestampMs)+']':'')+' · '+u.originalUtterance+' — pominięto w ocenie.','diag-box'));
   const items = en.items || [];
   const box = el('div');
   if (!items.length) box.append(el('p', en.noteNationalAccent || 'Brak wykrytych błędów językowych.', 'muted-text'));
@@ -1463,16 +1840,18 @@ function renderEnglishCoach(data, body) {
       referenceAnswer: it.executiveVersion || it.correctedVersion,
       reportId: data.latestReport?.reportId
     });
-    hdr.append(sBtn);
+    if(!it.asrSuspect&&!it.incompleteSource)hdr.append(sBtn);
     card.append(
       hdr,
       el('div', `Oryginał: "${it.originalUtterance}"`, 'quote-box before'),
       el('p', `Poprawnie: ${it.correctedVersion}`),
-      el('p', `Profesjonalnie: ${it.professionalVersion}`),
-      el('div', `Wersja Executive: "${it.executiveVersion}"`, 'quote-box after'),
+      el('p', `Profesjonalnie: ${it.professionalVersion || 'do weryfikacji'}`),
+      el('div', `Wersja Executive: "${it.executiveVersion || 'do weryfikacji'}"`, 'quote-box after'),
       el('div', `Reguła i powód: ${it.errorExplanation}`, 'diag-box'),
       el('p', `Ćwiczenie: ${it.drillExercise}`, 'muted-text')
     );
+    if(it.incompleteSource)card.append(el('p','Brak pełnego wyjaśnienia. Przykład pominięto w automatycznych powtórkach.','diag-box'));
+    else if(it.additionalExamples?.length)card.append(el('strong','Przykłady użycia'),bulletList(it.additionalExamples,''));
     box.append(card);
   }
   body.append(cardSection('English Coach (8-polowa poprawa · bez karania akcentu)', box));
@@ -1524,6 +1903,7 @@ function renderPolishCoach(data, body) {
     kpis.append(c);
   }
   const obsBox = el('div', '', 'form-stack');
+  if(pl.evidenceQuote)obsBox.append(el('p','Podstawa oceny · „'+pl.evidenceQuote+'”','quote-box'));
   for (const obs of (pl.observations || [])) {
     const card = el('div', '', 'rewrite-card');
     card.append(el('p', obs));
@@ -1548,7 +1928,9 @@ function renderPolishCoach(data, body) {
         el('div', `Oryginał PL:\n"${rw.originalUtterance}"`, 'quote-box before'),
         el('div', `Wersja zwięzła:\n"${rw.conciseVersion}"`, 'quote-box'),
       );
-      card.append(hdr, cols, el('div', `Wersja Executive PL:\n"${rw.executiveVersion}"`, 'quote-box after'));
+      card.append(hdr,cols);
+      if(rw.professionalVersion)card.append(el('p','Profesjonalnie · '+rw.professionalVersion));
+      if(rw.executiveVersion)card.append(el('div','Wersja Executive PL · '+rw.executiveVersion,'quote-box after'));
       if (rw.rationale) card.append(el('p', rw.rationale, 'muted-text'));
       rwList.append(card);
     }
@@ -1606,7 +1988,7 @@ function renderVoiceDiagnosis(data, body) {
   const consentChk = el('input');
   consentChk.type = 'checkbox';
   consentChk.checked = sdSessionConsent;
-  consentChk.onchange = () => { sdSessionConsent = consentChk.checked; };
+  consentChk.onchange = () => changeRecordingConsent(consentChk.checked);
   const consentLbl = el('label', '', 'form-inline');
   consentLbl.append(consentChk, el('span', 'Zgoda na lokalne nagrania mikrofonem do diagnozy (wynik zapisany zaszyfrowany w tym profilu)'));
   wrap.append(consentLbl);
@@ -1721,7 +2103,7 @@ function renderWarmupStepBody(step, vw, rec, wrap) {
     const consentChk = el('input');
     consentChk.type = 'checkbox';
     consentChk.checked = sdSessionConsent;
-    consentChk.onchange = () => { sdSessionConsent = consentChk.checked; };
+    consentChk.onchange = () => changeRecordingConsent(consentChk.checked);
     const consentLbl = el('label', '', 'form-inline');
     consentLbl.append(consentChk, el('span', 'Zgoda na lokalne nagranie mruczanki (pomiar lokalny, bez wysyłki, $0.00)'));
     wrap.append(consentLbl);
@@ -1839,26 +2221,63 @@ function renderVoiceWarmup(data, body) {
 }
 
 function renderTrainingCenter(data, body) {
+  if(!pendingTrainingScenario){
+    const box=el('div','','form-stack');
+    box.append(el('p','Wybierz sytuację, odpowiedz przez 20–40 s, przećwicz i powtórz tę samą odpowiedź. Po dwóch nagraniach możesz poprosić Astrę o porównanie i kolejne pytanie.'));
+    const actions=el('div','','btn-row');
+    for(const [scenario,title,prompt] of situations){
+      const b=el('button',title,'mini-btn');
+      b.onclick=()=>launchAbTrainingFromReport({title,scenario,prompt,passCriteria:'20–40 s, jedna konkretna odpowiedź i następny krok.'});
+      actions.append(b);
+    }
+    box.append(actions);body.append(cardSection('Rozmowy z klientem i zarządem',box));
+  }
   renderVoiceDiagnosis(data, body);
   renderVoiceWarmup(data, body);
   if (pendingTrainingScenario) {
     const sc = pendingTrainingScenario;
     const scBox = el('div', '', 'form-stack');
+    scBox.classList.add("practice-scenario");
     scBox.append(
       el('div', `Aktywny scenariusz A/B · cel czasu: ${sc.targetDurationSec} s`, 'wallet-title'),
       el('p', sc.prompt)
     );
-    if (sc.referenceExcerpt) scBox.append(el('div', `Wzorzec do wypowiedzenia na głos:\n"${sc.referenceExcerpt}"`, 'quote-box after'));
+    if(sc.referenceExcerpt) scBox.append(speechLine(sc.referenceExcerpt));
     if (sc.passCriteria) scBox.append(el('div', `Kryteria zaliczenia A/B: ${sc.passCriteria}`, 'tip-box'));
     const recSt = data.recordingStatus || {};
+    if(sc.lastResult) {
+      renderTakeResult(scBox,sc.lastResult);
+      if(!recSt.recording)renderPairCoach(scBox,sc);
+      if(!sc.lastResult.pairId&&sc.hasA&&!sc.usePracticeA)scBox.append(el('p','Do odsłuchu obu prób przez AI nagraj nową parę A i B.','muted-text'));
+    }
+    const transcriptB=el('textarea');
+    transcriptB.rows=2;
+    transcriptB.placeholder='Opcjonalnie wpisz dokładny tekst nagranej próby, aby obliczyć WPM.';
+    transcriptB.setAttribute('aria-label','Transkrypcja nagranej próby');
+    const timings=el('input');timings.type='file';timings.accept='.json';timings.setAttribute('aria-label','Czasy słów próby');
+    if(recSt.recording)scBox.append(transcriptB,el('p','Opcjonalnie dodaj czasy słów tej próby (JSON z text, startMs i endMs). Czas od początku próby.','muted-text'),timings);
     const scConsentChk = el('input');
     scConsentChk.type = 'checkbox';
     scConsentChk.checked = sdSessionConsent;
-    scConsentChk.onchange = () => { sdSessionConsent = scConsentChk.checked; };
+    scConsentChk.onchange = () => changeRecordingConsent(scConsentChk.checked);
     const scConsentLbl = el('label', '', 'form-inline');
     scConsentLbl.append(scConsentChk, el('span', 'Zgoda na nagranie mikrofonu WASAPI (16 kHz WAV, $0.00 lokalnie)'));
+    const confirmTake=el('input'); confirmTake.type='checkbox';
+    confirmTake.checked=Boolean(sc.confirmed);
+    confirmTake.onchange=()=>{sc.confirmed=confirmTake.checked;};
+    const pairLabel=el('label','','form-inline');
+    pairLabel.append(confirmTake,el('span','Ta sama treść i tor nagrania co w A'));
+    if(sc.hasA) {
+      scBox.append(pairLabel);
+      if(!recSt.recording){
+        const fresh=el('button','Nagraj nową parę A i B','mini-btn');
+        fresh.onclick=()=>{sc.hasA=false;sc.usePracticeA=false;sc.feedback=null;sc.lastResult=null;sc.confirmed=false;void loadView('training_center');};
+        scBox.append(fresh);
+      }
+    } else scBox.append(el('p','Brak porównywalnego fragmentu. Nagraj najpierw A, potem B.','muted-text'));
     const actRow = el('div', '', 'btn-row');
     const startBtn = el('button', recSt.recording ? 'Nagrywanie w toku…' : `Nagraj próbę A/B (${sc.targetDurationSec} s)`, 'btn-primary');
+    if(!recSt.recording) startBtn.textContent='Nagraj próbę '+(sc.hasA?'B':'A')+' · 20–40 s';
     startBtn.disabled = Boolean(recSt.recording);
     startBtn.onclick = async () => {
       sdSessionConsent = scConsentChk.checked;
@@ -1867,7 +2286,7 @@ function renderTrainingCenter(data, body) {
         streamDeckAction: 'start_training',
         profileId: $('profileSelect').value,
         recordingConsent: scConsentChk.checked,
-        maxSeconds: Math.min(180, Math.max(20, sc.targetDurationSec + 15))
+        maxSeconds: 40
       });
       if (r.ok) showToast('Nagrywanie próby A/B uruchomione!');
       else showToast(`Wstrzymano: ${r.reason || 'zaznacz zgodę w Settings'}`);
@@ -1881,17 +2300,35 @@ function renderTrainingCenter(data, body) {
         showToast('Nie udało się zapisać nagrania. Spróbuj ponownie.');
         return;
       }
-      const cmp = await coachApi({ action: 'analyze_ab_practice', profileId: $('profileSelect').value, recordId: sc.recordId });
+      if(sc.profileId!==$('profileSelect').value) return;
+      let wordTimes=null;
+      if(timings.files?.length){
+        try{
+          const file=timings.files[0];
+          if(file.size>150000)throw Error();
+          const rows=JSON.parse(await file.text());
+          if(!Array.isArray(rows)||!rows.length||rows.length>1000)throw Error();
+          wordTimes=rows.map(({text,startMs,endMs})=>({text,startMs,endMs}));
+        }catch{showToast('Nieprawidłowy plik czasów. Pomijam czasy słów.');}
+      }
+      if(sc!==pendingTrainingScenario||sc.profileId!==$('profileSelect').value)return;
+      const cmp = await coachApi({ action:'analyze_ab_practice',profileId:sc.profileId,recordId:sc.recordId,wordTimes,
+        turnId:sc.turnId,transcriptText:transcriptB.value.trim(),newPair:!sc.hasA,usePracticeA:sc.usePracticeA,sameContent:confirmTake.checked,sameSetup:confirmTake.checked });
+      if(sc.profileId!==$('profileSelect').value) return;
+      if(cmp.savedA){sc.hasA=true;sc.usePracticeA=true;showToast('Zapisano A. Nagraj tę samą wypowiedź po ćwiczeniu.');void loadView('training_center');return;}
+      sc.confirmed=false;
+      if(cmp.ok){sc.lastResult=cmp;sc.feedback=null;}
+      else showToast('Nie udało się obliczyć pomiarów.');
       if (cmp.ok) {
         abPracticeByRecord.set(sc.recordId || 'latest', cmp);
         if (sc.cardId) {
-          const checked = await coachApi({ action: 'evaluate_training_card', profileId: $('profileSelect').value, cardId: sc.cardId });
+          const checked = await coachApi({ action: 'evaluate_training_card', profileId: $('profileSelect').value, cardId: sc.cardId,transcriptText:transcriptB.value.trim(),wordTimes });
           const status = checked.evaluation?.status;
           showToast(status === 'failed' ? 'Nie spełniono sprawdzonego kryterium. Część pomiarów może być niedostępna.' :
             status === 'passed' ? 'Sprawdzone kryteria spełnione.' : 'Nie oceniono całości: brakuje wiarygodnych danych lub obsługiwanych kryteriów.');
-        } else showToast('Próba A/B zmierzona! Zobacz szczegóły w Voice Coach lub zapisz postęp.');
+        } else showToast(cmp.matched?.status==='comparable'?'Porównanie gotowe.':'Sprawdź jakość i warunki obu prób.');
       }
-      void loadView('voice_coach');
+      void loadView('training_center');
     };
     const clrBtn = el('button', 'Zamknij scenariusz', 'mini-btn');
     clrBtn.onclick = () => { pendingTrainingScenario = null; void loadView('training_center'); };
@@ -2017,7 +2454,7 @@ function renderArticulationDrills(data, body) {
   const consentChk = el('input');
   consentChk.type = 'checkbox';
   consentChk.checked = sdSessionConsent;
-  consentChk.onchange = () => { sdSessionConsent = consentChk.checked; };
+  consentChk.onchange = () => changeRecordingConsent(consentChk.checked);
   const consentLbl = el('label', '', 'form-inline');
   consentLbl.append(consentChk, el('span', 'Zgoda na lokalne nagrania prób A/B (bez wysyłki, $0.00)'));
   wrap.append(consentLbl);
@@ -2179,7 +2616,7 @@ function renderProgress(data, body) {
     ['Średnia tygodniowa', p.weeklyAvgExecutiveScore ?? 'n/a'],
     ['Średnia miesięczna', p.monthlyAvgExecutiveScore ?? 'n/a'],
     ['Zmiana trendu', (p.executiveTrendDelta !== null && p.executiveTrendDelta !== undefined ? `${p.executiveTrendDelta >= 0 ? '+' : ''}${p.executiveTrendDelta}` : 'min. 2 raporty') + enDeltaTxt],
-    ['Szac. koszt strat', `${p.estimatedTotalWasteCostPln ?? 0} PLN`]
+    ['Szac. koszt strat', `${p.estimatedTotalWasteCostPln ?? '—'} PLN`]
   ]) {
     const c = el('div', '', 'kpi-card');
     c.append(el('div', lbl, 'wallet-title'), el('div', String(val), 'kpi-value'));
@@ -2260,9 +2697,20 @@ function renderAudioLibrary(data, body) {
   let pickedSession = null;
   const spkPicker = el('select');
   const modePicker = el('select');
-  for (const [val, txt] of [['auto', 'Automatycznie (MP3+Tekst jeśli dostępne, inaczej tekst)'], ['text_only', 'Tylko tekst (gpt-6.1-terra, najtańsze)']]) {
+  for (const [val, txt] of [['auto', 'Automatycznie (MP3+Tekst jeśli dostępne, inaczej tekst)'], ['audio_required','Wymagaj audio · wstrzymaj przy braku nagrania'], ['text_only', 'Tylko tekst (gpt-6.1-terra, najtańsze)']]) {
     const o = el('option', txt); o.value = val; modePicker.append(o);
   }
+  const ffOptions=reviewOptions(data.azureConfigured);
+  const ffLang=el('select');
+  for(const [code,name] of [['pl','Polski'],['en','Angielski']]){
+    const option=el('option',name);option.value=code;ffLang.append(option);
+  }
+  const ffLanguage=el('label','Język nagrania z Fireflies');ffLanguage.append(ffLang);
+  modePicker.addEventListener('change',()=>{
+    ffOptions.panel.hidden=modePicker.value==='text_only';
+    ffOptions.azure.checked=false;
+  });
+  for(const field of [spkPicker,ffLang])field.addEventListener('input',()=>{ffOptions.azure.checked=false;});
   const ffExecPicker = el('select');
   for (const [val, txt] of [['sync', 'Szybko (Sync — wynik od razu)'], ['batch', 'Oszczędnie (OpenAI Batch 24h · -50% ceny audio)']]) {
     const o = el('option', txt); o.value = val; ffExecPicker.append(o);
@@ -2284,7 +2732,7 @@ function renderAudioLibrary(data, body) {
   const c1 = el('label', '', 'form-inline'); c1.append(ffRecChk, el('span', 'Mam zgodę na nagrywanie/przetwarzanie w wybranym profilu'));
   const c2 = el('label', '', 'form-inline'); c2.append(ffAiChk, el('span', 'Zezwalam na wysyłkę do chmury OpenAI'));
   const pickedTitle = el('div', '', 'wallet-title');
-  ffSelectedBox.append(pickedTitle, spkLabel, modeLabel, ffExecLabel, c1, c2, ffActionRow, ffEstBox);
+  ffSelectedBox.append(pickedTitle, spkLabel, ffLanguage, modeLabel, ffExecLabel, ffOptions.panel, c1, c2, ffActionRow, ffEstBox);
 
   const renderSessionTable = () => {
     sessionList.replaceChildren();
@@ -2302,6 +2750,7 @@ function renderAudioLibrary(data, body) {
       const pickBtn = el('button', isPicked ? '✓ Wybrano' : basePickLabel, isPicked ? 'btn-picked' : (s.driveMp3 && s.isNewUnanalyzed ? 'btn-accent' : ''));
       pickBtn.onclick = () => {
         pickedSession = s;
+        ffOptions.azure.checked=false;
         for (const rowEl of tbody.querySelectorAll('tr')) rowEl.classList.remove('row-selected');
         for (const btnEl of tbody.querySelectorAll('button[data-pick-btn]')) {
           btnEl.classList.remove('btn-picked');
@@ -2376,6 +2825,7 @@ function renderAudioLibrary(data, body) {
       const res = await coachApi({
         action: 'estimate_cost',
         profileId: $('profileSelect').value,
+        planEstimate:true,mode:ffExecPicker.value,deepReview:ffOptions.deep.checked,
         modelId: hasAudio ? 'gpt-6.3-astra' : 'gpt-6.1-terra',
         audioMinutes: hasAudio ? pickedSession.durationMinutes : 0,
         speechRatio: hasAudio ? Math.min(1, Math.max(0.05, spkSec / Math.max(30, pickedSession.durationMinutes * 60))) : 1,
@@ -2383,7 +2833,7 @@ function renderAudioLibrary(data, body) {
       });
       const e = res.estimate;
       ffEstBox.className = 'quote-box';
-      ffEstBox.textContent = `Wycięcie mówcy: ~${(spkSec / 60).toFixed(1)} min · Szacunek: $${e.selectedUsd.toFixed(4)} (Batch+VAD) | Full Sync: $${e.fullSyncUsd.toFixed(4)}`;
+      ffEstBox.textContent = 'Szacowana rezerwacja dla obu modeli · '+e.planUsd.toFixed(3)+' USD · części audio '+e.clipCount+' · dodatkowe odsłuchy do '+e.maxReplays+'. Faktyczna liczba zależy od pauz i czasu mówcy.';
     } catch (err) {
       ffEstBox.className = 'quote-box status-error';
       ffEstBox.textContent = `Błąd estymacji: ${formatCoachError(err.message)}`;
@@ -2420,7 +2870,9 @@ function renderAudioLibrary(data, body) {
         driveFileId: pickedSession.driveMp3?.id || null,
         userSpeaker: spkPicker.value,
         speakerConfirmed: true,
-        mode: modePicker.value === 'text_only' ? 'text_only' : 'auto',
+        mode: modePicker.value,deepReview:modePicker.value!=='text_only'&&ffOptions.deep.checked,
+        language:ffLang.value,azureConsent:modePicker.value!=='text_only'&&ffOptions.takeConsent(),
+        wordTimes:modePicker.value==='text_only'?null:await ffOptions.read(),
         executionMode: ffExecPicker.value === 'batch' ? 'batch' : 'sync',
         recordingConsent: ffRecChk.checked,
         cloudAiAuthorized: ffAiChk.checked
@@ -2512,6 +2964,7 @@ function renderAudioLibrary(data, body) {
     body.append(cardSection('Przerwane analizy (po restarcie)', iWrap));
   }
 
+  if(data.queueUnavailable) body.append(el('p','Nie udało się zabezpieczyć lub odczytać części kolejki ('+data.queueUnavailable+'). Sprawdź dostęp do sejfu przed ponowieniem. Starszy plik może zawierać transkrypcję.','diag-box'));
   if (Array.isArray(data.pendingBatchJobs) && data.pendingBatchJobs.length) {
     const bWrap = el('div', '', 'form-stack');
     for (const job of data.pendingBatchJobs) {
@@ -2583,6 +3036,8 @@ function renderAudioLibrary(data, body) {
   const recLbl = el('label', '', 'form-inline'); recLbl.append(recChk, el('span', 'Mam zgodę na nagrywanie i analizę lokalną'));
   const aiLbl = el('label', '', 'form-inline'); aiLbl.append(aiChk, el('span', 'Zezwalam na wysyłkę do chmury OpenAI'));
 
+  const localOptions=reviewOptions(data.azureConfigured);
+  for(const field of [pathInput,textArea,speakerInput,langSelect])field.addEventListener('input',()=>{localOptions.azure.checked=false;});
   const localExecSel = el('select');
   for (const [val, txt] of [['sync', 'Szybko (Sync — wynik od razu)'], ['batch', 'Oszczędnie (OpenAI Batch 24h · -50% ceny audio)']]) {
     const o = el('option', txt); o.value = val; localExecSel.append(o);
@@ -2594,7 +3049,7 @@ function renderAudioLibrary(data, body) {
   const txLabel = el('label', 'Transkrypcja (opcjonalnie):'); txLabel.append(textArea);
 
   const estBox = el('div', '', 'quote-box');
-  estBox.textContent = 'Kliknij „Estymuj koszt”, aby porównać Full vs VAD vs Batch przed wysłaniem.';
+  estBox.textContent = 'Wybierz tryb i sprawdź szacowaną rezerwację przed wysłaniem.';
 
   const estBtn = el('button', 'Estymuj koszt przed wysłką');
   estBtn.onclick = async () => {
@@ -2603,10 +3058,11 @@ function renderAudioLibrary(data, body) {
         action: 'estimate_cost',
         profileId: $('profileSelect').value,
         filePath: pathInput.value.trim() || null,
+        planEstimate:true,mode:localExecSel.value,deepReview:localOptions.deep.checked,
         textInputTokens: Math.max(300, Math.round(textArea.value.length / 4))
       });
       const e = res.estimate;
-      estBox.textContent = `Full Sync: $${e.fullSyncUsd.toFixed(4)} · Z VAD: $${e.vadSyncUsd.toFixed(4)} · Batch+VAD (-50%): $${e.batchWithVadUsd.toFixed(4)} (Wybrano: $${e.selectedUsd.toFixed(4)})`;
+      estBox.textContent = 'Szacowana rezerwacja · '+e.planUsd.toFixed(3)+' USD · części audio '+e.clipCount+' · dodatkowe odsłuchy do '+e.maxReplays+'. Ostateczny koszt zależy od nagrania i odpowiedzi.';
     } catch (err) {
       estBox.textContent = `Błąd estymacji: ${err.message}`;
     }
@@ -2627,6 +3083,7 @@ function renderAudioLibrary(data, body) {
         transcriptText: textArea.value,
         userSpeaker: speakerInput.value.trim() || 'Iwo',
         language: langSelect.value,
+        deepReview:localOptions.deep.checked,wordTimes:await localOptions.read(),azureConsent:localOptions.takeConsent(),
         executionMode: localExecSel.value === 'batch' ? 'batch' : 'sync',
         recordingConsent: recChk.checked,
         cloudAiAuthorized: aiChk.checked
@@ -2659,7 +3116,7 @@ function renderAudioLibrary(data, body) {
 
   const row = el('div', '', 'btn-row');
   row.append(estBtn, runBtn);
-  form.append(fpLabel, spLabel, lnLabel, exLabel, txLabel, recLbl, aiLbl, row, estBox);
+  form.append(fpLabel, spLabel, lnLabel, exLabel, localOptions.panel, txLabel, recLbl, aiLbl, row, estBox);
   body.append(cardSection('Import pliku lokalnego i pre-estymator', form));
 }
 
@@ -2825,7 +3282,7 @@ function renderSettings(data, body) {
   const sdBox = el('div', '', 'form-stack');
   const recToggle = el('input'); recToggle.type = 'checkbox'; recToggle.checked = sdSessionConsent;
   const aiToggle = el('input'); aiToggle.type = 'checkbox'; aiToggle.checked = sdSessionCloudAi;
-  recToggle.onchange = () => { sdSessionConsent = recToggle.checked; };
+  recToggle.onchange = () => changeRecordingConsent(recToggle.checked);
   aiToggle.onchange = () => { sdSessionCloudAi = aiToggle.checked; };
   const l1 = el('label', '', 'form-inline'); l1.append(recToggle, el('span', 'Zgoda na nagrywanie mikrofonu / analizę w tej sesji (Stream Deck w panelu bocznym)'));
   const l2 = el('label', '', 'form-inline'); l2.append(aiToggle, el('span', 'Zgoda na wysyłkę do OpenAI przy akcjach Stream Deck w tej sesji'));
@@ -2847,6 +3304,106 @@ function renderSettings(data, body) {
   const azText = `Azure Pronunciation Assessment: ${cs.azureSpeechConfigured ? 'SKONFIGUROWANE (AZURE_SPEECH_KEY aktywny)' : 'nieaktywne (działa lokalny analizator PL->EN $0.00)'}`;
   sdBox.append(el('p', `Stan mikrofonu WASAPI: ${recState}`, 'muted-text'), el('p', azText, 'muted-text'), l1, l2, genSdBtn, sdPackInfo, cliBox);
   body.append(cardSection('Elgato Stream Deck MK.2, mikrofon WASAPI i Azure Speech', sdBox));
+}
+
+function compareCoachRuns(runs) {
+  const keys=['voice','prosody','rhetoric','meeting','language','correlation','practice','reliability'];
+  if(runs.length<2 || runs.length>10) throw Error('Wybierz od 2 do 10 serii.');
+  const maps=runs.map(rows=>{
+    if(!Array.isArray(rows)||!rows.length||rows.length>200) throw Error('Każda seria musi zawierać od 1 do 200 próbek.');
+    const map=new Map();
+    for(const row of rows){
+      const id=row?.sampleId;
+      if(typeof id!=='string'||!id.trim()||map.has(id)||!row.scores||typeof row.scores!=='object'||Array.isArray(row.scores))
+        throw Error('Sprawdź unikalne sampleId i pole scores.');
+      map.set(id,row);
+    }
+    return map;
+  });
+  const result=keys.map(key=>({key,count:0,stable:0,max:null,worst:null}));
+  for(const [id,first] of maps[0]){
+    const rows=maps.map(m=>m.get(id));
+    if(!['pl','en'].includes(first.language)||!first.scenario||rows.some(r=>!r||r.language!==first.language||r.scenario!==first.scenario)||maps.some(m=>m.size!==maps[0].size))
+      throw Error('Serie muszą mieć te same próbki, języki i scenariusze.');
+    for(const d of result){
+      const scores=rows.map(r=>r.scores[d.key]);
+      if(scores.some(x=>x!=null&&(!Number.isInteger(x*2)||typeof x!=='number'||x<1||x>5))) throw Error('Oceny od 1 do 5 co 0,5 lub null.');
+      if(scores.some(x=>x==null)) continue;
+      const range=Math.max(...scores)-Math.min(...scores);
+      d.count++;
+      if(range<=0.5)d.stable++;
+      if(d.max===null||range>d.max){d.max=range;d.worst=id;}
+    }
+  }
+  return {runs:runs.length,samples:maps[0].size,result};
+}
+
+function blindReviewPanel(){
+  const panel=el('details','','lesson-detail');
+  panel.append(el('summary','FF-267 · Ślepa ocena przez dwóch trenerów'),
+    el('p','Użyj próbek syntetycznych lub dopuszczonych do oceny. Wczytaj plik JSON zawierający wyłącznie język, typ sytuacji, zgodę i oceny AI. Klucz losowania zostanie w lokalnym profilu. Żaden plik nie zostanie wysłany do trenerów.','muted-text'));
+  const status=el('p'); status.setAttribute('role','status');
+  const save=(value,name)=>{
+    const a=el('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(value,null,2)],{type:'application/json'}));
+    a.download=name+'.json'; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+  };
+  const button=(label,fn)=>{const b=el('button',label,'mini-btn');b.onclick=async()=>{
+    b.disabled=true;try{await fn();}catch{status.textContent='Sprawdź format plików, profil i kod badania.';}finally{b.disabled=false;}
+  };return b;};
+  const input=(title,type='file')=>{
+    const label=el('label',title+' '),x=el('input'); x.type=type;
+    if(type==='file') x.accept='.json';label.append(x);panel.append(label);return x;
+  };
+  panel.append(button('Pobierz wzór 20 próbek',()=>save(Array.from({length:20},(_,i)=>({
+    sampleId:'S'+(i+1),language:i%2?'pl':'en',permission:'synthetic',scenario:['decision','update','objection','question','escalation'][i%5],
+    scores:{voice:null,prosody:null,rhetoric:null,meeting:null,language:null,correlation:null,practice:null,reliability:null}
+  })),'FF267-wzor')));
+  const repeat=el('details','','lesson-detail');
+  repeat.append(el('summary','Powtarzalność ocen AI'),el('p','Użyj osobnego pliku ze wzoru dla każdej analizy. Zachowaj sampleId dla tego samego nagrania i te same ustawienia modelu. Pliki są porównywane lokalnie. Wynik mierzy rozrzut, nie trafność ocen.'));
+  const files=el('input'),out=el('div');
+  files.type='file'; files.multiple=true; files.accept='.json'; files.setAttribute('aria-label','Serie ocen JSON');
+  out.setAttribute('role','status');
+  files.onchange=()=>out.replaceChildren();
+  repeat.append(files,button('Porównaj serie',async()=>{
+    out.replaceChildren();
+    files.disabled=true;
+    try{
+      const list=Array.from(files.files);
+      if(list.length>10||list.some(f=>f.size>1000000))throw Error('Maksymalnie 10 plików po 1 MB.');
+      const report=compareCoachRuns(await Promise.all(list.map(async f=>JSON.parse(await f.text()))));
+      out.append(el('p',report.runs+' serii · '+report.samples+' próbek. Stabilne oceny mają rozstęp do 0,5 pkt. Braki pomijamy.'));
+      const labels=['Głos','Prozodia','Retoryka','Spotkanie','Język','Korelacja','Ćwiczenia','Wiarygodność'];
+      report.result.forEach((d,i)=>out.append(el('p',labels[i]+' · '+(d.count?
+        'stabilne '+d.stable+'/'+d.count+' · maks. rozstęp '+d.max.toLocaleString('pl-PL')+(d.max>0.5?' · sprawdź '+d.worst:''):'brak pełnych ocen')+' · braki '+(report.samples-d.count))));
+      out.append(button('Pobierz wynik JSON',()=>save(report,'FF267-powtarzalnosc')));
+    }catch(e){out.textContent=e instanceof SyntaxError?'Nieprawidłowy JSON.':e.message;}
+    finally{files.disabled=false;}
+  }),out);
+  panel.append(repeat);
+  const samples=input('Plik ocen AI'), downloads=el('div','','btn-row');
+  const profileId=$('profileSelect').value;
+  panel.append(button('Przygotuj dwie talie',async()=>{
+    const rows=JSON.parse(await samples.files[0].text());
+    const res=await coachApi({action:'export_blind_cards',profileId,samples:rows.map(({permission,scenario,language,scores})=>({permission,scenario,language,scores}))});
+    if(!res.ok || !panel.isConnected)return;
+    code.value=res.recordId;downloads.replaceChildren();
+    res.cards.forEach((deck,i)=>downloads.append(button('Pobierz karty '+(i+1),()=>save(deck,'FF267-'+(i+1)))));
+    downloads.append(button('Pobierz prywatny spis próbek',()=>save(res.index,'FF267-prywatny-spis')));
+    status.textContent='Zachowaj kod badania i spis wyłącznie dla siebie. Do każdej talii przypisz nagrania według kodów. Oceny od 1 do 5 co 0,5. Brak danych oznacz przez null. Każdy trener wpisuje czas dowodu w ms, mocną stronę, ćwiczenie i pewność (low, medium lub high).';
+  }),downloads);
+  const code=input('Kod badania','text'),a=input('Wypełniona talia 1'),b=input('Wypełniona talia 2');
+  panel.append(button('Oblicz zgodność',async()=>{
+    const decks=await Promise.all([a,b].map(async x=>JSON.parse(await x.files[0].text()).map(({code,scores,wrongSpeaker,unsupportedAudio,timestampMs,strength,exercise,confidence})=>({code,scores,wrongSpeaker,unsupportedAudio,timestampMs,strength,exercise,confidence}))));
+    const res=await coachApi({action:'evaluate_blind_cards',recordId:code.value.trim(),profileId,decks});
+    if(!res.ok || !panel.isConnected)return;
+    const c=res.comparison.calibration;
+    status.textContent='Zgodne pary ocen głosu · '+c.n+'. '+(c.ready?
+      'Średnia różnica AI względem trenerów · '+c.bias.toFixed(2)+' pkt. Średni błąd bezwzględny · '+c.mae.toFixed(2)+' pkt.':
+      'Pilotaż głosu wymaga ≥20 kompletnych par PL i EN, różnych sytuacji, dowodów i kontroli źródeł przez obu trenerów.')+
+      ' Brakujące opisy lub czasy · '+res.comparison.evidence.missingEvidence+'. Pełne wymiary · '+res.comparison.completeDimensions.length+'/8. Błędy mówcy · '+res.comparison.flags.wrongSpeaker+'. Oceny audio bez podstaw · '+res.comparison.flags.unsupportedAudio+'.';
+    save(res.comparison,'FF267-zgodnosc');
+  }),status);
+  return panel;
 }
 
 function renderApiUsage(data, body) {
@@ -2880,10 +3437,10 @@ function renderApiUsage(data, body) {
   const bWrap = el('div', '', 'form-stack');
   const bCloudChk = el('input'); bCloudChk.type = 'checkbox';
   const bCloudLbl = el('label', '', 'form-inline');
-  bCloudLbl.append(bCloudChk, el('span', 'Zgoda na płatną kalibrację jakości w chmurze (20 próbek, limit twardy $2.00)'));
+  bCloudLbl.append(bCloudChk, el('span', 'Zgoda na płatny test tekstu w chmurze (20 próbek, limit twardy $2.00)'));
   const bBtns = el('div', '', 'btn-row');
   const bOfflineBtn = el('button', 'Uruchom test offline 20 próbek ($0.00)', 'btn-accent');
-  const bCloudBtn = el('button', 'Kalibracja w chmurze (max $2.00)');
+  const bCloudBtn = el('button', 'Test tekstu w chmurze (max $2.00)');
   bOfflineBtn.onclick = async () => {
     bOfflineBtn.disabled = true;
     try {
@@ -2896,14 +3453,14 @@ function renderApiUsage(data, body) {
   };
   bCloudBtn.onclick = async () => {
     if (!bCloudChk.checked) {
-      showToast('Zaznacz zgodę na płatną kalibrację jakości w chmurze.');
+      showToast('Zaznacz zgodę na płatny test tekstu w chmurze.');
       return;
     }
     bCloudBtn.disabled = true;
     try {
       const res = await coachApi({ action: 'run_benchmark', profileId: $('profileSelect').value, useCloudAi: true, cloudAiAuthorized: true });
       if (res.ok) {
-        showToast('Kalibracja jakości w chmurze zakończona.');
+        showToast('Test tekstu w chmurze zakończony.');
         void loadView('api_usage');
       } else {
         showToast(`Wstrzymano: ${formatCoachError(res.reason)}`);
@@ -2935,12 +3492,12 @@ function renderApiUsage(data, body) {
       for (const val of [
         v.variant,
         `${v.evaluatedCount}/${v.targetCount}`,
-        v.avgAccuracy,
+        v.avgAccuracy ?? 'brak oceny trenerów',
         `${Math.round((v.quoteMatchRate || 0) * 100)}%`,
         `${Math.round((v.hallucinationRate || 0) * 100)}%`,
         v.repeatabilityStdDev,
         `$${Number(v.totalCostUsd || 0).toFixed(4)}`,
-        v.goNoGo
+        v.goNoGo==='NOT_EVALUATED'?'Brak kalibracji':v.goNoGo
       ]) {
         tr.append(el('td', String(val)));
       }
@@ -2949,7 +3506,7 @@ function renderApiUsage(data, body) {
     bTbl.append(btHead, btBody);
     bWrap.append(bTbl);
   }
-  body.append(cardSection('Kalibracja jakości i weryfikacja modeli (20 próbek PL/EN)', bWrap));
+  body.append(cardSection('Test techniczny i ślepa ocena (20 próbek PL/EN)', bWrap,blindReviewPanel()));
 }
 
 // FF-256 / REQ-VC31: 12-week voice programme, daily session, checkpoints and station checklist.
@@ -3301,7 +3858,7 @@ function renderScoreEditor(data, body) {
   const consentChk = el('input');
   consentChk.type = 'checkbox';
   consentChk.checked = sdSessionConsent;
-  consentChk.onchange = () => { sdSessionConsent = consentChk.checked; };
+  consentChk.onchange = () => changeRecordingConsent(consentChk.checked);
   const consentLbl = el('label', '', 'form-inline');
   consentLbl.append(consentChk, el('span', 'Zgoda na lokalne nagranie wykonania (bez wysyłki, $0.00)'));
   const recRow = el('div', '', 'btn-row');
@@ -3412,7 +3969,7 @@ function renderPhonation(data, body) {
   const shown = (ph.onsets || []).slice(0, 8).map(o => `${fmtMs(o.tMs)} — ${ONSET_LABELS[o.type] || o.type} (narastanie ${o.riseMs} ms${o.voicingLeadMs >= 30 ? `, szum przed dźwięcznością ${o.voicingLeadMs} ms` : ''})`);
   if (shown.length) box.append(el('div', 'Początki fraz', 'wallet-title'), bulletList(shown, ''));
   const ai = vc.subjectiveObservations?.phonationOnsetAi || [];
-  if (ai.length) box.append(el('div', 'Obserwacje AI', 'wallet-title'), bulletList(ai.map(x => `${x.time} — ${ONSET_LABELS[x.type]} [obserwacja AI]`), ''));
+  if (ai.length) box.append(el('div', 'Obserwacje AI', 'wallet-title'), bulletList(ai.map(x => `${x.time} — ${ONSET_LABELS[x.type]} · ${x.agreement==='consistent'?'zgodne z pomiarem lokalnym':x.agreement==='disputed'?'rozbieżność z pomiarem, sprawdź fragment':'brak jednoznacznego dopasowania'}`), ''));
   const blocked = vc.subjectiveObservations?.blockedRegisterAdviceCount || 0;
   if (blocked) box.append(el('p', `Odrzucono ${blocked} zaleceń obniżania głosu lub forsowania krtani — rozwijamy modulację w Twoim naturalnym zakresie.`, 'muted-text'));
   body.append(cardSection('Fonacja i atak głosowy', box));
@@ -3449,7 +4006,12 @@ const REPORT_PICKER_VIEWS = new Set([
 // R2-1: a newly opened view fades in (200 ms); refreshing the same view does not.
 let lastShownView = '';
 
+let viewEpoch=0;
 async function loadView(view) {
+  const epoch=++viewEpoch;
+  clipCleanup?.();
+  activeAudioEl?.pause();
+  activeAudioEl=null;
   currentView = view;
   $('viewTitle').textContent = VIEW_LABELS[view] || view;
   for (const b of $('coachNav').querySelectorAll('button')) {
@@ -3464,6 +4026,7 @@ async function loadView(view) {
       profileId,
       recordId: selectedRecordId || undefined
     });
+    if(epoch!==viewEpoch || profileId!==$("profileSelect").value) return;
     if (data.pendingHandoff && data.pendingHandoff.createdAtUtc !== lastConsumedHandoffTs) {
       lastConsumedHandoffTs = data.pendingHandoff.createdAtUtc;
       if (view !== 'audio_library') {
@@ -3528,6 +4091,12 @@ $('streamDeckGrid').addEventListener('click', async evt => {
 });
 
 $('profileSelect').addEventListener('change', () => {
+  clipCleanup?.();activeAudioEl?.pause();
+  pendingTrainingScenario=null;
+  abPracticeByRecord.clear();
+  sdSessionConsent=false;
+  sdSessionCloudAi=false;
+  $('viewBody').replaceChildren();
   selectedRecordId = '';
   void loadView(currentView);
 });
@@ -3556,7 +4125,7 @@ async function refreshRecordingIndicator() {
     document.body.append(badge);
   }
   try {
-    const st = await coachApi({ action: 'get_recording_status' });
+    const st = await coachApi({ action: 'get_recording_status',profileId:$('profileSelect').value });
     for (const r of st.recoveredRecordings || []) {
       if (r?.outputPath && !shownRecoveries.has(r.outputPath)) {
         shownRecoveries.add(r.outputPath);
