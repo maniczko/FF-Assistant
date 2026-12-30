@@ -1,5 +1,41 @@
 # FF-009 / FF-010 / FF-011 — odporny odczyt Fireflies Desktop i przywracanie pastylki
 
+## Pasywny odczyt ST-22, ST-23 i ST-25
+
+Funkcja działa w zwykłej sesji desktopowej Windows z domyślnym czytnikiem. Aby ją wyłączyć, ustaw `FF_CAPTURE_PASSIVE=0` przed startem aplikacji. Tryb techniczny i demonstracyjny nie uruchamiają obserwatora.
+
+- Po uruchomieniu programu osobny proces czeka na polecenie. Pierwsze ręczne „Podpowiedz” rozpoczyna obserwację. Pierwsza próba pobrania próbki z przygotowanego procesu ma budżet 250 ms, a ponowne potwierdzenie źródła ma osobny limit.
+- Obserwator odczytuje widoczny obszar Live transcript lub rozpoznany panel Transcript. Nie klika, nie budzi pastylki i nie korzysta ze schowka. W zwiniętym widoku obejmuje najwyżej ostatnie 120 sekund według znaczników wypowiedzi.
+- Jedna próbka w RAM jest ważna maksymalnie 3 sekundy. Kolejna próba odczytu następuje po około 1,5 sekundy. Przed użyciem sprawdzane są identyfikatory źródła i zmiany w interfejsie. Wykryta zmiana źródła przy pobieraniu blokuje tę operację. Przy braku dostępnego podglądu działa standardowa ścieżka, która może otworzyć panel.
+- Po minucie ciągłych odczytów bez zmian aplikacja przestaje korzystać z próbki i ostrzega o możliwej przerwie w transkrypcji. Podczas ciszy takie ostrzeżenie jest spodziewane. Obserwator nie analizuje mikrofonu.
+- Pauza Live, reset pamięci i wyjście zatrzymują obserwację. Wznowienie wymaga kolejnej ręcznej podpowiedzi. Sam obserwator nie wysyła tekstu do API ani nie zapisuje go do pliku. Zwykłe zasady zatwierdzania podpowiedzi pozostają w mocy.
+- Podsumowania, wybrane fragmenty i automatyczne sugestie wykorzystują dotychczasowe ścieżki. Testy wykonuje `node --test integration/tests/passive-observer.test.mjs`.
+
+## Stabilizacja ST-01–ST-10
+
+Stan z 30 grudnia 2026. Zmiany dotyczą domyślnego czytnika Windows. Starszy tryb p08-clipboard i historyczne katalogi dystrybucyjne pozostają oddzielne. Odbiór z aktywnym Fireflies jest otwarty.
+
+| Zadanie | Zachowanie i kryterium sprawdzenia |
+| --- | --- |
+| ST-01 | Wspólny czytnik obsługuje również krótki widok Transcript z Panel18. Brak jednoznacznego obszaru lub czasu w tym widoku zatrzymuje odczyt. |
+| ST-02 | Przy przejściowym braku tekstu maksymalnie dwie dodatkowe próby po 120 i 300 ms, każda dla tego samego nagrania. |
+| ST-03 | Limit czasu i utrata kanału odpowiedzi kończą operację. Sprawdź również opóźnioną odpowiedź starego procesu. |
+| ST-04 | Przy następnym żądaniu powstaje nowy proces pomocniczy. Nie zamykaj Fireflies ani nie powtarzaj zapytania do modelu. |
+| ST-05 | Po automatycznym otwarciu ukrywaj tylko potwierdzony panel. Poczekaj na powrót widocznej pastylki i odpowiedź okna na WM_NULL. Odpowiedź okna nie potwierdza jeszcze działania wszystkich przycisków. |
+| ST-06 | Przed generowaniem sprawdź czas pobrania i źródło. To nie jest pomiar opóźnienia rozpoznawania mowy. |
+| ST-07 | Blokada operacji w aplikacji i nazwany mutex na czas polecenia w procesach Windows. Druga operacja zgłasza busy. |
+| ST-08 | Przy błędzie dziennika zwróć restore_unconfirmed i zwolnij blokadę. Przy kolejnej próbie sprawdź dziennik ponownie. |
+| ST-09 | Opcjonalny odczyt tekstu ze schowka ponawia odczyty tej samej wersji danych. Nie ponawia kliknięcia. Zmiana właściciela lub wersji przerywa przywracanie. |
+| ST-10 | Po trzech kolejnych błędach struktury kontrolek zgłoś podejrzenie zmiany układu. Sama cisza nie uruchamia ostrzeżenia. |
+
+### Weryfikacja
+
+Z katalogu repozytorium uruchom `node --test integration/tests/recoverable-reader.test.mjs`. Test obejmuje tysiąc syntetycznych cykli ze zduplikowanym żądaniem i na Windows wykonuje izolowane próby PowerShell. Pełny przebieg zapewnia `npm test`.
+
+Przy odbiorze na żywo użyj kontrolnego nagrania. Sprawdź dwa kolejne wywołania przy zwiniętej pastylce, otwartym panelu i krótkiej transkrypcji. Między wywołaniami wypowiedz różne frazy. Sprawdź najnowszą frazę, fokus, stan schowka i responsywność pastylki. Zmień nagranie podczas podglądu i potwierdź brak wysyłki. Wyniki syntetyczne nie wyznaczają skuteczności na spotkaniach.
+
+## Historyczny opis FF-009–FF-011
+
 Status: **wersja eksperymentalna 0.8.3-p0.2, NIEZWERYFIKOWANA na rzeczywistym Fireflies.**
 Testy w repozytorium są syntetyczne (symulowany interfejs Fireflies, fałszywe procesy).
 Nie stanowią odbioru FF-009, FF-010, FF-011 ani FF-049.

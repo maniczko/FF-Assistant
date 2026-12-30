@@ -11,8 +11,6 @@ import { rateLimitErrorCode } from './live/api-availability.mjs';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { TranscriptBuffer } from '../modules/live-copilot/src/transcript-buffer.js';
-import { RealtimeSession } from '../modules/live-copilot/src/realtime-session.js';
 import { DesktopSession } from './live/desktop-session.mjs';
 import { getCommand, loadCommandsFromFile } from './live/commands.mjs';
 import { createOpenAIHintGenerator } from './live/openai-hint-client.mjs';
@@ -55,7 +53,18 @@ if ((modeLive || modeDemoOpenAI || (modeDesktop && !modeDesktopDemo)) && (!argv.
   fail('Live requires BOTH --consent and --send-to-openai.');
 }
 
+import {createHealth} from './capture/p0-health.mjs';
+import {createReliability} from './capture/reliability.mjs';
+const monitor=createReliability({dir:modeDesktop&&!modeDesktopDemo&&process.env.LOCALAPPDATA?join(process.env.LOCALAPPDATA,'FfAssistant-P0','Reliability'):null});
+monitor.sample();
+const healthTimer=setInterval(()=>{monitor.sample();monitor.save()},30000);
+healthTimer.unref();
+process.once('exit',()=>monitor.save());
+const health=createHealth();
 function emit(message) {
+  monitor.observe(message);
+  const sent=health.observe(message);
+  if(sent!==undefined)message={...message,sentMs:sent};
   process.stdout.write(JSON.stringify(message)+'\n');
   if (message?.type === 'hint.ready' && typeof message.shortAnswer === 'string' && message.shortAnswer.trim() && audioTtsService) {
     try {
@@ -163,6 +172,7 @@ if (modeDesktopDemo) {
 } else if (modeDemo || modeDemoOpenAI) {
   const root=dirname(fileURLToPath(import.meta.url));
   const fixture=JSON.parse(readFileSync(resolve(root,'../modules/live-copilot/fixtures/demo-events.json'),'utf8'));
+  const { TranscriptBuffer } = await import('../modules/live-copilot/src/transcript-buffer.js');
   const buffer=new TranscriptBuffer({meetingId:fixture[0].transcript_id});
   for(const event of fixture) buffer.ingest(event);
   session={
@@ -207,6 +217,7 @@ if (modeDesktopDemo) {
     const ledgerPath=process.env.FF_LIVE_LEDGER_PATH || join(process.env.LOCALAPPDATA || process.env.HOME || '.', 'FfAssistant-Preview', 'Budzet', 'live-ledger.json');
     budgetGuard=new LiveBudgetGuard({config:budgetConfig,ledgerPath});
   } catch {fail('Live cost guard requires a fresh local FF_LIVE_BUDGET_FILE with official USD pricing. No API call performed.');}
+  const { RealtimeSession } = await import('../modules/live-copilot/src/realtime-session.js');
   let io;
   try { ({io}=await import('socket.io-client')); }
   catch { fail('Install socket.io-client in modules/live-copilot with npm install.'); }
@@ -338,12 +349,16 @@ const autoDemoReader = {
 const meetingIdentity = createMeetingIdentityResolver();
 let desktopReader = null;
 const service=new ManualHintService({session,generate,enabled:true,maxRequests:modeDemoOpenAI?1:(modeDesktop?180:20),cooldownMs:modeDesktop?1200:8000,rerunCooldownMs:modeDesktop?250:undefined,origin:modeDemo||modeDesktopDemo?'synthetic-fixture-only':'openai-manual',budgetGuard,commandRegistry,notionService});
-const desktop = modeDesktop ? createDesktopRequests({session,service,emit,meetingIdentity,demo:modeDesktopDemo,confirmBoundaries:!modeDesktopDemo,commandRegistry,notionService,meetingMemory,
+const desktop = modeDesktop ? createDesktopRequests({monitor,session,service,emit,meetingIdentity,demo:modeDesktopDemo,confirmBoundaries:!modeDesktopDemo,commandRegistry,notionService,meetingMemory,
   prewarmAi: !technical && modeDesktop && !modeDesktopDemo ? (() => generate?.prewarm?.()) : null,
   reader:modeDesktopDemo ? {
     capture:async()=>({ok:true,sourceId:'desktop-demo',...(process.env.FF_TEST_DEMO_MEETING === '1' ? {meetingHint:'test-meeting-123'} : {}),text:'Testowe wdrożenie jest gotowe.\nJakie są następne kroki?'}),
     stop() {}
-  } : (desktopReader = !technical && process.env.FF_CAPTURE_ENGINE === 'p08-clipboard' ? createWindowsTextReader() : createDesktopReader())}) : null;
+  } : (desktopReader = !technical && process.env.FF_CAPTURE_ENGINE === 'p08-clipboard' ? createWindowsTextReader() : createDesktopReader({
+    onRetry:technical?null:monitor.retry,
+    onPassiveStatus:technical?null:state=>{if(state==='hung')monitor.incident('fireflies_hung');emit({type:'desktop.passive',state})}
+  }))}) : null;
+if(desktopReader)desktopReader.monitor=monitor;
 let automatic = null;
 const manualPriority = createManualPriority({ yieldAutomatic: () => automatic?.yieldToManual?.(), emit, isEnded: () => ended });
 const autoSession = new DesktopSession();
@@ -352,7 +367,7 @@ const autoCommands = Object.fromEntries(['auto-text', 'auto-notion'].map(id => [
   id,
   useNotion: id === 'auto-notion',
   dualOutput: false,
-  instruction: 'Provide one concrete next question or action in Polish based on the new utterances. For negotiation or language requests give 1-2 short neutral clarifying questions or the requested phrasing without inventing prices/dates. Cite Notion facts with [N1] etc. If no useful suggestion is supported return exactly SKIP.'
+  instruction: 'Start with one short standalone sentence the user can say aloud in the selected language. Preserve quantities, dates, currency and negation exactly. Give one concrete next question or action. Never invent commitments. If sources conflict ask for clarification. For negotiation or language requests give 1-2 short neutral clarifying questions or the requested phrasing without inventing prices/dates. Cite Notion facts with [N1] etc. If no useful suggestion is supported return exactly SKIP.'
 }]));
 const autoService = modeDesktop ? new ManualHintService({
   session: autoSession,
@@ -364,6 +379,7 @@ const autoService = modeDesktop ? new ManualHintService({
   origin: modeDesktopDemo ? 'synthetic-fixture-only' : 'openai-manual'
 }) : null;
 async function generateSuggestion({ context, meetingId, epoch, notion, signal, detail, language }) {
+  language=replyLanguage(context,language);
   const commandId = notion ? 'auto-notion' : 'auto-text';
   // FF-119: the category's own detail and language apply to this request only; the shared command is unchanged.
   const commandOverride = detail || language
@@ -379,12 +395,19 @@ async function generateSuggestion({ context, meetingId, epoch, notion, signal, d
     }
   }
   if (signal.aborted) return { ok: false, code: 'cancelled' };
+  if(ctx){
+    const archived=historyAnswer(context,ctx.snippets);
+    if(archived&&replyLanguage(archived.text)===language&&ctx.snippets.every(s=>s.client===ctx.resolvedClient)){
+      return {ok:true,...archived,attempted:false,isCurrent:()=>ctx.indexVersion===notionService.getIndexVersion()&&ctx.resolvedClient===notionService.status().pinnedClient};
+    }
+  }
   autoSession.update(context, { meetingId, epoch });
   try {
     let attempted = false;
     const res = await autoService.request({ commandId, commandOverride, signal, precomputedNotionContext: ctx, onAccepted: () => { attempted = true; } });
     const estimate = budgetGuard?.monthlyEstimate?.();
     if (!res.ok) return { ...res, attempted, estimate };
+    if (!faithful(context,res.hint.shortAnswer,ctx?.snippets||[]))return {ok:true,text:'SKIP',attempted,estimate};
     return {
       ok: true,
       text: res.hint.shortAnswer,
@@ -468,6 +491,20 @@ if (modeDesktop && !technical) {
   }
 }
 const liveControls = (typeof wiredLiveControls !== 'undefined' && wiredLiveControls) ? wiredLiveControls : createLiveControls({ emit, auto: automatic });
+import {analyzeHistory,dueBrief,replyLanguage,faithful,historyAnswer} from './productivity/decision-history.mjs';
+const shownBriefs=new Set();
+function projectHistory(client,project,transcript=''){
+  const notes=(notionService?.projectNotes?.(client,project)||[]).filter(n=>!n.startAt||Date.parse(n.startAt)<=Date.now());
+  return analyzeHistory({notes,client,project,transcript});
+}
+if(modeDesktop&&!technical&&notionService)setInterval(()=>{
+  if(ended||!liveControls.admits('notion-brief')||process.env.FF_PRIVATE_DISPLAY==='1')return;
+  const client=notionService.status().pinnedClient;
+  if(!client)return;
+  while(shownBriefs.size>=512)shownBriefs.delete(shownBriefs.values().next().value);
+  const event=dueBrief(notionService.projectNotes(client,'',{calendar:true}),Date.now(),shownBriefs);
+  if(event)emit({type:'project.brief',client,project:event.project,text:projectHistory(client,event.project).brief});
+},15000).unref();
 const getProductivityTranscript = () => {
   const fb = desktop?.getEmotionFallbackContext?.({ maxChars: 14000 })?.text || '';
   if (fb.trim()) return fb;
@@ -486,16 +523,20 @@ const productivitySuite = modeDesktop
       })
     })
   : null;
-if (modeDesktop && !modeDesktopDemo && desktop?.warmUp) desktop.warmUp();
+if (modeDesktop && !modeDesktopDemo && desktop?.warmUp) {
+  setImmediate(() => {
+    if (!ended && !desktopReader?.busy) desktop.warmUp();
+  });
+}
 let prewarmTimer = null;
 if (!technical && modeDesktop && !modeDesktopDemo && generate?.prewarm) {
-  generate.prewarm();
+  setImmediate(() => { if (!ended) generate.prewarm(); });
   prewarmTimer = setInterval(() => {
     if (!ended) generate.prewarm();
   }, 40000);
   prewarmTimer.unref?.();
 }
-const heartbeat=createHeartbeatReporter({emit,getStatus:()=>session.status});
+const heartbeat=createHeartbeatReporter({emit,intervalMs:1500,getStatus:()=>session.status});
 let ended=false;
 async function runEmotionAnalysis({ optIn = false, operationId = null, mode = 'analyze' } = {}) {
   const started = performance.now();
@@ -671,7 +712,9 @@ async function stop(){
 process.once('SIGINT',stop);
 process.once('SIGTERM',stop);
 if (modeLive) session.start({consent:true});
-emit({type:'session.status',status:modeLive?'connecting':'connected',reasonCode:modeDemoOpenAI?'synthetic_openai':modeDemo?'synthetic_demo':'live_start',gapDetected:false});
+emit({type:'session.status',status:modeLive?'connecting':'connected',reasonCode:modeDemoOpenAI?'synthetic_openai':modeDemo?'synthetic_demo':'live_start',gapDetected:false,
+  ...(modeDesktop && !modeDesktopDemo && process.env.FF_LATENCY==='1'
+    ? {nodeStartupMs:Math.round(process.uptime()*1000)} : {})});
 if (budgetStartupError) {
   emit({ type: 'budget.status', ok: false, code: budgetStartupError });
 }
@@ -684,10 +727,12 @@ const enqueueDesktopWork = fn => {
   return next;
 };
 let notionWorkQueue = Promise.resolve();
-const enqueueNotionWork = fn => {
-  const next = notionWorkQueue.then(fn, fn);
-  notionWorkQueue = next.catch(() => {});
-  return next;
+let notionPending=0;
+const enqueueNotionWork = (failure,fn) => {
+  const reject=code=>{if(!ended)emit({...failure,ok:false,code})};
+  if(notionPending>=16){reject('busy');return}
+  notionPending++;
+  notionWorkQueue=notionWorkQueue.then(fn).catch(()=>reject('notion_unavailable')).finally(()=>{notionPending--});
 };
 rl.on('line',async line=>{
   if(ended) return;
@@ -703,7 +748,7 @@ rl.on('line',async line=>{
     const trimmed = line.trim();
     if (!trimmed) return;
     if (LIVE_CONTROL_ACTIONS.includes(trimmed)) {
-      if (trimmed === 'live-pause') liveControls.pause();
+      if (trimmed === 'live-pause') { desktopReader?.resetPassive?.(); liveControls.pause(); }
       else if (trimmed === 'live-resume') liveControls.resume();
       else if (trimmed === 'audio-stop') liveControls.stopAudio();
       else if (trimmed === 'audio-mute') liveControls.mute();
@@ -727,6 +772,15 @@ rl.on('line',async line=>{
         if (action === 'auto-stop' && !first) { automatic?.stop(); return; }
         if (action === 'auto-pause' && !first) { automatic?.pause(); return; }
         if (action === 'auto-resume' && !first) { automatic?.resume(); return; }
+        if(action==='health-sample'&&!first&&desktop){emit({type:'health.sample',children:desktopReader?.childIds?.()||[]});return}
+        if(action==='health-export'&&!first&&desktop){emit({type:'health.export',ok:monitor.exportReport()});return}
+        if(action==='health-repair'&&!first&&desktop){
+          const ok=!!desktopReader?.resetCircuit&&!desktopReader.busy&&!automatic?.isActive()&&monitor.snapshot().state==='idle';
+          if(ok){desktopReader.resetCircuit();desktopReader.resetPassive();desktopReader.warmUp?.();monitor.incident('repair')}
+          emit({type:'health.repair',ok});return;
+        }
+        if (action === 'stats' && !first && desktop) { emit({type:'desktop.stats',reliability:monitor.snapshot(),...health.summary(),...desktop.captureStats(),...automatic?.ratings()});return; }
+        if (['helpful','unhelpful'].includes(action) && !first) { emit({type:'desktop.rating',ok:automatic?.rate(action)===true});return; }
         if (action === 'auto-mute' && !first) { automatic?.mute(); return; }
         // FF-116: the user clicked (or closed) the discreet offer. Only an offer id is accepted.
         if (action === 'auto-accept' && /^o\d{1,6}$/.test(first || '') && !second) { void automatic?.accept(first); return; }
@@ -771,7 +825,7 @@ rl.on('line',async line=>{
       if (!iMatch) return;
       let iPayload;
       try { iPayload = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(iMatch[2], 'base64'))); } catch { return; }
-      enqueueNotionWork(async () => {
+      enqueueNotionWork({type:'notion.write_schema',operationId:iMatch[1]},async () => {
         if (ended) return;
         const insRes = await inspectNotionWriteTarget({
           token: runtimeNotionToken,
@@ -787,7 +841,7 @@ rl.on('line',async line=>{
       if (!wMatch) return;
       let wPayload;
       try { wPayload = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(wMatch[2], 'base64'))); } catch { return; }
-      enqueueNotionWork(async () => {
+      enqueueNotionWork({type:'notion.written',operationId:wMatch[1]},async () => {
         if (ended) return;
         const writeRes = await commitNotionWrite({
           token: runtimeNotionToken,
@@ -844,10 +898,11 @@ rl.on('line',async line=>{
         emit({ type: 'notion.results', operationId: nArg1, ...res });
         return;
       }
-      enqueueNotionWork(async () => {
+      enqueueNotionWork({type:({'notion-test':'notion.connection','notion-discover':'notion.discovered','notion-brief':'notion.brief'})[nAct]||'notion.status',operationId:nArg1},async () => {
         if (ended) return;
         if (nAct === 'notion-sync' && (!nArg1 || nArg1 === 'force') && !nArg2) {
           const res = await notionService.sync({ force: nArg1 === 'force' });
+          monitor.observe({type:'notion.sync',ok:res.ok});
           emit({ type: 'notion.status', ...res });
         } else if (nAct === 'notion-test' && !nArg1) {
           const res = await notionService.testConnection();
@@ -869,7 +924,10 @@ rl.on('line',async line=>{
             attendees: Array.isArray(params.attendees) ? params.attendees : [],
             queryText: typeof params.query === 'string' ? params.query : ''
           });
-          emit({ type: 'notion.brief', operationId: nArg1, ...res });
+          const project=String(params.project||params.query||'').trim();
+          const extra=res.ok&&project&&res.resolvedClient===notionService.status().pinnedClient&&notionService.projectNotes(res.resolvedClient,project).length
+            ? projectHistory(res.resolvedClient,project).brief : '';
+          emit({ type: 'notion.brief', operationId: nArg1, ...res,...(extra?{markdown:extra+'\n\n'+res.markdown}:{}) });
         }
       });
       return;
@@ -915,7 +973,7 @@ rl.on('line',async line=>{
     if (trimmed.startsWith('auto-start ')) {
       // paid/notion: FF-116 asks first (a discreet offer, nothing sent before a click); paid-now/notion-now: send at once.
       // FF-119: an optional 6th field is the per-category profile (base64 JSON); an invalid one refuses the start.
-      const startMatch = /^auto-start ([a-f0-9]{32}) (30|60|180) (local|paid|notion|paid-now|notion-now) ([a-z,]{1,80})(?: ([A-Za-z0-9+/=]{4,4096}))?$/.exec(trimmed);
+      const startMatch = /^auto-start ([a-f0-9]{32}) (2|30|60|180) (local|paid|notion|paid-now|notion-now) ([a-z,]{1,80})(?: ([A-Za-z0-9+/=]{4,4096}))?$/.exec(trimmed);
       const profile = startMatch?.[5] ? parseProfileArg(startMatch[5]) : null;
       if (startMatch && startMatch[5] && !profile) {
         emit({ type: 'auto.status', token: startMatch[1], state: 'off', reason: 'invalid_profile' });
@@ -968,7 +1026,7 @@ rl.on('line',async line=>{
         try { pParams = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(pMatch[3], 'base64'))); } catch { return; }
       }
       if (pMatch[1] === 'productivity-analyze') {
-        const pinClient = typeof pParams.client === 'string' ? pParams.client : (notionService?.status?.()?.pinnedClient || '');
+        const pinClient = (typeof pParams.client === 'string' && pParams.client) || notionService?.status?.()?.pinnedClient || '';
         let matchedSnippets = [];
         if (notionService && pinClient) {
           try {
@@ -988,7 +1046,9 @@ rl.on('line',async line=>{
           language: pParams.language === 'en' ? 'en' : 'pl',
           notionSnippets: matchedSnippets
         });
-        emit({ type: 'productivity.ready', operationId: pMatch[2], ...rep });
+        const project=typeof pParams.project==='string'?pParams.project.trim():'';
+        const history=projectHistory(pinClient,project,typeof pParams.transcriptText==='string'&&pParams.transcriptText?pParams.transcriptText:getProductivityTranscript());
+        emit({ type: 'productivity.ready', operationId: pMatch[2], ...rep, projectReview:{summary:history.summary,checklist:history.checklist,draft:project&&history.all.length?history.draft.slice(0,6000):''} });
       } else {
         const wk = productivitySuite.getWeeklyDigest({ client: typeof pParams.client === 'string' ? pParams.client : '' });
         emit({ type: 'productivity.weekly', operationId: pMatch[2], ...wk });

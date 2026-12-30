@@ -120,21 +120,51 @@ function Get-FfFocusPid {
 }
 
 # Plain-text clipboard fallback. Refuses when the clipboard holds non-text formats.
+# Retry only reads of the same clipboard version. Never invoke Copy twice.
+function Read-FfStableClipboard {
+    param([uint32]$Sequence, [scriptblock]$Read, [datetime]$Deadline)
+    foreach ($delay in @(0,40,90,160)) {
+        if ($delay) { Start-Sleep -Milliseconds $delay }
+        Test-FfExpired $Deadline
+        if ([FfUiaCollapseWin32]::GetClipboardSequenceNumber() -ne $Sequence) { Stop-FfStep 'clipboard_changed' }
+        try {
+            $data = & $Read
+        } catch {
+            if ($_.Exception.GetBaseException() -isnot [Runtime.InteropServices.ExternalException]) { throw }
+            continue
+        }
+        if ([FfUiaCollapseWin32]::GetClipboardSequenceNumber() -ne $Sequence) { Stop-FfStep 'clipboard_changed' }
+        return $data
+    }
+    Stop-FfStep 'clipboard_busy'
+}
+
 function Read-FfClipboardTranscript {
-    param($Copy, [int[]]$ProcessIds)
+    param($Copy, [int[]]$ProcessIds, [datetime]$Deadline)
     Initialize-FfCollapseWin32
     if (-not ('System.Windows.Forms.Clipboard' -as [type])) {
         Add-Type -AssemblyName System.Windows.Forms
     }
     $result = @{ ok = $false; code = 'capture_unavailable'; clipboard = 'untouched' }
-    $data = [Windows.Forms.Clipboard]::GetDataObject()
-    $formats = @(if ($null -ne $data) { $data.GetFormats($false) })
-    $plain = @('UnicodeText', 'Text', 'System.String', 'Locale', 'OEMText')
-    if (@($formats | Where-Object { $_ -notin $plain }).Count) { $result.code = 'clipboard_rich_content'; return $result }
-    $hadText = [Windows.Forms.Clipboard]::ContainsText()
-    $saved = $(if ($hadText) { [Windows.Forms.Clipboard]::GetText() } else { '' })
-    if (!(Test-FfVisible $Copy)) { $result.code = 'copy_unavailable'; return $result }
     $before = [FfUiaCollapseWin32]::GetClipboardSequenceNumber()
+    $snapshot = Read-FfStableClipboard $before {
+        $data = [Windows.Forms.Clipboard]::GetDataObject()
+        if ($null -eq $data -and [FfUiaCollapseWin32]::CountClipboardFormats() -gt 0) {
+            throw [Runtime.InteropServices.ExternalException]::new('busy')
+        }
+        $formats = @(if ($null -ne $data) { $data.GetFormats($false) })
+        $plain = @('UnicodeText', 'Text', 'System.String', 'Locale', 'OEMText')
+        if (@($formats | Where-Object { $_ -notin $plain }).Count) { return @{rich=$true} }
+        $savedText = [Windows.Forms.Clipboard]::GetText()
+        if ($formats.Count -and !$savedText) { throw [Runtime.InteropServices.ExternalException]::new('busy') }
+        return @{text=$savedText}
+    } $Deadline
+    if ($snapshot.rich) { $result.code = 'clipboard_rich_content'; return $result }
+    $saved = $snapshot.text
+    $hadText = [bool]$saved
+    if (!(Test-FfVisible $Copy)) { $result.code = 'copy_unavailable'; return $result }
+    if ([FfUiaCollapseWin32]::GetClipboardSequenceNumber() -ne $before) { Stop-FfStep 'clipboard_changed' }
+    if (($Deadline - [datetime]::UtcNow).TotalMilliseconds -lt 3800) { Stop-FfStep 'capture_timeout' }
     $ours = $null
     try {
         if (-not (Invoke-FfElement $Copy)) { $result.code = 'copy_unavailable'; return $result }
@@ -146,10 +176,13 @@ function Read-FfClipboardTranscript {
         $ours = [FfUiaCollapseWin32]::GetClipboardSequenceNumber()
         if ($seq -ne $ours) { $result.code = 'clipboard_changed'; $ours = $null; return $result }
         $owner = [FfUiaCollapseWin32]::GetClipboardOwner()
-        if ($owner -eq [IntPtr]::Zero) { $result.code = 'clipboard_owner_missing'; return $result }
+        if ($owner -eq [IntPtr]::Zero) { $ours = $null; $result.code = 'clipboard_owner_missing'; return $result }
         if ((Get-FfFocusPid $owner) -notin $ProcessIds) { $result.code = 'clipboard_owner_mismatch'; $ours = $null; return $result }
-        if (-not [Windows.Forms.Clipboard]::ContainsText()) { $result.code = 'clipboard_empty'; return $result }
-        $text = [Windows.Forms.Clipboard]::GetText()
+        $text = Read-FfStableClipboard $ours {
+            if (![Windows.Forms.Clipboard]::ContainsText()) { throw [Runtime.InteropServices.ExternalException]::new('busy') }
+            [Windows.Forms.Clipboard]::GetText()
+        } $Deadline
+        if ([FfUiaCollapseWin32]::GetClipboardOwner() -ne $owner) { $ours=$null; Stop-FfStep 'clipboard_changed' }
         if ([string]::IsNullOrWhiteSpace($text) -or $text.Length -gt 500000) { $result.code = 'source_unconfirmed'; return $result }
         $result.ok = $true; $result.code = $null; $result.clipboardText = $text
         return $result
@@ -159,6 +192,9 @@ function Read-FfClipboardTranscript {
             if ([FfUiaCollapseWin32]::GetClipboardSequenceNumber() -eq $ours) {
                 for ($i = 0; $i -lt 5; $i++) {
                     try {
+                        if ([FfUiaCollapseWin32]::GetClipboardSequenceNumber() -ne $ours -or [FfUiaCollapseWin32]::GetClipboardOwner() -ne $owner) {
+                            $result.clipboard = 'user_changed'; break
+                        }
                         if ($hadText -and $saved.Length) { [Windows.Forms.Clipboard]::SetText($saved) } else { [Windows.Forms.Clipboard]::Clear() }
                         $result.clipboard = 'restored'; break
                     } catch { Start-Sleep -Milliseconds 50 }
@@ -183,6 +219,9 @@ function Invoke-FfCapture {
     if ($null -ne $Request.maxChars) {
         try { $reqMaxChars = [Math]::Min(400000, [Math]::Max(4000, [int]$Request.maxChars)) } catch { $reqMaxChars = 36000 }
     }
+    $script:FfHideLease=$null
+    $script:FfBoundPill=$null
+    $script:FfLastRestoreDiag=''
     $deadline = [DateTime]::UtcNow.AddMilliseconds($budget)
     $frame = [ordered]@{ ev = 'result'; op = $op; ok = $false; code = $null }
     $restore = 'not_needed'; $focus = 'unchanged'; $clipboard = 'untouched'
@@ -300,20 +339,25 @@ function Invoke-FfCapture {
         $read = Get-FfTranscriptTokens -Window $current.window -ExpectedRecordingId $target.recordingId -MaxTokens $reqMaxTokens -MaxChars $reqMaxChars -SurfaceBuckets $current.buckets
         $diag = [string]$read.diag
         $copyIsDisabledEmpty = ($diag -like 'v2:empty,*' -and $null -ne $current.buckets -and $current.buckets.copy.Count -eq 1 -and (-not [bool]$current.buckets.copy[0].Current.IsEnabled))
-        # After expanding/switching to Transcript, Fireflies 2.x may briefly render a single placeholder/header node
-        # before the utterance list hydrates. Retry once within the deadline before falling back.
-        if (-not $read.ok -and $mutated -and -not $copyIsDisabledEmpty -and
-            ($diag -like 'v2:empty,*' -or $diag -like 'v2:insufficient_tokens,*')) {
-            Test-FfExpired $deadline
-            $waitLeft = [int][Math]::Min(350, [Math]::Max(0, $deadline.Subtract([DateTime]::UtcNow).TotalMilliseconds))
-            if ($waitLeft -gt 0) { Start-Sleep -Milliseconds $waitLeft }
+        # A mounted transcript can still be hydrating even without a tab switch.
+        $retryCount=0
+        foreach ($delay in @(120,300)) {
+            if ($read.ok -or $read.code -notin @('source_unconfirmed','capture_unavailable') -or
+                $read.diag -notmatch '^v2:(empty,|insufficient_tokens,|region_count$|region_time$|error$)') { break }
+            if (($deadline - [datetime]::UtcNow).TotalMilliseconds -lt ($delay+400)) { break }
+            Start-Sleep -Milliseconds $delay
             Test-FfExpired $deadline
             $current = Get-FfLockedTranscriptObservation -Target $target -ObsCount ([ref]$obsCount) -ProcessIds $ids
             $read = Get-FfTranscriptTokens -Window $current.window -ExpectedRecordingId $target.recordingId -MaxTokens $reqMaxTokens -MaxChars $reqMaxChars -SurfaceBuckets $current.buckets
-            $diag = [string]$read.diag + ';v2_retry=1'
+            $retryCount++
+            $diag = [string]$read.diag + ';v2_retry=' + $retryCount
             $copyIsDisabledEmpty = ([string]$read.diag -like 'v2:empty,*' -and $null -ne $current.buckets -and $current.buckets.copy.Count -eq 1 -and (-not [bool]$current.buckets.copy[0].Current.IsEnabled))
         }
         $v1Code = ''
+        if ($read.diag -in @('v2:region_count','v2:region_time')) {
+            # Ambiguous region: never fall through to a broader text reader.
+            Stop-FfStep 'source_unconfirmed'
+        }
         if ($copyIsDisabledEmpty) {
             $diag += ',empty_copy_disabled'
         } elseif (!$read.ok -and [string]$read.code -in @('source_unconfirmed', 'capture_unavailable')) {
@@ -357,7 +401,7 @@ function Invoke-FfCapture {
             $surface = Get-FfTranscriptSurface -Window $current.window
             if (!$surface.ok) { Stop-FfStep 'source_unconfirmed' }
             if ((Get-FfRuntimeId $surface.stop) -ne [string]$target.recordingId) { Stop-FfStep 'source_changed' }
-            $clip = Read-FfClipboardTranscript -Copy $surface.copy -ProcessIds $ids
+            $clip = Read-FfClipboardTranscript -Copy $surface.copy -ProcessIds $ids -Deadline $deadline
             $clipboard = $clip.clipboard
             $diag += ';clip:' + $(if ($clip.ok) { 'ok' } else { [string]$clip.code })
             if (!$clip.ok) { Stop-FfStep $clip.code }
@@ -371,6 +415,11 @@ function Invoke-FfCapture {
             $script:FfLastCaptureMeetingHint = [string]$meetingHint
         } else {
             Stop-FfStep $read.code
+        }
+        if ($frame.ok) {
+            Test-FfExpired $deadline
+            $script:FfRecentTranscriptObs=$null
+            [void](Get-FfLockedTranscriptObservation -Target $target -ObsCount ([ref]$obsCount) -ProcessIds $ids)
         }
         if ($frame.ok -and $mutated -and ($Request.pipeline -eq $true -or [string]$Request.pipeline -eq '1')) {
             $capFrame = [ordered]@{
@@ -414,6 +463,12 @@ function Invoke-FfCapture {
             }
             $restoreMs = [Math]::Max(2500, [Math]::Min(4500, ($deadline.AddSeconds(3) - [DateTime]::UtcNow).TotalMilliseconds))
             $restore = Restore-FfState -Target $target -Before $before -Left $left -TimeoutMs ([int]$restoreMs) -SettleMs $settleMs -HoverAnchor $collapseAnchor -RestoreForeground $foreground
+            if ($restore -eq 'restored' -and $before.panel -eq 'collapsed') {
+                try {
+                    $handle=[IntPtr][int64]$observed.window.Current.NativeWindowHandle
+                    if (![FfUiaCollapseWin32]::Responsive($handle)) { $restore='unconfirmed'; $diag+=';pill:unresponsive' }
+                } catch { $restore='unconfirmed'; $diag+=';pill:unknown' }
+            }
             if ($script:FfLastRestoreDiag) {
                 $diag += $(if ($diag) { ';' } else { '' }) + 'col=' + $script:FfLastRestoreDiag
             }
@@ -453,6 +508,24 @@ function Invoke-FfCapture {
             }
         } catch { $focus = 'not_restored' }
     }
+    if ($frame.ok -and $restore -eq 'restored' -and $before.panel -eq 'collapsed') {
+        try {
+            $returned=Get-FfBoundPill $ids $target.pid
+            if ($returned) {
+                $returned.source=$target.recordingId
+                $returned.clock=[Diagnostics.Stopwatch]::StartNew()
+                $script:FfBoundPill=$returned
+            }
+        } catch { $script:FfBoundPill=$null }
+    }
+    if ($target -and $before -and $restore -in @('restored','not_needed') -and ($frame.ok -or $script:FfAutoOpened)) {
+        try {
+            if ($observed.window.Current.Name -eq 'Fireflies.ai') {
+                $script:FfHideLease = @{at=[DateTime]::UtcNow;target=$target;before=$before;handle=[IntPtr][int64]$observed.window.Current.NativeWindowHandle}
+            }
+        } catch { $script:FfHideLease=$null }
+    }
+    $script:FfAutoOpened=$false
     $frame.restore = [ordered]@{ panel = $restore }
     $frame.effects = [ordered]@{ focus = $focus; clipboard = $clipboard }
     $frame.timing = [ordered]@{
@@ -472,6 +545,29 @@ function Invoke-FfCapture {
     $frame = $null
 }
 
+function Get-FfBoundPill([int[]]$Ids,[int]$OwnerId,$Returned=$null) {
+    $wins=if($Returned){,@($Returned)}else{,@(Get-FfLiveAssistWindows -ProcessIds $Ids)}
+    if ($wins.Count -ne 1) {return}
+    $w=$wins[0]
+    if ($w.Current.ProcessId -ne $OwnerId -or $w.Current.Name -ne 'Live Assist' -or
+        !(Test-FfDockedOpenFirefliesPill -Window $w) -or (Test-FfPausedRecording -Window $w)) {return}
+    $h=[IntPtr][int64]$w.Current.NativeWindowHandle
+    if (!$h -or ![FfUiaCollapseWin32]::IsWindowVisible($h) -or [FfUiaCollapseWin32]::IsIconic($h)) {return}
+    $buttons=@($w.FindAll($script:FfScope::Descendants,$script:FfHideRecordingBtnCond))
+    if ($buttons.Count -ne 1 -or !$buttons[0].Current.IsEnabled) {return}
+    $id=Get-FfRuntimeId $buttons[0]
+    if (!$id) {return}
+    return @{handle=$h;windowId=(Get-FfRuntimeId $w);buttonId=$id;button=$buttons[0];owner=$OwnerId}
+}
+function Test-FfBoundPill($Binding,$Source,[int[]]$Ids) {
+    if (!$Binding -or !$Source -or $Binding.source -ne $Source -or $Binding.clock.ElapsedMilliseconds -gt 30000) {return $false}
+    try {
+        $p=Get-FfBoundPill $Ids $Binding.owner
+        return ($p -and $p.handle -eq $Binding.handle -and $p.windowId -eq $Binding.windowId -and
+            $p.buttonId -eq $Binding.buttonId -and $Binding.button.Current.IsEnabled -and
+            $Binding.button.Equals($p.button) -and $Binding.clock.ElapsedMilliseconds -le 30000)
+    } catch {return $false}
+}
 function Invoke-FfVerify {
     param($Request)
     $op = [string]$Request.op
@@ -479,10 +575,27 @@ function Invoke-FfVerify {
     try {
         $ids = @(Get-FfProcessIds); $eid = [string]$Request.sourceId
         $allowV2 = ([bool]$Request.allowDockedV2 -or ($script:FfLastCaptureIsV2 -and [bool]$eid -and $eid -eq $script:FfLastCaptureSourceId))
-        $chk = Test-FfActiveRecording -ProcessIds $ids -ExpectedRecordingId $eid -AllowDockedV2:$allowV2 -WindowId $script:FfLastVerifyWindowId -ExpectedMeetingHint $(if ($Request.meetingHint) { [string]$Request.meetingHint } else { $script:FfLastCaptureMeetingHint })
-        if (!$chk.ok -and $chk.code -eq 'target_gone' -and $script:FfLastVerifyWindowId) {
+        # A minimized sidebar can remain in UIA long after the overlay returns.
+        # Pin the verification to the returned overlay, never to an unrelated window.
+        $binding=$script:FfBoundPill
+        $bound=($allowV2 -and $eid -and $binding -and $binding.source -eq $eid -and $binding.windowId)
+        $verifyWindow = if ($bound) { $binding.windowId } else { $script:FfLastVerifyWindowId }
+        $hint = if ($Request.meetingHint) { [string]$Request.meetingHint } else { $script:FfLastCaptureMeetingHint }
+        foreach ($delay in @(0,100,220)) {
+            if ($delay) { Start-Sleep -Milliseconds $delay }
+            $chk = Test-FfActiveRecording -ProcessIds $ids -ExpectedRecordingId $eid -AllowDockedV2:$allowV2 -WindowId $verifyWindow -ExpectedMeetingHint $hint
+            if ($chk.ok -or !$bound -or $chk.code -notin @('no_active_recording','target_gone')) { break }
+        }
+        if (!$bound -and !$chk.ok -and $chk.code -eq 'target_gone' -and $script:FfLastVerifyWindowId) {
             $script:FfLastVerifyWindowId = ''
-            $chk = Test-FfActiveRecording -ProcessIds $ids -ExpectedRecordingId $eid -AllowDockedV2:$allowV2 -ExpectedMeetingHint $(if ($Request.meetingHint) { [string]$Request.meetingHint } else { $script:FfLastCaptureMeetingHint })
+            $chk = Test-FfActiveRecording -ProcessIds $ids -ExpectedRecordingId $eid -AllowDockedV2:$allowV2 -ExpectedMeetingHint $hint
+        }
+        if ($chk.ok -and $chk.recordingId -eq 'docked:open_fireflies') {
+            if (!(Test-FfBoundPill $script:FfBoundPill $eid $ids)) { Send-FfFrame $frame; return }
+        } elseif ($chk.ok -and (!$eid -or $chk.recordingId -ne $eid)) {
+            $frame.code='source_changed'
+            Send-FfFrame $frame
+            return
         }
         if ($chk.ok) {
             if ($chk.windowId) { $script:FfLastVerifyWindowId = [string]$chk.windowId }
@@ -505,6 +618,7 @@ function Invoke-FfOpenLive {
         } else {
             $useBg = ([string]$env:FF_CAPTURE_MINIMIZE_LEGACY -ne '1')
             $res = Invoke-FfOpenLiveSurface -ProcessIds $ids -TimeoutMs 4500 -Background:$useBg
+            $script:FfAutoOpened = [bool]$res.ok
             $frame.ok = [bool]$res.ok
             $frame.code = $(if ($res.code) { [string]$res.code } else { $null })
             if ($null -ne $res.meta) { $frame.meta = $res.meta }
@@ -521,7 +635,19 @@ function Invoke-FfMinimizeLive {
     $op = [string]$Request.op
     $frame = [ordered]@{ ev = 'minimized'; op = $op; ok = $false; code = 'minimize_failed' }
     try {
-        $res = Invoke-FfMinimizeLiveWindow
+        $lease=$script:FfHideLease
+        $script:FfBoundPill=$null
+        $script:FfReturnedPill=$null; $res = Invoke-FfMinimizeLiveWindow
+        if ($res.ok -and $lease -and $lease.target.recordingId -eq $script:FfLastCaptureSourceId) {
+            try {
+                $pill=Get-FfBoundPill @() $lease.target.pid $script:FfReturnedPill
+                if ($pill) {
+                    $pill.source=$lease.target.recordingId
+                    $pill.clock=[Diagnostics.Stopwatch]::StartNew()
+                    $script:FfBoundPill=$pill
+                }
+            } catch {$script:FfBoundPill=$null}
+        }
         $frame.ok = [bool]$res.ok
         $frame.code = $(if ($res.code) { [string]$res.code } else { $null })
     } catch {
@@ -535,6 +661,18 @@ while ($null -ne ($line = [Console]::ReadLine())) {
     if ($line.Length -gt 4096) { break }
     try { $request = $line | ConvertFrom-Json } catch { break }
     if ([string]$request.op -notmatch '^[a-f0-9]{32}$' -and [string]$request.cmd -ne 'exit') { break }
+    # Other application instances must not drive the same UI concurrently.
+    $eventName = @{capture='result';open_live='opened';minimize_live='minimized';verify='verified'}[[string]$request.cmd]
+    $guard=$null; $owned=$false
+    try {
+        if ($eventName) {
+            $guard=[Threading.Mutex]::new($false,'Local\FFAssistant.Capture.ST07')
+            try { $owned=$guard.WaitOne(0) } catch [Threading.AbandonedMutexException] { $owned=$true }
+            if (!$owned) {
+                Send-FfFrame ([ordered]@{ev=$eventName;op=$request.op;ok=$false;code='busy'})
+                continue
+            }
+        }
     switch ([string]$request.cmd) {
         'ping' { Send-FfFrame ([ordered]@{ ev = 'pong'; op = [string]$request.op }) }
         'capture' { Invoke-FfCapture $request }
@@ -542,6 +680,10 @@ while ($null -ne ($line = [Console]::ReadLine())) {
         'open_live' { Invoke-FfOpenLive $request }
         'minimize_live' { Invoke-FfMinimizeLive $request }
         default { exit 0 }
+    }
+    } finally {
+        if ($owned) { $guard.ReleaseMutex() }
+        if ($guard) { $guard.Dispose() }
     }
     $request = $null
 }

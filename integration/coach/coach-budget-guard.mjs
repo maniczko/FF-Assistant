@@ -403,7 +403,9 @@ export class CoachBudgetGuard {
     const now = this.nowFn();
     return this._withLock(() => {
       const ledger = this._readLedger(now);
-      return this._computeWalletView(ledger);
+      const pricingUntil = this.config.validUntil;
+      const pricingDaysLeft = (Date.parse(pricingUntil) - Date.parse(utcDay(now))) / 86400000;
+      return { ...this._computeWalletView(ledger), pricingUntil, pricingDaysLeft };
     });
   }
 

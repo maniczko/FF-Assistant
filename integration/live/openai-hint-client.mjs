@@ -213,11 +213,26 @@ export function createPersistentHttpsTransport({
         });
       });
 
+      const connectTimer=setTimeout(()=>{
+        if(settled)return;
+        settled=true;
+        signal?.removeEventListener('abort',onAbort);
+        req.destroy();
+        reject(Error('openai_timeout'));
+      },8000);
+      connectTimer.unref?.();
+      const clearConnect=()=>clearTimeout(connectTimer);
+      req.on('close',clearConnect);
+      req.on('response',clearConnect);
+      req.on('error',clearConnect);
       req.on('socket', sock => {
+        if(req.reusedSocket||!sock.connecting)clearConnect();
+        else sock.once('secureConnect',clearConnect);
         markSocketBusy(sock);
       });
 
       const onAbort = () => {
+        clearConnect();
         if (settled) return;
         settled = true;
         req.destroy();
@@ -244,7 +259,8 @@ export function createPersistentHttpsTransport({
       req.end();
     });
 
-    return sendOnce(true);
+    // A reset before response headers is not proof that the server did not bill a POST.
+    return sendOnce(['GET','HEAD'].includes(String(init.method||'POST').toUpperCase()));
   }
 
   function hasFreeKeepAliveSocket(maxIdleAgeMs = null) {
@@ -497,7 +513,7 @@ function mapSseFailureCode(evt) {
   return 'openai_request_failed';
 }
 
-async function readSseResponse(response, { signal, timeoutSignal, userSignal, idleTimeoutMs, maxTextChars, reqStarted, timings, onDelta }) {
+async function readSseResponse(response, { signal, timeoutSignal, userSignal, idleTimeoutMs, firstTextMs, maxTextChars, reqStarted, timings, onDelta }) {
   const idleController = new AbortController();
   const streamSignal = signal ? AbortSignal.any([signal, idleController.signal]) : idleController.signal;
   let idleTimedOut = false;
@@ -508,7 +524,7 @@ async function readSseResponse(response, { signal, timeoutSignal, userSignal, id
     idleTimer = setTimeout(() => {
       idleTimedOut = true;
       idleController.abort();
-    }, idleTimeoutMs);
+    }, accText ? idleTimeoutMs : firstTextMs);
     idleTimer.unref?.();
   };
 
@@ -603,13 +619,14 @@ async function readSseResponse(response, { signal, timeoutSignal, userSignal, id
         idleController.abort();
         throw Error('oversized_response');
       }
-      resetIdle();
+      const charsBefore=accText.length;
       let sep;
       while ((sep = buffer.indexOf('\n\n')) >= 0) {
         const block = buffer.slice(0, sep);
         buffer = buffer.slice(sep + 2);
         if (processBlock(block)) break;
       }
+      if (accText.length>charsBefore)resetIdle();
       if (completedSeen) break;
     }
     buffer += decoder.decode().replace(/\r\n/g, '\n');
@@ -835,7 +852,9 @@ export function createOpenAIHintGenerator({apiKey, model='gpt-5.4-mini', fetchIm
         signal: effectiveSignal,
         timeoutSignal,
         userSignal: signal,
-        idleTimeoutMs: effectiveIdleMs,
+        // Keep-alive events do not count as text. Respect explicit operator limits.
+        firstTextMs: idleTimeoutMs!=null?effectiveIdleMs:Math.min(timeoutMs,isExtended?20000:12000),
+        idleTimeoutMs: idleTimeoutMs!=null?effectiveIdleMs:Math.min(effectiveIdleMs,Math.max(5000,Math.ceil(headersMs*4))),
         maxTextChars: wantDual ? effectiveDualCap : maxAnswerChars,
         reqStarted,
         timings,

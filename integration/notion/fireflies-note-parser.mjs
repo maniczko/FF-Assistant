@@ -346,12 +346,13 @@ export function normalizeNotionPageToNote({
   let keywords = [];
 
   const flushBuffer = () => {
+    const reviewLines=bodyBuffer.map(x=>cleanText(x)).join('\n').slice(0,1200);
     const joined = cleanText(bodyBuffer.join(' '));
     bodyBuffer = [];
     if (!joined || joined.length < 4) return;
     const heading = currentSubSection ? `${currentSection} / ${currentSubSection}` : currentSection;
     const kind = classifyEvidenceKind(joined, heading, false);
-    chunks.push({ heading, text: joined.slice(0, 1200), evidenceKind: kind });
+    chunks.push({ heading, reviewLines, text: joined.slice(0, 1200), evidenceKind: kind });
   };
 
   for (const line of lines) {
@@ -435,6 +436,7 @@ export function normalizeNotionPageToNote({
     keywords: Object.freeze(keywords.slice(0, 12)),
     heading: c.heading,
     evidenceKind: c.evidenceKind,
+    reviewLines:c.reviewLines||c.text,
     text: c.text
   }));
 
@@ -444,6 +446,7 @@ export function normalizeNotionPageToNote({
     sourceLabel: sourceConfig.label || '',
     title,
     url: canonicalUrl,
+    startAt: typeof propDate==='string' && propDate.includes('T') ? propDate : '',
     meetingDate: meetingDate || updatedAt.slice(0, 10),
     updatedAt,
     client: resolvedClient,

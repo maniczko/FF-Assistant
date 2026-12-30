@@ -2671,6 +2671,8 @@ function global:New-FfWpfProductivityWindow {
         <TextBlock x:Name="PrMeta" Text="Tryb offline po spotkaniu (bez automatycznego zapisu i wysylki)" Foreground="#55556A" FontSize="11.5" Margin="0,2,0,0"/>
       </StackPanel>
       <StackPanel Grid.Row="1" Grid.ColumnSpan="2" Orientation="Horizontal" HorizontalAlignment="Left" Margin="0,10,0,0">
+        <TextBlock Text="Projekt" VerticalAlignment="Center" Margin="0,0,4,0"/>
+        <TextBox x:Name="PrProjectBox" Width="140" Margin="0,0,6,0" Padding="6,5" ToolTip="Projekt zgodny z Notion" AutomationProperties.Name="Projekt Notion"/>
         <TextBox x:Name="PrSpeakerBox" Width="130" Background="#FFFFFF" Foreground="#14141C" BorderBrush="#D2D2DD" BorderThickness="1" Padding="6,5" Margin="0,0,6,0" ToolTip="Twoj podpis w transkrypcji (EN Coach i Moje zobowiazania)"/>
         <ComboBox x:Name="PrLangCombo" Width="90" Margin="0,0,6,0">
           <ComboBoxItem Content="PL" Tag="pl" IsSelected="True"/>
@@ -2713,6 +2715,7 @@ function global:New-FfWpfProductivityWindow {
 
     $titleTb = $win.FindName('PrTitle')
     $metaTb = $win.FindName('PrMeta')
+    $projectBox = $win.FindName('PrProjectBox')
     $speakerBox = $win.FindName('PrSpeakerBox')
     $langCombo = $win.FindName('PrLangCombo')
     $analyzeBtn = $win.FindName('PrAnalyzeBtn')
@@ -2735,6 +2738,7 @@ function global:New-FfWpfProductivityWindow {
         Weekly = $null
         Client = $Client
         MeetingTitle = $MeetingTitle
+        ReviewChecks = @{}
         ApprovedUpdates = @{}
         EmailDraftText = ''
         LastPlain = ''
@@ -2825,6 +2829,9 @@ function global:New-FfWpfProductivityWindow {
             $mailBox.Padding = [System.Windows.Thickness]::new(8)
             $mailBox.Margin = [System.Windows.Thickness]::new(0, 0, 0, 10)
             $mailText = if ($prState.EmailDraftText) { $prState.EmailDraftText } elseif ($null -ne $fu.emailDraft) { [string]$fu.emailDraft.body } else { '' }
+            if (!$prState.EmailDraftText -and $d.PSObject.Properties['projectReview'] -and $d.projectReview.draft) {
+                $mailText += [Environment]::NewLine + $d.projectReview.draft
+            }
             $mailBox.Text = $mailText
             $mailBox.Tag = $prState
             $mailBox.Add_TextChanged({ param($s,$e); $null = $e; if ($null -ne $s.Tag) { $s.Tag.EmailDraftText = $s.Text } }.GetNewClosure())
@@ -2878,6 +2885,19 @@ function global:New-FfWpfProductivityWindow {
             }
         } elseif ($prState.ActiveTab -ceq 'closing') {
             $cl = $d.closing
+            if ($d.PSObject.Properties['projectReview']) {
+                & $addText 'Service Manager - potwierdzenia robocze' 14 '#14141C' $true
+                foreach ($entry in $d.projectReview.checklist) {
+                    $box = New-Object System.Windows.Controls.CheckBox
+                    $box.Content = $entry.name + ' - ' + $(if ($entry.evidence) { $entry.evidence } else { 'brak danych' })
+                    $box.IsChecked = if ($prState.ReviewChecks.ContainsKey($entry.name)) { $prState.ReviewChecks[$entry.name] } else { [bool]$entry.evidence }
+                    $box.Tag = @{ checks = $prState.ReviewChecks; key = $entry.name }
+                    $box.Add_Click({ param($sender,$eventArgs) $sender.Tag.checks[$sender.Tag.key] = [bool]$sender.IsChecked })
+                    [void]$contentPanel.Children.Add($box)
+                }
+                [void]$linesOut.Add([string]$d.projectReview.summary)
+                & $addText $d.projectReview.summary 13 '#14141C' $false
+            }
             & $addText 'Domykanie spotkania' 14 '#14141C' $true
             $timerRow = New-Object System.Windows.Controls.StackPanel
             $timerRow.Orientation = 'Horizontal'
@@ -2920,7 +2940,7 @@ function global:New-FfWpfProductivityWindow {
 
     $analyzeBtn.Add_Click({
         $lang = if ($null -ne $langCombo.SelectedItem) { [string]$langCombo.SelectedItem.Tag } else { 'pl' }
-        if ($OnAnalyze) { & $OnAnalyze ([string]$speakerBox.Text).Trim() $lang }
+        if ($OnAnalyze) { & $OnAnalyze ([string]$speakerBox.Text).Trim() $lang ([string]$projectBox.Text).Trim() }
     }.GetNewClosure())
     $weeklyBtn.Add_Click({ if ($OnWeekly) { & $OnWeekly $prState.Client } }.GetNewClosure())
     $copyBtn.Add_Click({ if ($OnCopyText -and $prState.LastPlain) { & $OnCopyText $prState.LastPlain } }.GetNewClosure())
@@ -2939,6 +2959,7 @@ function global:New-FfWpfProductivityWindow {
 
     $prState | Add-Member -NotePropertyName UpdateAnalysis -NotePropertyValue ({
         param($payload)
+        $prState.ReviewChecks = @{}
         $prState.Data = $payload
         if ($null -ne $payload.PSObject.Properties['client'] -and $payload.client) { $prState.Client = [string]$payload.client }
         if ($null -ne $payload.PSObject.Properties['meetingTitle'] -and $payload.meetingTitle) { $prState.MeetingTitle = [string]$payload.meetingTitle }

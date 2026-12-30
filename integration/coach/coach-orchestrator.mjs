@@ -1,6 +1,6 @@
 import {buildFocusPlan} from './focus-plan.mjs';
 import {prioritizeTurns,selectReplays,independentReview,applyTimings,wordDiagnostics} from './focus-review.mjs';
-import { lessonMemory, measureCandidates } from './lesson-practice.mjs';
+import { meetingGroup, lessonMemory, measureCandidates } from './lesson-practice.mjs';
 /**
  * FF-214 / FF-215 / FF-216: 17-Stage Executive Communication Coach Orchestrator & Resilient Pipeline.
  */
@@ -570,7 +570,7 @@ export class CoachOrchestrator {
           if(filter && (r.meetingId===filter.meetingId || r.isSimulation || r.voiceCoach?.audioQualityBlocked ||
             r.audioCoverage?.complete===false || r.language && r.language!==filter.language ||
             r.analysisMode && r.analysisMode!==filter.mode))continue;
-          recs.push(safeForDelivery(r));
+          recs.push({...safeForDelivery(r),meetingGroup:meetingGroup(rec.title)});
         } catch {}
       }
       if(current){
@@ -1046,6 +1046,7 @@ export class CoachOrchestrator {
       aiProvider: aiResult?.provider || activeProvider?.providerName || null
     });
 
+    draft.meetingGroup=meetingGroup(title);
     const validatedReport=this._finalize(draft,audioReview,windows,allTurns,spanMappings,language,transcriptText,independent);
     validatedReport.analysisProvider = aiResult?.provider || activeProvider.providerName || null;
     validatedReport.analysisModelId = typeof aiResult?.modelId === 'string' ? aiResult.modelId : null;
@@ -1174,6 +1175,7 @@ export class CoachOrchestrator {
       hasAudio: true,
       previousReport: this._getLatestVaultReport(st.profileId,null,{meetingId:st.meetingId,language:st.language||'pl',mode:st.effectiveMode})
     });
+    draft.meetingGroup=meetingGroup(st.title);
     const validatedReport=this._finalize(draft,fetched,st.windows||[],
       timeline(extractSpeakerTurnSpans(st.transcriptText||''),st.userSpeaker,st.sourceDurationMs||st.durationMs,st.sourceIntervals||[]),st.spanMappings,st.language,st.transcriptText||'',st.independent);
     validatedReport.analysisProvider = fetched?.provider || null;

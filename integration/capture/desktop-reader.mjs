@@ -1,4 +1,5 @@
 /** Windows wiring for the recoverable Fireflies desktop reader. No network, no secrets. */
+import {createPassiveObserver} from './passive-observer.mjs';
 import {spawn} from 'node:child_process';
 import {appendFileSync, mkdirSync, readFileSync, statSync, writeFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
@@ -88,7 +89,7 @@ export function createDiagWriter(logPath) {
   };
 }
 
-export function createDesktopReader({env = process.env, spawnProcess = spawn, preserveUnrestored = false} = {}) {
+export function createDesktopReader({env = process.env, spawnProcess = spawn, preserveUnrestored = false, onRetry=null, onPassiveStatus=null} = {}) {
   const executable = join(env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const childEnv = workerEnvironment(env);
   const writeDiag = createDiagWriter(env.FF_CAPTURE_DIAG_LOG);
@@ -101,17 +102,23 @@ export function createDesktopReader({env = process.env, spawnProcess = spawn, pr
       });
     } catch {}
   };
+  const processes=new Set();
   const launch = (file, extraArgs = []) => {
     const p = spawnProcess(executable, ['-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-File', file, ...extraArgs],
       {env: childEnv, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe']});
+    if(Number.isInteger(p.pid)&&p.pid>0){
+      processes.add(p.pid);
+      p.once('close',()=>processes.delete(p.pid));
+    }
     return p;
   };
   const recoverable = createRecoverableReader({
+    onRetry,
     spawnWorker: () => {
       lastWorkerStderr = '';
       const p = launch(worker);
       attachStderr(p, chunk => {
-        if (lastWorkerStderr.length < 1024) lastWorkerStderr += chunk;
+        if (lastWorkerStderr.length < 1024) lastWorkerStderr += String(chunk).slice(0,1024-lastWorkerStderr.length);
       });
       return p;
     },
@@ -175,7 +182,7 @@ export function createDesktopReader({env = process.env, spawnProcess = spawn, pr
       }
       if (!child) return done({ok: false, code: 'open_failed'});
       attachStderr(child, chunk => {
-        if (stderr.length < 1024) stderr += chunk;
+        if (stderr.length < 1024) stderr += String(chunk).slice(0,1024-stderr.length);
       });
       if (signal) signal.addEventListener('abort', onAbort, {once: true});
       timer = setTimeout(() => {
@@ -183,7 +190,7 @@ export function createDesktopReader({env = process.env, spawnProcess = spawn, pr
         done({ok: false, code: 'open_timeout'});
       }, Math.max(1000, timeoutMs));
       child.stdout?.on('data', chunk => {
-        if (stdout.length < 8192) stdout += String(chunk);
+        if (stdout.length < 8192) stdout += String(chunk).slice(0,8192-stdout.length);
       });
       child.on('error', () => done({ok: false, code: 'open_failed'}));
       child.on('close', () => {
@@ -204,6 +211,14 @@ export function createDesktopReader({env = process.env, spawnProcess = spawn, pr
     });
   }
 
+  const methodStats=new Map();
+  const observer=useSingleWorkerOpen && typeof onPassiveStatus==='function' &&
+    env.FF_CAPTURE_PASSIVE!=='0' && env.FF_P0_TECHNICAL!=='1' ? createPassiveObserver({
+      launch:()=>launch(fileURLToPath(new URL('../../scripts/FirefliesPassive.ps1',import.meta.url))),
+      idle:()=>!recoverable.busy,
+      status:state=>onPassiveStatus(state)
+    }):null;
+
   function minimizeLiveSurface() {
     if (useSingleWorkerOpen && typeof recoverable.minimizeLive === 'function') {
       return recoverable.minimizeLive();
@@ -213,10 +228,43 @@ export function createDesktopReader({env = process.env, spawnProcess = spawn, pr
 
   return {
     ...recoverable,
+    isHung:()=>observer?.isHung()??false,
+    childIds:()=>[...processes],
+    resetPassive(){methodStats.clear();observer?.stop()},
+    async readPassive(signal){return observer&&!recoverable.busy?observer.fresh(signal):null},
+    async takePassive(signal,commandId){
+      if(!observer||signal?.aborted||recoverable.busy)return null;
+      const stats=methodStats.get(commandId)??{n:0,misses:0,ms:0,skipUntil:0};
+      if(stats.skipUntil>Date.now())return null;
+      const start=performance.now();
+      const sample=await (commandId==='translate-fr'?observer.takePanel(signal):observer.firstOrCached(signal));
+      // Never turn a source change, cancellation or other explicit refusal into an active read.
+      if(signal?.aborted||sample?.ok===false)return sample;
+      stats.n++;stats.ms+=performance.now()-start;
+      if(!sample)stats.misses++;
+      if(stats.n>=6){
+        const slow=stats.ms/stats.n>250;
+        const unreliable=stats.misses>=5;
+        stats.skipUntil=slow&&unreliable?Date.now()+10000:0;
+        stats.n=stats.misses=stats.ms=0;
+      }
+      if(!methodStats.has(commandId)&&methodStats.size>=128)methodStats.delete(methodStats.keys().next().value);
+      methodStats.set(commandId,stats);
+      return sample;
+    },
+    verify(options={}){
+      if(String(options.sourceId).startsWith('passive:')){
+        return observer?.verify(options)??Promise.resolve({ok:false,code:'source_changed'});
+      }
+      return recoverable.verify(options);
+    },
+    get busy() { return recoverable.busy; },
     warmUp() {
+      observer?.warmUp();
       return typeof recoverable.warmUp === 'function' ? recoverable.warmUp() : true;
     },
     async stop() {
+      observer?.stop();
       return await recoverable.stop();
     },
     openLiveSurface,

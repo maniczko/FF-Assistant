@@ -399,8 +399,8 @@ test('verify observes only and detects a different recording', async () => {
 test('desktop request sends exactly the approved preview without reopening Fireflies; stale or changed source sends nothing', async () => {
   for (const scenario of ['ok', 'changed', 'old']) {
     const ui = fakeUi('collapsed');
-    const {reader, cleanup} = setup(ui);
     let clock = 0;
+    const {reader, cleanup} = setup(ui,{readerOptions:{now:()=>clock}});
     const sent = [];
     const service = {cancel() {}, async request() { sent.push(session.text); return {ok: true, hint: {type: 'hint.ready', jobId: 'manual-1', shortAnswer: 'x'}}; }};
     const session = {text: '', update(t) { this.text = t; return true; }, clear() { this.text = ''; }};
@@ -747,4 +747,138 @@ test('reader propagates and clamps bounded maxTokens and maxChars in capture req
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('ST-03/04/07: broken stdout releases lock, only failed helper dies, next request starts fresh', async()=>{
+  const ui=fakeUi('expanded');
+  let first,starts=0;
+  const {reader,cleanup}=setup(ui,{readerOptions:{spawnWorker:()=>{
+    if (++starts===1) return first=new FakeChild((msg,c)=>c.stdout.end());
+    return makeWorker(ui)();
+  }}});
+  try {
+    const pending=reader.capture();
+    assert.equal((await reader.capture()).code,'busy');
+    assert.equal((await pending).code,'capture_unavailable');
+    assert.equal(first.killed,true);
+    assert.equal((await reader.capture()).ok,true);
+    assert.equal(starts,2);
+  } finally {await reader.stop();cleanup();}
+});
+
+test('ST-08: unreadable journal during settle cannot wedge next operation',async()=>{
+  const ui=fakeUi('expanded');
+  let reads=0;
+  const {reader,cleanup}=setup(ui,{readerOptions:{journal:{read(){if(++reads===2)throw Error('IO');return null;}}}});
+  try{
+    assert.equal((await reader.capture()).code,'restore_unconfirmed');
+    assert.equal(reader.busy,false);
+    assert.equal((await reader.capture()).ok,true);
+  } finally {await reader.stop();cleanup();}
+});
+
+test('ST-10: repeated missing UI anchors flag layout, empty speech resets counter',async()=>{
+  let diag='v2:anchors';
+  const {reader,cleanup}=setup(fakeUi(),{readerOptions:{spawnWorker:()=>new FakeChild(({op},c)=>
+    c.send({ev:'result',op,ok:false,code:'source_unconfirmed',diag}))}});
+  try{
+    for(const code of ['source_unconfirmed','source_unconfirmed','fireflies_layout_changed'])
+      assert.equal((await reader.capture()).code,code);
+    diag='v2:empty,root=live';
+    for(let i=0;i<4;i++)assert.equal((await reader.capture()).code,'source_unconfirmed');
+    diag='v2:anchors';
+    assert.equal((await reader.capture()).code,'source_unconfirmed');
+  } finally {await reader.stop();cleanup();}
+});
+
+test('ST-05/06: finish hide before verification and never send stale or unconfirmed capture',async()=>{
+  for(const scenario of ['ok','changed','delay','hide_failed']){
+    const events=[];
+    let clock=100,attempt=0;
+    const reader={
+      async capture(){return ++attempt===1?{ok:false,code:'no_active_recording',diag:'obs:live_panel_closed'}:
+        Object.freeze({ok:true,text:SECRET_LINE,sourceId:'42.1007',capturedAt:100})},
+      async openLiveSurface(){return {ok:true}},
+      async minimizeLiveSurface(){await new Promise(r=>setImmediate(r));events.push('hide');return {ok:scenario!=='hide_failed'}},
+      async verify(){events.push('verify');if(scenario==='delay')clock+=5000;return {ok:scenario!=='changed',code:'source_changed'}},
+      async stop(){}
+    };
+    const desktop=createDesktopRequests({reader,now:()=>clock,maxContextAgeMs:1000,emit(){},
+      session:{update:()=>true,clear(){}},service:{cancel(){},async request(){events.push('send');return {ok:true,hint:{type:'hint.ready'}}}}});
+    await desktop.run('answer-short','b'.repeat(32),{fast:true});
+    assert.deepEqual(events,scenario==='ok'?['hide','verify','send']:scenario==='hide_failed'?['hide']:['hide','verify']);
+    await desktop.stop();
+  }
+});
+
+test('ST-07: 1000 synthetic read cycles with simultaneous duplicates and no UI mutation',async()=>{
+  const ui=fakeUi('expanded'),{reader,cleanup}=setup(ui);
+  try{
+    for(let i=0;i<1000;i++){
+      const [a,b]=await Promise.all([reader.capture(),reader.capture()]);
+      assert.equal(a.ok,true);
+      assert.equal(b.code,'busy');
+    }
+    assert.deepEqual(ui.actions,[]);
+  } finally {await reader.stop();cleanup();}
+});
+
+test('ST-06: repeated verification preserves the last capture identity until worker exit',async()=>{
+  const ui=fakeUi('expanded'),frames=[];
+  const {reader,cleanup}=setup(ui,{readerOptions:{spawnWorker:()=>new FakeChild((m,c)=>{
+    if(m.cmd==='capture'){
+      c.send({ev:'observed',op:m.op,target:ui.target,state:ui.state});
+      c.send({ev:'result',op:m.op,ok:true,sourceId:TARGET.recordingId,rows:ui.rows,
+        meetingHint:'meeting12345',timing:{reader:'v2'},restore:{panel:'not_needed'}});
+    }else{
+      frames.push(m);
+      c.send({ev:'verified',op:m.op,ok:true});
+    }
+  })}});
+  try{
+    assert.equal((await reader.capture()).ok,true);
+    for(let i=0;i<2;i++)assert.equal((await reader.verify({sourceId:TARGET.recordingId})).ok,true);
+    assert.deepEqual(frames.map(x=>x.meetingHint),['meeting12345','meeting12345']);
+  }finally{await reader.stop();cleanup();}
+});
+
+test('ST-02: changing the recording while opening must not trigger unpinned recapture',async()=>{
+  let reads=0,sent=0;
+  const reader={
+    async capture(){
+      if(++reads===1)return {ok:false,code:'no_active_recording',diag:'obs:live_panel_closed'};
+      if(reads===2)return {ok:false,code:'user_changed'};
+      return {ok:true,text:SECRET_LINE,sourceId:'another',capturedAt:Date.now()};
+    },
+    async openLiveSurface(){return {ok:true}},
+    async minimizeLiveSurface(){return {ok:true}},
+    async stop(){}
+  };
+  const desktop=createDesktopRequests({reader,emit(){},session:{update:()=>true,clear(){}},
+    service:{cancel(){},async request(){sent++;return {ok:true,hint:{type:'hint.ready'}}}}});
+  await desktop.run('answer-short','b'.repeat(32),{fast:true});
+  assert.equal(reads,2);
+  assert.equal(sent,0);
+  await desktop.stop();
+});
+
+test('ST-02/06/09: isolated Windows PowerShell worker checks', {skip:process.platform!=='win32'}, async()=>{
+  const {execFileSync}=await import('node:child_process');
+  const {fileURLToPath}=await import('node:url');
+  const script=fileURLToPath(new URL('../../scripts/Test-FfCaptureStability.ps1',import.meta.url));
+  const output=execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-STA','-File',script],{timeout:30000});
+  assert.match(output.toString(),/PASS: 6 isolated/);
+});
+
+test('A-08: restart only after worker dies before observation; restore once',async()=>{
+ const ui=fakeUi(),events=[];let calls=0;
+ const healthy=makeWorker(ui);
+ const {reader,cleanup}=setup(ui,{readerOptions:{
+   onRetry:ok=>events.push(ok),spawnWorker:()=>++calls===1?new FakeChild((msg,c)=>c.emit('close',1)):healthy()
+ }});
+ try{
+   const result=await reader.capture();
+   assert.ok(result.ok,String(result.code));assert.deepEqual(events,[true]);
+   assert.equal(calls,2);assert.equal(ui.actions.length,3);
+ }finally{await reader.stop();cleanup()}
 });

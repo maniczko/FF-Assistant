@@ -17,6 +17,13 @@ using System;
 using System.Text;
 using System.Runtime.InteropServices;
 public static class FfUiaCollapseWin32 {
+    [DllImport("user32.dll")] public static extern int CountClipboardFormats();
+    [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+    [DllImport("user32.dll")] private static extern IntPtr SendMessageTimeout(IntPtr h, uint msg, UIntPtr w, IntPtr l, uint flags, uint ms, out UIntPtr result);
+    public static bool Responsive(IntPtr h) {
+        UIntPtr result;
+        return h != IntPtr.Zero && SendMessageTimeout(h,0,UIntPtr.Zero,IntPtr.Zero,0x22,180,out result) != IntPtr.Zero;
+    }
     public delegate bool EnumProc(IntPtr h, IntPtr l);
     [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
     [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
@@ -387,35 +394,65 @@ function Get-FfProcessIds {
     @(Get-Process -Name Fireflies -ErrorAction SilentlyContinue | ForEach-Object { [int]$_.Id })
 }
 
+function Test-FfPillReturned {
+    param([int[]]$ProcessIds)
+    $pillCond = [System.Windows.Automation.PropertyCondition]::new($script:FfAE::NameProperty, 'Live Assist')
+    $cond = [System.Windows.Automation.AndCondition]::new((New-FfPidCondition -ProcessIds $ProcessIds),$pillCond)
+    $found = @($script:FfAE::RootElement.FindAll($script:FfScope::Children,$cond))
+    if ($found.Count -ne 1) { return $false }
+    $h = [IntPtr][int64]$found[0].Current.NativeWindowHandle
+    if (!$h -or ![FfUiaCollapseWin32]::IsWindowVisible($h) -or [FfUiaCollapseWin32]::IsIconic($h)) { return $false }
+    $rect = New-Object FfUiaCollapseWin32+RECT
+    if (![FfUiaCollapseWin32]::GetWindowRect($h,[ref]$rect) -or [FfUiaCollapseWin32]::MonitorFromRect([ref]$rect,0) -eq [IntPtr]::Zero) { return $false }
+    if (!(Test-FfDockedOpenFirefliesPill -Window $found[0])) {return $false}
+    if (![FfUiaCollapseWin32]::Responsive($h) -or (Test-FfPausedRecording -Window $found[0])) {return $false}
+    $script:FfReturnedPill=$found[0]
+    return $true
+}
+
 function Invoke-FfMinimizeLiveWindow {
     param([int[]]$ProcessIds)
+    $lease = $script:FfHideLease
+    $script:FfHideLease = $null
     try {
-        $ids = if ($ProcessIds -and $ProcessIds.Count -gt 0) { @($ProcessIds) } else { @(Get-FfProcessIds) }
-        if (-not $ids.Count) { return @{ ok = $false; code = 'fireflies_not_running' } }
+        if (!$lease -or ([DateTime]::UtcNow - $lease.at).TotalSeconds -gt 4) { return @{ok=$false;code='no_hide_target'} }
+        $ids = @(Get-FfProcessIds)
+        if ($lease.target.pid -notin $ids) { return @{ok=$false;code='target_gone'} }
         Initialize-FfCollapseWin32
-        $pidCond = New-FfPidCondition -ProcessIds $ids
-        $wins = @($script:FfAE::RootElement.FindAll($script:FfScope::Children, $pidCond))
-        $minimized = $false
-        $rect = New-Object FfUiaCollapseWin32+RECT
-        foreach ($w in $wins) {
-            $name = ''
-            try { $name = [string]$w.Current.Name } catch { continue }
-            if ($name -notmatch '^Fireflies(?:\.ai)?$') { continue }
-            $hwnd = [IntPtr]::Zero
-            try { $hwnd = [IntPtr][int64]$w.Current.NativeWindowHandle } catch { continue }
-            if ($hwnd -eq [IntPtr]::Zero) { continue }
-            if (-not [FfUiaCollapseWin32]::GetWindowRect($hwnd, [ref]$rect) -or ($rect.R - $rect.L) -lt 300) { continue }
-            if ([string]$env:FF_CAPTURE_MINIMIZE_LEGACY -eq '1') {
-                [void][FfUiaCollapseWin32]::ShowWindowAsync($hwnd, 6)
-            } else {
-                [void][FfUiaCollapseWin32]::SetWindowPos($hwnd, [IntPtr]::new(1), 0, 0, 0, 0, [uint32]0x0013)
-            }
-            $minimized = $true
+        $hwnd = $lease.handle
+        $now = Get-FfObservation -ProcessIds $ids -WindowId $lease.target.windowId -SkipMissingProbe
+        if (!$now.ok -or !(Test-FfSameTarget $now.target $lease.target) -or
+            !(Test-FfSameState $now.state $lease.before) -or
+            $now.window.Current.Name -ne 'Fireflies.ai' -or
+            [IntPtr][int64]$now.window.Current.NativeWindowHandle -ne $hwnd) {
+            return @{ok=$false;code='hide_target_changed'}
         }
-        return @{ ok = $minimized; code = $(if ($minimized) { $null } else { 'minimize_failed' }) }
-    } catch {
-        return @{ ok = $false; code = 'minimize_failed' }
-    }
+        $rect = New-Object FfUiaCollapseWin32+RECT
+        if (![FfUiaCollapseWin32]::GetWindowRect($hwnd,[ref]$rect) -or
+            ($rect.R-$rect.L) -lt 300 -or ($rect.R-$rect.L) -gt ($rect.B-$rect.T)) {
+            return @{ok=$false;code='not_sidebar'}
+        }
+        # SW_SHOWMINNOACTIVE. Never move or click the pointer or stop recording.
+        $watch = [Diagnostics.Stopwatch]::StartNew()
+        $retried = $false
+        $requested = $false
+        do {
+            $hidden = [FfUiaCollapseWin32]::IsIconic($hwnd) -or ![FfUiaCollapseWin32]::IsWindowVisible($hwnd)
+            if ($hidden) {
+                if (Test-FfPillReturned @($lease.target.pid)) { return @{ok=$true;code=$null} }
+            } elseif (!$requested -or (!$retried -and $watch.ElapsedMilliseconds -ge 380)) {
+                if ($watch.ElapsedMilliseconds -ge 380) { $retried=$true }
+                [uint32]$owner=0
+                [void][FfUiaCollapseWin32]::GetWindowThreadProcessId($hwnd,[ref]$owner)
+                if ($owner -ne $lease.target.pid -or !$now.stop.Current.IsEnabled -or
+                    (Get-FfRuntimeId $now.stop) -ne $lease.target.recordingId) { return @{ok=$false;code='hide_target_changed'} }
+                $requested = $true
+                [void][FfUiaCollapseWin32]::ShowWindowAsync($hwnd,7)
+            }
+            Start-Sleep -Milliseconds 55
+        } while ($watch.ElapsedMilliseconds -lt 1150)
+        return @{ok=$false;code=$(if ($hidden) {'pill_unconfirmed'} else {'sidebar_visible'})}
+    } catch { return @{ok=$false;code='minimize_failed'} }
 }
 
 function Get-FfRuntimeId {
@@ -791,6 +828,7 @@ function Get-FfObservation {
     $fastWinId = $WindowId
     $usedOpenHint = $false
     if (-not $fastWinId -and $null -ne $script:FfLastOpenLiveWindow) {
+        $openedSurface=$script:FfLastOpenLiveWindow
         $hintAge = ([DateTime]::UtcNow - $script:FfLastOpenLiveWindow.at).TotalMilliseconds
         $hintId = [string]$script:FfLastOpenLiveWindow.windowId
         $script:FfLastOpenLiveWindow = $null
@@ -809,7 +847,27 @@ function Get-FfObservation {
     $window = $windows[0]
     $buttonType = $script:FfCT::Button
     $tabType = $script:FfCT::TabItem
-    $buckets = Find-FfSurfaceBucketed -Window $window
+    # A confirmed compact dock has no transcript surface to enumerate.
+    if ($SkipMissingProbe -and !$WindowId -and !$usedOpenHint -and
+        $window.Cached.Name -eq 'Live Assist' -and (Test-FfDockedOpenFirefliesPill -Window $window) -and
+        !(Test-FfPausedRecording -Window $window)) {
+        return @{ok=$false; code='no_active_recording'; detail='live_panel_closed'; probe='dock=open_fireflies'}
+    }
+    # Reuse only control references from this open, never the text or prior state.
+    $buckets=$null
+    if ($usedOpenHint -and $openedSurface.surface -and $openedSurface.stopId -and
+        ([DateTime]::UtcNow-$openedSurface.at).TotalMilliseconds -lt 350) {
+        try {
+            $candidate=$openedSurface.surface
+            $liveStop=$window.FindFirst($script:FfScope::Descendants,$script:FfAnyStopEnabledCond)
+            if ($liveStop -and $liveStop.Equals($candidate.stops[0]) -and
+                (Get-FfRuntimeId $liveStop) -eq $openedSurface.stopId -and
+                (Get-FfRuntimeId $window) -eq $openedSurface.windowId -and
+                $candidate.transcript.Count -eq 1 -and $candidate.transcript[0].Current.IsEnabled -and
+                !$candidate.transcript[0].Current.IsOffscreen) { $buckets=$candidate }
+        } catch { $buckets=$null }
+    }
+    if (!$buckets) { $buckets = Find-FfSurfaceBucketed -Window $window }
     if (!$buckets.stops.Count) {
         # Fast-path docked 2.1.2 Live Assist pill before running the 10-scan named fallback.
         if (Test-FfDockedOpenFirefliesPill -Window $window) {
@@ -1379,11 +1437,18 @@ function Invoke-FfOpenLiveSurface {
                             $curRid = Get-FfRuntimeId $lwBuckets.stops[0]
                             if ($stableRid -ne $curRid) {
                                 $stableRid = $curRid
-                                continue
+                                # Probe the same window again without another full desktop enumeration.
+                                Start-Sleep -Milliseconds 20
+                                $again = $lw.FindFirst($script:FfScope::Descendants,$script:FfAnyStopEnabledCond)
+                                if (!$curRid -or !$again -or (Get-FfRuntimeId $again) -ne $curRid -or
+                                    $lw.Current.IsOffscreen -or !$again.Current.IsEnabled) {
+                                    $stableRid = ''
+                                    continue
+                                }
                             }
                         }
                         try {
-                            $script:FfLastOpenLiveWindow = @{ at = [DateTime]::UtcNow; windowId = (Get-FfRuntimeId $lw) }
+                            $script:FfLastOpenLiveWindow = @{ at = [DateTime]::UtcNow; windowId = (Get-FfRuntimeId $lw); surface=$(if ($openedFromDock) {$lwBuckets}); stopId=$stableRid }
                         } catch { $script:FfLastOpenLiveWindow = $null }
                         return @{ ok = $true; code = $null }
                     }

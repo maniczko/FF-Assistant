@@ -138,6 +138,7 @@ public static class FfDwmChromeWin32 {
 }
 
 function global:Initialize-FfWpfRuntime {
+    if ($ExecutionContext.SessionState.PSVariable.GetValue('global:FfWpfRuntimeReady')) { return }
     Add-Type -AssemblyName PresentationFramework
     Add-Type -AssemblyName PresentationCore
     Add-Type -AssemblyName WindowsBase
@@ -149,6 +150,7 @@ function global:Initialize-FfWpfRuntime {
     if (-not ('FfWpfPopupWin32' -as [type])) {
         Initialize-FfNativeInterop
     }
+    $global:FfWpfRuntimeReady = $true
 }
 
 if ($null -eq $global:FfBrushCache) { $global:FfBrushCache = @{} }
@@ -955,6 +957,11 @@ function global:Set-FfWpfWindowDarkChrome {
             $helper = New-Object System.Windows.Interop.WindowInteropHelper($Window)
             $h = $helper.Handle
             if ($h -eq [IntPtr]::Zero) { return }
+            if ($env:FF_PRIVATE_DISPLAY -eq '1') {
+                $Window.Opacity = 0
+                if (![FfDwmChromeWin32]::TryExclude($h)) { $Window.IsEnabled = $false; return }
+                $Window.Opacity = 1
+            }
             if ($env:FF_P0_TECHNICAL -eq '1' -and -not [FfDwmChromeWin32]::TryExclude($h)) {
                 $Window.Title = 'P0 - NIE UDOSTEPNIAJ EKRANU'
             }
@@ -1646,8 +1653,15 @@ function global:New-FfWpfNotification {
         [scriptblock]$OnBoundaryDecision,
         [scriptblock]$OnCalendar,
         [scriptblock]$OnCoach,
-        [scriptblock]$OnAutoAction
+        [scriptblock]$OnAutoAction,
+        [switch]$Deferred
     )
+    if ($Deferred) {
+        # Capture the original callbacks before switching to the lazy factory's scope.
+        $options = @{} + $PSBoundParameters
+        $options.Remove('Deferred')
+        return New-FfDeferredNotice -Create ({ New-FfWpfNotification @options }.GetNewClosure())
+    }
     Initialize-FfWpfRuntime
     $xaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -2187,7 +2201,17 @@ function global:New-FfWpfNotification {
         $adHocInputBox.CaretIndex = $adHocInputBox.Text.Length
     }.GetNewClosure()
 
+    $canPresentPrivateCard = {
+        if ($env:FF_PRIVATE_DISPLAY -ne '1') { return $true }
+        try {
+            $hwnd = (New-Object System.Windows.Interop.WindowInteropHelper($win)).EnsureHandle()
+            if ([FfDwmChromeWin32]::TryExclude($hwnd)) { return $true }
+        } catch {}
+        $win.Hide()
+        return $false
+    }.GetNewClosure()
     $presentCardAdHocFocus = {
+        if (!(& $canPresentPrivateCard)) { return }
         if ($ctx.IsBusy) { return }
         $adHocInputBox.IsEnabled = $true
         $adHocSendBtn.IsEnabled = $true
@@ -2651,6 +2675,7 @@ function global:New-FfWpfNotification {
             }
         }.GetNewClosure()
         Present = {
+            if (!(& $canPresentPrivateCard)) { return }
             $wasShown = $ctx.Initialized -and $ctx.Handle -ne [IntPtr]::Zero -and [FfWpfPopupWin32]::IsWindowVisible($ctx.Handle)
             if (-not $ctx.Initialized) {
                 $win.Show()
@@ -3019,6 +3044,11 @@ function global:Set-FfWindowDarkChrome {
         try {
             $h = $Form.Handle
             if ($h -eq [IntPtr]::Zero) { return }
+            if ($env:FF_PRIVATE_DISPLAY -eq '1') {
+                $Form.Opacity = 0
+                if (![FfDwmChromeWin32]::TryExclude($h)) { $Form.Enabled = $false; return }
+                $Form.Opacity = 1
+            }
             if ($env:FF_P0_TECHNICAL -eq '1') { [void][FfDwmChromeWin32]::TryExclude($h) }
             [int]$dark = -not $Light
             [void][FfDwmChromeWin32]::DwmSetWindowAttribute($h, 20, [ref]$dark, 4)
@@ -3598,9 +3628,9 @@ function global:New-FfWpfMainSurface {
             }
             $period = New-Object System.Windows.Controls.MenuItem
             $periodPrefix = 'Odst' + [char]0x0119 + 'p odczytu'
-            foreach ($s in @(30, 60, 180)) {
+            foreach ($s in @(2, 30, 60, 180)) {
                 $item = New-Object System.Windows.Controls.MenuItem
-                $item.Header = "$s s"
+                $item.Header = if ($s -eq 2) { "2 s (pasywny)" } else { "$s s" }
                 $secVal = $s
                 $item.Add_Click({
                     $suggestionSettings.Seconds = $secVal
@@ -3637,6 +3667,11 @@ function global:New-FfWpfMainSurface {
                 pause = 'Pauza'
                 resume = ('Wzn' + [char]0x00F3 + 'w')
                 mute = ('Wycisz ostatni' + [char]0x0105 + ' kategori' + [char]0x0119)
+                helpful = 'Ostatnia sugestia pomocna'
+                unhelpful = 'Ostatnia sugestia nieprzydatna'
+                stats = 'Statystyki odczytu i diagnostyka'
+                'health-repair' = 'Napraw czytnik'
+                'health-export' = 'Eksportuj raport JSON i HTML'
                 stop = 'Zatrzymaj sugestie'
             }
             foreach ($entry in $actionLabels.GetEnumerator()) {
@@ -4702,7 +4737,7 @@ function global:Get-FfSuggestionProfileSchema {
         threshold = @('strict','balanced','sensitive')
         detail = @('brief','standard','detailed')
         language = @('auto','pl','en','fr')
-        Seconds = @(30,60,180)
+        Seconds = @(2,30,60,180)
     }
 }
 function global:Get-FfSuggestionProfilePath {
@@ -4839,6 +4874,7 @@ function global:New-FfWpfOfferPill {
         if (-not $OfferId) { return }
         $ctx.OfferId = $OfferId
         $pillText.Text = (Get-FfOfferCategoryLabel $Category) + ' ' + [char]0x00B7 + ' przygotowa' + [char]0x0107 + ' podpowied' + [char]0x017A + '?'
+        if ($env:FF_PRIVATE_DISPLAY -eq '1') { & $hide; return }
         if (-not $ctx.Shown) {
             $win.Show(); $ctx.Shown = $true
         }

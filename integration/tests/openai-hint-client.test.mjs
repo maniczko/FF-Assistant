@@ -770,7 +770,7 @@ test('Pakiet 1A: prewarm refreshes idle sockets >=25s, completedSeen beats idle 
   const longStreamRes = await longStreamSse({ context: 'Long dialogue', commandId: 'translate-fr', wantDual: true, onDelta: () => {} });
   assert.equal(longStreamRes.text.length, 3500);
 
-  // Reused keep-alive socket ECONNRESET before headers retries once on a fresh socket
+  // A-34: before headers POST delivery is ambiguous; only safe reads may retry
   let reqAttempts = 0;
   const retryAgent = new EventEmitter();
   retryAgent.freeSockets = {};
@@ -804,7 +804,10 @@ test('Pakiet 1A: prewarm refreshes idle sockets >=25s, completedSeen beats idle 
       }
     }
   });
-  const retryRes = await retryTransport.fetchFn('https://api.openai.com/v1/responses', { method: 'POST', body: '{}' });
+  await assert.rejects(retryTransport.fetchFn('https://api.openai.com/v1/responses', {method:'POST',body:'{}'}),{code:'ECONNRESET'});
+  assert.equal(reqAttempts,1);
+  reqAttempts=0;
+  const retryRes=await retryTransport.fetchFn('https://api.openai.com/v1/models',{method:'GET'});
   assert.equal(reqAttempts, 2);
   assert.equal(retryRes.ok, true);
   retryTransport.close();

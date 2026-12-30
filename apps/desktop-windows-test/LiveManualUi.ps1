@@ -7,6 +7,11 @@ No automatic capture on startup, no clipboard reads, no microphone, no audio.
 The legacy/v4-recovered-candidate source tree is never changed by this module.
 #>
 
+function global:Get-FfUiDelayAdvice([long]$DelayMs) {
+    if ($DelayMs -ge 500) { return ' Opóźnienie interfejsu. Sprawdź obciążenie komputera i zamknij nieużywane okna.' }
+    return ''
+}
+
 $processLifecycleScript = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'scripts\FfProcessLifecycle.ps1'
 if ((-not (Test-Path 'Function:\Register-FfChildProcessInJob')) -and (Test-Path -LiteralPath $processLifecycleScript -PathType Leaf)) {
     . $processLifecycleScript
@@ -39,6 +44,54 @@ function global:Import-FfNotionKnowledgeModule {
     return $false
 }
 
+# Keep the latest command configuration until a window is actually needed.
+function global:New-FfDeferredNotice {
+    param([scriptblock]$Create)
+    $cache = @{ Instance=$null; Factory=$Create; Pending=@{}; Closed=$false }
+    $ensure = {
+        if ($cache.Closed) { return }
+        if ($null -eq $cache.Instance) {
+            $card = & $cache.Factory
+            if ($null -eq $card) { throw 'Notification initialization failed' }
+            $cache.Instance = $card
+            $cache.Factory = $null
+            foreach ($key in @('SetCommands','SetActionShortcuts','SetHistory','SetAutoPaused')) {
+                if ($cache.Pending.ContainsKey($key)) {
+                    $values = $cache.Pending[$key]
+                    & $card.$key @values
+                }
+            }
+            $cache.Pending.Clear()
+        }
+        return $cache.Instance
+    }.GetNewClosure()
+    $proxy = [pscustomobject]@{
+        Close = {
+            $cache.Closed = $true
+            $cache.Factory = $null
+            $cache.Pending.Clear()
+            if ($cache.Instance) { & $cache.Instance.Close; $cache.Instance=$null }
+        }.GetNewClosure()
+        Dismiss = { if ($cache.Instance) { & $cache.Instance.Dismiss } }.GetNewClosure()
+        IsShown = { if ($cache.Instance) { & $cache.Instance.IsShown } else { $false } }.GetNewClosure()
+        Prepare = { if (!$cache.Instance -and !$cache.Closed) { $card=& $ensure; & $card.Prepare } }.GetNewClosure()
+    }
+    foreach ($method in @('SetCommands','SetActionShortcuts','SetHistory','SetAutoPaused')) {
+        $proxy | Add-Member -NotePropertyName $method -NotePropertyValue ({
+            if ($cache.Closed) { return }
+            if ($cache.Instance) { & $cache.Instance.$method @args }
+            else { $cache.Pending[$method]=$args }
+        }.GetNewClosure())
+    }
+    foreach ($member in @('Context','Window','Present','Invalidate','IsEnabled','SetState','SetStream','SetAdHocNotion','SetNotionCandidates','SetBoundaryPrompt','TogglePin','SubmitAdHoc','FocusAdHoc','EndAdHocFocus','MarkCopied')) {
+        $proxy | Add-Member -MemberType ScriptProperty -Name $member -Value ({
+            $card=& $ensure
+            if ($card) { return $card.$member }
+        }.GetNewClosure())
+    }
+    return $proxy
+}
+
 function global:Register-FfLiveManualUi {
     [CmdletBinding()]
     param(
@@ -59,13 +112,13 @@ function global:Register-FfLiveManualUi {
     $isOpenAITest = [bool]$OpenAITest
     $isDesktop = [bool]$DesktopMode
     if ($isDesktop -and $DesktopMode -eq 'Live') {
-        if (Test-Path 'Function:\Initialize-FfUserBudgetConfig') {
+        if (!($ExecutionContext.SessionState.PSVariable.GetValue('global:FfBootBudgetReady')) -and (Test-Path 'Function:\Initialize-FfUserBudgetConfig')) {
             try { [void](Initialize-FfUserBudgetConfig -Root $Root) } catch {}
         }
-        if (Test-Path 'Function:\Clear-FfCoachPendingHandoff') {
+        if (!($ExecutionContext.SessionState.PSVariable.GetValue('global:FfBootPrepared')) -and (Test-Path 'Function:\Clear-FfCoachPendingHandoff')) {
             try { [void](Clear-FfCoachPendingHandoff) } catch {}
         }
-        if (Test-Path 'Function:\Invoke-FfPendingAudioDuckCleanup') {
+        if (!($ExecutionContext.SessionState.PSVariable.GetValue('global:FfBootPrepared')) -and (Test-Path 'Function:\Invoke-FfPendingAudioDuckCleanup')) {
             try { [void](Invoke-FfPendingAudioDuckCleanup -Root $Root) } catch {}
         }
     }
@@ -110,6 +163,7 @@ function global:Register-FfLiveManualUi {
         LastPromptSpec = $null
         PendingAmbiguousRetry = $null
         SelectAmbiguousClientFn = $null
+        NotionSyncDue = $null
         NotionPreSyncSent = $false
         ActiveHint = $false
         PendingJobId = ''
@@ -131,6 +185,7 @@ function global:Register-FfLiveManualUi {
     OnLiveControlsMessage = $null
         ClearAutoResult = $null
         OfferPill = $null
+        CreateOffer = $null
         LayoutApplied = $false
         LastAskUtc = [DateTime]::MinValue
         DebounceMs = 350
@@ -150,6 +205,7 @@ function global:Register-FfLiveManualUi {
         LastProductivityWeekly = $null
         LastBriefOpId = ''
         LastProductivityOpId = ''
+        LastWeeklyOpId = ''
         LastMemoryStats = $null
         MemoryTimelineForm = $null
         LastMemoryLines = @()
@@ -192,6 +248,15 @@ function global:Register-FfLiveManualUi {
         StdoutWakeupHandler = $null
         DrainStdoutFn = $null
         StreamText = ''
+        MaxUiDelayMs = 0
+        WorkerRestartAt = [DateTime]::MinValue
+        LastDisplayRecovery = [DateTime]::MinValue
+        CompareWatch = $null
+        InputSignature = $null
+        CheckInputUtc = [DateTime]::MinValue
+        ResourceCheckUtc = [DateTime]::MinValue
+        ResourceSamples = New-Object System.Collections.Queue
+        HeartbeatWarning = $false
         StreamSeq = 0
         StreamTitle = ''
         StreamSource = ''
@@ -216,6 +281,9 @@ function global:Register-FfLiveManualUi {
         FirefliesFixProcess = $null
         FirefliesFixTimer = $null
         StartupT0Ms = $(if ([string]$env:FF_LAUNCH_T0_MS -match '^\d+$') { [long]$env:FF_LAUNCH_T0_MS } else { [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() })
+        UiRevealedMs = $null
+        BootStages = $ExecutionContext.SessionState.PSVariable.GetValue('global:FfBootStages')
+        SaveBootTimes = $null
         UiShownMs = $null
         WorkerSpawnMs = $null
         WorkerReadyMs = $null
@@ -223,6 +291,7 @@ function global:Register-FfLiveManualUi {
         CommandsEditorTimer = $null
         ClipboardAssistTimer = $null
         AutoFirefliesFixAttempted = $false
+        ActivateEvent = $null
         ShutdownEvent = $null
         ShutdownRequested = $false
         SessionLocked = $false
@@ -282,7 +351,27 @@ function global:Register-FfLiveManualUi {
     }.GetNewClosure()
     & $loadCommandDefs
 
-    # Native WM_HOTKEY (Ctrl+Alt+7 default + per-command hotkeys from commands.json).
+    $state.SaveBootTimes = {
+        if ($null -eq $state.WorkerReadyMs -and $null -eq $state.UiRevealedMs) { return }
+        $telPath = if (-not [string]::IsNullOrWhiteSpace($env:FF_STARTUP_TELEMETRY_PATH)) { $env:FF_STARTUP_TELEMETRY_PATH } else { Join-Path (Join-Path $env:LOCALAPPDATA 'FfAssistant-P0') 'startup-telemetry.json' }
+        try {
+            $telDir = Split-Path -Parent $telPath
+            if ($telDir -and -not [IO.Directory]::Exists($telDir)) { [void][IO.Directory]::CreateDirectory($telDir) }
+            $telObj = [ordered]@{
+                schemaVersion = 1
+                mode = $latencyMode
+                time_to_ui_ms = $state.UiShownMs
+                time_to_worker_ms = $state.WorkerReadyMs
+                time_to_worker_spawn_ms = $state.WorkerSpawnMs
+                time_to_controls_ms = $state.UiRevealedMs
+                stages_ms = $state.BootStages
+                recordedAtUtc = [DateTime]::UtcNow.ToString('o')
+            }
+            $telJson = ($telObj | ConvertTo-Json -Depth 3)
+            $tw = New-Object System.IO.StreamWriter($telPath, $false, [Text.UTF8Encoding]::new($false))
+            try { $tw.Write($telJson) } finally { $tw.Dispose() }
+        } catch {}
+    }.GetNewClosure()
     # Hotkey registration is explicit and scoped to a running connected session;
     # unregistered on Stop/exit. Logitech Options+ may send these combinations.
     if (-not ('FfLiveHotkeyFilter' -as [type])) {
@@ -328,6 +417,21 @@ public static class FfLatencyExport {
     }
 }
 public sealed class FfLiveHotkeyFilter : IMessageFilter, IDisposable {
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RawInputDevice { public IntPtr handle; public uint type; }
+    [DllImport("user32.dll", SetLastError=true)]
+    private static extern uint GetRawInputDeviceList([Out] RawInputDevice[] list, ref uint count, uint size);
+    public static string InputSignature() {
+        uint count=0, size=(uint)Marshal.SizeOf(typeof(RawInputDevice));
+        if(GetRawInputDeviceList(null,ref count,size)!=0 || count>512) return null;
+        RawInputDevice[] list=new RawInputDevice[count];
+        uint found=GetRawInputDeviceList(list,ref count,size);
+        if(found>list.Length)return null;
+        var ids=new List<long>();
+        for(int i=0;i<found;i++)ids.Add(list[i].handle.ToInt64());
+        ids.Sort();
+        return String.Join(",",ids);
+    }
     const int WM_HOTKEY = 0x0312;
     const uint MOD_ALT = 0x0001, MOD_CONTROL = 0x0002, MOD_NOREPEAT = 0x4000;
     const int HOTKEY_ID = 0x4ff7;
@@ -896,7 +1000,7 @@ public static class FfStdoutWakeup {
         }
         & $openExternalCalendar
     }.GetNewClosure()
-    $wpfNotice = New-FfWpfNotification -OnCalendar $openCalendar -OnCoach $openCoach -Desktop:$isDesktop -AutoHideSeconds 14 -OnCopy ({
+    $wpfNotice = New-FfWpfNotification -Deferred:($DesktopMode -eq 'Live' -and !$Form.Visible) -OnCalendar $openCalendar -OnCoach $openCoach -Desktop:$isDesktop -AutoHideSeconds 14 -OnCopy ({
         if ($state.OnCopyBridge) { & $state.OnCopyBridge }
     }.GetNewClosure()) -OnFullResult ({
         if ($state.OnFullBridge) { & $state.OnFullBridge }
@@ -1105,7 +1209,7 @@ public static class FfStdoutWakeup {
             }
             & $applyResponsiveLayout
             $prepTimer = New-Object Windows.Forms.Timer
-            $prepTimer.Interval = 40
+            $prepTimer.Interval = if ($DesktopMode -eq 'Live') { 1800 } else { 40 }
             $prepTimer.Tag = @{ Form = $Form; State = $state }
             $prepTimer.Add_Tick({
                 param($s, $e)
@@ -1422,8 +1526,17 @@ public static class FfStdoutWakeup {
     }.GetNewClosure()
     $state.OnHistoryBridge = $navigateHistory
 
+    $canRestartIdleWorker = {
+        return ($isDesktop -and $DesktopMode -eq 'Live' -and !$state.Closing -and !$state.Stopping -and
+          !$state.SessionLocked -and !$state.PowerSuspended -and $state.Connected -and !$state.InModalDialog -and
+          !$state.DesktopRequest -and !$state.ActiveHint -and !$state.AutoToken -and !$state.AutoQuestionsEnabled -and
+          !$state.AwaitingExplicitResume -and ([DateTime]::UtcNow - $state.WorkerRestartAt).TotalSeconds -ge 120)
+    }.GetNewClosure()
     $terminate = {
         param([string]$why = 'stopped')
+        $state.ResourceSamples.Clear()
+        $state.InputSignature = $null
+        $state.ResourceCheckUtc = [DateTime]::MinValue
         if (-not $defaultFastMode) {
             $state.FastModeConsented = $false
             if ($DesktopMode -eq 'Live') { $chkFastMode.Checked = $false }
@@ -1498,6 +1611,7 @@ public static class FfStdoutWakeup {
         $state.LastNotionCandidates = @()
         $state.LastPromptSpec = $null
         $state.PendingAmbiguousRetry = $null
+        $state.NotionSyncDue = $null
         $state.NotionPreSyncSent = $false
         $state.AutoFirefliesFixAttempted = $false
         $state.LastErrorCode = ''
@@ -1565,15 +1679,16 @@ public static class FfStdoutWakeup {
     }.GetNewClosure()
 
     # FF-116: discreet offer. Nothing is sent to OpenAI until the user clicks "Przygotuj".
-    $state.OfferPill = New-FfWpfOfferPill -OnAccept ({
+    $acceptOffer = {
         param([string]$offerId)
         if (-not $state.AutoToken -or $state.AutoPaused) { return }
         if (& $sendCommand ('auto-accept ' + $offerId)) { $Status.Text = 'Sugestie: przygotowuję podpowiedź…' }
-    }.GetNewClosure()) -OnDismiss ({
+    }.GetNewClosure()
+    $dismissOffer = {
         param([string]$offerId)
         [void](& $sendCommand ('auto-dismiss ' + $offerId))
-    }.GetNewClosure())
-
+    }.GetNewClosure()
+    $state.CreateOffer = { New-FfWpfOfferPill -OnAccept $acceptOffer -OnDismiss $dismissOffer }.GetNewClosure()
     $state.ClearAutoResult = {
         param([bool]$ShowPaused)
         if ($state.OfferPill) { & $state.OfferPill.Hide }
@@ -2109,6 +2224,9 @@ public static class FfStdoutWakeup {
                 [void](Register-FfChildProcessInJob -Process $p)
             }
             $state.Process = $p
+            if ($null -eq $state.WorkerSpawnMs) {
+                $state.WorkerSpawnMs = [Math]::Max(0, [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - $state.StartupT0Ms)
+            }
             & $armStdoutRead
             $state.StartDeadlineUtc = [DateTime]::UtcNow.AddSeconds(15)
             $state.LastHeartbeatUtc = [DateTime]::UtcNow
@@ -2175,6 +2293,7 @@ public static class FfStdoutWakeup {
         $state.LastNotionCandidates = @()
         $state.LastPromptSpec = $null
         $state.PendingAmbiguousRetry = $null
+        $state.NotionSyncDue = $null
         $state.NotionPreSyncSent = $false
         $state.AutoFirefliesFixAttempted = $false
         $state.LastErrorCode = ''
@@ -2493,11 +2612,11 @@ public static class FfStdoutWakeup {
         $prClient = if ($stRefP.NotionClient) { [string]$stRefP.NotionClient } else { '' }
         $prTitle = if ($stRefP.ActiveMeetingWindowTitle) { [string]$stRefP.ActiveMeetingWindowTitle } else { 'Spotkanie' }
         $stRefP.ProductivityForm = New-FfWpfProductivityWindow -Client $prClient -MeetingTitle $prTitle -OnAnalyze ({
-            param([string]$speaker, [string]$lang)
+            param([string]$speaker, [string]$lang, [string]$project)
             if (-not $stRefP.Connected) { return }
             $opId = [Guid]::NewGuid().ToString('N')
             $stRefP.LastProductivityOpId = $opId
-            $pay = (@{ userSpeaker = $speaker; language = $lang; client = $prClient; meetingTitle = $prTitle } | ConvertTo-Json -Compress)
+            $pay = (@{ userSpeaker = $speaker; language = $lang; project = $project; client = $(if ($stRefP.LastNotionStatus -and $stRefP.LastNotionStatus.PSObject.Properties['pinnedClient']) { $stRefP.LastNotionStatus.pinnedClient } else { $prClient }); meetingTitle = $prTitle } | ConvertTo-Json -Compress)
             $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($pay))
             [void](& $fnSendP ('productivity-analyze ' + $opId + ' ' + $b64))
         }.GetNewClosure()) -OnWeekly ({
@@ -2505,6 +2624,7 @@ public static class FfStdoutWakeup {
             if (-not $stRefP.Connected) { return }
             $opId = [Guid]::NewGuid().ToString('N')
             $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((@{ client = $cl } | ConvertTo-Json -Compress)))
+            $stRefP.LastWeeklyOpId = $opId
             [void](& $fnSendP ('productivity-weekly ' + $opId + ' ' + $b64))
         }.GetNewClosure()) -OnConfirmDeadline ({
             param([string]$cId, [bool]$accept)
@@ -3651,7 +3771,12 @@ public static class FfStdoutWakeup {
             for ($i = 0; $i -lt 8 -and $null -ne $state.Process -and $null -ne $state.PendingLine -and $state.PendingLine.IsCompleted; $i++) {
             try {
                 $line = $state.PendingLine.GetAwaiter().GetResult()
-                if ($null -eq $line) { & $terminate 'proces zakończył działanie'; return }
+                if ($null -eq $line) {
+                    $restartIdle = & $canRestartIdleWorker
+                    & $terminate 'proces zakończył działanie'
+                    if ($restartIdle) { & $Form.Tag.RestartIdleWorker }
+                    return
+                }
                 if ($line.Length -lt 2 -or $line.Length -gt 2097152 -or (!$isDesktop -and $line.Length -gt 8192)) { throw 'Invalid JSON line length' }
                 $msg = ConvertFrom-Json -InputObject $line -ErrorAction Stop
                 $traceId = ''
@@ -3690,7 +3815,8 @@ public static class FfStdoutWakeup {
                     & $state.OnLiveControlsMessage $msg
                 } elseif ($msg.type -eq 'auto.offer') {
                     # FF-116: only ids and a category arrive; the utterance stays in the worker.
-                    if ($state.Connected -and -not $state.Stopping -and -not $state.AutoPaused -and $state.AutoToken -and $msg.token -ceq $state.AutoToken -and $state.OfferPill -and [string]$msg.offerId -match '^o\d{1,6}$') {
+                    if ($state.Connected -and -not $state.Stopping -and -not $state.AutoPaused -and $state.AutoToken -and $msg.token -ceq $state.AutoToken -and [string]$msg.offerId -match '^o\d{1,6}$') {
+                        if (!$state.OfferPill) { $state.OfferPill = & $state.CreateOffer }
                         $ttl = 30
                         if ($null -ne $msg.expiresAtMs) {
                             $left = ([double]$msg.expiresAtMs - [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) / 1000
@@ -3717,6 +3843,13 @@ public static class FfStdoutWakeup {
                     if ($state.AutoToken -and $msg.token -ceq $state.AutoToken -and -not $state.AutoPaused -and $null -ne $msg.estimate) {
                         $Status.Text = ('Sugestie: {0} analiz. Szacunkowe zużycie wspólnego budżetu w miesiącu: {1:N4} USD.' -f $msg.requests, $msg.estimate.usd)
                     }
+                } elseif ($msg.type -eq 'auto.suggestion.withdrawn') {
+                    if ($msg.reason -eq 'superseded' -and $state.AutoToken -and $msg.token -ceq $state.AutoToken -and
+                        $state.LastSourceLabel -eq 'Automatyczna sugestia' -and !$state.DesktopRequest -and !$state.ActiveHint) {
+                        $state.LastAnswer = ''; $state.LastMarkdown = ''; $state.NotionSources = @()
+                        $state.LastSourceLabel = ''; $state.LastCommandTitle = ''
+                        & $presentNotice 'Sugestie' 'Poprzednia sugestia jest już nieaktualna.' '' $false $false $false '' $false $true @() @()
+                    }
                 } elseif ($msg.type -eq 'auto.suggestion') {
                     if ($state.Connected -and -not $state.Stopping -and -not $state.AutoPaused -and $state.AutoToken -and $msg.token -ceq $state.AutoToken -and -not $state.DesktopRequest -and -not $state.ActiveHint) {
                         $state.LastAnswer = [string]$msg.text
@@ -3731,6 +3864,12 @@ public static class FfStdoutWakeup {
                     $value = [string]$msg.status
                     if ($value -notin @('connected','connecting','reconnecting','degraded','error','stopped')) { throw 'Unexpected status' }
                     if ($value -eq 'connected') {
+                        if ($null -eq $state.WorkerReadyMs -and $null -ne $state.BootStages) {
+                            $state.BootStages.received_ms = [Math]::Max(0, [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - $state.StartupT0Ms)
+                            if ($msg.PSObject.Properties['nodeStartupMs'] -and [string]$msg.nodeStartupMs -match '^\d{1,8}$') {
+                                $state.BootStages.node_duration_ms = [long]$msg.nodeStartupMs
+                            }
+                        }
                         $state.AutoToken = ''; $state.AutoPaused = $false
                         $state.Connected = $true
                         $state.AwaitingConnection = $false
@@ -3759,21 +3898,7 @@ public static class FfStdoutWakeup {
                         $state.Connected = $true
                         if ($null -eq $state.WorkerReadyMs) {
                             $state.WorkerReadyMs = [Math]::Max(0, [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - $state.StartupT0Ms)
-                            $telPath = if (-not [string]::IsNullOrWhiteSpace($env:FF_STARTUP_TELEMETRY_PATH)) { $env:FF_STARTUP_TELEMETRY_PATH } else { Join-Path (Join-Path $env:LOCALAPPDATA 'FfAssistant-P0') 'startup-telemetry.json' }
-                            try {
-                                $telDir = Split-Path -Parent $telPath
-                                if ($telDir -and -not [IO.Directory]::Exists($telDir)) { [void][IO.Directory]::CreateDirectory($telDir) }
-                                $telObj = [ordered]@{
-                                    schemaVersion = 1
-                                    mode = $latencyMode
-                                    time_to_ui_ms = $state.UiShownMs
-                                    time_to_worker_ms = $state.WorkerReadyMs
-                                    recordedAtUtc = [DateTime]::UtcNow.ToString('o')
-                                }
-                                $telJson = ($telObj | ConvertTo-Json -Depth 3)
-                                $tw = New-Object System.IO.StreamWriter($telPath, $false, [Text.UTF8Encoding]::new($false))
-                                try { $tw.Write($telJson) } finally { $tw.Dispose() }
-                            } catch {}
+                            & $state.SaveBootTimes
                             if ([string]$env:FF_STARTUP_BENCH_EXIT -eq '1' -and -not $Form.IsDisposed) {
                                 $benchExitTimer = New-Object Windows.Forms.Timer
                                 $benchExitTimer.Interval = 40
@@ -3795,16 +3920,9 @@ public static class FfStdoutWakeup {
                         }
                         if ($isDesktop -and -not $technical -and -not $state.NotionPreSyncSent) {
                             $state.NotionPreSyncSent = $true
-                            try {
-                                if ($DesktopMode -eq 'Live' -and (Get-Command Get-FfNotionApiTokenStatus -CommandType Function -ErrorAction SilentlyContinue)) {
-                                    $tokSt = Get-FfNotionApiTokenStatus
-                                    if ($tokSt.HasKey -and [IO.File]::Exists($notionConfigPath) -and (Import-FfNotionKnowledgeModule)) {
-                                        $cfgObj = Read-FfNotionSourcesFile -Path $notionConfigPath
-                                        $hasAnySrc = ($cfgObj.accessScope -ceq 'workspace') -or (@($cfgObj.sources | Where-Object { $_.enabled }).Count -gt 0)
-                                        if ($hasAnySrc -and -not $technical) { [void](& $sendCommand 'notion-sync') }
-                                    }
-                                }
-                            } catch {}
+                            if ($DesktopMode -eq 'Live' -and [IO.File]::Exists($notionConfigPath)) {
+                                $state.NotionSyncDue = [DateTime]::UtcNow.AddSeconds(2)
+                            }
                         }
                         if ($isDesktop -and $DesktopMode -eq 'Live') {
                             try { [void](& $maybeAutoEnsureFireflies) } catch {}
@@ -3863,15 +3981,69 @@ public static class FfStdoutWakeup {
                         $Status.Text = 'Brak nowego fragmentu do sugestii pytań.'
                         if (-not $state.LastAnswer) { & $wpfNotice.Dismiss }
                     }
+                } elseif ($isDesktop -and $msg.type -eq 'desktop.rating') {
+                    $Status.Text = if ($msg.ok) { 'Zapisano ocenę w tej sesji.' } else { 'Brak nowej sugestii do oceny.' }
+                } elseif ($isDesktop -and $msg.type -eq 'health.sample') {
+                    $sumMB = 0; $handles = 0
+                    foreach ($procId in @($PID) + @($msg.children)) {
+                        if (!$procId) { continue }
+                        $proc = $null
+                        try {
+                            $proc = [Diagnostics.Process]::GetProcessById([int]$procId)
+                            $sumMB += [int]($proc.WorkingSet64 / 1MB)
+                            $handles += $proc.HandleCount
+                        } catch {} finally { if ($proc) { $proc.Dispose() } }
+                    }
+                    $state.ResourceSamples.Enqueue(@{ MB = $sumMB; Handles = $handles })
+                    while ($state.ResourceSamples.Count -gt 1440) { [void]$state.ResourceSamples.Dequeue() }
+                } elseif ($isDesktop -and $msg.type -eq 'health.repair') {
+                    $Status.Text = if ($msg.ok) { 'Zresetowano czytnik pasywny. Pobierz aktualny fragment.' } else { 'Zatrzymaj sugestie i poczekaj na zakończenie operacji.' }
+                } elseif ($isDesktop -and $msg.type -eq 'health.export') {
+                    $Status.Text = if ($msg.ok) { 'Raporty JSON i HTML zapisano w %LOCALAPPDATA%\FfAssistant-P0\Reliability' } else { 'Raport niedostępny w tej sesji.' }
+                } elseif ($isDesktop -and $msg.type -eq 'desktop.stats') {
+                    $info = "Odczyty ręczne Fireflies (do 100 prób): $($msg.success)/$($msg.attempts) udanych, pasywnych: $($msg.passive)"
+                    if ($msg.success) { $info += " · mediana $($msg.p50) ms, P95 $($msg.p95) ms" }
+                    $Status.Text = "$info · Sugestie pomocne: $($msg.helpful), nieprzydatne: $($msg.unhelpful)"
+                    $detail = "Przerwa między porcjami tekstu: $($msg.gapMs) ms. Opóźnienie obsługi UI: $($state.MaxUiDelayMs) ms."
+                    if ($msg.advice) { $detail += " $($msg.advice)" }
+                    $detail += Get-FfUiDelayAdvice $state.MaxUiDelayMs
+                    $Status.Text += " $detail"
+                    if ($msg.PSObject.Properties['reliability']) {
+                        $health = $msg.reliability
+                        $Status.Text += [Environment]::NewLine + "Stan: $($health.state) · Ukończone: $($health.session.completed) · Błędy: $($health.session.failed) · Anulowane: $($health.session.cancelled)"
+                        $Status.Text += [Environment]::NewLine + "Ponowienia odczytu: $($health.session.retried) · Odzyskane: $($health.session.recovered) · Node: $($health.ramMB) MB"
+                        if ($health.PSObject.Properties['components']) {
+                            $c = $health.components
+                            $Status.Text += [Environment]::NewLine + "Proces: $($c.process) | Odczyt: $($c.reader) | UI: $($c.ui) | API: $($c.api) | Notion: $($c.notion)"
+                        }
+                        if ($state.ResourceSamples.Count) {
+                            $samples = $state.ResourceSamples.ToArray()
+                            $Status.Text += [Environment]::NewLine + "UI i czytniki: $($samples[-1].MB) MB · Uchwyty: $($samples[-1].Handles)"
+                            if ($samples.Count -ge 20 -and $samples[10].Handles -gt 0 -and $samples[-1].Handles -gt ($samples[10].Handles * 1.5)) {
+                                $Status.Text += ' · Sprawdź wzrost liczby uchwytów.'
+                            }
+                        }
+                        if ($health.firstTextP95) { $Status.Text += [Environment]::NewLine + "Od startu generowania do tekstu P95: $($health.firstTextP95) ms" }
+                        if ($health.growthPct -ge 15) { $Status.Text += [Environment]::NewLine + "Sprawdź wzrost pamięci Node o $($health.growthPct)%." }
+                        foreach ($incident in @($health.incidents | Select-Object -Last 5)) {
+                            if ($incident) { $Status.Text += [Environment]::NewLine + [DateTimeOffset]::FromUnixTimeMilliseconds($incident.at).LocalDateTime.ToString('HH:mm:ss') + ' ' + $incident.code }
+                        }
+                    }
+                    [void][System.Windows.Forms.MessageBox]::Show($Status.Text, 'Diagnostyka FF Assistant')
+                } elseif ($isDesktop -and $msg.type -eq 'desktop.passive') {
+                    if ($msg.state -eq 'hung') { $Status.Text = 'Okno Fireflies nie odpowiada. Wstrzymano odczyt. Sprawdź nagranie.' }
+                    $passiveWarning = 'Tekst Fireflies nie zmienił się od minuty. Jeśli ktoś mówi, sprawdź transkrypcję.'
+                    if ($msg.state -eq 'unchanged' -and !$state.DesktopRequest -and !$state.Stopping) {
+                        $Status.Text = $passiveWarning
+                    } elseif ($Status.Text -eq $passiveWarning) {
+                        $Status.Text = $(if ($msg.state -eq 'ready') {'Transkrypcja znów się aktualizuje.'} else {'Brak potwierdzenia aktualności transkrypcji.'})
+                    }
                 } elseif ($isDesktop -and $msg.type -eq 'desktop.stage') {
                     if ($state.DesktopRequest -and $msg.operationId -ceq $state.DesktopRequest -and
                         -not $state.CancelRequested -and -not $state.Stopping -and
                         [string]$msg.stage -eq 'opening_live_panel') {
                         $stageMsg = 'Wykryto nagranie w Fireflies — otwieram pastylkę Live i pobieram transkrypcję…'
                         $Status.Text = $stageMsg
-                        if (-not $state.AutoQuestionsOperation -or $state.AutoQuestionsOperation -cne [string]$msg.operationId) {
-                            & $presentNotice ($state.LastCommandTitle) $stageMsg 'Fireflies Desktop' $false $false $true ($state.LastCommandId) $false
-                        }
                     }
                 } elseif ($isDesktop -and $msg.type -eq 'desktop.boundary') {
                     if ($state.DesktopRequest -and $msg.operationId -ceq $state.DesktopRequest -and
@@ -3966,7 +4138,10 @@ public static class FfStdoutWakeup {
                         if ($msg.type -ceq 'desktop.compareVerified' -and ($msg.verifiedAt -is [long] -or $msg.verifiedAt -is [int]) -and
                             [string]$msg.meetingId -cmatch '^ff-[A-Za-z0-9_-]{8,64}$') {
                             $ageMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - [long]$msg.verifiedAt
-                            $fresh = ($ageMs -ge 0 -and $ageMs -le 5000)
+                            # Node and Windows PowerShell wall clocks can differ by one timer tick.
+                            $fresh = ($null -ne $state.CompareWatch -and $state.CompareWatch.ElapsedMilliseconds -le 5000 -and
+                                $ageMs -ge -16 -and $ageMs -le 5000)
+                            $state.CompareWatch = $null
                         }
                         if ($fresh) {
                             $compareText = if ($null -ne $state.PreviewSlice) {
@@ -3991,6 +4166,12 @@ public static class FfStdoutWakeup {
                     if ($state.DesktopRequest -and $msg.operationId -ceq $state.DesktopRequest) {
                         $state.PendingApprovedDelta = $null
                         $state.ComparePreviewPending = $false
+                        $partialText = ''
+                        if (!$state.CancelRequested -and !$state.SessionLocked -and !$state.Stopping -and $state.PendingJobId -and
+                            $msg.PSObject.Properties['jobId'] -and $msg.jobId -ceq $state.PendingJobId -and
+                            $msg.code -in @('ai_timeout','ai_unavailable') -and $state.StreamText) {
+                            $partialText = $state.StreamText
+                        }
                         $autoError = $state.AutoQuestionsOperation -and $state.AutoQuestionsOperation -ceq [string]$msg.operationId
                         if ($autoError) {
                             $state.AutoQuestionsEnabled = $false
@@ -4030,6 +4211,8 @@ public static class FfStdoutWakeup {
                             clipboard_owner_mismatch='Właścicielem schowka nie jest Fireflies.'
                             clipboard_empty='Fireflies nie udostępnił tekstu w schowku.'
                             source_changed='Źródło zmieniło się w trakcie odczytu.'
+                            fireflies_layout_changed='Trzy razy nie udało się rozpoznać panelu Fireflies. Sprawdź, czy nagrywanie trwa i czy widać kartę Transcript. Układ mógł się zmienić po aktualizacji.'
+                            clipboard_busy='Schowek Windows jest zajęty. Zamknij podgląd schowka i ponów próbę.'
                             restore_unconfirmed='Nie potwierdzono przywrócenia pastylki Fireflies. Sprawdź Fireflies i w razie potrzeby zwiń panel przyciskiem Notes.'
                             user_changed='W trakcie odczytu zmienił się stan Fireflies. Sprawdź pastylkę i ponów odczyt.'
                             panel_state_unknown='Nie rozpoznano stanu pastylki Fireflies. Niczego nie zmieniono.'
@@ -4040,6 +4223,7 @@ public static class FfStdoutWakeup {
                             technical_profile='Profil odbioru P0 wymaga ręcznego podglądu bez Notion.'
                             source_unconfirmed='Nie udało się potwierdzić obszaru transkrypcji.'
                             capture_timeout='Fireflies nie odpowiedział w limicie czasu.'
+                            fireflies_hung='Fireflies nie odpowiada. Poczekaj chwilę i ponów odczyt.'
                             capture_unavailable='Nie udało się odczytać transkrypcji.'
                             privacy_denied='Fragment nie został zatwierdzony do wysłania.'
                         }
@@ -4094,7 +4278,10 @@ public static class FfStdoutWakeup {
                         }
                         $Status.Text = if ($diagTag) { $message + ' [' + $diagTag + ']' } else { $message }
                         $state.LastBusyNoticeKey = ''
-                        if ($autoError -and $state.LastAnswer) {
+                        if ($partialText -and !$autoError) {
+                            & $presentNotice 'Odpowiedź niepełna' $partialText 'Przerwano połączenie. Sprawdź treść przed użyciem.' $false $false $false '' $false $false @() @()
+                            $partialText = ''
+                        } elseif ($autoError -and $state.LastAnswer) {
                             # Keep the last complete answer visible; report the error in status.
                         } elseif ($code -eq 'cancelled') { & $dismissNotice } elseif ($code -eq 'busy') {
                             if (-not $state.LastAnswer) { & $dismissNotice }
@@ -4165,11 +4352,12 @@ public static class FfStdoutWakeup {
                             $traceMeta.ContainsKey($deltaTraceId) -and $null -eq $traceMeta[$deltaTraceId].first_token_ms) {
                             $traceMeta[$deltaTraceId].first_token_ms = $traces[$deltaTraceId].Elapsed.TotalMilliseconds
                         }
+                        if ($msg.seq -eq 1) { $state.MaxUiDelayMs = 0 }
                         $state.StreamSeq = [int]$msg.seq
                         $piece = [string]$msg.delta
-                        if ($piece.Length -gt 0 -and $state.StreamText.Length -lt 600) {
+                        if ($piece.Length -gt 0 -and $state.StreamText.Length -lt 6000) {
                             $state.StreamText += $piece
-                            if ($state.StreamText.Length -gt 600) { $state.StreamText = $state.StreamText.Substring(0, 600) }
+                            if ($state.StreamText.Length -gt 6000) { $state.StreamText = $state.StreamText.Substring(0, 6000) }
                         }
                         if ($null -ne $msg.PSObject.Properties['truncated'] -and $msg.truncated -eq $true) {
                             $state.StreamTruncated = $true
@@ -4189,6 +4377,10 @@ public static class FfStdoutWakeup {
                         $state.LastBusyNoticeKey = ''
                         $preserveAutoAnswer = $isDesktop -and $state.AutoQuestionsOperation -and $state.AutoQuestionsOperation -ceq [string]$msg.operationId -and $state.LastAnswer
                         if (-not $preserveAutoAnswer) { & $presentStreamNotice $state.StreamTitle $shownBody $state.StreamSource ([string]$msg.commandId) }
+                        if ($msg.PSObject.Properties['sentMs'] -and !$preserveAutoAnswer) {
+                            $lag = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - [long]$msg.sentMs
+                            if ($lag -ge 0 -and $lag -lt 600000) { $state.MaxUiDelayMs = [Math]::Max([long]$state.MaxUiDelayMs,[long]$lag) }
+                        }
                     }
                 } elseif ($msg.type -eq 'hint.ready') {
                     $isAutoQuestionsResult = $isDesktop -and $state.AutoQuestionsOperation -and $state.AutoQuestionsOperation -ceq [string]$msg.operationId
@@ -4406,6 +4598,25 @@ public static class FfStdoutWakeup {
                     }
                     if ($null -ne $state.SyncWpfMainFn) { & $state.SyncWpfMainFn }
                 } elseif ($msg.type -eq 'notion.status') {
+                    if ($state.LastNotionStatus -and $state.LastNotionStatus.PSObject.Properties['pinnedClient'] -and $msg.PSObject.Properties['pinnedClient'] -and [string]$state.LastNotionStatus.pinnedClient -cne [string]$msg.pinnedClient) {
+                        $state.LastProductivityData = $null
+                        $state.LastProductivityWeekly = $null
+                        $state.LastBriefOpId = ''
+                        $state.LastProductivityOpId = ''
+                        $state.LastWeeklyOpId = ''
+                        if ($sourceLabel.Text -ceq 'Notion' -and $header.Text -like 'Brief *') {
+                            & $dismissNotice
+                            $header.Text = $resultLabel.Text = $sourceLabel.Text = ''
+                            $full.Enabled = $false
+                        }
+                        if ($state.KnowledgeForm -and !$state.KnowledgeForm.IsDisposed) {
+                            & $state.KnowledgeForm.UpdateResults $null
+                        }
+                        if ($state.ProductivityForm -and !$state.ProductivityForm.IsDisposed) {
+                            & $state.ProductivityForm.Close
+                            $state.ProductivityForm = $null
+                        }
+                    }
                     $state.LastNotionStatus = $msg
                     if ($state.KnowledgeForm -and -not $state.KnowledgeForm.IsDisposed) { & $state.KnowledgeForm.UpdateStatus $msg }
                     $nErr = if ($null -ne $msg.PSObject.Properties['errorCode']) { [string]$msg.errorCode } else { '' }
@@ -4437,7 +4648,8 @@ public static class FfStdoutWakeup {
                         if ($state.KnowledgeForm -and -not $state.KnowledgeForm.IsDisposed) { & $state.KnowledgeForm.UpdateResults $msg }
                     }
                 } elseif ($msg.type -eq 'notion.brief') {
-                    if (-not $state.LastBriefOpId -or [string]$msg.operationId -ceq $state.LastBriefOpId) {
+                    if ($state.LastBriefOpId -and [string]$msg.operationId -ceq $state.LastBriefOpId) {
+                        $state.LastBriefOpId = ''
                         if ($state.KnowledgeForm -and -not $state.KnowledgeForm.IsDisposed -and $null -ne $state.KnowledgeForm.PSObject.Properties['UpdateBrief']) {
                             & $state.KnowledgeForm.UpdateBrief $msg
                         }
@@ -4455,11 +4667,17 @@ public static class FfStdoutWakeup {
                         & $presentNotice $clTitle $clBody $state.LastSourceLabel $false $false $false 'closing' $false $false @() @()
                         $Status.Text = $clTitle + ' — zaktualizowano pojedynczą kartę (bez przejmowania fokusu).'
                     }
-                } elseif ($msg.type -eq 'productivity.ready') {
+                } elseif ($msg.type -eq 'project.brief') {
+                    if ($state.Connected -and $state.LastNotionStatus -and $state.LastNotionStatus.PSObject.Properties['pinnedClient'] -and $msg.client -ceq $state.LastNotionStatus.pinnedClient -and !$state.Stopping -and !$state.ActiveHint -and !$state.DesktopRequest -and $env:FF_PRIVATE_DISPLAY -ne '1') {
+                        & $presentNotice ('Brief · ' + $msg.project) $msg.text 'Notion' $false $false $false '' $false $true @() @()
+                    }
+                } elseif ($msg.type -eq 'productivity.ready' -and $state.LastProductivityOpId -and [string]$msg.operationId -ceq $state.LastProductivityOpId) {
+                    $state.LastProductivityOpId = ''
                     $state.LastProductivityData = $msg
                     if ($state.ProductivityForm -and -not $state.ProductivityForm.IsDisposed) { & $state.ProductivityForm.UpdateAnalysis $msg }
                     $Status.Text = 'Produktywność spotkania: analiza offline gotowa.'
-                } elseif ($msg.type -eq 'productivity.weekly') {
+                } elseif ($msg.type -eq 'productivity.weekly' -and $state.LastWeeklyOpId -and [string]$msg.operationId -ceq $state.LastWeeklyOpId) {
+                    $state.LastWeeklyOpId = ''
                     $state.LastProductivityWeekly = $msg
                     if ($state.ProductivityForm -and -not $state.ProductivityForm.IsDisposed) { & $state.ProductivityForm.UpdateWeekly $msg }
                     $Status.Text = 'Raport tygodniowy produktywności gotowy.'
@@ -4716,7 +4934,9 @@ public static class FfStdoutWakeup {
         if ($null -ne $state.Process -and $p.HasExited -and
             ($null -eq $state.PendingLine -or $state.PendingLine.IsCompleted)) {
             $wasAwaitingPreConn = ($state.AwaitingConnection -and -not $state.Connected -and ($isLive -or $isOpenAITest -or ($isDesktop -and $DesktopMode -eq 'Live')))
+            $restartIdle = & $canRestartIdleWorker
             & $terminate 'sesja zakończona'
+            if ($restartIdle) { & $Form.Tag.RestartIdleWorker }
             if ($wasAwaitingPreConn) {
                 try {
                     $bPre = & $readBudgetSummary -Force
@@ -4738,6 +4958,42 @@ public static class FfStdoutWakeup {
 
     # Watchdog & backup timer. Primary wakeup arrives immediately via FfStdoutWakeup -> BeginInvoke.
     $poll.Add_Tick({
+        if ($state.ActivateEvent -and $state.ActivateEvent.WaitOne(0) -and !$state.SessionLocked -and !$state.Closing -and !$state.InModalDialog) {
+            & $state.RestoreFromTrayFn
+        }
+        if ($state.Connected -and !$state.Closing -and !$state.Stopping -and !$state.PowerSuspended -and !$state.SessionLocked) {
+            # Keep Notion setup off the first paint and never queue a sync across lock/stop.
+            if ($null -ne $state.NotionSyncDue -and !$state.AwaitingExplicitResume -and !$state.LivePaused -and
+                !$state.ActiveHint -and !$state.DesktopRequest -and !$state.InModalDialog -and
+                [DateTime]::UtcNow -ge $state.NotionSyncDue -and ($Form.Visible -or $state.MinimizedToTray)) {
+                $state.NotionSyncDue = $null
+                try {
+                    if (!$technical -and (Test-Path 'Function:\Get-FfNotionApiTokenStatus') -and
+                        (Get-FfNotionApiTokenStatus).HasKey -and [IO.File]::Exists($notionConfigPath) -and (Import-FfNotionKnowledgeModule)) {
+                        $cfgObj = Read-FfNotionSourcesFile -Path $notionConfigPath
+                        if ($cfgObj.accessScope -ceq 'workspace' -or @($cfgObj.sources | Where-Object { $_.enabled }).Count -gt 0) {
+                            [void](& $sendCommand 'notion-sync')
+                        }
+                    }
+                } catch {}
+            }
+            if ([DateTime]::UtcNow -ge $state.CheckInputUtc) {
+                $state.CheckInputUtc = [DateTime]::UtcNow.AddSeconds(3)
+                try {
+                    $sig = [FfLiveHotkeyFilter]::InputSignature()
+                    if ($null -ne $sig) {
+                        if ($null -ne $state.InputSignature -and $state.InputSignature -cne $sig -and $Form.Tag.ReloadActionShortcuts) {
+                            [void](& $Form.Tag.ReloadActionShortcuts)
+                        }
+                        $state.InputSignature = $sig
+                    }
+                } catch {}
+            }
+            if ($isDesktop -and [DateTime]::UtcNow -ge $state.ResourceCheckUtc) {
+                $state.ResourceCheckUtc = [DateTime]::UtcNow.AddSeconds(30)
+                [void](& $sendCommand 'health-sample')
+            }
+        }
         if (-not $state.Closing -and -not $state.ShutdownRequested -and $null -ne $state.ShutdownEvent) {
             try {
                 if ($state.ShutdownEvent.WaitOne(0)) {
@@ -4773,10 +5029,22 @@ public static class FfStdoutWakeup {
         # Transport heartbeat is process liveness only, NOT Fireflies readiness.
         # Never fire the watchdog while a modal dialog blocks the UI pump.
         if ($state.InModalDialog) { return }
+        if ($state.Connected -and !$state.Stopping -and !$state.SessionLocked) {
+            $lagSec = ([DateTime]::UtcNow - $state.LastHeartbeatUtc).TotalSeconds
+            if ($lagSec -gt 4 -and !$state.HeartbeatWarning) {
+                $state.HeartbeatWarning = $true
+                $Status.Text = 'Oczekiwanie na odpowiedź procesu FF Assistant…'
+            } elseif ($lagSec -lt 3 -and $state.HeartbeatWarning) {
+                $state.HeartbeatWarning = $false
+                if ($Status.Text -eq 'Oczekiwanie na odpowiedź procesu FF Assistant…') { $Status.Text = 'Połączenie przywrócone.' }
+            }
+        }
         if ($state.Connected -and -not $state.Stopping -and
             ([DateTime]::UtcNow - $state.LastHeartbeatUtc).TotalSeconds -gt 16) {
             if ($state.SessionLocked) { $state.ResumeOnUnlock = $true }
+            $restartIdle = & $canRestartIdleWorker
             & $terminate 'worker nie odpowiada — zatrzymano sesję'
+            if ($restartIdle) { & $Form.Tag.RestartIdleWorker }
             return
         }
         & $drainStdout
@@ -4833,6 +5101,7 @@ public static class FfStdoutWakeup {
         $state.LastNotionCandidates = @()
         $state.LastPromptSpec = $null
         $state.PendingAmbiguousRetry = $null
+        $state.NotionSyncDue = $null
         $state.NotionPreSyncSent = $false
         $state.AutoFirefliesFixAttempted = $false
         $state.LastErrorCode = ''
@@ -4922,6 +5191,13 @@ public static class FfStdoutWakeup {
         [void](& $dispatchCardAction $actionId)
     }.GetNewClosure()
     $Form.Tag.TriggerMouseAction = $dispatchMouseButton
+    $Form.Tag.RestartIdleWorker = {
+        if ($state.Process -or $state.Closing -or $state.Stopping -or $state.PowerSuspended -or $state.SessionLocked -or $state.AwaitingExplicitResume) { return }
+        $state.WorkerRestartAt = [DateTime]::UtcNow
+        $state.LastHeartbeatUtc = [DateTime]::UtcNow
+        $Status.Text = 'Ponowne uruchamianie procesu. Poprzednie polecenia nie będą powtarzane.'
+        & $start
+    }.GetNewClosure()
     $Form.Tag.TriggerLiveControl = { param([string]$which) & $liveControl $which }.GetNewClosure()
     $Form.Tag.ReloadActionShortcuts = {
         & $loadCommandDefs
@@ -5856,13 +6132,20 @@ public static class FfStdoutWakeup {
             }.GetNewClosure()
             $fForm.Add_ResizeEnd($clampFormToMonitor)
             if ($fForm.Tag -is [hashtable]) { $fForm.Tag['ClampMainFormFn'] = $clampFormToMonitor }
+            $displayRecovery = {
+                & $clampFormToMonitor
+                if (!$fState.Connected -or $fState.Stopping -or $fState.SessionLocked -or $fState.PowerSuspended -or
+                    ([DateTime]::UtcNow - $fState.LastDisplayRecovery).TotalSeconds -lt 3) { return }
+                $fState.LastDisplayRecovery = [DateTime]::UtcNow
+                if ($fForm.Tag.ReloadActionShortcuts) { [void](& $fForm.Tag.ReloadActionShortcuts) }
+            }.GetNewClosure()
             $fDisplayHandler = [System.EventHandler]{
                 param($sender, $e)
                 $null = $sender; $null = $e
                 try {
                     if ($fForm.IsDisposed -or $fState.Closing) { return }
-                    if ($fForm.InvokeRequired) { [void]$fForm.BeginInvoke($clampFormToMonitor) }
-                    else { & $clampFormToMonitor }
+                    if ($fForm.InvokeRequired) { [void]$fForm.BeginInvoke($displayRecovery) }
+                    else { & $displayRecovery }
                 } catch {}
             }.GetNewClosure()
             try { [Microsoft.Win32.SystemEvents]::add_DisplaySettingsChanged($fDisplayHandler) } catch {}
@@ -5948,6 +6231,10 @@ public static class FfStdoutWakeup {
                 $fKnowledge.PerformClick()
             }.GetNewClosure()) -OnSuggestions ({
                 param($action, $seconds, $enabled, $profileArg, $autoCount)
+                if ($action -in @('stats','helpful','unhelpful','health-repair','health-export')) {
+                    if ($fState.Connected) { [void](& $fSendCommand $action) } else { $fStatus.Text = 'Uruchom sesję Desktop.' }
+                    return
+                }
                 if ($fTechnical) { $fStatus.Text = 'Sugestie są wyłączone w profilu odbioru P0.'; return }
                 if ($action -eq 'closing_30') {
                     if (-not $fState.Connected -or $fState.Stopping) { $fStatus.Text = 'Uruchom sesję Desktop, aby ustawić alarm domykania.'; return }
@@ -5966,6 +6253,7 @@ public static class FfStdoutWakeup {
                     } else {
                         $opP = [guid]::NewGuid().ToString('N')
                         $b64P = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('{}'))
+                        $fState.LastProductivityOpId = $opP
                         [void](& $fSendCommand ('productivity-analyze ' + $opP + ' ' + $b64P))
                     }
                     return
@@ -6016,6 +6304,7 @@ public static class FfStdoutWakeup {
                 }
             }.GetNewClosure()) -OnComparePreview ({
                 if (-not $fState.ApprovalId -or -not $fState.DesktopRequest -or $fState.ComparePreviewPending) { return }
+                $fState.CompareWatch = [Diagnostics.Stopwatch]::StartNew()
                 $fState.ComparePreviewPending = $true
                 if (& $fSendCommand ('compare-preview ' + $fState.DesktopRequest + ' ' + $fState.ApprovalId)) {
                     $fStatus.Text = 'Sprawdzam aktualne źródło fragmentu...'
@@ -6118,8 +6407,7 @@ public static class FfStdoutWakeup {
                 return 'Cancel'
             }.GetNewClosure()
             $editorError = { param($message) $fStatus.Text = 'Edytor: ' + $message }.GetNewClosure()
-            . (Join-Path $Root 'scripts\EmbeddedCalendar.ps1')
-            $calendarFactory = { [void](Import-FfNotionKnowledgeModule); New-FfEmbeddedCalendar -Root $fRoot -Offline ($fDesktopMode -ne 'Live') -OnOpenUrl $fOpenSafeNotionUrl -OnError $editorError }.GetNewClosure()
+            $calendarFactory = { if (!(Test-Path 'Function:\New-FfEmbeddedCalendar')) { . (Join-Path $fRoot 'scripts\EmbeddedCalendar.ps1') }; [void](Import-FfNotionKnowledgeModule); New-FfEmbeddedCalendar -Root $fRoot -Offline ($fDesktopMode -ne 'Live') -OnOpenUrl $fOpenSafeNotionUrl -OnError $editorError }.GetNewClosure()
             $fState.UnifiedEditor = New-FfUnifiedEditorView -CalendarFactory $calendarFactory -CalendarFallback $fOpenExternalCalendar -CoachFallback $fOpenExternalCoach -OnSettingsOpenAiKey ({ $fApi.PerformClick() }.GetNewClosure()) -OnSettingsFirefliesKey $fOpenFirefliesKey -OnSettingsBudget $fOpenBudget -Surface $surface -Root $fRoot -ConfigPath $commandsConfigPath -AskOnLeave $askEditorLeave -OwnerForm $fForm -OnError $editorError -OnApply $fApplyUpdatedCommands -OnTone ({ $fEmo.PerformClick() }.GetNewClosure())
             $fForm.Tag.UnifiedEditor = $fState.UnifiedEditor
             $fForm.Add_FormClosing({ if (-not $fState.ShutdownRequested -and $fState.UnifiedEditor -and -not (& $fState.UnifiedEditor.Leave)) { $_.Cancel = $true } }.GetNewClosure())
@@ -6199,7 +6487,7 @@ public static class FfStdoutWakeup {
     if ($Form.Visible) { & $mountWpfMainHost }
     else {
         $state | Add-Member -NotePropertyName MountWpfMainFn -NotePropertyValue $mountWpfMainHost -Force
-        # The window is shown before the WPF surface mounts (320 ms timer plus XAML load), so the
+        # The window is shown before the WPF surface mounts (first UI tick plus XAML load), so the
         # legacy WinForms controls used to flash first. A plain panel in the surface background colour
         # covers them until then: the mount moves it into the hidden legacy host with the other controls.
         # If nothing mounts (compact width, synthetic typing target, error) it is removed after the attempt.
@@ -6213,13 +6501,22 @@ public static class FfStdoutWakeup {
         }.GetNewClosure())
         $startupCover.BackColor = [Drawing.Color]::FromArgb(247, 247, 250)
         $startupCover.TabStop = $false
+        $opening = New-Object Windows.Forms.Label
+        $opening.Dock = 'Fill'
+        $opening.TextAlign = 'MiddleCenter'
+        $opening.ForeColor = [Drawing.Color]::FromArgb(86,55,171)
+        $opening.Text = 'FF Assistant   ·   Przygotowuję widok spotkania…'
+        $startupCover.Controls.Add($opening)
         $Form.Controls.Add($startupCover)
         $startupCover.BringToFront()
         $removeCover = {
             if ($startupCover.IsDisposed) { return }
             if ($null -ne $startupCover.Parent -and $startupCover.Parent -eq $Form) { $Form.Controls.Remove($startupCover) }
             $startupCover.Dispose()
-            if ($null -eq $state.UiRevealedMs) { $state | Add-Member -NotePropertyName UiRevealedMs -NotePropertyValue ([Math]::Max(0, [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - $state.StartupT0Ms)) -Force }
+            if ($null -eq $state.UiRevealedMs) {
+                $state.UiRevealedMs = [Math]::Max(0, [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - $state.StartupT0Ms)
+                & $state.SaveBootTimes
+            }
         }.GetNewClosure()
         $state | Add-Member -NotePropertyName RemoveStartupCoverFn -NotePropertyValue $removeCover -Force
         $Form.Add_Shown({
@@ -6231,7 +6528,7 @@ public static class FfStdoutWakeup {
         }.GetNewClosure())
         $Form.Add_Shown({
             $mt = New-Object Windows.Forms.Timer
-            $mt.Interval = 320
+            $mt.Interval = 16
             $mt.Tag = @{ Form = $Form; State = $state }
             $mt.Add_Tick({
                 param($s, $e)
@@ -6240,6 +6537,9 @@ public static class FfStdoutWakeup {
                 try { $s.Stop(); $s.Dispose() } catch {}
                 try {
                     if ($null -ne $ctx -and -not $ctx.Form.IsDisposed -and -not $ctx.State.Closing -and -not $ctx.State.ShutdownRequested -and $null -ne $ctx.State.MountWpfMainFn) {
+                        if ($null -ne $ctx.State.BootStages) {
+                            $ctx.State.BootStages.mount_ms = [Math]::Max(0, [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - $ctx.State.StartupT0Ms)
+                        }
                         & $ctx.State.MountWpfMainFn
                     }
                 } finally {
@@ -6387,6 +6687,7 @@ public static class FfStdoutWakeup {
             try { $state.FirefliesFixProcess.Dispose() } catch {}
             $state.FirefliesFixProcess = $null
         }
+        if ($state.ActivateEvent) { $state.ActivateEvent.Dispose(); $state.ActivateEvent = $null }
         if ($state.ShutdownEvent) {
             try { $state.ShutdownEvent.Dispose() } catch {}
             $state.ShutdownEvent = $null
@@ -6394,6 +6695,9 @@ public static class FfStdoutWakeup {
     }.GetNewClosure())
     if ($isDesktop -and $DesktopMode -eq 'Live') {
         try {
+            if (($ExecutionContext.SessionState.PSVariable.GetValue('global:FfActivateName'))) {
+                try { $state.ActivateEvent = [Threading.EventWaitHandle]::new($false,[Threading.EventResetMode]::AutoReset,($ExecutionContext.SessionState.PSVariable.GetValue('global:FfActivateName'))) } catch {}
+            }
             $state.ShutdownEvent = [System.Threading.EventWaitHandle]::new($false, [System.Threading.EventResetMode]::ManualReset, 'Local\FfAssistant-P0-Shutdown')
             [void]$state.ShutdownEvent.Reset()
         } catch {

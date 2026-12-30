@@ -204,10 +204,12 @@ export function createCommitmentRegistry({ initialItems = [] } = {}) {
         default: return true;
       }
     });
+    // Proposals carry meeting IDs and quotes. Scope them exactly like the visible tasks.
+    const visibleIds = new Set(list.map(item => item.id));
     return {
       view,
       items: list,
-      pendingDeadlineChanges: pendingDeadlineChanges.slice()
+      pendingDeadlineChanges: pendingDeadlineChanges.filter(change => visibleIds.has(change.commitmentId))
     };
   }
 

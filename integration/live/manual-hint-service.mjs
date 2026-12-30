@@ -435,7 +435,7 @@ export class ManualHintService {
 }
 export function isKnownHintError(code) { return ERROR_CODES.has(code); }
 
-export function createDeltaEmitter({ emit, operationId = null, commandId, maxStreamChars = 480, intervalMs = 50 } = {}) {
+export function createDeltaEmitter({ emit, operationId = null, commandId, maxStreamChars = 6000, intervalMs = 32 } = {}) {
   let seq = 0;
   let totalChars = 0;
   let truncatedNotified = false;
@@ -451,21 +451,23 @@ export function createDeltaEmitter({ emit, operationId = null, commandId, maxStr
     if (!pending && truncatedNotified) return;
     const isTrunc = totalChars > maxStreamChars;
     if (!pending && !isTrunc) return;
-    const payloadDelta = pending;
+    // The Windows receiver accepts at most 2000 UTF-16 units per message.
+    // Split large SSE bursts without breaking a surrogate pair.
+    let rest = pending;
     pending = '';
     if (isTrunc) truncatedNotified = true;
-    seq++;
     lastSentAt = Date.now();
-    emit({
-      schemaVersion: 1,
-      type: 'hint.delta',
-      operationId,
-      jobId: jobIdRef,
-      commandId,
-      seq,
-      delta: payloadDelta,
-      ...(isTrunc ? { truncated: true } : {})
-    });
+    do {
+      let end = Math.min(2000, rest.length);
+      if (end < rest.length && /[\uD800-\uDBFF]/.test(rest[end - 1])) end--;
+      const delta = rest.slice(0, end);
+      rest = rest.slice(end);
+      emit({
+        schemaVersion: 1, type: 'hint.delta', operationId, jobId: jobIdRef,
+        commandId, seq: ++seq, delta,
+        ...(isTrunc && !rest ? { truncated: true } : {})
+      });
+    } while (rest && !closed);
   }
 
   return {
@@ -480,7 +482,8 @@ export function createDeltaEmitter({ emit, operationId = null, commandId, maxStr
         return;
       }
       const room = maxStreamChars - totalChars;
-      const slice = safe.length > room ? safe.slice(0, room) : safe;
+      let slice = safe.length > room ? safe.slice(0, room) : safe;
+      if(safe.length>room&&/[\uD800-\uDBFF]$/.test(slice))slice=slice.slice(0,-1);
       totalChars += safe.length;
       pending += slice;
       if (seq === 0 || Date.now() - lastSentAt >= intervalMs) {

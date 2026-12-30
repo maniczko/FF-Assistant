@@ -568,6 +568,10 @@ function renderWallet(wallet) {
   $('walletBalance').textContent = `$${Number(wallet.availableForCoachUsd ?? 0).toFixed(2)}`;
   const pausedTxt = wallet.pausedReason ? ` · PAUZA: ${wallet.pausedReason}` : '';
   $('walletReserve').textContent = `Rezerwa asystenta na żywo: $${Number(wallet.hardFloorReserveUsd ?? 2.5).toFixed(2)} · Łącznie: $${Number(wallet.availableTotalUsd ?? 0).toFixed(2)}${pausedTxt}`;
+  if (wallet.pricingDaysLeft <= 14 && wallet.pricingUntil) {
+    const when = wallet.pricingDaysLeft < 0 ? 'wygasł' : wallet.pricingDaysLeft === 0 ? 'wygasa dziś' : 'wygasa za '+wallet.pricingDaysLeft+' dni';
+    $('walletReserve').textContent += ' · Cennik '+when+' ('+wallet.pricingUntil+' UTC). Sprawdź stawki przed kolejną analizą.';
+  }
 }
 
 function buildReportPicker(data, body) {
@@ -1340,9 +1344,39 @@ function renderListeningReport(rep,body){
     body.append(cardSection('Po obiekcji a pozostałe odpowiedzi',...p.measures.map(x=>el('p',labels[x.key]+' · '+x.challenge+' (n='+x.n+') wobec '+x.regular+' (n='+x.other+')'))));
   }
   const h=rep.memory?.history90;
-  if(!h?.history?.length&&!h?.recurringKinds?.length)return;
+  if(!h?.history?.length&&!h?.recurringKinds?.length&&!h?.sounds?.length&&!h?.checkpoints?.length&&!h?.profile?.n)return;
   const hist=el('div','','form-stack');
   const names={paceWpm:'Słów/min',fadePct:'Cichnące końcówki (%)',pressureWpm:'Słów/min po obiekcji',diction:'Dykcja',intonation:'Intonacja'};
+  if(h.profile?.n){
+    const labels={dictionScore:'Dykcja',intonationScore:'Intonacja',sentenceEndingsQualityScore:'Końcówki zdań',timbreScore:'Barwa głosu'};
+    const types={individual:'Rozmowy 1:1',status:'Spotkania statusowe',negotiation:'Negocjacje',steering:'Komitety sterujące',workshop:'Warsztaty',escalation:'Eskalacje'};
+    hist.append(el('strong','Twój profil głosowy · liczba spotkań: '+h.profile.n),
+      el('p','Mediany ocen AI w skali 1–5. Każda cecha wymaga co najmniej trzech ocen z różnych spotkań.','muted-text'));
+    const format=x=>x.value.toLocaleString('pl-PL')+'/5 (n = '+x.n+')';
+    if(!h.profile.scores.length)hist.append(el('p','Za mało ocen, aby wyznaczyć profil.'));
+    for(const x of h.profile.scores)hist.append(el('div',labels[x.key]+' · '+format(x)));
+    hist.append(el('strong','Porównanie typów spotkań'),el('p','Typ wynika z tytułu. Niejasne tytuły uwzględniamy tylko w profilu ogólnym.','muted-text'));
+    let compared=false;
+    for(const x of h.profile.scores){
+      const matches=h.groups.flatMap(g=>g.scores.filter(y=>y.key===x.key).map(y=>types[g.key]+' · '+format(y)));
+      if(matches.length<2)continue;
+      compared=true;
+      hist.append(el('strong',labels[x.key]),...matches.map(text=>el('div',text)));
+    }
+    if(!compared)hist.append(el('p','Potrzebujesz po trzy oceny tej samej cechy w dwóch typach spotkań.'));
+  }
+  if(h.sounds?.length){
+    hist.append(el('strong','Powtarzające się różnice w wymowie'));
+    for(const x of h.sounds)hist.append(el('p','„'+x.word+'” · oczekiwane „'+x.target+'”, słyszane „'+x.heard+'” · liczba spotkań z tą parą głosek: '+x.meetings));
+    hist.append(el('p','To hipotezy z dwóch odsłuchów każdego fragmentu. Odsłuchaj przykład i powtórz słowo w zdaniu.','muted-text'));
+  }
+  if(h.checkpoints?.length){
+    hist.append(el('strong','Zmiany względem wcześniejszych spotkań'),el('p','Porównanie z najbliższym dostępnym pomiarem. Różnice mogą wynikać także z tematu rozmowy.','muted-text'));
+    for(const point of h.checkpoints){
+      hist.append(el('strong','Około '+point.days+' dni temu · '+point.date));
+      for(const m of point.metrics)hist.append(el('div',names[m.key]+' · '+m.before+' → '+m.now+' ('+(m.change>0?'+':'')+m.change+(m.key==='fadePct'?' p.p.':'')+')'));
+    }
+  }
   for(const m of h.history)hist.append(el('div',names[m.key]+' · mediana '+m.median+' z '+m.n+' spotkań → teraz '+m.now));
   for(const r of h.recurringKinds)hist.append(el('p',labels[r.kind]+' · zauważono także na '+r.previousCount+' wcześniejszych spotkaniach.'));
   body.append(cardSection('Ostatnie 90 dni · ten sam profil, język i tryb',hist));
@@ -3272,6 +3306,38 @@ function renderSettings(data, body) {
   body.append(cardSection('Elgato Stream Deck MK.2, mikrofon WASAPI i Azure Speech', sdBox));
 }
 
+function compareCoachRuns(runs) {
+  const keys=['voice','prosody','rhetoric','meeting','language','correlation','practice','reliability'];
+  if(runs.length<2 || runs.length>10) throw Error('Wybierz od 2 do 10 serii.');
+  const maps=runs.map(rows=>{
+    if(!Array.isArray(rows)||!rows.length||rows.length>200) throw Error('Każda seria musi zawierać od 1 do 200 próbek.');
+    const map=new Map();
+    for(const row of rows){
+      const id=row?.sampleId;
+      if(typeof id!=='string'||!id.trim()||map.has(id)||!row.scores||typeof row.scores!=='object'||Array.isArray(row.scores))
+        throw Error('Sprawdź unikalne sampleId i pole scores.');
+      map.set(id,row);
+    }
+    return map;
+  });
+  const result=keys.map(key=>({key,count:0,stable:0,max:null,worst:null}));
+  for(const [id,first] of maps[0]){
+    const rows=maps.map(m=>m.get(id));
+    if(!['pl','en'].includes(first.language)||!first.scenario||rows.some(r=>!r||r.language!==first.language||r.scenario!==first.scenario)||maps.some(m=>m.size!==maps[0].size))
+      throw Error('Serie muszą mieć te same próbki, języki i scenariusze.');
+    for(const d of result){
+      const scores=rows.map(r=>r.scores[d.key]);
+      if(scores.some(x=>x!=null&&(!Number.isInteger(x*2)||typeof x!=='number'||x<1||x>5))) throw Error('Oceny od 1 do 5 co 0,5 lub null.');
+      if(scores.some(x=>x==null)) continue;
+      const range=Math.max(...scores)-Math.min(...scores);
+      d.count++;
+      if(range<=0.5)d.stable++;
+      if(d.max===null||range>d.max){d.max=range;d.worst=id;}
+    }
+  }
+  return {runs:runs.length,samples:maps[0].size,result};
+}
+
 function blindReviewPanel(){
   const panel=el('details','','lesson-detail');
   panel.append(el('summary','FF-267 · Ślepa ocena przez dwóch trenerów'),
@@ -3289,9 +3355,31 @@ function blindReviewPanel(){
     if(type==='file') x.accept='.json';label.append(x);panel.append(label);return x;
   };
   panel.append(button('Pobierz wzór 20 próbek',()=>save(Array.from({length:20},(_,i)=>({
-    language:i%2?'pl':'en',permission:'synthetic',scenario:['decision','update','objection','question','escalation'][i%5],
+    sampleId:'S'+(i+1),language:i%2?'pl':'en',permission:'synthetic',scenario:['decision','update','objection','question','escalation'][i%5],
     scores:{voice:null,prosody:null,rhetoric:null,meeting:null,language:null,correlation:null,practice:null,reliability:null}
   })),'FF267-wzor')));
+  const repeat=el('details','','lesson-detail');
+  repeat.append(el('summary','Powtarzalność ocen AI'),el('p','Użyj osobnego pliku ze wzoru dla każdej analizy. Zachowaj sampleId dla tego samego nagrania i te same ustawienia modelu. Pliki są porównywane lokalnie. Wynik mierzy rozrzut, nie trafność ocen.'));
+  const files=el('input'),out=el('div');
+  files.type='file'; files.multiple=true; files.accept='.json'; files.setAttribute('aria-label','Serie ocen JSON');
+  out.setAttribute('role','status');
+  files.onchange=()=>out.replaceChildren();
+  repeat.append(files,button('Porównaj serie',async()=>{
+    out.replaceChildren();
+    files.disabled=true;
+    try{
+      const list=Array.from(files.files);
+      if(list.length>10||list.some(f=>f.size>1000000))throw Error('Maksymalnie 10 plików po 1 MB.');
+      const report=compareCoachRuns(await Promise.all(list.map(async f=>JSON.parse(await f.text()))));
+      out.append(el('p',report.runs+' serii · '+report.samples+' próbek. Stabilne oceny mają rozstęp do 0,5 pkt. Braki pomijamy.'));
+      const labels=['Głos','Prozodia','Retoryka','Spotkanie','Język','Korelacja','Ćwiczenia','Wiarygodność'];
+      report.result.forEach((d,i)=>out.append(el('p',labels[i]+' · '+(d.count?
+        'stabilne '+d.stable+'/'+d.count+' · maks. rozstęp '+d.max.toLocaleString('pl-PL')+(d.max>0.5?' · sprawdź '+d.worst:''):'brak pełnych ocen')+' · braki '+(report.samples-d.count))));
+      out.append(button('Pobierz wynik JSON',()=>save(report,'FF267-powtarzalnosc')));
+    }catch(e){out.textContent=e instanceof SyntaxError?'Nieprawidłowy JSON.':e.message;}
+    finally{files.disabled=false;}
+  }),out);
+  panel.append(repeat);
   const samples=input('Plik ocen AI'), downloads=el('div','','btn-row');
   const profileId=$('profileSelect').value;
   panel.append(button('Przygotuj dwie talie',async()=>{

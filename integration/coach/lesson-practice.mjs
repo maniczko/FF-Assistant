@@ -72,6 +72,68 @@ const habits=[
   ['endings',r=>r.voiceCoach?.objectiveMeasurements?.endingFadePct,25,'Powtórz główną frazę z pauzą przed akcentem i sprawdź czytelność końcówki.'],
   ['bluf',r=>r.meetingPerformanceCoach?.blufLatencyAvgSec,8,'Przenieś rekomendację do pierwszego zdania i powtórz ją w 30 sekund.']
 ];
+export function meetingGroup(title){
+  const words=' '+String(title??'').toLowerCase().normalize('NFC').replace(/[^\p{L}\d:]+/gu,' ')+' ';
+  const matches=[
+    ['individual',/ (?:1:1|1 on 1|one on one|rozmowa indywidualna) /],
+    ['status',/ (?:daily|stand up|standup|status|statusowe|statusowy|weekly update) /],
+    ['negotiation',/ (?:negocjacje|negocjacji|negotiations?) /],
+    ['steering',/ (?:komitet sterujący|steering committee|steerco) /],
+    ['workshop',/ (?:warsztat|warsztaty|workshops?) /],
+    ['escalation',/ (?:eskalacja|eskalacyjne|escalation) /]
+  ].filter(([,pattern])=>pattern.test(words));
+  return matches.length===1?matches[0][0]:null;
+}
+
+function skillProfile(rows){
+  const scores=['dictionScore','intonationScore','sentenceEndingsQualityScore','timbreScore'].flatMap(key=>{
+    const values=rows.map(r=>r.voiceCoach?.subjectiveObservations?.[key])
+      .filter(x=>Number.isFinite(x)&&x>=1&&x<=5);
+    return values.length>=3?[{key,n:values.length,value:median(values)}]:[];
+  });
+  return {n:rows.length,scores};
+}
+
+function voiceHistory(current,past90,series){
+  const valid=r=>r.meetingId && r.audioCoverage?.confirmed===true && r.audioCoverage.complete===true &&
+    !r.voiceCoach?.audioQualityBlocked && r.evidence;
+  if(!valid(current)||!current.profileId||!current.language)return {sounds:[],checkpoints:[]};
+  const prior=past90.filter(valid);
+  function pairs(r){
+    const map=new Map();
+    for(const x of r.voiceReview?.signals||[]){
+      const {target,heard}=x.soundPair||{};
+      if(!x.repeated||!x.turnId||x.kind==='delivery_strength'||!target||!heard||target===heard)continue;
+      map.set(JSON.stringify([target,heard]),{target,heard,word:x.word});
+    }
+    return map;
+  }
+  const earlier=prior.map(pairs);
+  const sounds=[...pairs(current)].map(([key,pair])=>({...pair,meetings:1+earlier.filter(m=>m.has(key)).length}))
+    .filter(x=>x.meetings>=2).sort((a,b)=>b.meetings-a.meetings).slice(0,3);
+  const checkpoints=[];
+  const age=r=>(Date.parse(current.generatedAtUtc)-Date.parse(r.generatedAtUtc))/86400000;
+  for(const [days,tolerance] of [[7,2],[14,3],[30,5]]){
+    const options=prior.filter(r=>Math.abs(age(r)-days)<=tolerance)
+      .sort((a,b)=>Math.abs(age(a)-days)-Math.abs(age(b)-days));
+    for(const r of options){
+      const metrics=series.flatMap(([key,get])=>{
+        const before=get(r),now=get(current),change=delta(before,now);
+        return change===null?[]:[{key,before,now,change}];
+      });
+      if(metrics.length){checkpoints.push({days,date:r.generatedAtUtc.slice(0,10),metrics});break;}
+    }
+  }
+  const rows=[current,...prior].filter(r=>r.voiceCoach?.status==='evaluated');
+  const profile=skillProfile(rows);
+  const groups=[];
+  for(const key of new Set(rows.map(r=>r.meetingGroup).filter(Boolean))){
+    const group=skillProfile(rows.filter(r=>r.meetingGroup===key));
+    if(group.scores.length)groups.push({key,...group});
+  }
+  return {sounds,checkpoints,profile,groups};
+}
+
 export function lessonMemory(current,reports,baseline) {
   const previous=reports.filter(r=>r.profileId===current.profileId && r.meetingId!==current.meetingId &&
     r.analysisMode===current.analysisMode && r.isSimulation===current.isSimulation && r.generatedAtUtc<current.generatedAtUtc &&
@@ -114,7 +176,7 @@ export function lessonMemory(current,reports,baseline) {
       recurring:Number.isFinite(now) && now>=threshold && compatible.slice(0,2).some(x=>Number.isFinite(x)&&x>=threshold)};
   }).filter(x=>Number.isFinite(x.now));
   const m=current.voiceCoach?.objectiveMeasurements;
-  return {history90:{meetings:past90.length,history,recurringKinds},trends,open:trends.filter(t=>t.recurring).slice(0,2),
+  return {history90:{...voiceHistory(current,past90,series),meetings:past90.length,history,recurringKinds},trends,open:trends.filter(t=>t.recurring).slice(0,2),
     baseline:m && !current.voiceCoach?.audioQualityBlocked && baseline?.map?{date:baseline.createdAtUtc,paceDelta:delta(baseline.map.wpm,m.paceWpm),
     pitchDeltaHz:delta(baseline.map.pitchMeanHz,m.pitchMeanHz)}:null};
 }

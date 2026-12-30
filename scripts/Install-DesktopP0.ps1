@@ -364,6 +364,7 @@ Assert-FfLiveFilesPresent -RootDir $source -Label 'package source'
 $optionalEntries = @(
     'package.json', 'config', 'docs',
     'README-DESKTOP-P0.md', 'FF-P0-STAN-I-ODBIOR.md',
+    'RUN-PRIVATE-P0.cmd', 'RUN-P0-SOAK.cmd',
     'RUN-DESKTOP-ACCEPTANCE.cmd', 'RUN-DESKTOP-P0-OFFLINE.cmd', 'START-FIREFLIES-FF011.cmd',
     'RUN-LIVE-DEMO.cmd', 'RUN-WINDOWS-LIVE-OPTIN.cmd',
     'RUN-WINDOWS-LIVE-DEMO.cmd', 'RUN-WINDOWS-PREFLIGHT.cmd',

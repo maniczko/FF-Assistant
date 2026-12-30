@@ -163,7 +163,7 @@ test('FF-103: desktop-requests enforces selectedChunkIds end-to-end and fails cl
     ok: true,
     sourceId: 'src-1',
     meetingHint: 'm-e2e',
-    capturedAt: 1000,
+    capturedAt: Date.now(),
     text: 'sekret pierwszy\ndrugi fragment\nsekret trzeci',
     chunks: [
       { chunkId: 'c1', speakerLabel: 'A', text: 'sekret pierwszy' },
