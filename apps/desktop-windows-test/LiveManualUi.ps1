@@ -4008,6 +4008,7 @@ public static class FfStdoutWakeup {
                     if ($msg.advice) { $detail += " $($msg.advice)" }
                     $detail += Get-FfUiDelayAdvice $state.MaxUiDelayMs
                     $Status.Text += " $detail"
+                    $uiResLine = ''
                     if ($msg.PSObject.Properties['reliability']) {
                         $health = $msg.reliability
                         $Status.Text += [Environment]::NewLine + "Stan: $($health.state) · Ukończone: $($health.session.completed) · Błędy: $($health.session.failed) · Anulowane: $($health.session.cancelled)"
@@ -4018,10 +4019,11 @@ public static class FfStdoutWakeup {
                         }
                         if ($state.ResourceSamples.Count) {
                             $samples = $state.ResourceSamples.ToArray()
-                            $Status.Text += [Environment]::NewLine + "UI i czytniki: $($samples[-1].MB) MB · Uchwyty: $($samples[-1].Handles)"
+                            $uiResLine = "UI i czytniki: $($samples[-1].MB) MB · Uchwyty: $($samples[-1].Handles)"
                             if ($samples.Count -ge 20 -and $samples[10].Handles -gt 0 -and $samples[-1].Handles -gt ($samples[10].Handles * 1.5)) {
-                                $Status.Text += ' · Sprawdź wzrost liczby uchwytów.'
+                                $uiResLine += ' · Sprawdź wzrost liczby uchwytów.'
                             }
+                            $Status.Text += [Environment]::NewLine + $uiResLine
                         }
                         if ($health.firstTextP95) { $Status.Text += [Environment]::NewLine + "Od startu generowania do tekstu P95: $($health.firstTextP95) ms" }
                         if ($health.growthPct -ge 15) { $Status.Text += [Environment]::NewLine + "Sprawdź wzrost pamięci Node o $($health.growthPct)%." }
@@ -4029,7 +4031,26 @@ public static class FfStdoutWakeup {
                             if ($incident) { $Status.Text += [Environment]::NewLine + [DateTimeOffset]::FromUnixTimeMilliseconds($incident.at).LocalDateTime.ToString('HH:mm:ss') + ' ' + $incident.code }
                         }
                     }
-                    [void][System.Windows.Forms.MessageBox]::Show($Status.Text, 'Diagnostyka FF Assistant')
+                    $state.LastDiagnosticsStats = $msg
+                    $state.LastDiagnosticsSummary = $Status.Text
+                    $state.LastDiagnosticsResourceLine = $uiResLine
+                    $openedWpfDiag = $false
+                    if ($Form.Tag -is [hashtable] -and $Form.Tag.ContainsKey('OpenDiagnosticsDialog')) {
+                        $state.LastHeartbeatUtc = [DateTime]::UtcNow
+                        $state.InModalDialog = $true
+                        try {
+                            [void](& $Form.Tag.OpenDiagnosticsDialog -StatsMessage $msg -LegacySummaryText $Status.Text -UiResourceLine $uiResLine)
+                            $openedWpfDiag = $true
+                        } catch {
+                            $openedWpfDiag = $false
+                        } finally {
+                            $state.InModalDialog = $false
+                            $state.LastHeartbeatUtc = [DateTime]::UtcNow
+                        }
+                    }
+                    if (-not $openedWpfDiag) {
+                        [void][System.Windows.Forms.MessageBox]::Show($Status.Text, 'Diagnostyka FF Assistant')
+                    }
                 } elseif ($isDesktop -and $msg.type -eq 'desktop.passive') {
                     if ($msg.state -eq 'hung') { $Status.Text = 'Okno Fireflies nie odpowiada. Wstrzymano odczyt. Sprawdź nagranie.' }
                     $passiveWarning = 'Tekst Fireflies nie zmienił się od minuty. Jeśli ktoś mówi, sprawdź transkrypcję.'
@@ -4984,6 +5005,10 @@ public static class FfStdoutWakeup {
                     if ($null -ne $sig) {
                         if ($null -ne $state.InputSignature -and $state.InputSignature -cne $sig -and $Form.Tag.ReloadActionShortcuts) {
                             [void](& $Form.Tag.ReloadActionShortcuts)
+                            if ($isDesktop -and -not $technical -and $state.Connected -and -not $state.Stopping) {
+                                [void](& $sendCommand 'hotkeys-status reregistered')
+                                [void](& $sendCommand 'streamdeck-reconnect')
+                            }
                         }
                         $state.InputSignature = $sig
                     }
@@ -4992,6 +5017,9 @@ public static class FfStdoutWakeup {
             if ($isDesktop -and [DateTime]::UtcNow -ge $state.ResourceCheckUtc) {
                 $state.ResourceCheckUtc = [DateTime]::UtcNow.AddSeconds(30)
                 [void](& $sendCommand 'health-sample')
+                if (-not $technical -and $state.Connected -and -not $state.Stopping) {
+                    [void](& $sendCommand 'hotkeys-status ok')
+                }
             }
         }
         if (-not $state.Closing -and -not $state.ShutdownRequested -and $null -ne $state.ShutdownEvent) {
@@ -5265,6 +5293,22 @@ public static class FfStdoutWakeup {
         if ($null -ne $state.LastBudgetDiag -and $null -ne $state.LastBudgetDiag.PSObject.Properties['SpentUsd']) { $spentVal = $state.LastBudgetDiag.SpentUsd }
         if ($null -ne $state.LastBudgetDiag -and $null -ne $state.LastBudgetDiag.PSObject.Properties['LimitUsd']) { $limVal = $state.LastBudgetDiag.LimitUsd }
         return (Show-FfWpfQualityDashboardDialog -OwnerForm $Form -Samples $LatencySamples -AcceptedTriggers $state.AcceptedTriggers -SuppressedTriggers $state.SuppressedTriggers -SpentUsd $spentVal -BudgetLimitUsd $limVal -LocalHistoryEnabled ([bool]$histSet.Enabled) -LocalHistoryRetentionDays ([int]$histSet.RetentionDays) -OnClearHistory $Form.Tag.ClearLocalHistory -PassThru:([bool]$PassThru))
+    }.GetNewClosure()
+    $Form.Tag.OpenDiagnosticsDialog = {
+        param(
+            $StatsMessage = $null,
+            [string]$LegacySummaryText = '',
+            [string]$UiResourceLine = '',
+            [switch]$PassThru
+        )
+        if (-not (Get-Command Import-FfWpfDialogsModule -CommandType Function -ErrorAction SilentlyContinue) -or -not (Import-FfWpfDialogsModule)) { return $null }
+        $msgToShow = if ($null -ne $StatsMessage) { $StatsMessage } else { $state.LastDiagnosticsStats }
+        $legacyTxt = if (-not [string]::IsNullOrWhiteSpace($LegacySummaryText)) { $LegacySummaryText } else { [string]$state.LastDiagnosticsSummary }
+        $resLine = if (-not [string]::IsNullOrWhiteSpace($UiResourceLine)) { $UiResourceLine } else { [string]$state.LastDiagnosticsResourceLine }
+        $exportCb = {
+            if ($state.Connected -and -not $state.Stopping) { [void](& $sendCommand 'health-export') }
+        }.GetNewClosure()
+        return (Show-FfWpfDiagnosticsDialog -OwnerForm $Form -StatsMessage $msgToShow -LegacySummaryText $legacyTxt -UiResourceLine $resLine -MaxUiDelayMs ([long]$state.MaxUiDelayMs) -OnExportReport $exportCb -PassThru:([bool]$PassThru))
     }.GetNewClosure()
 
     $syncTrayState = {

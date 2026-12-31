@@ -21,6 +21,8 @@ jobs:
         run: node ci/verify-sources.mjs
       - name: Check imported Live module and derived Windows app
         run: node ci/verify-artifacts.mjs
+      - name: Verify IPC contract and production budget validity
+        run: node ci/verify-ipc-contract.mjs
       - name: Live Copilot existing tests
         run: npm --prefix modules/live-copilot test
       - name: Node integration & feature tests (P0, FF-011, FF-060, FF-070, V1.1 Notion)
@@ -127,6 +129,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           powershell.exe -NoProfile -NonInteractive -STA -File .\ci\test-unified-editor-live-host.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell.exe -NoProfile -NonInteractive -STA -File .\ci\test-wpf-diagnostics-panel.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Fireflies FF-011 1-click launcher & active-meeting guard
         shell: powershell
         run: .\ci\test-fireflies-flag-launcher.ps1
@@ -154,6 +158,19 @@ jobs:
             powershell.exe -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File ".\ci\test-$test.ps1"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
+      - name: L3 audio settings card, WASAPI self-test, P0 guards, executive UI, delta review & embedded calendar
+        shell: powershell
+        run: |
+          powershell.exe -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File .\ci\test-l3-audio-windows.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\ci\test-p0-guards.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell.exe -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File .\ci\test-executive-templates-and-ui.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell.exe -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File .\ci\test-delta-review.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell.exe -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File .\ci\test-embedded-calendar-offline.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Offline Windows QA smoke
         run: |
           node ci/windows-qa.mjs --smoke --output-dir=.ci-qa-smoke

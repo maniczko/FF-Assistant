@@ -193,3 +193,27 @@ test('worker recovery reuses identity only with the same explicit meeting and su
   child.emit('close');hint='meeting345';time+=2000;
   assert.notEqual((await reader.fresh()).sourceId,first.sourceId);
 });
+
+test('synchronous launch throw does not wedge polling and recovers cleanly after backoff',async t=>{
+  let time=1000,attempts=0;
+  const reader=createPassiveObserver({now:()=>time,launch:()=>{
+    attempts++;
+    if(attempts===1)throw new Error('sync_spawn_failed');
+    const proc=Object.assign(new EventEmitter(),{stdin:new PassThrough(),stdout:new PassThrough(),stderr:new PassThrough(),kill(){}});
+    proc.stdin.on('data',()=>proc.stdout.write(JSON.stringify({ok:true,key:'1|2|3|dock',stable:true,
+      sourceId:'42.123',rows:[['Jan','0:05','Recovered after sync spawn error.']]})+'\n'));
+    return proc;
+  }});
+  t.after(()=>reader.stop());
+  assert.equal(await reader.fresh(),null);
+  assert.equal(attempts,1);
+  // Still within 1000ms backoff -> blocked
+  time+=500;
+  assert.equal(await reader.fresh(),null);
+  assert.equal(attempts,1);
+  // Backoff elapsed -> polling must NOT be wedged, second attempt succeeds
+  time+=600;
+  const recovered=await reader.fresh();
+  assert.equal(attempts,2);
+  assert.equal(recovered?.text,'Recovered after sync spawn error.');
+});

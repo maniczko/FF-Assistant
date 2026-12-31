@@ -51,6 +51,14 @@
       "updatedAt": "2026-12-23",
       "validUntil": "2027-01-22",
       "source": "https://developers.openai.com/api/docs/models/gpt-4.1"
+    },
+    {
+      "modelId": "gpt-4o-mini-tts",
+      "inputUsdPerMillionTokens": 0.6,
+      "outputUsdPerMillionTokens": 12.0,
+      "updatedAt": "2026-12-23",
+      "validUntil": "2027-01-22",
+      "source": "https://developers.openai.com/api/docs/models/gpt-4o-mini-tts"
     }
   ]
 }
