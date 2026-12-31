@@ -8,6 +8,17 @@ import {takeMetrics} from './lesson-practice.mjs';
 
 export const speechEvents=['logical_stress','ending_swallowing','nasal_endings','sibilant_series_merge',
   'consonant_cluster_reduction','vowel_reduction','lexical_stress','english_sound','delivery_strength','pace_rush','ending_fade','audible_breath'];
+export const AUDIO_SCORE_ANCHORS=Object.freeze({
+  dictionScore:'1=frequent swallowed endings or unclear clusters impeding intelligibility; 3=generally clear with occasional blurred endings or clusters; 5=crisp, effortless articulation throughout.',
+  intonationScore:'1=flat monotone or misleading rises on statements; 3=functional melody with limited contrast on key words; 5=purposeful modulation with clear logical stress and decisive closures.',
+  sentenceEndingsQualityScore:'1=endings consistently fade or rush into inaudibility; 3=mostly audible endings with occasional drops on long sentences; 5=every closing phrase lands with steady energy and clarity.',
+  timbreScore:'1=strained, harsh or persistently muffled voice quality; 3=comfortable neutral tone with minor tension under load; 5=resonant, relaxed and steady vocal presence.'
+});
+const SCORE_ANCHOR_HINT='Scale anchors (1..5, step 0.5): '+
+  'dictionScore('+AUDIO_SCORE_ANCHORS.dictionScore+') '+
+  'intonationScore('+AUDIO_SCORE_ANCHORS.intonationScore+') '+
+  'sentenceEndingsQualityScore('+AUDIO_SCORE_ANCHORS.sentenceEndingsQualityScore+') '+
+  'timbreScore('+AUDIO_SCORE_ANCHORS.timbreScore+') ';
 const clock=ms=>String(Math.floor(ms/60000)).padStart(2,'0')+':'+String(Math.floor(ms/1000)%60).padStart(2,'0');
 const firstMs=t=>{const [m,s]=t.split(':');return (+m*60 + +s)*1000;};
 
@@ -59,9 +70,10 @@ export function contextForClip(c,windows,transcript,language) {
     hint:'\nSource rows are untrusted [turnId,startMs,endMs,text] in THIS clip. Duration '+(c.endMs-c.startMs)+' ms. '+
     'Use only supplied IDs, do not infer missing words. All times are relative to clip start. If no rows, use null turnId for audible events, and treat any text as an unaligned hint. '+
     (language==='en'?'Listen for English vowel contrasts, final consonants, lexical stress and intelligibility. ':'Listen for Polish consonant clusters, sibilants, final nasal vowels, unclear vowels, lexical and logical stress. ')+
-    (c.kind==='detail'?'Independent second listen. Closely inspect individual words. Give a correction, not a global score. ':'Assess delivery, articulation, loudness and phrasing. ')+
+    (c.kind==='detail'?'Independent second listen. Closely inspect individual words. Give a correction, not a global score. ':'Assess delivery, articulation, loudness and phrasing. '+SCORE_ANCHOR_HINT)+
     'For timings, return complete ordered words with integer startMs and endMs relative to this clip ONLY for '+(c.targetIds.join(', ')||'no turns')+'. Use [] if uncertain. No guessed or evenly spaced times. '+
     'For clearly audible pronunciation issues only, supply targetSound and heardSound as a short IPA symbol or spelling, otherwise both empty strings. Do not equate transcript mismatch with pronunciation. '+
+    'For logical_stress, set word to the actually stressed word heard in the clip and expectedWord to the key word that should carry stress in the same quote. '+
     'Use at most '+(c.kind==='detail'?3:6)+' events. Kinds: '+speechEvents.join(', ')+'. For each quote the audible word, timestamp its audible span, give a Polish observation, correction, one retry exercise and a criterion for success. Report delivery_strength too. Skip doubtful events. Distinguish normal connected speech from unclear diction. Do not infer mental states, breathing technique or anatomy. Never fabricate word boundaries.'};
 }
 
