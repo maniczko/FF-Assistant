@@ -81,7 +81,23 @@ try {
     [FfWasapiRender.DuckRestoreGuard]::VerifySingleRestoreConcurrency($concurrentLedger, 8)
     if ([IO.File]::Exists($concurrentLedger)) { throw 'FF-RA-02 ledger file was not deleted after atomic restore' }
 
-    Write-Output 'PASS: L3 audio WPF settings card (-STA), safe routing guard, unplug fail-closed, FF-RA-02 WASAPI Dispose/duck guard, and Windows WASAPI render self-test verified.'
+    # FF-RA-09: Verify New-FfWpfAudioSettingsCard enumerates audio outputs asynchronously without blocking Dispatcher
+    $asyncSw = [Diagnostics.Stopwatch]::StartNew()
+    $asyncCard = New-FfWpfAudioSettingsCard -Root $root -ConfigPath $cfgPath
+    $asyncSw.Stop()
+    if ($asyncSw.ElapsedMilliseconds -gt 450) {
+        throw ('FF-RA-09 async audio card blocked UI thread for ' + $asyncSw.ElapsedMilliseconds + ' ms')
+    }
+    if (-not $asyncCard.Tag.State.ProbeInFlight) {
+        throw 'FF-RA-09 expected async ProbeInFlight=$true when no ListOutputsFn override is supplied'
+    }
+    # Cleanly pump dispatcher briefly or tear down probe process before exiting
+    $asyncCard.RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.FrameworkElement]::UnloadedEvent)))
+    if ($asyncCard.Tag.State.ProbeInFlight) {
+        throw 'FF-RA-09 Unloaded event did not stop/dispose in-flight audio probe'
+    }
+
+    Write-Output 'PASS: L3 audio WPF settings card (-STA), async non-blocking probe, safe routing guard, unplug fail-closed, FF-RA-02 WASAPI Dispose/duck guard, and Windows WASAPI render self-test verified.'
 } finally {
     if (Test-Path $tmpDir) { Remove-Item $tmpDir -Recurse -Force -ErrorAction SilentlyContinue }
 }

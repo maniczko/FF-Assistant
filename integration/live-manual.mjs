@@ -645,7 +645,7 @@ const getProductivityTranscript = () => {
   const fb = desktop?.getEmotionFallbackContext?.({ maxChars: 14000 })?.text || '';
   if (fb.trim()) return fb;
   return modeDesktopDemo
-    ? 'Iwo: Cel spotkania to potwierdzenie zakresu MVP.\nAnna: Wyślemy specyfikację do 2026-12-12.\nPiotr: Trzeba zdecydować czy opcja A czy opcja B.\nKlient: Mamy ryzyko opóźnienia API?'
+    ? 'Marek: Cel spotkania to potwierdzenie zakresu MVP.\nAnna: Wyślemy specyfikację do 2026-12-12.\nPiotr: Trzeba zdecydować czy opcja A czy opcja B.\nKlient: Mamy ryzyko opóźnienia API?'
     : '';
 };
 const productivitySuite = modeDesktop
@@ -1176,8 +1176,8 @@ rl.on('line',async line=>{
           paid: startMatch[3] !== 'local',
           notion: startMatch[3].startsWith('notion'),
           confirm: !startMatch[3].endsWith('-now'),
-          // FF-114: whose speech is the user's own. Same default as the 'reply' rule; FF_SELF_NAMES overrides.
-          selfNames: String(process.env.FF_SELF_NAMES ?? 'Iwo').split(',').map(s => s.trim()).filter(s => /^[\p{L}][\p{L}' -]{0,39}$/u.test(s)).slice(0, 5),
+          // FF-114 / FF-RA-10: user speaker names come solely from explicit FF_SELF_NAMES configuration (no hardcoded personal name).
+          selfNames: String(process.env.FF_SELF_NAMES ?? '').split(',').map(s => s.trim()).filter(s => /^[\p{L}][\p{L}' -]{0,39}$/u.test(s)).slice(0, 5),
           enabled: startMatch[4].split(','),
           profile
         });

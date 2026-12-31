@@ -3019,7 +3019,7 @@ function renderAudioLibrary(data, body) {
   const pathInput = el('input');
   pathInput.placeholder = 'Np. C:\\nagrania\\spotkanie.mp3 (lub zostaw puste dla tekstu)';
   const speakerInput = el('input');
-  speakerInput.value = handoff?.speaker || 'Iwo';
+  speakerInput.value = handoff?.speaker || 'Speaker 1';
   const langSelect = el('select');
   langSelect.append(el('option', 'Polski (pl)'), el('option', 'English (en)'));
   langSelect.options[0].value = 'pl';
@@ -3081,7 +3081,7 @@ function renderAudioLibrary(data, body) {
         profileId: $('profileSelect').value,
         filePath: pathInput.value.trim() || null,
         transcriptText: textArea.value,
-        userSpeaker: speakerInput.value.trim() || 'Iwo',
+        userSpeaker: speakerInput.value.trim() || 'Speaker 1',
         language: langSelect.value,
         deepReview:localOptions.deep.checked,wordTimes:await localOptions.read(),azureConsent:localOptions.takeConsent(),
         executionMode: localExecSel.value === 'batch' ? 'batch' : 'sync',
