@@ -30,9 +30,9 @@ $localHistoryScript = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScrip
 if ((-not (Test-Path 'Function:\Add-FfLocalHistoryEntry')) -and (Test-Path -LiteralPath $localHistoryScript -PathType Leaf)) {
     . $localHistoryScript
 }
-$global:FfDeltaReviewModulePath = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'scripts\FirefliesDeltaReview.ps1'
-function global:Import-FfDeltaReviewModule {
-    if (!(Test-Path 'Function:\Get-FirefliesDeltaReview')) { . $global:FfDeltaReviewModulePath }
+$deltaReviewScript = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'scripts\FirefliesDeltaReview.ps1'
+if ((-not (Test-Path 'Function:\Get-FirefliesDeltaReview')) -and (Test-Path -LiteralPath $deltaReviewScript -PathType Leaf)) {
+    . $deltaReviewScript
 }
 $global:FfNotionWindowScriptPath = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'scripts\NotionKnowledgeWindow.ps1'
 function global:Import-FfNotionKnowledgeModule {
@@ -4449,7 +4449,6 @@ public static class FfStdoutWakeup {
                         $Status.Text = 'LIVE: anulowana odpowiedź została odrzucona.'
                     } elseif (-not $state.Stopping -and $state.Connected) {
                         if ($isDesktop -and $state.PendingApprovedDelta) {
-                            Import-FfDeltaReviewModule
                             $committedDelta = Resolve-FfApprovedDeltaState -Pending $state.PendingApprovedDelta -Hint $msg
                             if ($null -ne $committedDelta) { $state.LastCommittedDeltaState = $committedDelta }
                             $state.PendingApprovedDelta = $null
@@ -5282,7 +5281,6 @@ public static class FfStdoutWakeup {
     }.GetNewClosure()
     $Form.Tag.OpenDeltaReview = {
         param([string]$CurrentText = '', [string]$MeetingId = 'desktop', [bool]$SourceVerified = $false)
-        Import-FfDeltaReviewModule
         if (-not (Get-Command Get-FirefliesDeltaReview -CommandType Function -ErrorAction SilentlyContinue)) { return $null }
         $txt = if (-not [string]::IsNullOrEmpty($CurrentText)) { $CurrentText } else { [string]$state.FullCapturedPreview }
         $rev = Get-FirefliesDeltaReview -CurrentText $txt -MeetingId $MeetingId -PreviousState $state.LastCommittedDeltaState -SourceVerified $SourceVerified
