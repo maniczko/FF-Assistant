@@ -78,7 +78,7 @@ test('per-command cooldownSeconds and maxCostUsd enforce safe request limits in 
     });
     const registry = createCommandRegistry([
       cmd(30, { Id: 'cmd-cool', CooldownSeconds: 15, MaxCostUsd: 0.05 }),
-      cmd(30, { Id: 'cmd-tight-cost', MaxCostUsd: 0.01 })
+      cmd(30, { Id: 'cmd-tight-cost', MaxCostUsd: 0.001 })
     ]);
     const service = new ManualHintService({
       session: { safeSnapshot: o => ({ ok:true, snapshot:buffer.snapshot(o) }) },

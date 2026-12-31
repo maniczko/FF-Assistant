@@ -208,16 +208,18 @@ export function createAudioTtsService({
   listCaptureDevices = async () => [],
   getConfig = () => ({ volume: 0.8, duckingOptIn: false, duckFactor: 0.55 }),
   liveControls = null,
+  budgetGuard = null,
   emit = () => {}
 } = {}) {
   if (!selector || typeof selector.resolve !== 'function') throw TypeError('selector_required');
   if (!ttsClient || typeof ttsClient.streamPcmSpeech !== 'function') throw TypeError('tts_client_required');
   if (!player || typeof player.playStream !== 'function') throw TypeError('player_required');
 
+  let activeBudgetGuard = budgetGuard;
   let lastLatency = null;
   let lastErrorCode = null;
   let activeRunPromise = null;
-  let pendingMeta = { mode: 'manual', preStages: {} };
+  let pendingMeta = { mode: 'manual', preStages: {}, sessionId: 'desktop-tts' };
 
   const gate = createAudioPlaybackGate({
     selector,
@@ -243,8 +245,29 @@ export function createAudioTtsService({
         throw Error(safety.code || 'unsafe_audio_route');
       }
 
+      let allowance = null;
+      const ttsModelId = typeof cfg.model === 'string' && cfg.model.trim() ? cfg.model.trim() : 'gpt-4o-mini-tts';
+      if (activeBudgetGuard && typeof activeBudgetGuard.reserve === 'function') {
+        const textChars = String(text || '').length;
+        // 25 audio tokens/sec at ~14 chars/sec with 1.5x conservative safety margin.
+        const estAudioOutTokens = Math.min(1600, Math.max(32, Math.ceil((textChars / 14) * 25 * 1.5)));
+        allowance = activeBudgetGuard.reserve({
+          meetingId: meta.sessionId || 'desktop-tts',
+          context: String(text || ''),
+          modelId: ttsModelId,
+          maxOutputTokens: estAudioOutTokens
+        });
+        if (!allowance?.ok) {
+          const code = allowance?.code || 'budget_unavailable';
+          lastErrorCode = code;
+          emit({ type: 'audio.blocked', code });
+          throw Error(code);
+        }
+      }
+
       let ttsFirstChunkMs = null;
       let ttsSource = 'offline_mock';
+      let ttsBytesReceived = 0;
       const playStarted = performance.now();
       let playerRes;
       try {
@@ -260,6 +283,7 @@ export function createAudioTtsService({
               signal,
               voiceOverride: cfg.voice,
               onChunk: async (chunk, metaChunk) => {
+                if (chunk && typeof chunk.byteLength === 'number') ttsBytesReceived += chunk.byteLength;
                 if (ttsFirstChunkMs === null && metaChunk?.tts_first_chunk_ms != null) {
                   ttsFirstChunkMs = metaChunk.tts_first_chunk_ms;
                 }
@@ -271,11 +295,37 @@ export function createAudioTtsService({
               }
             });
             if (ttsRes?.source) ttsSource = ttsRes.source;
+            if (ttsBytesReceived === 0 && Number.isFinite(ttsRes?.bytes) && ttsRes.bytes > 0) {
+              ttsBytesReceived = ttsRes.bytes;
+            }
           }
         });
       } catch (err) {
+        if (allowance && activeBudgetGuard && typeof activeBudgetGuard.settle === 'function') {
+          if (ttsBytesReceived === 0) {
+            activeBudgetGuard.settle({ reservationId: allowance.reservationId, refund: true });
+          } else {
+            const inputTokens = Math.max(1, Math.ceil(Buffer.byteLength(String(text || ''), 'utf8') / 3));
+            const outputTokens = Math.max(1, Math.ceil((ttsBytesReceived / 48000) * 25));
+            activeBudgetGuard.settle({
+              reservationId: allowance.reservationId,
+              usage: { input_tokens: inputTokens, output_tokens: outputTokens }
+            });
+          }
+        }
         lastErrorCode = err?.message || 'audio_unavailable';
         throw err;
+      }
+
+      if (allowance && activeBudgetGuard && typeof activeBudgetGuard.settle === 'function') {
+        const inputTokens = Math.max(1, Math.ceil(Buffer.byteLength(String(text || ''), 'utf8') / 3));
+        const outputTokens = ttsBytesReceived > 0
+          ? Math.max(1, Math.ceil((ttsBytesReceived / 48000) * 25))
+          : Math.max(1, Math.ceil((String(text || '').length / 14) * 25));
+        activeBudgetGuard.settle({
+          reservationId: allowance.reservationId,
+          usage: { input_tokens: inputTokens, output_tokens: outputTokens }
+        });
       }
 
       const sample = normalizeAudioLatencySample({
@@ -308,7 +358,7 @@ export function createAudioTtsService({
     }
     if (!gate.status().active) {
       lastErrorCode = null;
-      pendingMeta = { mode, preStages };
+      pendingMeta = { mode, preStages, sessionId: sessionId || 'desktop-tts' };
     }
     const run = gate.request({ sessionId, mode, text, manualApproved });
     activeRunPromise = run;
@@ -325,6 +375,7 @@ export function createAudioTtsService({
   return Object.freeze({
     startSession: id => gate.startSession(id),
     setAutomatic: (id, enabled) => gate.setAutomatic(id, enabled),
+    setBudgetGuard: nextGuard => { activeBudgetGuard = nextGuard || null; },
     endSession: () => gate.endSession(),
     stop: () => gate.stop(),
     speak,

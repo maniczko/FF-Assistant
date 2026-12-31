@@ -408,3 +408,39 @@ test('FF-119 profile: measured thresholds on the question suites', async () => {
   const holdout=evaluateAppSuggestions('question-suite-holdout.json',{threshold:'strict'});
   assert.ok(holdout.noise<=1&&holdout.reached>=17,JSON.stringify(holdout));
 });
+
+test('desktop-demo worker supports 2s passive auto-suggestions baseline and card without pausing on read_error', {timeout:10000}, async () => {
+  const {spawn}=await import('node:child_process');
+  const {createInterface}=await import('node:readline');
+  const {fileURLToPath}=await import('node:url');
+  const workerPath=fileURLToPath(new URL('../live-manual.mjs',import.meta.url));
+  const child=spawn(process.execPath,[workerPath,'--desktop-demo'],{
+    env:{PATH:process.env.PATH,NODE_OPTIONS:'',OPENAI_API_KEY:''},
+    stdio:['pipe','pipe','pipe']
+  });
+  const lines=createInterface({input:child.stdout});
+  const token='a'.repeat(32);
+  let sawBaseline=false;
+  let sawCard=false;
+  try{
+    for await(const line of lines){
+      const ev=JSON.parse(line);
+      if(ev.type==='session.status'&&ev.status==='connected'){
+        child.stdin.write(`auto-start ${token} 2 local action,question\n`);
+      }
+      if(ev.type==='auto.status'&&ev.token===token&&ev.reason==='read_error'){
+        assert.fail('desktop-demo passive suggestions must not pause with read_error');
+      }
+      if(ev.type==='auto.status'&&ev.token===token&&ev.state==='active'&&ev.reason==='baseline'){
+        sawBaseline=true;
+      }
+      if(ev.type==='auto.suggestion'&&ev.token===token){
+        sawCard=true;
+        child.stdin.write('auto-stop\nstop\n');
+        break;
+      }
+    }
+    assert.equal(sawBaseline,true);
+    assert.equal(sawCard,true);
+  }finally{child.kill();lines.close();}
+});

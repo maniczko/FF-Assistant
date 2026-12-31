@@ -44,7 +44,7 @@ if ($OfflineSelfTest) {
         openAiSource = [string]$openAiStatus.Source
         firefliesConfigured = [bool]$ffStatus.HasKey
         firefliesSource = [string]$ffStatus.Source
-        pricingConfigExists = [bool](Test-Path (Join-Path $repoRoot 'config\coach-budget-2026-12-13.json'))
+        pricingConfigExists = [bool]((Test-Path (Join-Path $repoRoot 'config\coach-budget-2026-12-31.json')) -or (Test-Path (Join-Path $repoRoot 'config\coach-budget-2026-12-13.json')))
     }
     if ($Json) {
         $offlineReport | ConvertTo-Json -Depth 4 -Compress
