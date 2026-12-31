@@ -1,0 +1,726 @@
+{
+  "schemaVersion": 1,
+  "origin": "offline-synthetic-golden-set",
+  "note": "30 synthetic PL/EN/FR cases for FF-033 redaction and translation QA across brief, standard, and detailed length variants. Zero client data.",
+  "cases": [
+    {
+      "id": "pl-01",
+      "language": "pl",
+      "targetLanguage": "pl",
+      "task": "redaction",
+      "before": "Marek Kowalski: Nie akceptujemy oferty firmy NordStar na kwotę 48 500 PLN netto po 2026-05-15, dopóki nie otrzymamy raportu bezpieczeństwa oraz harmonogramu testów.",
+      "expectations": {
+        "amounts": [{ "value": "48 500 PLN", "aliases": ["48500 PLN", "48 500 zł"] }],
+        "dates": [{ "value": "2026-05-15", "aliases": ["15 maja 2026", "15.05.2026"] }],
+        "conditions": [{ "label": "warunek raportu i harmonogramu", "mustMatchAny": ["dopóki", "pod warunkiem", "bez raportu", "przed otrzymaniem"] }],
+        "negations": [{ "label": "brak akceptacji", "mustMatchAny": ["nie akceptujemy", "brak akceptacji", "nie zatwierdzamy"], "forbiddenPolarityFlips": ["akceptujemy ofertę"] }],
+        "properNames": ["Marek Kowalski", "NordStar"],
+        "listItems": [
+          { "label": "raport bezpieczeństwa", "mustMatchAny": ["raport bezpieczeństwa", "raportu bezpieczeństwa"] },
+          { "label": "harmonogram testów", "mustMatchAny": ["harmonogram testów", "harmonogramu testów"] }
+        ]
+      },
+      "expectedByLength": {
+        "brief": "Marek Kowalski: nie akceptujemy oferty NordStar za 48 500 PLN netto po 2026-05-15, dopóki nie dostaniemy raportu bezpieczeństwa i harmonogramu testów.",
+        "standard": "Ustalenie (Marek Kowalski / NordStar): nie akceptujemy oferty 48 500 PLN netto po 2026-05-15, pod warunkiem wcześniejszego dostarczenia dwóch dokumentów: raportu bezpieczeństwa oraz harmonogramu testów.",
+        "detailed": "## Stanowisko ofertowe\n- **Osoba i dostawca:** Marek Kowalski, oferta firmy NordStar.\n- **Decyzja i kwota:** Nie akceptujemy oferty na kwotę 48 500 PLN netto po terminie 2026-05-15.\n- **Warunek odblokowania:** Akceptacja nie nastąpi, dopóki nie zostaną dostarczone oba elementy listy:\n  1. raport bezpieczeństwa,\n  2. harmonogram testów."
+      }
+    },
+    {
+      "id": "pl-02",
+      "language": "pl",
+      "targetLanguage": "fr",
+      "task": "translation",
+      "before": "Anna Nowak: Budżet projektu Aurelia nie przekroczy 12 000 EUR, jeśli wdrożenie zakończy się przed 10 czerwca 2026.",
+      "expectations": {
+        "amounts": [{ "value": "12 000 EUR", "aliases": ["12000 EUR", "12 000 €"] }],
+        "dates": [{ "value": "10 juin 2026", "aliases": ["2026-06-10", "10/06/2026"] }],
+        "conditions": [{ "label": "warunek terminu wdrożenia", "mustMatchAny": ["si le déploiement", "à condition que", "sous réserve"] }],
+        "negations": [{ "label": "nie przekroczy", "mustMatchAny": ["ne dépassera pas", "n'excédera pas"] }],
+        "properNames": ["Anna Nowak", "Aurelia"],
+        "listItems": []
+      },
+      "expectedByLength": {
+        "brief": "Anna Nowak : le budget d'Aurelia ne dépassera pas 12 000 EUR si le déploiement finit avant le 10 juin 2026.",
+        "standard": "Anna Nowak précise que le budget du projet Aurelia ne dépassera pas 12 000 EUR, si le déploiement se termine avant le 10 juin 2026.",
+        "detailed": "## Traduction — Budget Aurelia\n- **Intervenante :** Anna Nowak.\n- **Plafond budgétaire :** Le budget du projet Aurelia ne dépassera pas 12 000 EUR.\n- **Condition de calendrier :** Cet engagement tient si le déploiement s'achève avant le 10 juin 2026."
+      }
+    },
+    {
+      "id": "pl-03",
+      "language": "pl",
+      "targetLanguage": "pl",
+      "task": "redaction",
+      "before": "Piotr Zieliński: Korekta stawki wynosi -5%, a nie +5%; nowa wycena dla Solis Tech to 19 200 PLN ważna do 30 kwietnia 2026 i nie obejmuje migracji bazy ani szkoleń.",
+      "expectations": {
+        "amounts": [
+          { "value": "-5%", "aliases": ["−5%"] },
+          { "value": "19 200 PLN", "aliases": ["19200 PLN"] }
+        ],
+        "dates": [{ "value": "30 kwietnia 2026", "aliases": ["2026-04-30", "30.04.2026"] }],
+        "conditions": [],
+        "negations": [
+          { "label": "wykluczenie zakresu", "mustMatchAny": ["nie obejmuje", "bez migracji", "wyłączone"] },
+          { "label": "zaprzeczenie +5%", "mustMatchAny": ["nie +5%", "zamiast +5%", "obniżka -5%", "korekta -5%"] }
+        ],
+        "properNames": ["Piotr Zieliński", "Solis Tech"],
+        "listItems": [
+          { "label": "migracja bazy", "mustMatchAny": ["migracji bazy", "migracja bazy"] },
+          { "label": "szkolenia", "mustMatchAny": ["szkoleń", "szkolenia"] }
+        ]
+      },
+      "expectedByLength": {
+        "brief": "Piotr Zieliński: korekta -5% (nie +5%), wycena Solis Tech 19 200 PLN do 30 kwietnia 2026, nie obejmuje migracji bazy ani szkoleń.",
+        "standard": "Korekta wyceny Solis Tech (Piotr Zieliński): stawka zmienia się o -5% (nie +5%), co daje 19 200 PLN ważne do 30 kwietnia 2026. Zakres nie obejmuje migracji bazy oraz szkoleń.",
+        "detailed": "## Korekta wyceny — Solis Tech\n- **Autor:** Piotr Zieliński.\n- **Zmiana stawki:** Korekta -5% (nie +5%).\n- **Kwota i ważność:** 19 200 PLN, oferta ważna do 30 kwietnia 2026.\n- **Wyłączenia (nie obejmuje):**\n  1. migracja bazy,\n  2. szkolenia."
+      }
+    },
+    {
+      "id": "pl-04",
+      "language": "pl",
+      "targetLanguage": "en",
+      "task": "translation",
+      "before": "Katarzyna Lis: Start produkcji w systemie Orion nastąpi 1 września 2026 tylko pod warunkiem zamknięcia trzech zadań: audytu uprawnień, kopii zapasowej i testu obciążeniowego; bez tego nie wyrażamy zgody.",
+      "expectations": {
+        "amounts": [{ "value": "3", "aliases": ["three"] }],
+        "dates": [{ "value": "September 1, 2026", "aliases": ["1 September 2026", "2026-09-01"] }],
+        "conditions": [{ "label": "only if condition", "mustMatchAny": ["only if", "provided that", "on condition that"] }],
+        "negations": [{ "label": "no approval without prerequisites", "mustMatchAny": ["do not approve", "will not approve", "no approval", "cannot approve"] }],
+        "properNames": ["Katarzyna Lis", "Orion"],
+        "listItems": [
+          { "label": "permissions audit", "mustMatchAny": ["permissions audit", "access audit"] },
+          { "label": "backup", "mustMatchAny": ["backup"] },
+          { "label": "load test", "mustMatchAny": ["load test", "load testing"] }
+        ]
+      },
+      "expectedByLength": {
+        "brief": "Katarzyna Lis: Orion launch on September 1, 2026 only if three items close (permissions audit, backup, load test); otherwise we do not approve.",
+        "standard": "Katarzyna Lis stated that Orion production launch is set for September 1, 2026 only if three tasks are closed: permissions audit, backup, and load test. Without them, we do not approve.",
+        "detailed": "## Production Launch Gate — Orion\n- **Owner:** Katarzyna Lis.\n- **Target date:** September 1, 2026.\n- **Approval condition:** Launch proceeds only if all three prerequisites are completed:\n  1. permissions audit,\n  2. backup,\n  3. load test.\n- **Default decision:** Without these items, we do not approve the launch."
+      }
+    },
+    {
+      "id": "pl-05",
+      "language": "pl",
+      "targetLanguage": "pl",
+      "task": "redaction",
+      "before": "Tomasz Krawczyk: Zgłoszenie P1 dla usługi Vega wymaga reakcji w 15 minut między 08:00 a 18:00, natomiast poza oknem serwisowym nie obowiązuje kara 2 500 PLN.",
+      "expectations": {
+        "amounts": [
+          { "value": "15 minut", "aliases": ["15 min"] },
+          { "value": "2 500 PLN", "aliases": ["2500 PLN"] }
+        ],
+        "dates": [{ "value": "08:00", "aliases": ["8:00"] }, { "value": "18:00", "aliases": ["18:00"] }],
+        "conditions": [{ "label": "okno serwisowe", "mustMatchAny": ["między 08:00 a 18:00", "poza oknem", "w oknie serwisowym"] }],
+        "negations": [{ "label": "brak kary", "mustMatchAny": ["nie obowiązuje kara", "brak kary", "bez kary"] }],
+        "properNames": ["Tomasz Krawczyk", "Vega"],
+        "listItems": []
+      },
+      "expectedByLength": {
+        "brief": "Tomasz Krawczyk: Vega P1 — reakcja 15 minut (08:00–18:00); poza oknem nie obowiązuje kara 2 500 PLN.",
+        "standard": "Zasady SLA dla usługi Vega (Tomasz Krawczyk): incydent P1 wymaga reakcji w 15 minut między 08:00 a 18:00. Poza oknem serwisowym nie obowiązuje kara 2 500 PLN.",
+        "detailed": "## Zasady SLA — Vega (P1)\n- **Osoba zgłaszająca:** Tomasz Krawczyk.\n- **Czas reakcji:** 15 minut dla zgłoszeń P1 między 08:00 a 18:00.\n- **Wyjątek karny:** Poza oknem serwisowym nie obowiązuje kara 2 500 PLN."
+      }
+    },
+    {
+      "id": "pl-06",
+      "language": "pl",
+      "targetLanguage": "fr",
+      "task": "translation",
+      "before": "Ewa Maj: Nie podpisujemy aneksu dla Kestrel przed 2026-07-20, chyba że rabat wzrośnie z 4% do 7%.",
+      "expectations": {
+        "amounts": [
+          { "value": "4%", "aliases": ["4 %"] },
+          { "value": "7%", "aliases": ["7 %"] }
+        ],
+        "dates": [{ "value": "2026-07-20", "aliases": ["20 juillet 2026"] }],
+        "conditions": [{ "label": "unless discount rises", "mustMatchAny": ["à moins que", "sauf si"] }],
+        "negations": [{ "label": "not signing", "mustMatchAny": ["ne signons pas", "pas de signature"] }],
+        "properNames": ["Ewa Maj", "Kestrel"],
+        "listItems": []
+      },
+      "expectedByLength": {
+        "brief": "Ewa Maj : nous ne signons pas l'avenant Kestrel avant le 2026-07-20, sauf si la remise passe de 4% à 7%.",
+        "standard": "Ewa Maj indique que nous ne signons pas l'avenant pour Kestrel avant le 2026-07-20, à moins que la remise n'augmente de 4% à 7%.",
+        "detailed": "## Traduction — Avenant Kestrel\n- **Intervenante :** Ewa Maj.\n- **Décision :** Nous ne signons pas l'avenant pour Kestrel avant le 2026-07-20.\n- **Condition d'exception :** Uniquement à moins que la remise ne passe de 4% à 7%."
+      }
+    },
+    {
+      "id": "pl-07",
+      "language": "pl",
+      "targetLanguage": "pl",
+      "task": "redaction",
+      "before": "Paweł Duda: Do odbioru fazy 2 w Helion potrzebujemy czterech elementów: instrukcji cofnięcia, listy kont, podpisu QA i potwierdzenia kwoty 31 400 PLN; bez podpisu QA nie zamykamy etapu 12 listopada 2026.",
+      "expectations": {
+        "amounts": [{ "value": "31 400 PLN", "aliases": ["31400 PLN"] }],
+        "dates": [{ "value": "12 listopada 2026", "aliases": ["2026-11-12", "12.11.2026"] }],
+        "conditions": [{ "label": "warunek podpisu QA", "mustMatchAny": ["bez podpisu QA", "wymagamy podpisu QA", "pod warunkiem podpisu QA"] }],
+        "negations": [{ "label": "nie zamykamy etapu", "mustMatchAny": ["nie zamykamy", "etap nie zostanie zamknięty"] }],
+        "properNames": ["Paweł Duda", "Helion"],
+        "listItems": [
+          { "label": "instrukcja cofnięcia", "mustMatchAny": ["instrukcji cofnięcia", "instrukcja cofnięcia"] },
+          { "label": "lista kont", "mustMatchAny": ["listy kont", "lista kont"] },
+          { "label": "podpis QA", "mustMatchAny": ["podpisu QA", "podpis QA"] },
+          { "label": "potwierdzenie kwoty", "mustMatchAny": ["potwierdzenia kwoty", "potwierdzenie kwoty"] }
+        ]
+      },
+      "expectedByLength": {
+        "brief": "Paweł Duda (Helion, faza 2): wymagane instrukcja cofnięcia, lista kont, podpis QA i potwierdzenie kwoty 31 400 PLN; bez podpisu QA nie zamykamy etapu 12 listopada 2026.",
+        "standard": "Odbiór fazy 2 Helion (Paweł Duda): potrzebne są 4 elementy — instrukcja cofnięcia, lista kont, podpis QA oraz potwierdzenie kwoty 31 400 PLN. Bez podpisu QA nie zamykamy etapu 12 listopada 2026.",
+        "detailed": "## Kryteria odbioru fazy 2 — Helion\n- **Zgłaszający:** Paweł Duda.\n- **Data i blokada:** Bez podpisu QA nie zamykamy etapu 12 listopada 2026.\n- **Wymagane elementy (4):**\n  1. instrukcja cofnięcia,\n  2. lista kont,\n  3. podpis QA,\n  4. potwierdzenie kwoty 31 400 PLN."
+      }
+    },
+    {
+      "id": "pl-08",
+      "language": "pl",
+      "targetLanguage": "en",
+      "task": "translation",
+      "before": "Michał Wrona: Nie zmieniamy dostawcy chmury dla Atlas przed Q1 2027, ponieważ kara umowna wynosiłaby 85 000 USD.",
+      "expectations": {
+        "amounts": [{ "value": "85 000 USD", "aliases": ["85,000 USD", "$85,000"] }],
+        "dates": [{ "value": "Q1 2027", "aliases": ["1Q 2027"] }],
+        "conditions": [{ "label": "causal constraint", "mustMatchAny": ["because", "since", "as the penalty"] }],
+        "negations": [{ "label": "not changing provider", "mustMatchAny": ["not changing", "are not changing", "will not change"] }],
+        "properNames": ["Michał Wrona", "Atlas"],
+        "listItems": []
+      },
+      "expectedByLength": {
+        "brief": "Michał Wrona: we are not changing the cloud provider for Atlas before Q1 2027 because the penalty would be 85 000 USD.",
+        "standard": "Michał Wrona confirmed that we are not changing the cloud provider for Atlas before Q1 2027, because the contractual penalty would be 85 000 USD.",
+        "detailed": "## Cloud Provider Decision — Atlas\n- **Speaker:** Michał Wrona.\n- **Decision:** We are not changing the cloud provider for Atlas before Q1 2027.\n- **Reason:** Ending early is blocked because the contractual penalty would reach 85 000 USD."
+      }
+    },
+    {
+      "id": "pl-09",
+      "language": "pl",
+      "targetLanguage": "pl",
+      "task": "redaction",
+      "before": "Joanna Król: Jeśli klient Borea dostarczy klucze testowe do 14:00 w czwartek 18 czerwca 2026, uruchomimy synchronizację; nigdy nie używamy danych produkcyjnych w środowisku QA.",
+      "expectations": {
+        "amounts": [],
+        "dates": [
+          { "value": "14:00", "aliases": ["14.00"] },
+          { "value": "18 czerwca 2026", "aliases": ["2026-06-18", "18.06.2026"] }
+        ],
+        "conditions": [{ "label": "warunek kluczy testowych", "mustMatchAny": ["jeśli", "pod warunkiem"] }],
+        "negations": [{ "label": "zakaz danych produkcyjnych", "mustMatchAny": ["nigdy nie używamy", "nie używamy danych produkcyjnych", "zakaz używania danych produkcyjnych"] }],
+        "properNames": ["Joanna Król", "Borea"],
+        "listItems": []
+      },
+      "expectedByLength": {
+        "brief": "Joanna Król: jeśli Borea dostarczy klucze testowe do 14:00 dnia 18 czerwca 2026, ruszy synchronizacja; nigdy nie używamy danych produkcyjnych w QA.",
+        "standard": "Plan testów Borea (Joanna Król): jeśli klient dostarczy klucze testowe do 14:00 w czwartek 18 czerwca 2026, uruchomimy synchronizację. Obowiązuje zasada, że nigdy nie używamy danych produkcyjnych w środowisku QA.",
+        "detailed": "## Warunek uruchomienia synchronizacji — Borea\n- **Osoba:** Joanna Król.\n- **Warunek i termin:** Jeśli Borea dostarczy klucze testowe do 14:00 (czwartek 18 czerwca 2026), uruchomimy synchronizację.\n- **Zasada bezpieczeństwa:** Nigdy nie używamy danych produkcyjnych w środowisku QA."
+      }
+    },
+    {
+      "id": "pl-10",
+      "language": "pl",
+      "targetLanguage": "pl",
+      "task": "redaction",
+      "before": "Robert Sadowski: Przekazanie projektu Lumen wymaga trzech akceptacji: działu prawnego, zespołu bezpieczeństwa i dyrektora finansowego; faktura 6 750 EUR nie zostanie opłacona przed 2026-08-03.",
+      "expectations": {
+        "amounts": [{ "value": "6 750 EUR", "aliases": ["6750 EUR"] }],
+        "dates": [{ "value": "2026-08-03", "aliases": ["3 sierpnia 2026", "03.08.2026"] }],
+        "conditions": [{ "label": "wymagane akceptacje", "mustMatchAny": ["wymaga trzech akceptacji", "przed 2026-08-03", "wymaga akceptacji"] }],
+        "negations": [{ "label": "brak płatności przed datą", "mustMatchAny": ["nie zostanie opłacona", "brak płatności"] }],
+        "properNames": ["Robert Sadowski", "Lumen"],
+        "listItems": [
+          { "label": "dział prawny", "mustMatchAny": ["działu prawnego", "dział prawny"] },
+          { "label": "zespół bezpieczeństwa", "mustMatchAny": ["zespołu bezpieczeństwa", "zespół bezpieczeństwa"] },
+          { "label": "dyrektor finansowy", "mustMatchAny": ["dyrektora finansowego", "dyrektor finansowy"] }
+        ]
+      },
+      "expectedByLength": {
+        "brief": "Robert Sadowski (Lumen): wymagane akceptacje działu prawnego, zespołu bezpieczeństwa i dyrektora finansowego; faktura 6 750 EUR nie zostanie opłacona przed 2026-08-03.",
+        "standard": "Przekazanie Lumen (Robert Sadowski) wymaga trzech akceptacji: działu prawnego, zespołu bezpieczeństwa oraz dyrektora finansowego. Faktura 6 750 EUR nie zostanie opłacona przed 2026-08-03.",
+        "detailed": "## Warunki przekazania — Lumen\n- **Osoba:** Robert Sadowski.\n- **Wymagane akceptacje (3):**\n  1. dział prawny,\n  2. zespół bezpieczeństwa,\n  3. dyrektor finansowy.\n- **Płatność:** Faktura na kwotę 6 750 EUR nie zostanie opłacona przed 2026-08-03."
+      }
+    },
+    {
+      "id": "en-01",
+      "language": "en",
+      "targetLanguage": "en",
+      "task": "redaction",
+      "before": "Sarah Miller: We cannot approve the 24,000 USD quote for Polaris on 2026-06-12 unless the vendor removes auto-renewal and adds a 99.9% uptime SLA.",
+      "expectations": {
+        "amounts": [
+          { "value": "24,000 USD", "aliases": ["24 000 USD", "$24,000"] },
+          { "value": "99.9%", "aliases": ["99,9%"] }
+        ],
+        "dates": [{ "value": "2026-06-12", "aliases": ["June 12, 2026", "12 June 2026"] }],
+        "conditions": [{ "label": "unless condition", "mustMatchAny": ["unless", "only if", "provided that"] }],
+        "negations": [{ "label": "cannot approve", "mustMatchAny": ["cannot approve", "do not approve", "will not approve"] }],
+        "properNames": ["Sarah Miller", "Polaris"],
+        "listItems": [
+          { "label": "remove auto-renewal", "mustMatchAny": ["auto-renewal", "automatic renewal"] },
+          { "label": "uptime SLA", "mustMatchAny": ["99.9% uptime SLA", "uptime SLA"] }
+        ]
+      },
+      "expectedByLength": {
+        "brief": "Sarah Miller: cannot approve the 24,000 USD Polaris quote on 2026-06-12 unless auto-renewal is removed and a 99.9% uptime SLA is added.",
+        "standard": "Decision on Polaris (Sarah Miller, 2026-06-12): we cannot approve the 24,000 USD quote unless the vendor removes auto-renewal and includes a 99.9% uptime SLA.",
+        "detailed": "## Quote Review — Polaris\n- **Reviewer:** Sarah Miller (2026-06-12).\n- **Decision & amount:** We cannot approve the 24,000 USD quote as written.\n- **Conditions to unblock (unless met):**\n  1. remove auto-renewal,\n  2. add a 99.9% uptime SLA."
+      }
+    },
+    {
+      "id": "en-02",
+      "language": "en",
+      "targetLanguage": "pl",
+      "task": "translation",
+      "before": "David Chen: Do not merge the Cobalt billing patch before 15:30 UTC on July 8, 2026; rollback budget stays capped at 4,500 EUR.",
+      "expectations": {
+        "amounts": [{ "value": "4 500 EUR", "aliases": ["4,500 EUR", "4500 EUR"] }],
+        "dates": [
+          { "value": "15:30 UTC", "aliases": ["15:30"] },
+          { "value": "8 lipca 2026", "aliases": ["2026-07-08", "08.07.2026"] }
+        ],
+        "conditions": [{ "label": "okno czasowe", "mustMatchAny": ["przed 15:30 UTC", "przed godziną 15:30"] }],
+        "negations": [{ "label": "zakaz scalania", "mustMatchAny": ["nie scalaj", "nie scalać", "nie należy scalać", "nie łącz"] }],
+        "properNames": ["David Chen", "Cobalt"],
+        "listItems": []
+      },
+      "expectedByLength": {
+        "brief": "David Chen: nie scalaj poprawki rozliczeń Cobalt przed 15:30 UTC 8 lipca 2026; budżet wycofania to maks. 4 500 EUR.",
+        "standard": "David Chen prosi, aby nie scalać poprawki rozliczeń Cobalt przed 15:30 UTC dnia 8 lipca 2026. Budżet wycofania pozostaje ograniczony do 4 500 EUR.",
+        "detailed": "## Tłumaczenie — Okno wdrożeniowe Cobalt\n- **Osoba:** David Chen.\n- **Blokada wdrożenia:** Nie scalaj poprawki rozliczeń Cobalt przed 15:30 UTC dnia 8 lipca 2026.\n- **Limit kosztu:** Budżet wycofania pozostaje ograniczony do 4 500 EUR."
+      }
+    },
+    {
+      "id": "en-03",
+      "language": "en",
+      "targetLanguage": "fr",
+      "task": "translation",
+      "before": "Laura Reed: Vertex migration will not start without written sign-off from Legal, Security, and Finance by October 2, 2026, with zero downtime exceeding 10 minutes.",
+      "expectations": {
+        "amounts": [{ "value": "10 minutes", "aliases": ["10 min"] }],
+        "dates": [{ "value": "2 octobre 2026", "aliases": ["2026-10-02", "02/10/2026"] }],
+        "conditions": [{ "label": "without written sign-off", "mustMatchAny": ["sans validation écrite", "sans accord écrit", "sans approbation écrite"] }],
+        "negations": [
+          { "label": "will not start", "mustMatchAny": ["ne démarrera pas", "ne commencera pas"] },
+          { "label": "zero downtime exceeding", "mustMatchAny": ["aucune interruption", "sans interruption dépassant", "zéro interruption"] }
+        ],
+        "properNames": ["Laura Reed", "Vertex"],
+        "listItems": [
+          { "label": "Legal", "mustMatchAny": ["Juridique", "juridique"] },
+          { "label": "Security", "mustMatchAny": ["Sécurité", "sécurité"] },
+          { "label": "Finance", "mustMatchAny": ["Finance", "Finances", "finances"] }
+        ]
+      },
+      "expectedByLength": {
+        "brief": "Laura Reed : la migration Vertex ne démarrera pas sans validation écrite du Juridique, de la Sécurité et de la Finance d'ici le 2 octobre 2026, sans interruption dépassant 10 minutes.",
+        "standard": "Laura Reed confirme que la migration Vertex ne démarrera pas sans validation écrite des équipes Juridique, Sécurité et Finance avant le 2 octobre 2026, avec zéro interruption dépassant 10 minutes.",
+        "detailed": "## Traduction — Migration Vertex\n- **Responsable :** Laura Reed.\n- **Blocage et date :** La migration Vertex ne démarrera pas avant le 2 octobre 2026 sans validation écrite des trois équipes :\n  1. Juridique,\n  2. Sécurité,\n  3. Finance.\n- **Exigence de disponibilité :** Aucune interruption ne doit dépasser 10 minutes."
+      }
+    },
+    {
+      "id": "en-04",
+      "language": "en",
+      "targetLanguage": "en",
+      "task": "redaction",
+      "before": "Omar Patel: The delta is -12% rather than +12%, lowering the Nimbus quarterly fee to 14,800 GBP effective August 1, 2026; onboarding is not included.",
+      "expectations": {
+        "amounts": [
+          { "value": "-12%", "aliases": ["−12%"] },
+          { "value": "14,800 GBP", "aliases": ["14 800 GBP", "£14,800"] }
+        ],
+        "dates": [{ "value": "August 1, 2026", "aliases": ["2026-08-01", "1 August 2026"] }],
+        "conditions": [],
+        "negations": [
+          { "label": "not +12%", "mustMatchAny": ["not +12%", "rather than +12%", "instead of +12%"] },
+          { "label": "onboarding excluded", "mustMatchAny": ["not included", "excludes onboarding"] }
+        ],
+        "properNames": ["Omar Patel", "Nimbus"],
+        "listItems": []
+      },
+      "expectedByLength": {
+        "brief": "Omar Patel: -12% delta (not +12%) reduces Nimbus quarterly fee to 14,800 GBP from August 1, 2026; onboarding not included.",
+        "standard": "Pricing update for Nimbus (Omar Patel): the adjustment is -12% rather than +12%, setting the quarterly fee to 14,800 GBP effective August 1, 2026. Onboarding is not included.",
+        "detailed": "## Fee Adjustment — Nimbus\n- **Reported by:** Omar Patel.\n- **Rate change:** -12% (not +12%).\n- **Revised quarterly fee:** 14,800 GBP, effective August 1, 2026.\n- **Exclusion:** Onboarding is not included in this fee."
+      }
+    },
+    {
+      "id": "en-05",
+      "language": "en",
+      "targetLanguage": "en",
+      "task": "redaction",
+      "before": "Hannah Brooks: Provided that DeltaOps closes tickets T-101, T-104, and T-109 by 2026-09-18, we release the 9,250 EUR milestone; no partial payout is allowed.",
+      "expectations": {
+        "amounts": [{ "value": "9,250 EUR", "aliases": ["9 250 EUR", "€9,250"] }],
+        "dates": [{ "value": "2026-09-18", "aliases": ["September 18, 2026"] }],
+        "conditions": [{ "label": "provided that condition", "mustMatchAny": ["provided that", "if DeltaOps closes", "only if"] }],
+        "negations": [{ "label": "no partial payout", "mustMatchAny": ["no partial payout", "not allowed", "no partial payment"] }],
+        "properNames": ["Hannah Brooks", "DeltaOps"],
+        "listItems": [
+          { "label": "T-101", "mustMatchAny": ["T-101"] },
+          { "label": "T-104", "mustMatchAny": ["T-104"] },
+          { "label": "T-109", "mustMatchAny": ["T-109"] }
+        ]
+      },
+      "expectedByLength": {
+        "brief": "Hannah Brooks: release 9,250 EUR provided that DeltaOps closes T-101, T-104, T-109 by 2026-09-18; no partial payout.",
+        "standard": "Milestone condition (Hannah Brooks / DeltaOps): we will release 9,250 EUR provided that tickets T-101, T-104, and T-109 are closed by 2026-09-18. No partial payout is allowed.",
+        "detailed": "## Milestone Release — DeltaOps\n- **Approver:** Hannah Brooks.\n- **Amount & deadline:** 9,250 EUR, due by 2026-09-18.\n- **Condition:** Payout happens provided that all three tickets are closed:\n  1. T-101,\n  2. T-104,\n  3. T-109.\n- **Rule:** No partial payout is allowed."
+      }
+    },
+    {
+      "id": "en-06",
+      "language": "en",
+      "targetLanguage": "pl",
+      "task": "translation",
+      "before": "James Foster: Never store customer audio in S3 bucket Arcadia-EU after 30 days; deletion logs must be retained for 12 months.",
+      "expectations": {
+        "amounts": [
+          { "value": "30 dni", "aliases": ["30 dniach", "30 dni"] },
+          { "value": "12 miesięcy", "aliases": ["12 miesiącach", "12 mies."] }
+        ],
+        "dates": [],
+        "conditions": [{ "label": "retention boundary", "mustMatchAny": ["po 30 dniach", "dłużej niż 30 dni", "powyżej 30 dni"] }],
+        "negations": [{ "label": "never store", "mustMatchAny": ["nigdy nie przechowuj", "nie przechowywać", "zakaz przechowywania"] }],
+        "properNames": ["James Foster", "Arcadia-EU"],
+        "listItems": []
+      },
+      "expectedByLength": {
+        "brief": "James Foster: nigdy nie przechowuj audio klientów w Arcadia-EU po 30 dniach; logi usunięcia trzymaj 12 miesięcy.",
+        "standard": "James Foster przypomina, aby nigdy nie przechowywać nagrań audio klientów w zasobniku S3 Arcadia-EU dłużej niż 30 dni; logi usunięcia muszą być zachowane przez 12 miesięcy.",
+        "detailed": "## Tłumaczenie — Retencja audio (Arcadia-EU)\n- **Osoba:** James Foster.\n- **Zakaz przechowywania:** Nigdy nie przechowuj nagrań audio klientów w S3 Arcadia-EU dłużej niż 30 dni (po 30 dniach muszą zostać usunięte).\n- **Wymóg audytowy:** Logi usunięcia muszą być przechowywane przez 12 miesięcy."
+      }
+    },
+    {
+      "id": "en-07",
+      "language": "en",
+      "targetLanguage": "en",
+      "task": "redaction",
+      "before": "Nina Gomez: We rejected the 18-month lock-in for Meridian on November 5, 2026; we only sign a 6-month pilot capped at 7,200 USD if exit notice is 15 days.",
+      "expectations": {
+        "amounts": [
+          { "value": "18-month", "aliases": ["18 months"] },
+          { "value": "6-month", "aliases": ["6 months"] },
+          { "value": "7,200 USD", "aliases": ["7 200 USD", "$7,200"] },
+          { "value": "15 days", "aliases": ["15-day"] }
+        ],
+        "dates": [{ "value": "November 5, 2026", "aliases": ["2026-11-05", "5 November 2026"] }],
+        "conditions": [{ "label": "if exit notice", "mustMatchAny": ["if exit notice", "only if", "provided exit notice"] }],
+        "negations": [{ "label": "rejected 18-month lock-in", "mustMatchAny": ["rejected", "do not accept", "declined"] }],
+        "properNames": ["Nina Gomez", "Meridian"],
+        "listItems": []
+      },
+      "expectedByLength": {
+        "brief": "Nina Gomez (November 5, 2026): rejected 18-month Meridian lock-in; only sign a 6-month pilot capped at 7,200 USD if exit notice is 15 days.",
+        "standard": "Contract stance for Meridian (Nina Gomez, November 5, 2026): we rejected the 18-month lock-in and will only sign a 6-month pilot capped at 7,200 USD if exit notice is 15 days.",
+        "detailed": "## Contract Terms — Meridian\n- **Owner & date:** Nina Gomez, November 5, 2026.\n- **Rejected clause:** Rejected the 18-month lock-in.\n- **Counter-offer:** Sign only a 6-month pilot capped at 7,200 USD.\n- **Condition:** Valid only if exit notice is 15 days."
+      }
+    },
+    {
+      "id": "en-08",
+      "language": "en",
+      "targetLanguage": "en",
+      "task": "redaction",
+      "before": "Liam Walker: Incident INC-442 on gateway Solstice had no confirmed root cause as of 11:20 CET on 2026-12-03; do not claim the fix is permanent until packet capture and failover checks finish.",
+      "expectations": {
+        "amounts": [],
+        "dates": [
+          { "value": "11:20 CET", "aliases": ["11:20"] },
+          { "value": "2026-12-03", "aliases": ["December 3, 2026"] }
+        ],
+        "conditions": [{ "label": "until checks finish", "mustMatchAny": ["until", "before packet capture"] }],
+        "negations": [
+          { "label": "no confirmed root cause", "mustMatchAny": ["no confirmed root cause", "root cause is not confirmed", "unconfirmed root cause"] },
+          { "label": "do not claim permanent", "mustMatchAny": ["do not claim", "not permanent"] }
+        ],
+        "properNames": ["Liam Walker", "INC-442", "Solstice"],
+        "listItems": [
+          { "label": "packet capture", "mustMatchAny": ["packet capture"] },
+          { "label": "failover checks", "mustMatchAny": ["failover checks", "failover check"] }
+        ]
+      },
+      "expectedByLength": {
+        "brief": "Liam Walker (2026-12-03 11:20 CET): INC-442 on Solstice has no confirmed root cause; do not claim a permanent fix until packet capture and failover checks finish.",
+        "standard": "Status of INC-442 on Solstice (Liam Walker, 2026-12-03 at 11:20 CET): there is no confirmed root cause yet. Do not claim the fix is permanent until both packet capture and failover checks finish.",
+        "detailed": "## Incident Status — INC-442 (Solstice)\n- **Reporter & timestamp:** Liam Walker, 2026-12-03, 11:20 CET.\n- **Root cause:** No confirmed root cause.\n- **Communication guard:** Do not claim the fix is permanent until both checks complete:\n  1. packet capture,\n  2. failover checks."
+      }
+    },
+    {
+      "id": "en-09",
+      "language": "en",
+      "targetLanguage": "fr",
+      "task": "translation",
+      "before": "Rachel Kim: Budget for Zephyr stays frozen at 52,000 CHF until Q3 2026; hiring two contractors is deferred, not cancelled.",
+      "expectations": {
+        "amounts": [
+          { "value": "52 000 CHF", "aliases": ["52,000 CHF", "52000 CHF"] },
+          { "value": "deux", "aliases": ["2"] }
+        ],
+        "dates": [{ "value": "T3 2026", "aliases": ["Q3 2026"] }],
+        "conditions": [{ "label": "until Q3", "mustMatchAny": ["jusqu'au T3 2026", "jusqu'à Q3 2026", "jusqu'au Q3 2026"] }],
+        "negations": [{ "label": "not cancelled", "mustMatchAny": ["non annulé", "pas annulé", "n'est pas annulé"] }],
+        "properNames": ["Rachel Kim", "Zephyr"],
+        "listItems": []
+      },
+      "expectedByLength": {
+        "brief": "Rachel Kim : budget Zephyr gelé à 52 000 CHF jusqu'au T3 2026 ; le recrutement de deux prestataires est reporté, pas annulé.",
+        "standard": "Rachel Kim précise que le budget de Zephyr reste gelé à 52 000 CHF jusqu'au T3 2026. Le recrutement de deux prestataires est reporté, non annulé.",
+        "detailed": "## Traduction — Budget Zephyr\n- **Intervenante :** Rachel Kim.\n- **Plafond gelé :** Le budget de Zephyr reste gelé à 52 000 CHF jusqu'au T3 2026.\n- **Prestataires :** Le recrutement de deux prestataires est reporté et non annulé."
+      }
+    },
+    {
+      "id": "en-10",
+      "language": "en",
+      "targetLanguage": "en",
+      "task": "redaction",
+      "before": "Owen Clark: For Halcyon handover on 2026-10-14, deliver three artifacts (runbook, alert matrix, escalation tree); without a named on-call owner we do not accept handover.",
+      "expectations": {
+        "amounts": [{ "value": "three", "aliases": ["3"] }],
+        "dates": [{ "value": "2026-10-14", "aliases": ["October 14, 2026"] }],
+        "conditions": [{ "label": "without named owner", "mustMatchAny": ["without a named on-call owner", "unless an on-call owner", "requires a named on-call owner"] }],
+        "negations": [{ "label": "do not accept handover", "mustMatchAny": ["do not accept handover", "will not accept handover", "handover is not accepted"] }],
+        "properNames": ["Owen Clark", "Halcyon"],
+        "listItems": [
+          { "label": "runbook", "mustMatchAny": ["runbook"] },
+          { "label": "alert matrix", "mustMatchAny": ["alert matrix"] },
+          { "label": "escalation tree", "mustMatchAny": ["escalation tree"] }
+        ]
+      },
+      "expectedByLength": {
+        "brief": "Owen Clark (Halcyon, 2026-10-14): deliver three artifacts (runbook, alert matrix, escalation tree); without a named on-call owner we do not accept handover.",
+        "standard": "Halcyon handover gate (Owen Clark, 2026-10-14): deliver three artifacts — runbook, alert matrix, and escalation tree. Without a named on-call owner, we do not accept handover.",
+        "detailed": "## Handover Gate — Halcyon\n- **Lead & date:** Owen Clark, 2026-10-14.\n- **Required artifacts (three):**\n  1. runbook,\n  2. alert matrix,\n  3. escalation tree.\n- **Blocker:** Without a named on-call owner, we do not accept handover."
+      }
+    },
+    {
+      "id": "fr-01",
+      "language": "fr",
+      "targetLanguage": "fr",
+      "task": "redaction",
+      "before": "Claire Moreau : Nous ne validons pas la facture de 16 400 EUR pour Lumina avant le 25 mai 2026, sous réserve de réception du PV de recette et du rapport de conformité.",
+      "expectations": {
+        "amounts": [{ "value": "16 400 EUR", "aliases": ["16400 EUR", "16 400 €"] }],
+        "dates": [{ "value": "25 mai 2026", "aliases": ["2026-05-25", "25/05/2026"] }],
+        "conditions": [{ "label": "sous réserve", "mustMatchAny": ["sous réserve", "à condition de"] }],
+        "negations": [{ "label": "ne validons pas", "mustMatchAny": ["ne validons pas", "pas de validation"] }],
+        "properNames": ["Claire Moreau", "Lumina"],
+        "listItems": [
+          { "label": "PV de recette", "mustMatchAny": ["PV de recette"] },
+          { "label": "rapport de conformité", "mustMatchAny": ["rapport de conformité"] }
+        ]
+      },
+      "expectedByLength": {
+        "brief": "Claire Moreau : nous ne validons pas la facture Lumina de 16 400 EUR avant le 25 mai 2026, sous réserve du PV de recette et du rapport de conformité.",
+        "standard": "Validation facture Lumina (Claire Moreau) : nous ne validons pas les 16 400 EUR avant le 25 mai 2026, sous réserve de réception du PV de recette et du rapport de conformité.",
+        "detailed": "## Validation de facture — Lumina\n- **Intervenante :** Claire Moreau.\n- **Décision et montant :** Nous ne validons pas la facture de 16 400 EUR avant le 25 mai 2026.\n- **Conditions (sous réserve de réception) :**\n  1. PV de recette,\n  2. rapport de conformité."
+      }
+    },
+    {
+      "id": "fr-02",
+      "language": "fr",
+      "targetLanguage": "pl",
+      "task": "translation",
+      "before": "Julien Laurent : Le déploiement Valois n'est pas autorisé le 2026-06-19 si les tests de régression échouent ; la pénalité reste plafonnée à 3 000 EUR.",
+      "expectations": {
+        "amounts": [{ "value": "3 000 EUR", "aliases": ["3000 EUR"] }],
+        "dates": [{ "value": "2026-06-19", "aliases": ["19 czerwca 2026", "19.06.2026"] }],
+        "conditions": [{ "label": "warunek regresji", "mustMatchAny": ["jeśli testy regresji", "w razie niepowodzenia testów regresji"] }],
+        "negations": [{ "label": "brak zgody na wdrożenie", "mustMatchAny": ["nie jest zatwierdzone", "nie jest dozwolone", "brak zgody na wdrożenie"] }],
+        "properNames": ["Julien Laurent", "Valois"],
+        "listItems": []
+      },
+      "expectedByLength": {
+        "brief": "Julien Laurent: wdrożenie Valois 2026-06-19 nie jest dozwolone, jeśli testy regresji zawiodą; kara maks. 3 000 EUR.",
+        "standard": "Julien Laurent zaznacza, że wdrożenie Valois w dniu 2026-06-19 nie jest dozwolone, jeśli testy regresji nie przejdą. Kara pozostaje ograniczona do 3 000 EUR.",
+        "detailed": "## Tłumaczenie — Bramka wdrożenia Valois\n- **Osoba:** Julien Laurent.\n- **Blokada:** Wdrożenie Valois zaplanowane na 2026-06-19 nie jest dozwolone, jeśli testy regresji zakończą się błędem.\n- **Limit kary:** Kara pozostaje ograniczona do 3 000 EUR."
+      }
+    },
+    {
+      "id": "fr-03",
+      "language": "fr",
+      "targetLanguage": "en",
+      "task": "translation",
+      "before": "Sophie Bernard : La remise sur Cassiopeia est de -8% et non +8%, ramenant le forfait annuel à 27 600 EUR au 1er juillet 2026, hors support week-end.",
+      "expectations": {
+        "amounts": [
+          { "value": "-8%", "aliases": ["−8%"] },
+          { "value": "27 600 EUR", "aliases": ["27,600 EUR", "27600 EUR"] }
+        ],
+        "dates": [{ "value": "July 1, 2026", "aliases": ["1 July 2026", "2026-07-01"] }],
+        "conditions": [],
+        "negations": [
+          { "label": "not +8%", "mustMatchAny": ["not +8%", "rather than +8%"] },
+          { "label": "excluding weekend support", "mustMatchAny": ["excluding weekend support", "without weekend support", "weekend support is not included"] }
+        ],
+        "properNames": ["Sophie Bernard", "Cassiopeia"],
+        "listItems": []
+      },
+      "expectedByLength": {
+        "brief": "Sophie Bernard: -8% discount (not +8%) lowers Cassiopeia annual fee to 27 600 EUR on July 1, 2026, excluding weekend support.",
+        "standard": "Sophie Bernard noted that the Cassiopeia discount is -8% (not +8%), reducing the annual fee to 27 600 EUR on July 1, 2026, excluding weekend support.",
+        "detailed": "## Translation — Cassiopeia Discount\n- **Speaker:** Sophie Bernard.\n- **Discount:** -8% (not +8%).\n- **Annual fee & date:** 27 600 EUR effective July 1, 2026.\n- **Exclusion:** Excluding weekend support."
+      }
+    },
+    {
+      "id": "fr-04",
+      "language": "fr",
+      "targetLanguage": "fr",
+      "task": "redaction",
+      "before": "Marc Lefèvre : Pour clore le lot 3 d'Antares le 14 septembre 2026, il faut trois livrables : le journal d'audit, la procédure de reprise et la matrice des rôles ; sans cela, aucun paiement de 11 500 EUR n'est déclenché.",
+      "expectations": {
+        "amounts": [
+          { "value": "trois", "aliases": ["3"] },
+          { "value": "11 500 EUR", "aliases": ["11500 EUR"] }
+        ],
+        "dates": [{ "value": "14 septembre 2026", "aliases": ["2026-09-14"] }],
+        "conditions": [{ "label": "sans cela", "mustMatchAny": ["sans cela", "à condition", "sous réserve"] }],
+        "negations": [{ "label": "aucun paiement", "mustMatchAny": ["aucun paiement", "pas de paiement", "ne sera pas déclenché"] }],
+        "properNames": ["Marc Lefèvre", "Antares"],
+        "listItems": [
+          { "label": "journal d'audit", "mustMatchAny": ["journal d'audit"] },
+          { "label": "procédure de reprise", "mustMatchAny": ["procédure de reprise"] },
+          { "label": "matrice des rôles", "mustMatchAny": ["matrice des rôles"] }
+        ]
+      },
+      "expectedByLength": {
+        "brief": "Marc Lefèvre (Antares, 14 septembre 2026) : trois livrables requis (journal d'audit, procédure de reprise, matrice des rôles) ; sans cela, aucun paiement de 11 500 EUR.",
+        "standard": "Clôture lot 3 Antares (Marc Lefèvre, 14 septembre 2026) : trois livrables sont exigés — journal d'audit, procédure de reprise et matrice des rôles. Sans cela, aucun paiement de 11 500 EUR n'est déclenché.",
+        "detailed": "## Clôture lot 3 — Antares\n- **Responsable et échéance :** Marc Lefèvre, 14 septembre 2026.\n- **Livrables requis (trois) :**\n  1. journal d'audit,\n  2. procédure de reprise,\n  3. matrice des rôles.\n- **Blocage financier :** Sans cela, aucun paiement de 11 500 EUR n'est déclenché."
+      }
+    },
+    {
+      "id": "fr-05",
+      "language": "fr",
+      "targetLanguage": "pl",
+      "task": "translation",
+      "before": "Camille Garnier : Nous n'acceptons aucune extension de périmètre pour Boreal après 17:00 le 2026-08-11, à moins d'un budget supplémentaire de 5 800 EUR.",
+      "expectations": {
+        "amounts": [{ "value": "5 800 EUR", "aliases": ["5800 EUR"] }],
+        "dates": [
+          { "value": "17:00", "aliases": ["17.00"] },
+          { "value": "2026-08-11", "aliases": ["11 sierpnia 2026", "11.08.2026"] }
+        ],
+        "conditions": [{ "label": "chyba że dodatkowy budżet", "mustMatchAny": ["chyba że", "pod warunkiem dodatkowego budżetu", "bez dodatkowego budżetu"] }],
+        "negations": [{ "label": "brak akceptacji rozszerzenia", "mustMatchAny": ["nie akceptujemy żadnego rozszerzenia", "nie akceptujemy rozszerzenia", "brak akceptacji"] }],
+        "properNames": ["Camille Garnier", "Boreal"],
+        "listItems": []
+      },
+      "expectedByLength": {
+        "brief": "Camille Garnier: nie akceptujemy rozszerzenia zakresu Boreal po 17:00 dnia 2026-08-11, chyba że pojawi się dodatkowy budżet 5 800 EUR.",
+        "standard": "Camille Garnier przekazała, że nie akceptujemy żadnego rozszerzenia zakresu dla Boreal po godzinie 17:00 w dniu 2026-08-11, chyba że zostanie przyznany dodatkowy budżet 5 800 EUR.",
+        "detailed": "## Tłumaczenie — Zamrożenie zakresu Boreal\n- **Osoba:** Camille Garnier.\n- **Zasada:** Nie akceptujemy żadnego rozszerzenia zakresu dla Boreal po 17:00 dnia 2026-08-11.\n- **Warunek wyjątku:** Wyłącznie, chyba że zatwierdzony zostanie dodatkowy budżet 5 800 EUR."
+      }
+    },
+    {
+      "id": "fr-06",
+      "language": "fr",
+      "targetLanguage": "fr",
+      "task": "redaction",
+      "before": "Antoine Girard : Ne jamais partager les identifiants de test Cygnus hors du coffre interne ; la rotation a lieu tous les 90 jours, prochaine échéance le 30 novembre 2026.",
+      "expectations": {
+        "amounts": [{ "value": "90 jours", "aliases": ["90 j"] }],
+        "dates": [{ "value": "30 novembre 2026", "aliases": ["2026-11-30"] }],
+        "conditions": [],
+        "negations": [{ "label": "ne jamais partager", "mustMatchAny": ["ne jamais partager", "interdiction de partager", "ne pas partager"] }],
+        "properNames": ["Antoine Girard", "Cygnus"],
+        "listItems": []
+      },
+      "expectedByLength": {
+        "brief": "Antoine Girard : ne jamais partager les identifiants Cygnus hors du coffre interne ; rotation tous les 90 jours (prochaine : 30 novembre 2026).",
+        "standard": "Sécurité Cygnus (Antoine Girard) : ne jamais partager les identifiants de test hors du coffre interne. La rotation s'effectue tous les 90 jours, prochaine échéance le 30 novembre 2026.",
+        "detailed": "## Règle de sécurité — Cygnus\n- **Auteur :** Antoine Girard.\n- **Interdiction :** Ne jamais partager les identifiants de test Cygnus hors du coffre interne.\n- **Calendrier de rotation :** Tous les 90 jours ; prochaine échéance fixée au 30 novembre 2026."
+      }
+    },
+    {
+      "id": "fr-07",
+      "language": "fr",
+      "targetLanguage": "en",
+      "task": "translation",
+      "before": "Élodie Roux : Le pilote Lyra reste gratuit pendant 14 jours jusqu'au 2026-10-28, puis passe à 1 950 EUR par mois uniquement si le client confirme par écrit.",
+      "expectations": {
+        "amounts": [
+          { "value": "14 days", "aliases": ["14-day"] },
+          { "value": "1,950 EUR", "aliases": ["1 950 EUR", "1950 EUR"] }
+        ],
+        "dates": [{ "value": "2026-10-28", "aliases": ["October 28, 2026"] }],
+        "conditions": [{ "label": "only if client confirms in writing", "mustMatchAny": ["only if the client confirms in writing", "only if confirmed in writing", "provided the client confirms"] }],
+        "negations": [],
+        "properNames": ["Élodie Roux", "Lyra"],
+        "listItems": []
+      },
+      "expectedByLength": {
+        "brief": "Élodie Roux: Lyra pilot is free for 14 days until 2026-10-28, then 1,950 EUR/month only if the client confirms in writing.",
+        "standard": "Élodie Roux confirmed that the Lyra pilot stays free for 14 days until 2026-10-28, after which it moves to 1,950 EUR per month only if the client confirms in writing.",
+        "detailed": "## Translation — Lyra Pilot Terms\n- **Speaker:** Élodie Roux.\n- **Free period:** 14 days, through 2026-10-28.\n- **Paid conversion:** 1,950 EUR per month only if the client confirms in writing."
+      }
+    },
+    {
+      "id": "fr-08",
+      "language": "fr",
+      "targetLanguage": "fr",
+      "task": "redaction",
+      "before": "Nicolas Petit : L'incident P2 sur Draco n'est pas clos au 2026-12-09 à 09:45 ; deux actions restent ouvertes : l'analyse des journaux et la vérification du pare-feu.",
+      "expectations": {
+        "amounts": [{ "value": "deux", "aliases": ["2"] }],
+        "dates": [
+          { "value": "2026-12-09", "aliases": ["9 décembre 2026"] },
+          { "value": "09:45", "aliases": ["9:45"] }
+        ],
+        "conditions": [],
+        "negations": [{ "label": "n'est pas clos", "mustMatchAny": ["n'est pas clos", "non clos", "reste ouvert"] }],
+        "properNames": ["Nicolas Petit", "Draco"],
+        "listItems": [
+          { "label": "analyse des journaux", "mustMatchAny": ["analyse des journaux"] },
+          { "label": "vérification du pare-feu", "mustMatchAny": ["vérification du pare-feu"] }
+        ]
+      },
+      "expectedByLength": {
+        "brief": "Nicolas Petit (2026-12-09 09:45) : l'incident P2 Draco n'est pas clos ; deux actions ouvertes : analyse des journaux et vérification du pare-feu.",
+        "standard": "Point incident P2 Draco (Nicolas Petit, 2026-12-09 à 09:45) : l'incident n'est pas clos et deux actions restent ouvertes — l'analyse des journaux et la vérification du pare-feu.",
+        "detailed": "## Statut incident P2 — Draco\n- **Rapporteur et horodatage :** Nicolas Petit, 2026-12-09 à 09:45.\n- **Statut :** L'incident n'est pas clos.\n- **Actions ouvertes (deux) :**\n  1. analyse des journaux,\n  2. vérification du pare-feu."
+      }
+    },
+    {
+      "id": "fr-09",
+      "language": "fr",
+      "targetLanguage": "pl",
+      "task": "translation",
+      "before": "Pauline Mercier : Aucun remboursement n'est dû pour Aquila si l'annulation intervient moins de 48 heures avant le 22 décembre 2026 ; frais de report fixés à 650 EUR.",
+      "expectations": {
+        "amounts": [
+          { "value": "48 godzin", "aliases": ["48 h", "48 godz."] },
+          { "value": "650 EUR", "aliases": ["650 €"] }
+        ],
+        "dates": [{ "value": "22 grudnia 2026", "aliases": ["2026-12-22", "22.12.2026"] }],
+        "conditions": [{ "label": "warunek 48h", "mustMatchAny": ["jeśli anulowanie", "jeżeli odwołanie", "w przypadku anulowania"] }],
+        "negations": [{ "label": "brak zwrotu", "mustMatchAny": ["nie przysługuje żaden zwrot", "brak zwrotu", "nie należy się zwrot"] }],
+        "properNames": ["Pauline Mercier", "Aquila"],
+        "listItems": []
+      },
+      "expectedByLength": {
+        "brief": "Pauline Mercier (Aquila): brak zwrotu, jeśli anulowanie nastąpi krócej niż 48 godzin przed 22 grudnia 2026; opłata za przełożenie 650 EUR.",
+        "standard": "Pauline Mercier wyjaśnia, że dla Aquila nie przysługuje żaden zwrot, jeśli anulowanie nastąpi mniej niż 48 godzin przed 22 grudnia 2026. Opłata za przełożenie wynosi 650 EUR.",
+        "detailed": "## Tłumaczenie — Zasady anulowania Aquila\n- **Osoba:** Pauline Mercier.\n- **Brak zwrotu:** Nie przysługuje żaden zwrot, jeśli anulowanie nastąpi mniej niż 48 godzin przed 22 grudnia 2026.\n- **Koszt zmiany terminu:** Opłata za przełożenie wynosi 650 EUR."
+      }
+    },
+    {
+      "id": "fr-10",
+      "language": "fr",
+      "targetLanguage": "fr",
+      "task": "redaction",
+      "before": "Thomas Blanc : Pour la mise en production d'Altair le 2026-11-24, le plafond reste 21 000 EUR et nous ne supprimons ni les sauvegardes, ni la double authentification, ni le journal d'accès.",
+      "expectations": {
+        "amounts": [{ "value": "21 000 EUR", "aliases": ["21000 EUR"] }],
+        "dates": [{ "value": "2026-11-24", "aliases": ["24 novembre 2026"] }],
+        "conditions": [],
+        "negations": [{ "label": "ne supprimons ni", "mustMatchAny": ["ne supprimons ni", "ne retirons pas", "aucune suppression"] }],
+        "properNames": ["Thomas Blanc", "Altair"],
+        "listItems": [
+          { "label": "sauvegardes", "mustMatchAny": ["sauvegardes"] },
+          { "label": "double authentification", "mustMatchAny": ["double authentification"] },
+          { "label": "journal d'accès", "mustMatchAny": ["journal d'accès"] }
+        ]
+      },
+      "expectedByLength": {
+        "brief": "Thomas Blanc (Altair, 2026-11-24) : plafond 21 000 EUR ; nous ne supprimons ni sauvegardes, ni double authentification, ni journal d'accès.",
+        "standard": "Mise en production Altair (Thomas Blanc, 2026-11-24) : le plafond budgétaire reste à 21 000 EUR et nous ne supprimons ni les sauvegardes, ni la double authentification, ni le journal d'accès.",
+        "detailed": "## Garde-fous de mise en production — Altair\n- **Responsable et date :** Thomas Blanc, 2026-11-24.\n- **Plafond budgétaire :** 21 000 EUR.\n- **Éléments maintenus (nous ne supprimons ni) :**\n  1. sauvegardes,\n  2. double authentification,\n  3. journal d'accès."
+      }
+    }
+  ]
+}
