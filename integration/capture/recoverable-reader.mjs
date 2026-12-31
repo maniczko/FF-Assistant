@@ -553,6 +553,7 @@ export function createRecoverableReader({spawnWorker, spawnRestorer, journal, va
   return {
     get busy() { return busy; },
     /** Capture once; the lock covers restoration. Trials may pin the state/target before any intent. */
+    coolingDown: () => Boolean(onRetry) && !breaker.ready(),
     resetCircuit(){breaker.reset()},
     async capture({signal, expectedStart, onCaptured, maxTokens, maxChars} = {}) {
       if (signal?.aborted) return {ok: false, code: 'cancelled'};

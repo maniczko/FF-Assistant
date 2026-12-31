@@ -220,6 +220,8 @@ if ($DesktopMode) {
     $global:FfBootBudgetReady = $true
    } catch {}
   }
+  # Let Windows paint the main form before starting the auxiliary PowerShell process.
+  $global:FfAfterPaintEnsure = {
   $ffEnsure = Join-Path $root 'scripts\Start-FirefliesWithFlag.ps1'
   if ((Test-Path -LiteralPath $ffEnsure -PathType Leaf) -and [string]$env:FF_SKIP_FIREFLIES_FLAG_LAUNCH -ne '1') {
    try {
@@ -227,6 +229,8 @@ if ($DesktopMode) {
     [Environment]::SetEnvironmentVariable('FF_ENSURE_FIREFLIES_DONE', '1', 'Process')
    } catch {}
   }
+  }.GetNewClosure()
+  if ([Threading.Thread]::CurrentThread.ApartmentState -ne 'STA') { & $global:FfAfterPaintEnsure; $global:FfAfterPaintEnsure = $null }
  }
  $args += @('-DesktopMode',$DesktopMode)
 }

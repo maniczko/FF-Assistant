@@ -129,3 +129,11 @@ export function circuit({now=Date.now,threshold=3,cooldown=15000}={}){
   reset(){failures=until=0}
  };
 }
+
+/** Local signals only. No warning does not prove a recording is active. */
+export function readerWarning(reader, trend) {
+  if (reader?.isHung?.()) return 'hung';
+  if (reader?.coolingDown?.()) return 'cooldown';
+  if (trend?.reason === 'failures') return 'errors';
+  return trend?.reason === 'slower' ? 'slower' : '';
+}

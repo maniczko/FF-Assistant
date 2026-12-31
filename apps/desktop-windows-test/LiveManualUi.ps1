@@ -306,6 +306,7 @@ function global:Register-FfLiveManualUi {
         DeltaReviewWindow = $null
         InvokeFixFn = $null
         MaybeAutoEnsureFirefliesFn = $null
+        ReaderWarning = $null
         GetFirefliesDiagFn = $null
         GetDiagnosticsFn = $null
         ResolveErrorActionFn = $null
@@ -3882,6 +3883,8 @@ public static class FfStdoutWakeup {
                             } catch {}
                         }
                         $state.Connected = $true
+                        $state.ReaderWarning = $null
+                        $state.ResourceCheckUtc = [DateTime]::MinValue
                         if ($null -eq $state.WorkerReadyMs) {
                             $state.WorkerReadyMs = [Math]::Max(0, [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - $state.StartupT0Ms)
                             & $state.SaveBootTimes
@@ -3970,6 +3973,10 @@ public static class FfStdoutWakeup {
                 } elseif ($isDesktop -and $msg.type -eq 'desktop.rating') {
                     $Status.Text = if ($msg.ok) { 'Zapisano ocenę w tej sesji.' } else { 'Brak nowej sugestii do oceny.' }
                 } elseif ($isDesktop -and $msg.type -eq 'health.sample') {
+                    if ($msg.PSObject.Properties['readerWarning']) {
+                        $state.ReaderWarning = [string]$msg.readerWarning
+                        if ($state.ReaderWarning -eq 'cooldown') { $state.ResourceCheckUtc = [DateTime]::UtcNow.AddSeconds(5) }
+                    }
                     $sumMB = 0; $handles = 0
                     foreach ($procId in @($PID) + @($msg.children)) {
                         if (!$procId) { continue }
@@ -5650,6 +5657,15 @@ public static class FfStdoutWakeup {
             }
             return [pscustomobject]@{ Level = 'idle'; Label = 'Fireflies UIA: Demo'; Detail = 'Tryb testowy Demo — bez odczytu okna Fireflies Desktop.'; ActionId = '' }
         }
+        if ($state.Connected -and !$Force -and $state.ReaderWarning) {
+            $reason = switch ($state.ReaderWarning) {
+                'hung' { 'Czytnik Fireflies nie odpowiada.' }
+                'cooldown' { 'Po serii błędów czytnik czeka na ponowienie.' }
+                'slower' { 'Ostatnie odczyty trwają dłużej. Sprawdź statystyki odczytu.' }
+                'errors' { 'W ostatnich próbach przybyło błędów odczytu.' }
+            }
+            if ($reason) { return [pscustomobject]@{ Level = 'warn'; Label = 'Fireflies: sprawdź odczyt'; Detail = $reason; ActionId = '' } }
+        }
         $nowUtc = [DateTime]::UtcNow
         if (-not $Force -and $null -ne $state.CachedFirefliesDiag -and $nowUtc -lt $state.CachedFirefliesDiagUtc.AddSeconds(5)) {
             $cachedFf = $state.CachedFirefliesDiag
@@ -6036,6 +6052,13 @@ public static class FfStdoutWakeup {
         if (-not $isDesktop -or $DesktopMode -ne 'Live') { return $false }
         if ($technical) { return $false }
         if ([string]$env:FF_SKIP_FIREFLIES_FLAG_LAUNCH -eq '1') { return $false }
+        $ensure = $ExecutionContext.SessionState.PSVariable.GetValue('global:FfAfterPaintEnsure')
+        if (!$AllowTestOverride -and $ensure -and !$state.AutoFirefliesFixAttempted -and $Form.IsHandleCreated) {
+            $global:FfAfterPaintEnsure = $null
+            [void]$Form.BeginInvoke([Action]$ensure)
+            $state.AutoFirefliesFixAttempted = $true
+            return $true
+        }
         if (-not $AllowTestOverride -and [string]$env:FF_ENSURE_FIREFLIES_DONE -eq '1') {
             $state.AutoFirefliesFixAttempted = $true
             return $false

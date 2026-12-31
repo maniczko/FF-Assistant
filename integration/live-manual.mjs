@@ -5,7 +5,8 @@
  * Desktop previews travel only through the local UI pipe.
  */
 import { createInterface } from 'node:readline';
-import { createAutoSuggestions, createManualPriority } from './live/auto-suggestions.mjs';
+import {readerWarning} from './capture/reliability.mjs';
+import { createAutoSuggestions, createManualPriority, suggestionCommand } from './live/auto-suggestions.mjs';
 import { parseProfileArg } from './live/suggestion-profile.mjs';
 import { rateLimitErrorCode } from './live/api-availability.mjs';
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
@@ -420,13 +421,11 @@ const autoService = modeDesktop ? new ManualHintService({
   commandRegistry: autoCommands,
   origin: modeDesktopDemo ? 'synthetic-fixture-only' : 'openai-manual'
 }) : null;
-async function generateSuggestion({ context, meetingId, epoch, notion, signal, detail, language }) {
+async function generateSuggestion({ category, context, meetingId, epoch, notion, signal, detail, language }) {
   language=replyLanguage(context,language);
   const commandId = notion ? 'auto-notion' : 'auto-text';
   // FF-119: the category's own detail and language apply to this request only; the shared command is unchanged.
-  const commandOverride = detail || language
-    ? { ...autoCommands[commandId], ...(detail ? { length: detail } : {}), ...(language ? { language } : {}) }
-    : null;
+  const commandOverride = suggestionCommand(autoCommands[commandId], category, detail, language);
   let ctx = null;
   if (notion) {
     const pin = notionService.status().pinnedClient;
@@ -920,7 +919,7 @@ rl.on('line',async line=>{
         if (action === 'auto-stop' && !first) { automatic?.stop(); return; }
         if (action === 'auto-pause' && !first) { automatic?.pause(); return; }
         if (action === 'auto-resume' && !first) { automatic?.resume(); return; }
-        if(action==='health-sample'&&!first&&desktop){emit({type:'health.sample',children:desktopReader?.childIds?.()||[]});return}
+        if(action==='health-sample'&&!first&&desktop){emit({type:'health.sample',readerWarning:readerWarning(desktopReader,desktop.captureStats().captureTrend),children:desktopReader?.childIds?.()||[]});return}
         if(action==='health-export'&&!first&&desktop){emit({type:'health.export',ok:monitor.exportReport()});return}
         if(action==='health-repair'&&!first&&desktop){
           const ok=!!desktopReader?.resetCircuit&&!desktopReader.busy&&!automatic?.isActive()&&monitor.snapshot().state==='idle';

@@ -458,3 +458,20 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
     async yieldToManual(){if(pending){pause('manual_priority');await pending;}}
   };
 }
+
+const guidance = new Map([
+  ['risk', 'State the concrete blocker and ask for the next update. Mention SLA impact only when supported.'],
+  ['action', 'Identify the deliverable. Ask for the missing owner or deadline. Do not promise work on behalf of the user.'],
+  ['conflict', 'Distinguish a proposal from an agreed change. Compare dates or amounts only if both are evidenced. Ask which version applies.'],
+  ['reply', 'Answer the question addressed to the user directly. If a necessary fact is absent, ask for it instead of guessing.']
+]);
+
+export function suggestionCommand(base, category, detail, language) {
+  const hint = guidance.get(category);
+  return {
+    ...base,
+    ...(detail ? {length:detail} : {}),
+    ...(language ? {language} : {}),
+    ...(hint ? {instruction:base.instruction + ' ' + hint} : {})
+  };
+}

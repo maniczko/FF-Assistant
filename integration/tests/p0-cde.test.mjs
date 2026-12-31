@@ -65,3 +65,32 @@ test('Compare only sufficiently populated latency samples of the same mode and o
   assert.equal(compareLatency(rows(10,200),rows(10,700))[0].regression,true);
   assert.equal(compareLatency(rows(10,200),rows(10,225))[0].regression,false);
 });
+
+import {readerWarning} from '../capture/reliability.mjs';
+import {suggestionCommand} from '../live/auto-suggestions.mjs';
+
+test('local readiness reports one warning, recovers and never exports raw data',()=>{
+  let stuck=true, cooling=true;
+  const reader={isHung:()=>stuck,coolingDown:()=>cooling};
+  const trend={reason:'failures'};
+  assert.equal(readerWarning(reader,trend),'hung');
+  stuck=false;
+  assert.equal(readerWarning(reader,trend),'cooldown');
+  cooling=false;
+  assert.equal(readerWarning(reader,trend),'errors');
+  assert.equal(readerWarning(reader,{reason:'slower'}),'slower');
+  assert.equal(readerWarning(reader,{reason:'private text'}),'');
+  assert.equal(readerWarning(null,null),'');
+});
+
+test('category guidance preserves base instructions, language, Notion opt-in and profile isolation',()=>{
+  const base=Object.freeze({instruction:'SKIP',language:'pl',useNotion:false});
+  for(const [category,phrase] of Object.entries({risk:'SLA',action:'owner',conflict:'proposal',reply:'directly'})){
+    const c=suggestionCommand(base,category,'short','fr');
+    assert.ok(c.instruction.startsWith('SKIP ')&&c.instruction.includes(phrase));
+    assert.equal(c.language,'fr');
+    assert.equal(c.length,'short');
+    assert.equal(c.useNotion,false);
+  }
+  assert.deepEqual(suggestionCommand(base,'unknown'),base);
+});
