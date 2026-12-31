@@ -1100,7 +1100,7 @@ button,
 
 /* Lesson summary, keyboard focus and phrase playback. */
 .lesson-panel {background:var(--surface-1);border:1px solid var(--line-strong);border-radius:16px;padding:clamp(12px,2vw,24px);margin:12px 0;overflow-wrap:anywhere}
-.lesson-panel h2 {font-size:clamp(18px,2vw,24px);line-height:1.26;margin:6px 0 12px}
+.lesson-panel h2 {font-size:20px;line-height:1.26;margin:6px 0 12px}
 .lesson-panel .btn-row{margin:8px 0;gap:8px;flex-wrap:wrap}
 .lesson-panel [aria-pressed=true]{border-color:currentColor;font-weight:700}
 .lesson-panel button:focus-visible,.lesson-panel summary:focus-visible{outline:3px solid var(--ok);outline-offset:3px}

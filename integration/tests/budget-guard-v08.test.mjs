@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtempSync,rmSync,mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
-import {LiveBudgetGuard,validateLiveBudgetConfig,readLiveBudgetConfig} from '../live/budget-guard.mjs';
+import {LiveBudgetGuard,validateLiveBudgetConfig,readLiveBudgetConfig,estimateInputTokens} from '../live/budget-guard.mjs';
 import {HintFreshnessTracker} from '../live/hint-freshness.mjs';
 import {ManualHintService} from '../live/manual-hint-service.mjs';
 import {createCommandRegistry} from '../live/commands.mjs';
@@ -54,7 +54,7 @@ test('meeting budget across restarts and different days cannot reset meeting cha
  assert.equal(guard(path,cfg,()=>time).reserve(req).code,'budget_rate_limit');
 }));
 test('cost limit conservatively pre-reserved before request',()=>workspace(path=>{
- const cfg=conf();cfg.limits.maxEstimatedCostPerMeetingUsd=0.017;
+ const cfg=conf();cfg.limits.maxEstimatedCostPerMeetingUsd=0.002;
  const g=guard(path,cfg);assert.equal(g.reserve(req).code,'budget_cost_limit');
  assert.equal(read(path).daily.requests,0);
 }));
@@ -62,7 +62,7 @@ test('source usage settles reserved hold; no usage keeps whole conservative char
  const cfg=conf();cfg.limits.maxRequestsPerMinute=4;
  const g=guard(path,cfg);
  const first=g.reserve(req);assert.equal(first.ok,true);
- const originally=read(path).daily.micros;assert(originally>10000);
+ const originally=read(path).daily.micros;assert(originally>=2000);
  assert.equal(g.settle({reservationId:first.reservationId,usage:{input_tokens:60,output_tokens:20}}),true);
  assert.equal(read(path).daily.micros,140);
  assert.equal(g.settle({reservationId:first.reservationId,usage:{input_tokens:60,output_tokens:20}}),false);
@@ -93,7 +93,7 @@ test('expired live pricing prevents another reservation',()=>workspace(path=>{
 test('manual service budget block never calls OpenAI generator',async()=>workspace(async path=>{
  const b=new TranscriptBuffer({meetingId:'demo'});
  b.ingest({transcript_id:'demo',chunk_id:'1',text:'synthetic transcript',start_time:0,end_time:1});
- const cfg=conf();cfg.limits.maxEstimatedCostPerMeetingUsd=0.01;
+ const cfg=conf();cfg.limits.maxEstimatedCostPerMeetingUsd=0.001;
  let calls=0;
  const service=new ManualHintService({session:{safeSnapshot:o=>({ok:true,snapshot:b.snapshot(o)})},enabled:true,budgetGuard:guard(path,cfg),generate:()=>{calls++;return 'hint';}});
  assert.equal((await service.request()).code,'budget_cost_limit');assert.equal(calls,0);
@@ -149,7 +149,7 @@ test('FF-169 streaming mid-stream cancel keeps conservative hold, completed stre
  assert.equal(cancelled.ok,false);
  assert.equal(cancelled.code,'cancelled');
  const afterCancel=read(path);
- assert(afterCancel.daily.micros>10000);
+ assert(afterCancel.daily.micros>1000 && afterCancel.daily.micros<2500);
  const heldMicros=afterCancel.daily.micros;
 
  const svcOk=new ManualHintService({
@@ -180,7 +180,7 @@ test('per-command model uses its own reservation and settlement prices, and unpr
  assert.equal(g.reserve({ ...req, modelId: 'unpriced-model' }).code, 'pricing_unavailable');
  const res = g.reserve({ ...req, modelId: 'model-strong' });
  assert.equal(res.ok, true);
- assert.equal(res.reservedMicros, Math.ceil(16384 * 2.5 + 240 * 15.0));
+ assert.equal(res.reservedMicros, Math.ceil(estimateInputTokens(req.context, 16384) * 2.5 + 240 * 15.0));
  const updated = conf();
  updated.additionalPricing = [{ ...cfg.additionalPricing[0], inputUsdPerMillionTokens: 20, outputUsdPerMillionTokens: 80 }];
  assert.equal(guard(path, updated).settle({ reservationId: res.reservationId, usage: { input_tokens: 100, output_tokens: 50 } }), true);
@@ -260,7 +260,7 @@ test('Pakiet 1A: day rollover prunes settled meetings older than 7 days and pend
 
 test('FF-178: optional monthly USD cap shares reservations across restarts and late settlement across UTC month', () => workspace(path => {
  const cfg = conf();
- cfg.limits.maxEstimatedCostPerMonthUsd = 0.02;
+ cfg.limits.maxEstimatedCostPerMonthUsd = 0.003;
  let t = Date.parse('2026-11-30T10:00:00.000Z');
  const g = () => guard(path, cfg, () => t);
  const first = g().reserve(req);
