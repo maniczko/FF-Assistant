@@ -17,6 +17,22 @@ const stages = [
 const modes = ['offline_demo', 'openai_fixture', 'fireflies_live', 'fireflies_desktop'];
 const outcomes = ['shown', 'error', 'timeout', 'cancelled', 'no_result'];
 
+export function compareLatency(before,after){
+  const previous=summarizeLatency(before);
+  const changes=[];
+  for(const current of summarizeLatency(after)){
+    const baseline=previous.find(x=>x.mode===current.mode&&x.outcome===current.outcome);
+    if(!baseline)continue;
+    for(const name of stages.filter(k=>k.endsWith('_ms'))){
+      const a=baseline.metrics[name],b=current.metrics[name];
+      if(a.n<10||b.n<10)continue;
+      changes.push({mode:current.mode,outcome:current.outcome,name,previous:a.p95,current:b.p95,
+        regression:b.p95-a.p95>=100&&b.p95>=a.p95*1.25});
+    }
+  }
+  return changes;
+}
+
 export function summarizeLatency(rows) {
   if (!Array.isArray(rows)) throw new TypeError('Expected an array of samples.');
   const result = [];
@@ -45,8 +61,13 @@ export function summarizeLatency(rows) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const report = summarizeLatency(JSON.parse(readFileSync(process.argv[2], 'utf8').replace(/^\uFEFF/, '')));
-    if (!report.length) console.log('Brak danych.');
-    for (const {mode, outcome, n, metrics} of report) {
+    if(process.argv[3]){
+      const load=path=>JSON.parse(readFileSync(path,'utf8').replace(/^\uFEFF/,''));
+      const changes=compareLatency(load(process.argv[2]),load(process.argv[3]));
+      if(!changes.length)console.log('Minimum 10 comparable samples per metric required.');
+      for(const row of changes)console.log(row.mode,row.outcome,row.name,'P95',row.previous,'->',row.current,'ms',row.regression?'REGRESSION':'');
+    }else if (!report.length) console.log('Brak danych.');
+    for (const {mode, outcome, n, metrics} of (process.argv[3]?[]:report)) {
       console.log(`${mode} / ${outcome} (${n} prób)`);
       for (const [name, stat] of Object.entries(metrics)) {
         console.log(`  ${name}: ${stat.n ? `n=${stat.n}, mediana=${stat.p50.toFixed(2)} ms, p95=${stat.p95.toFixed(2)} ms` : 'brak danych'}`);

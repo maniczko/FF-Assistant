@@ -498,7 +498,14 @@ export function createDesktopRequests({monitor,reader, session, service, emit, d
         automatic
       },{mode:prefer?'prefer':'standard',commandId,standard:captureWithAutoOpen});
       if(signal.aborted)return error('cancelled');
-      stats.add(captured?.passiveMethod??'standard',captured?.ok,performance.now()-captureStart);
+      const elapsed=performance.now()-captureStart;
+      stats.add(captured?.passiveMethod??'standard',captured?.ok,elapsed);
+      if(!captured?.ok){
+        const code=String(captured?.code??'');
+        const reason=/^(fireflies_not_running|no_active_recording|source_changed|source_unconfirmed|transcript_closed|transcript_tab_required|multiple_windows|empty_context)$/.test(code)
+          ? 'source' : /timeout|hung/.test(code) ? 'timeout' : /restore/.test(code) ? 'restore' : 'reader';
+        try{reader.writeDiag?.({kind:'capture_failure',ok:false,code:reason,timing:{elapsed_ms:Math.round(elapsed)}})}catch{}
+      }
       if (!early) latency.capture_ms = performance.now() - started;
       mergeTiming(latency, captured?.timing);
 
@@ -1264,7 +1271,7 @@ export function createDesktopRequests({monitor,reader, session, service, emit, d
 
   const stats=createCaptureStats();
   return {
-    captureStats:()=>stats.summary(),
+    captureStats:()=>({...stats.summary(),captureTrend:stats.trend()}),
     run,
     async verifyPreview(operationId, approvalId) {
       const job = active;
@@ -1294,6 +1301,7 @@ export function createDesktopRequests({monitor,reader, session, service, emit, d
     runWrapUp,
     refreshMemorySilently,
     resetMemory() {
+      stats.reset();
       reader.resetPassive?.();
       silentCaptureJob?.controller.abort();
       cancel();

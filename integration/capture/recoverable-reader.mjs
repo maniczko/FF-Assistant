@@ -106,6 +106,20 @@ export function createRecoverableReader({spawnWorker, spawnRestorer, journal, va
   }
   if (!(graceMs > 0 && timeoutMs > graceMs && restoreTimeoutMs > 0 && verifyTimeoutMs > 0)) throw Error('invalid_reader_timeouts');
 
+  let idleRepair, idleFailures=0, keepWarm=false;
+  function repairIdle(){
+    if(!keepWarm||stopping||busy||child||idleFailures>=3)return;
+    clearTimeout(idleRepair);
+    idleRepair=setTimeout(()=>{
+      if(stopping||busy||child||!keepWarm)return;
+      try{
+        startWorker();
+        if(send({cmd:'ping',op:newOp()}))return;
+      }catch{}
+      killWorker();
+      repairIdle();
+    },500*2**idleFailures++).unref();
+  }
   let child = null;
   let job = null;
   let busy = false;
@@ -133,6 +147,7 @@ export function createRecoverableReader({spawnWorker, spawnRestorer, journal, va
       if (child !== p) return;
       killWorker();
       job?.onLost();
+      if(!busy)repairIdle();
     };
     p.stdout.on('error', lost);
     p.stdout.once('end', lost);
@@ -565,6 +580,7 @@ export function createRecoverableReader({spawnWorker, spawnRestorer, journal, va
         }
         if(onRetry)breaker.finish(result);
         if (result.ok) {
+          idleFailures=0;
           lastVerifiedCaptureMeta = {
             sourceId: result.sourceId || null,
             isV2: result.timing?.reader === 'v2',
@@ -642,17 +658,20 @@ export function createRecoverableReader({spawnWorker, spawnRestorer, journal, va
     },
     /** Pre-warm the resident UIA worker process without touching Fireflies UI or WAL. */
     warmUp() {
-      if (stopping || child) return false;
+      keepWarm=true;
+      if (stopping || child || busy) return false;
       try {
         startWorker();
-        return send({cmd: 'ping', op: newOp()});
-      } catch {
-        return false;
-      }
+        if (send({cmd: 'ping', op: newOp()})) return true;
+      } catch {}
+      killWorker();
+      repairIdle();
+      return false;
     },
     /** Stop: cancel a running operation, wait for its restoration (bounded), end the worker. */
     async stop() {
       stopping = true;
+      keepWarm=false;clearTimeout(idleRepair);
       const j = job;
       if (j && !j.finished && typeof j.cancel === 'function') {
         j.cancel();

@@ -30,9 +30,9 @@ $localHistoryScript = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScrip
 if ((-not (Test-Path 'Function:\Add-FfLocalHistoryEntry')) -and (Test-Path -LiteralPath $localHistoryScript -PathType Leaf)) {
     . $localHistoryScript
 }
-$deltaReviewScript = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'scripts\FirefliesDeltaReview.ps1'
-if ((-not (Test-Path 'Function:\Get-FirefliesDeltaReview')) -and (Test-Path -LiteralPath $deltaReviewScript -PathType Leaf)) {
-    . $deltaReviewScript
+$global:FfDeltaReviewModulePath = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'scripts\FirefliesDeltaReview.ps1'
+function global:Import-FfDeltaReviewModule {
+    if (!(Test-Path 'Function:\Get-FirefliesDeltaReview')) { . $global:FfDeltaReviewModulePath }
 }
 $global:FfNotionWindowScriptPath = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'scripts\NotionKnowledgeWindow.ps1'
 function global:Import-FfNotionKnowledgeModule {
@@ -3989,6 +3989,12 @@ public static class FfStdoutWakeup {
                 } elseif ($isDesktop -and $msg.type -eq 'desktop.stats') {
                     $info = "Odczyty ręczne Fireflies (do 100 prób): $($msg.success)/$($msg.attempts) udanych, pasywnych: $($msg.passive)"
                     if ($msg.success) { $info += " · mediana $($msg.p50) ms, P95 $($msg.p95) ms" }
+                    if ($msg.PSObject.Properties['captureTrend'] -and $msg.captureTrend) {
+                        $method = switch ($msg.captureTrend.method) { 'panel' {'panel'} 'dock' {'pastylka'} default {'odczyt standardowy'} }
+                        if ($msg.captureTrend.reason -eq 'slower') {
+                            $info += " | $method - mediana wzrosła z $($msg.captureTrend.old) do $($msg.captureTrend.recent) ms."
+                        } else { $info += " | $method - więcej błędów w ostatnich 10 próbach." }
+                    }
                     $Status.Text = "$info · Sugestie pomocne: $($msg.helpful), nieprzydatne: $($msg.unhelpful)"
                     $detail = "Przerwa między porcjami tekstu: $($msg.gapMs) ms. Opóźnienie obsługi UI: $($state.MaxUiDelayMs) ms."
                     if ($msg.advice) { $detail += " $($msg.advice)" }
@@ -4443,6 +4449,7 @@ public static class FfStdoutWakeup {
                         $Status.Text = 'LIVE: anulowana odpowiedź została odrzucona.'
                     } elseif (-not $state.Stopping -and $state.Connected) {
                         if ($isDesktop -and $state.PendingApprovedDelta) {
+                            Import-FfDeltaReviewModule
                             $committedDelta = Resolve-FfApprovedDeltaState -Pending $state.PendingApprovedDelta -Hint $msg
                             if ($null -ne $committedDelta) { $state.LastCommittedDeltaState = $committedDelta }
                             $state.PendingApprovedDelta = $null
@@ -5275,6 +5282,7 @@ public static class FfStdoutWakeup {
     }.GetNewClosure()
     $Form.Tag.OpenDeltaReview = {
         param([string]$CurrentText = '', [string]$MeetingId = 'desktop', [bool]$SourceVerified = $false)
+        Import-FfDeltaReviewModule
         if (-not (Get-Command Get-FirefliesDeltaReview -CommandType Function -ErrorAction SilentlyContinue)) { return $null }
         $txt = if (-not [string]::IsNullOrEmpty($CurrentText)) { $CurrentText } else { [string]$state.FullCapturedPreview }
         $rev = Get-FirefliesDeltaReview -CurrentText $txt -MeetingId $MeetingId -PreviousState $state.LastCommittedDeltaState -SourceVerified $SourceVerified

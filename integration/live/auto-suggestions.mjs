@@ -16,7 +16,7 @@ const rules = [
   ['action', /wdro[zż]|termin|właściciel|odpowiada|decyzj[aeę]|deadline|rollout|deploy|go.live|responsable|[ée]ch[ée]ance|d[ée]ploiement|d[ée]cision/iu, 'Potwierdź właściciela działania i termin jego odbioru.'],
   ['question', /\?\s*$|^(who|what|how|when|why|qui|comment|quand|pourquoi|czy|kto|jak|kiedy|dlaczego)\s/iu, 'Doprecyzuj, jakiej informacji lub decyzji potrzebuje rozmówca.']
 ];
-export function classify(line, enabled) {
+export function classify(line, enabled, {selfNames=[]}={}) {
   if (/^(thanks|merci|dzięki|how are you|jak się masz|comment ça va)/iu.test(line)) return null;
   if (enabled.includes('negotiation')) {
     const neg = evaluateNegotiationUtterance({ utterance: line });
@@ -25,7 +25,18 @@ export function classify(line, enabled) {
       return ['negotiation', null, hint || neg.uncertaintyNote];
     }
   }
-  const baseHit = rules.find(([category,pattern])=>enabled.includes(category) && pattern.test(line));
+  if(enabled.includes('conflict') && /(?:zamiast|instead of|au lieu de)\s+.{1,55}?(?:\d|pi\u0105tku|friday|vendredi)/iu.test(line) &&
+     /(?:termin|deadline|date|bud\u017cet|budget|kwot|amount|montant|ustal|agreed|convenu)/iu.test(line)){
+    return ['conflict',null,'Porównaj poprzednie ustalenie z propozycją. Kto potwierdzi zmianę i od kiedy obowiązuje?'];
+  }
+  if(enabled.includes('risk') && /(?:eskalacj|eskaluj|escalat|escalade|comité de pilotage|steering committee|naruszenie sla|sla breach|dépassement du sla)/iu.test(line) &&
+      !/(?:bez eskalacji|nie eskaluj|no escalation|sans escalade)/iu.test(line)){
+    return ['risk',null,'Ustal wpływ na klienta, osobę odpowiedzialną i godzinę kolejnej aktualizacji.'];
+  }
+  if(enabled.includes('action') && /^(?:zobowiązuję się|prześlę|dostarczę|i will (?:send|deliver|prepare)|je (?:vais envoyer|livrerai|préparerai))/iu.test(line)){
+    return ['action',null,'Potwierdź, kto dostarczy wynik, w jakim terminie i kto go odbierze.'];
+  }
+  const baseHit = rules.find(([category,pattern])=>enabled.includes(category) && (category!=='reply'||!selfNames.length) && pattern.test(line));
   if (baseHit) return baseHit;
   if (enabled.includes('english')) {
     const engTip = suggestLiveEnglishPhrasing(line, { enabled: true });
@@ -55,10 +66,14 @@ export function isOwnLabel(label,{selfNames=[],selfLabels=[]}={}){
 export function classifyWithSpeaker(line,enabled,{speaker=null,selfNames=[],selfLabels=[],participants=[],previousSpeakerIsSelf=false,thresholdOf=()=>'balanced'}={}){
   const isSelf=isOwnLabel(speaker,{selfNames,selfLabels});
   if(isSelf)return null;                       // own speech never triggers (FF-115), whatever the threshold
-  const raw=classify(line,enabled);
-  if(raw&&thresholdOf(raw[0])==='sensitive')return raw;
+  const raw=classify(line,enabled,{selfNames});
   const cls=classifyTurn({text:line,speakerLabel:speaker,speakerKnown:Boolean(speaker),isSelf:false,endsAs:'complete',closedBy:'silence'},
     {selfNames,participants,previousSpeakerIsSelf,rosterDeclared:false});
+  if(cls.addressee==='other' && cls.reasons.includes('named_other'))return null;
+  if(selfNames.length && enabled.includes('reply') && cls.addressee==='user' && cls.reasons.includes('named_user') &&
+     cls.trigger!=='none' && /(?:^|[, :]+)(?:czy|jak|co|can|could|what|peux|pourrais|est-ce)\b/iu.test(line) &&
+     !['risk','conflict','language','negotiation'].includes(raw?.[0]))return rules.find(r=>r[0]==='reply');
+  if(raw&&thresholdOf(raw[0])==='sensitive')return raw;
   // A question the classifier recognised as rhetorical, self-answered or small talk is no topic event either
   // ('Who doesn't love a good deadline?' must not fire the deadline rule).
   if(cls.trigger==='none'&&/\?/.test(line)&&cls.reasons.some(x=>NOT_A_REAL_QUESTION.has(x)))return null;

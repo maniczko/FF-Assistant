@@ -234,18 +234,21 @@ export function createDesktopReader({env = process.env, spawnProcess = spawn, pr
     async readPassive(signal){return observer&&!recoverable.busy?observer.fresh(signal):null},
     async takePassive(signal,commandId){
       if(!observer||signal?.aborted||recoverable.busy)return null;
-      const stats=methodStats.get(commandId)??{n:0,misses:0,ms:0,skipUntil:0};
+      const stats=methodStats.get(commandId)??{n:0,misses:0,ms:0,skipUntil:0,penalty:0};
       if(stats.skipUntil>Date.now())return null;
       const start=performance.now();
       const sample=await (commandId==='translate-fr'?observer.takePanel(signal):observer.firstOrCached(signal));
       // Never turn a source change, cancellation or other explicit refusal into an active read.
       if(signal?.aborted||sample?.ok===false)return sample;
       stats.n++;stats.ms+=performance.now()-start;
-      if(!sample)stats.misses++;
+      if(!sample)stats.misses++;else stats.penalty=0;
       if(stats.n>=6){
         const slow=stats.ms/stats.n>250;
         const unreliable=stats.misses>=5;
-        stats.skipUntil=slow&&unreliable?Date.now()+10000:0;
+        // Skip slow, repeatedly empty passive probes only. Try the passive path
+        // again after a bounded cooldown, and restore normal cadence on success.
+        stats.penalty=slow&&unreliable?Math.min(3,stats.penalty+1):0;
+        stats.skipUntil=stats.penalty?Date.now()+5000*2**stats.penalty:0;
         stats.n=stats.misses=stats.ms=0;
       }
       if(!methodStats.has(commandId)&&methodStats.size>=128)methodStats.delete(methodStats.keys().next().value);
