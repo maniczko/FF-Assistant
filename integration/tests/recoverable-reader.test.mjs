@@ -882,3 +882,60 @@ test('A-08: restart only after worker dies before observation; restore once',asy
    assert.equal(calls,2);assert.equal(ui.actions.length,3);
  }finally{await reader.stop();cleanup()}
 });
+
+test('FF-RA-04: verify() and capture() queue behind active minimizeLive() instead of failing with busy, and respect abort', async () => {
+  const ui = fakeUi('expanded');
+  const cmds = [];
+  const { reader, cleanup } = setup(ui, {
+    readerOptions: {
+      spawnWorker: () => new FakeChild((m, c) => {
+        cmds.push(m.cmd);
+        if (m.cmd === 'minimize_live') {
+          setTimeout(() => c.send({ ev: 'minimized', op: m.op, ok: true }), 35);
+        } else if (m.cmd === 'verify') {
+          c.send({ ev: 'verified', op: m.op, ok: true });
+        } else if (m.cmd === 'capture') {
+          c.send({ ev: 'observed', op: m.op, target: ui.target, state: ui.state });
+          c.send({ ev: 'result', op: m.op, ok: true, sourceId: TARGET.recordingId, rows: ui.rows, restore: { panel: 'not_needed' } });
+        }
+      })
+    }
+  });
+  try {
+    // 1. Concurrent minimizeLive() coalesces, and verify() waits behind it instead of returning busy
+    const [m1, m2, v1] = await Promise.all([
+      reader.minimizeLive(),
+      reader.minimizeLive(),
+      reader.verify({ sourceId: TARGET.recordingId })
+    ]);
+    assert.equal(m1.ok, true);
+    assert.equal(m2.ok, true);
+    assert.equal(v1.ok, true);
+    assert.deepEqual(cmds, ['minimize_live', 'verify']);
+
+    // 2. capture() waits behind active minimizeLive() instead of returning busy
+    cmds.length = 0;
+    const [m3, c1] = await Promise.all([
+      reader.minimizeLive(),
+      reader.capture()
+    ]);
+    assert.equal(m3.ok, true);
+    assert.equal(c1.ok, true);
+    assert.deepEqual(cmds, ['minimize_live', 'capture']);
+
+    // 3. Aborted verify() waiting on minimizeLive() cancels immediately without killing minimizeLive()
+    cmds.length = 0;
+    const ac = new AbortController();
+    const minP = reader.minimizeLive();
+    const verP = reader.verify({ sourceId: TARGET.recordingId, signal: ac.signal });
+    setTimeout(() => ac.abort(), 5);
+    const [minRes, verRes] = await Promise.all([minP, verP]);
+    assert.equal(minRes.ok, true);
+    assert.equal(verRes.ok, false);
+    assert.equal(verRes.code, 'cancelled');
+    assert.deepEqual(cmds, ['minimize_live']);
+  } finally {
+    await reader.stop();
+    cleanup();
+  }
+});
