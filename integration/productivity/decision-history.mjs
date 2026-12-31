@@ -95,7 +95,8 @@ export function dueBrief(events,now,shown){
 
 export function replyLanguage(line,explicit){
  if(['pl','en','fr'].includes(explicit))return explicit;
- if(/\b(quelle?|qui|est|comment|nous|pouvez|quand|pourquoi|prix|sera|vous|pas|merci|confirmer)\b|échéance|délai/i.test(line))return 'fr';
+ if(/\b(czy|kiedy|jaki|kto|ile|dlaczego|proszę|potwierdzisz|terminu|płatności)\b/iu.test(line))return 'pl';
+ if(/\b(quelle?|qui|est|comment|nous|pouvez|quand|pourquoi|prix|sera|vous|pas|merci|confirmer|peux|pourrais|combien|facture|paiement)\b|échéance|délai/i.test(line))return 'fr';
  if(/\b(what|how|who|where|why|when|please|can|will|the|not|is|do|could|confirm|should|don't)\b/i.test(line))return 'en';
  return 'pl';
 }
@@ -121,7 +122,7 @@ export function faithful(question,answer,sources=[]){
  if(dateKeys(answer).some(d=>!dates.has(d)))return false;
  const allowed=new Set(context.flatMap(facts));
  if(facts(answer).some(f=>!allowed.has(f)))return false;
- const negative=t=>/\b(nie|not|no|never|pas|aucun|sans|nigdy)\b|n['’]|n't/i.test(t);
+ const negative=t=>/\b(nie|not|no|never|pas|aucun|sans|nigdy)\b|\bn['’]|n['’]t/i.test(t);
  return negative(question)===negative(answer);
 }
 export function historyAnswer(question,snippets){

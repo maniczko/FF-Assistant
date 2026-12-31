@@ -5,7 +5,7 @@ import {join} from 'node:path';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
 const suites=[
-  ['Odczyt i stabilność',['p0-acceptance','p0-report','p0-cde','recoverable-reader','a46-fault-simulator','reliability-a']],
+  ['Odczyt i stabilność',['p0-acceptance','p0-report','p0-cde','recoverable-reader','passive-observer','manual-hint','a46-fault-simulator','reliability-a']],
   ['Izolacja spotkań',['p0-boundaries','desktop-meeting-identity','notion-client-ambiguity']],
   ['Opóźnienia',['latency','ff129-audio-latency']],
   ['Sugestie i spójność odpowiedzi',['ff201-pl-en-mix-eval-pack','ff199-t14-t15','auto-suggestions','ff-195-e2e-qa']],

@@ -517,6 +517,7 @@ export function createDeltaEmitter({ emit, operationId = null, commandId, maxStr
       if (closed || typeof delta !== 'string' || !delta) return;
       const safe = delta.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '');
       if (!safe) return;
+      if (jobIdRef && jobId !== jobIdRef) return;
       jobIdRef = jobId;
       if (totalChars >= maxStreamChars) {
         totalChars += safe.length;
@@ -528,10 +529,12 @@ export function createDeltaEmitter({ emit, operationId = null, commandId, maxStr
       if(safe.length>room&&/[\uD800-\uDBFF]$/.test(slice))slice=slice.slice(0,-1);
       totalChars += safe.length;
       pending += slice;
-      if (seq === 0 || Date.now() - lastSentAt >= intervalMs) {
+      // Keep short replies responsive, then batch sustained streams to limit UI work.
+      const cadence = totalChars <= 240 && intervalMs === 32 ? 16 : intervalMs;
+      if (seq === 0 || Date.now() - lastSentAt >= cadence) {
         flush();
       } else if (!timer) {
-        timer = setTimeout(flush, Math.max(10, intervalMs - (Date.now() - lastSentAt)));
+        timer = setTimeout(flush, Math.max(10, cadence - (Date.now() - lastSentAt)));
         timer.unref?.();
       }
     },

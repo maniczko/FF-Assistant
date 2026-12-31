@@ -16,6 +16,11 @@ const rules = [
   ['action', /wdro[zż]|termin|właściciel|odpowiada|decyzj[aeę]|deadline|rollout|deploy|go.live|responsable|[ée]ch[ée]ance|d[ée]ploiement|d[ée]cision/iu, 'Potwierdź właściciela działania i termin jego odbioru.'],
   ['question', /\?\s*$|^(who|what|how|when|why|qui|comment|quand|pourquoi|czy|kto|jak|kiedy|dlaczego)\s/iu, 'Doprecyzuj, jakiej informacji lub decyzji potrzebuje rozmówca.']
 ];
+// An older question may remain in the transcript after a new one is asked.
+function newerQuestion(lines, target) {
+  const pos=lines.lastIndexOf(target);
+  return pos>=0 && lines.slice(pos+1).some(text=>/[?？][”"']?$/u.test(text));
+}
 export function classify(line, enabled, {selfNames=[]}={}) {
   if (/^(thanks|merci|dzięki|how are you|jak się masz|comment ça va)/iu.test(line)) return null;
   if (enabled.includes('negotiation')) {
@@ -224,6 +229,8 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
     r.misses=0;
     if(!frame.ok||!frame.sourceId||!Number.isFinite(frame.capturedAt)||!['restored','not_needed'].includes(frame.restore?.panel)||
        frame.effects?.clipboard!=='untouched'||frame.notices?.length){stop('source_or_restore');return;}
+    const age=now()-frame.capturedAt;
+    if(age<0||age>120000){pause('read_error');return;}
     const input={sourceId:frame.sourceId,text:frame.text,externalMeetingId:frame.meetingHint,nowMs:frame.capturedAt};
     // Only the foreground path can clear history, invalidate pins and switch budgets.
     // Do not advance its shared resolver before it can observe a boundary.
@@ -274,8 +281,8 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
     const participants=[...new Set(speakerOf.values())];
     const self={selfNames:r.selfNames,selfLabels:r.selfLabels};
     const answered=line=>current.slice(current.lastIndexOf(line)+1).some(x=>isOwnLabel(speakerOf.get(x),self));
-    if(r.offer&&answered(r.offer.line))withdrawOffer(r,'source_corrected');
-    if(r.visible&&(!current.includes(r.visible)||answered(r.visible))){
+    if(r.offer&&(answered(r.offer.line)||newerQuestion(current,r.offer.line)))withdrawOffer(r,'source_corrected');
+    if(r.visible&&(!current.includes(r.visible)||answered(r.visible)||newerQuestion(current,r.visible))){
       r.visible=null;r.ratable=false;
       emit({type:'auto.suggestion.withdrawn',token:r.token,reason:'superseded'});
     }
@@ -284,6 +291,7 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
     for(let i=fresh.length-1;i>=0;i--){
       const line=fresh[i];
       if(isOwnLabel(speakerOf.get(line),self))break;
+      if(i<fresh.length-1 && newerQuestion(fresh,line))break;
       const rule=classifyWithSpeaker(line,r.enabled,{speaker:speakerOf.get(line)??null,...self,participants,thresholdOf:r.thresholdOf});
       if(!rule || r.muted.has(rule[0]))continue;
       const topic=describeTopic(line,rule[0]);
@@ -307,7 +315,7 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
       else if(r.autoCount>=r.maxAuto)downgrade='auto_limit';
       if(downgrade)automaticNow=false;
     }
-    const valid=()=>!signal.aborted&&run===r&&now()-frame.capturedAt<=120000;
+    const valid=()=>!signal.aborted&&run===r&&!r.paused&&now()>=frame.capturedAt&&now()-frame.capturedAt<=120000;
     if(!valid())return;
     let result={text:localText,sources:[]};
     if(r.paid&&!automaticNow){
@@ -353,7 +361,8 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
     if(!activeNow())return {ok:false,reason:'aborted'};
     if(final&&!final.ok){stop('source_changed');return {ok:false,reason:'source_changed'};}
     if(final&&typeof final.text==='string'){
-      return extractLines(final.text).includes(targetLine)?{ok:true}:rejectStale('source_corrected');
+      const lines=extractLines(final.text);
+      return lines.includes(targetLine)&&!newerQuestion(lines,targetLine)?{ok:true}:rejectStale('source_corrected');
     }
     if(!canRead()||typeof (r.interval===2000?reader.readPassive:reader.capture)!=='function'){
       return rejectStale('source_unconfirmed');
@@ -368,6 +377,7 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
     const freshLines=extractLines(freshFrame.text);
     const ownLines=new Set((Array.isArray(freshFrame.speakers)?freshFrame.speakers:[])
       .filter(pair=>Array.isArray(pair)&&isOwnLabel(pair[0],r)).map(pair=>String(pair[1]).trim()));
+    if(newerQuestion(freshLines,targetLine))return rejectStale('source_corrected');
     if(!freshLines.includes(targetLine)||freshLines.slice(freshLines.lastIndexOf(targetLine)+1).some(line=>ownLines.has(line))){
       r.previous=freshLines.map(hash);
       return rejectStale('source_corrected');
@@ -380,6 +390,13 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
     const checked=await reader.verify({signal,sourceId:r.source});
     if(!valid())return;
     if(!checked.ok){stop('source_changed');return;}
+    if(typeof checked.text==='string'){
+      const lines=checked.text.split(/\r?\n/).map(x=>x.trim()).filter(Boolean).slice(-120);
+      if(!lines.includes(offer.line)||newerQuestion(lines,offer.line)){
+        emit({type:'auto.offer.rejected',token:r.token,offerId:offer.offerId,reason:'source_corrected'});
+        return;
+      }
+    }
     if(r.interval===2000){
       const current=await verifyInFlightTranscript(r,signal,offer.line,offer.offerId,{preferCaptureOnly:true});
       if(!valid()||!current.ok)return;
@@ -437,7 +454,7 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
       if(r.paused)return reject('paused');
       const offer=r.offer;
       if(!offer||offer.offerId!==offerId)return reject('withdrawn');
-      if(now()>=offer.expiresAt){withdrawOffer(r,'expired');return reject('expired');}
+      if(now()<offer.capturedAt||now()>=offer.expiresAt){withdrawOffer(r,'expired');return reject('expired');}
       r.offer=null;
       while(pending)await pending;                 // never two reads or requests at once
       if(run!==r||r.paused)return reject(run!==r?'stopped':'paused');

@@ -43,19 +43,27 @@ export function createPassiveObserver({launch,status=()=>{},idle=()=>true,now=Da
   }
   function fault(){
     const resume=enabled;
+    const warmOnly=!enabled && Boolean(processRef);
     const prior=identity&&snapshot?.meetingHint?{key:identity,until:now()+30000}:null;
     stop();
     recovery=prior;
     retryAfter=now()+Math.min(60000,1000*2**Math.min(6,faults++));
     report('recovering');
     // Only resume a previously active observer. Never start a capture from warm-up.
-    if(resume && faults<=3){
+    if((resume||warmOnly) && faults<=3){
       const epoch=generation;
-      repairTimer=setTimeout(()=>{
-        if(epoch!==generation||enabled||now()<retryAfter)return;
+      const retry=()=>{
+        if(epoch!==generation||enabled||processRef)return;
+        const remaining=retryAfter-now();
+        if(remaining>0){
+          repairTimer=setTimeout(retry,Math.min(60000,remaining)).unref();
+          return;
+        }
+        if(warmOnly){void request('warm');return;}
         enabled=true;misses=0;
         void poll();
-      },Math.max(1,retryAfter-now())).unref();
+      };
+      repairTimer=setTimeout(retry,Math.max(1,retryAfter-now())).unref();
     }
   }
   function request(cmd){

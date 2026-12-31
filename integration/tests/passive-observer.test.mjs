@@ -319,3 +319,21 @@ test('Observer recovers after worker exit without another click and respects exp
   await new Promise(resolve=>setTimeout(resolve,1150));
   assert.equal(starts,2);
 });
+
+test('An idle crash rewarms the passive worker without touching the transcript',async t=>{
+  const children=[], commands=[];
+  let time=0;
+  const reader=createPassiveObserver({now:()=>time,launch:()=>{
+    const child=Object.assign(new EventEmitter(),{stdin:new PassThrough(),stdout:new PassThrough(),stderr:new PassThrough(),kill(){}});
+    child.stdin.on('data',v=>commands.push(String(v)));
+    children.push(child);
+    return child;
+  }});
+  t.after(()=>reader.stop());
+  reader.warmUp();
+  children[0].emit('close');
+  time=1100;
+  await new Promise(resolve=>setTimeout(resolve,1150));
+  assert.equal(children.length,2);
+  assert.deepEqual(commands,[]);
+});

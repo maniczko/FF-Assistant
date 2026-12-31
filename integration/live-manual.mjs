@@ -33,11 +33,9 @@ import {
   createStreamDeckSuggestionsServer,
   buildStreamDeckButtonManifest
 } from './live/stream-deck-suggestions.mjs';
-import {buildEmotionRequestPayload,extractEmotionModelOutput,validateAndNormalizeEmotionResult} from './emotion/emotion-analyzer.mjs';
 import {createNotionService} from './notion/notion-service.mjs';
 import {acceptsTechnicalCommand} from './live/technical-profile.mjs';
 import {createMeetingMemory} from './live/meeting-memory.mjs';
-import {commitNotionWrite, inspectNotionWriteTarget} from './notion/notion-writer.mjs';
 import {createProductivitySuite} from './productivity/suite.mjs';
 import {createLiveControls, LIVE_CONTROL_ACTIONS} from './live/live-controls.mjs';
 import {createFileAudioOutputStorage} from './live/audio-output-store.mjs';
@@ -410,7 +408,7 @@ const autoCommands = Object.fromEntries(['auto-text', 'auto-notion'].map(id => [
   id,
   useNotion: id === 'auto-notion',
   dualOutput: false,
-  instruction: 'Start with one short standalone sentence the user can say aloud in the selected language. Preserve quantities, dates, currency and negation exactly. Give one concrete next question or action. Never invent commitments. If sources conflict ask for clarification. For negotiation or language requests give 1-2 short neutral clarifying questions or the requested phrasing without inventing prices/dates. Cite Notion facts with [N1] etc. If no useful suggestion is supported return exactly SKIP.'
+  instruction: 'Start with one short standalone sentence the user can say aloud in the selected language. Preserve quantities, dates, currency and negation exactly. Use no heading or preamble. Give one concrete next question or action. For service incidents distinguish confirmed impact from assumptions and avoid promising a resolution time without evidence. Never invent commitments. If sources conflict ask for clarification. For negotiation or language requests give 1-2 short neutral clarifying questions or the requested phrasing without inventing prices/dates. Cite Notion facts with [N1] etc. If no useful suggestion is supported return exactly SKIP.'
 }]));
 const autoService = modeDesktop ? new ManualHintService({
   session: autoSession,
@@ -689,6 +687,9 @@ async function runEmotionAnalysis({ optIn = false, operationId = null, mode = 'a
     emitEmotionError('emotion_opt_in_required');
     return;
   }
+  const {buildEmotionRequestPayload,extractEmotionModelOutput,validateAndNormalizeEmotionResult} =
+    await import('./emotion/emotion-analyzer.mjs');
+  if (ended) return;
   const snap = session.safeSnapshot({ windowSeconds: 60, maxChars: 12000 });
   let sourceText = snap.ok && snap.snapshot?.text ? snap.snapshot.text : '';
   let sourceMeetingId = snap.snapshot?.meetingId || 'desktop-emotion';
@@ -1015,6 +1016,8 @@ rl.on('line',async line=>{
       try { iPayload = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(iMatch[2], 'base64'))); } catch { return; }
       enqueueNotionWork({type:'notion.write_schema',operationId:iMatch[1]},async () => {
         if (ended) return;
+        const {inspectNotionWriteTarget}=await import('./notion/notion-writer.mjs');
+        if (ended) return;
         const insRes = await inspectNotionWriteTarget({
           token: runtimeNotionToken,
           demo: modeDesktopDemo,
@@ -1030,6 +1033,8 @@ rl.on('line',async line=>{
       let wPayload;
       try { wPayload = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(wMatch[2], 'base64'))); } catch { return; }
       enqueueNotionWork({type:'notion.written',operationId:wMatch[1]},async () => {
+        if (ended) return;
+        const {commitNotionWrite}=await import('./notion/notion-writer.mjs');
         if (ended) return;
         const writeRes = await commitNotionWrite({
           token: runtimeNotionToken,

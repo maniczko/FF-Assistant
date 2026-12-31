@@ -73,3 +73,11 @@ for(const [lang,line,answer,month,other,negation] of [
     }
   });
 }
+
+test('Distinguish Polish do from English do, and handle French dates',()=>{
+  assert.equal(replyLanguage('Czy zdazymy do piatku?'),'pl');
+  assert.equal(replyLanguage('Do we have a deadline?'),'en');
+  assert.equal(replyLanguage('Peux-tu valider la facture ?'),'fr');
+  assert.equal(faithful('Le 12 août ?', 'Le 12 juin.'),false);
+  assert.equal(faithful("John's offer is 500 EUR.",'The offer is 500 EUR.'),true);
+});

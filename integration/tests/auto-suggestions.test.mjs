@@ -20,7 +20,7 @@ function fixture(options={}){
   const frame={ok:true,sourceId:'source1',meetingHint:'meeting012',text:'Początek spotkania.',restore:{panel:'not_needed'},effects:{clipboard:'untouched'}};
   const auto=createAutoSuggestions({now:()=>clock,emit:e=>events.push(e),canRead:()=>true,
     setTimer:fn=>{queued=fn;return 1;},clearTimer:()=>{queued=null;},
-    reader:{capture:async()=>({...frame,capturedAt:clock}),verify:async()=>{verified++;return {ok:true};}},
+    reader:{capture:async()=>({...frame,capturedAt:options.now?.()??clock}),verify:async()=>{verified++;return {ok:true};}},
     generate:async()=>{charged++;return {ok:true,text:'Dopytaj o termin.'};},...options});
   const start=(paid=false)=>auto.start({token:'a'.repeat(32),seconds:60,paid});
   const tick=async(line)=>{if(line)frame.text+='\n'+line;clock+=60000;const fn=queued;queued=null;await fn?.();};
@@ -443,4 +443,46 @@ test('desktop-demo worker supports 2s passive auto-suggestions baseline and card
     assert.equal(sawBaseline,true);
     assert.equal(sawCard,true);
   }finally{child.kill();lines.close();}
+});
+for(const next of ['Kto podpisze umowe?', 'Who will approve the budget?', 'Quel est le prix ?']){
+  test('A later question suppresses the delayed answer: '+next,async()=>{
+    const f=fixture({generate:async()=>{
+      f.frame.text+='\n'+next;
+      return {ok:true,text:'OLD'};
+    }});
+    f.start(true);await f.tick();await f.tick('Iwo, can you confirm?');
+    assert.equal(f.verified,2);
+    assert.deepEqual(f.cards(),[]);
+  });
+}
+test('An unrelated statement does not discard an answer being generated',async()=>{
+  const f=fixture({generate:async()=>{
+    f.frame.text+='\nOne moment.';
+    return {ok:true,text:'current'};
+  }});
+  f.start(true);await f.tick();await f.tick('Iwo, can you confirm?');
+  assert.equal(f.cards().at(-1)?.text,'current');
+});
+
+for(const age of [-1000,120001]){
+  test('Reject an observation outside the time window: '+age,async()=>{
+    const f=fixture({now:()=>200000,reader:{capture:async()=>({...f.frame,capturedAt:200000-age})}});
+    f.start(true);await f.tick();
+    assert.equal(f.events.at(-1).reason,'read_error');
+    assert.equal(f.charged,0);
+  });
+}
+
+test('Offer acceptance with a newer verified question never starts a paid generation',async()=>{
+  const f=offerFixture({fixture:{reader:{
+    capture:async()=>({...f.frame,capturedAt:100000}),
+    verify:async()=>({ok:true,text:f.frame.text+'\nWho owns the new issue?'})
+  },now:()=>100000}});
+  await f.tick();
+  await f.tick('Iwo, can you confirm?');
+  const [offer]=f.offers();
+  assert.ok(offer);
+  await f.auto.accept(offer.offerId);
+  assert.equal(f.charged,0);
+  assert.equal(f.rejected().at(-1).reason,'source_corrected');
 });
