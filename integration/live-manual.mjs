@@ -525,6 +525,7 @@ if (modeDesktop && !technical) {
       listCaptureDevices: async () => (await getFreshDeviceProbe()).captureDevices,
       getConfig: () => audioStorage.readConfig(),
       liveControls: wiredLiveControls,
+      budgetGuard: modeDesktopDemo ? null : budgetGuard,
       emit
     });
     audioTtsService.startSession(AUDIO_SESSION_ID);
@@ -783,7 +784,10 @@ async function runEmotionAnalysis({ optIn = false, operationId = null, mode = 'a
       emotionLatency.generation_ms = performance.now() - reqStarted;
       if (typeof genTimings.headers_ms === 'number') emotionLatency.headers_ms = genTimings.headers_ms;
       if (typeof genTimings.socket_reused === 'boolean') emotionLatency.socket_reused = genTimings.socket_reused;
-      if (allowance && !settled) budgetGuard.settle({ reservationId: allowance.reservationId });
+      if (allowance && !settled) {
+        const preFirstByte = !(typeof genTimings.headers_ms === 'number' && Number.isFinite(genTimings.headers_ms) && genTimings.headers_ms >= 0);
+        budgetGuard.settle({ reservationId: allowance.reservationId, ...(preFirstByte ? { refund: true } : {}) });
+      }
       const code = cause?.message === 'openai_unauthorized' ? 'ai_unauthorized'
         : cause?.message === 'openai_rate_limited' ? 'ai_rate_limited'
         : cause?.message === 'openai_quota_exhausted' ? 'ai_quota_exhausted'
@@ -1420,6 +1424,7 @@ rl.on('line',async line=>{
           budgetGuard.reloadConfig(nextCfg);
           service.setBudgetGuard?.(budgetGuard);
           autoService?.setBudgetGuard?.(budgetGuard);
+          audioTtsService?.setBudgetGuard?.(budgetGuard);
           syncBudgetProbe();
         }
         emit({ type: 'session.action', action: 'budget-reload', accepted: true });
