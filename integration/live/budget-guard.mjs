@@ -15,6 +15,13 @@ const money=(usd)=>Math.floor(usd*1_000_000+1e-7);
 const keyFor=(meetingId)=>createHash('sha256').update(meetingId,'utf8').digest('hex');
 const safeDay=(clock)=>new Date(clock()).toISOString().slice(0,10);
 
+export function estimateInputTokens(context, maxInputTokens = 24576) {
+  const bytes = typeof context === 'string' ? Buffer.byteLength(context, 'utf8') : 0;
+  const est = Math.ceil(bytes / 3) + 1200;
+  const cap = integer(maxInputTokens, 512, 1000000) ? maxInputTokens : 24576;
+  return Math.min(cap, Math.max(512, est));
+}
+
 function validatePricing(pricing,today){
   if(!pricing||typeof pricing!=='object'||Array.isArray(pricing))throw Error('pricing_unavailable');
   if(!/^[A-Za-z0-9._-]{3,60}$/.test(pricing.modelId??''))throw Error('invalid_budget_model');
@@ -139,7 +146,7 @@ export class LiveBudgetGuard{
     try{return this.#locked(state=>({month:state.monthly.month,usd:state.monthly.micros/1e6,
       limitUsd:this.#cfg.limits.maxEstimatedCostPerMonthUsd??null}));}catch{return null;}
   }
-  reserve({meetingId,context,modelId,maxOutputTokens,maxCostUsd}={}){
+  reserve({meetingId,context,modelId,maxOutputTokens,maxCostUsd,estimatedOutputTokens}={}){
     if(typeof meetingId!=='string'||!meetingId.trim()||meetingId.length>300||typeof context!=='string')return {ok:false,code:'budget_unavailable'};
     try{
       const today=safeDay(this.#clock);
@@ -151,12 +158,14 @@ export class LiveBudgetGuard{
         if(matches.length!==1)throw Error('pricing_unavailable');
         pricing=validatePricing(matches[0],today);
       }catch{return {ok:false,code:'pricing_unavailable'};}
-      // Bound the entire input by a deliberately conservative byte upper bound.
-      // The model-specific tokenizer can use fewer tokens; fixed overhead covers roles/prompt.
+      // Bound the entire input by a conservative byte upper bound, then reserve based on
+      // realistic input size + fixed prompt overhead rather than the full 24k ceiling.
       if(Buffer.byteLength(context,'utf8')+4096>this.#cfg.limits.maxInputTokens) return {ok:false,code:'budget_input_too_large'};
+      const estInput=estimateInputTokens(context,this.#cfg.limits.maxInputTokens);
       const cappedOut=integer(maxOutputTokens,1,this.#cfg.limits.maxOutputTokens)?maxOutputTokens:this.#cfg.limits.maxOutputTokens;
-      const held=Math.ceil(this.#cfg.limits.maxInputTokens*pricing.inputUsdPerMillionTokens +
-        cappedOut*pricing.outputUsdPerMillionTokens);
+      const estOut=integer(estimatedOutputTokens,1,cappedOut)?estimatedOutputTokens:cappedOut;
+      const held=Math.ceil(estInput*pricing.inputUsdPerMillionTokens +
+        estOut*pricing.outputUsdPerMillionTokens);
       if(maxCostUsd!==undefined&&maxCostUsd!==null){
         if(typeof maxCostUsd!=='number'||!Number.isFinite(maxCostUsd)||maxCostUsd<=0||maxCostUsd>5||held>money(maxCostUsd)){
           return {ok:false,code:'budget_cost_limit'};
@@ -172,26 +181,38 @@ export class LiveBudgetGuard{
         const reservationId=randomUUID();
         m.requests++;m.micros+=held;state.meetings[id]=m;
         state.daily.requests++;state.daily.micros+=held;state.lastMinute.push(now);
-        state.pending[reservationId]={day,meetingHash:id,held,inputPrice:pricing.inputUsdPerMillionTokens,outputPrice:pricing.outputUsdPerMillionTokens};
-        return {ok:true,reservationId,reservedMicros:held};
+        state.pending[reservationId]={day,meetingHash:id,held,estimatedInputTokens:estInput,inputPrice:pricing.inputUsdPerMillionTokens,outputPrice:pricing.outputUsdPerMillionTokens};
+        return {ok:true,reservationId,reservedMicros:held,estimatedInputTokens:estInput};
       });
     }catch{return {ok:false,code:'budget_unavailable'};}
   }
-  settle({reservationId,usage}={}){
+  settle({reservationId,usage,refund=false,estimatedOutputTokens=null}={}){
     if(typeof reservationId!=='string')return false;
     try{return this.#locked(state=>{
       const record=state.pending[reservationId];if(!record)return false;
-      // If provider omitted usage or request failed, keep full worst-case charge.
-      if(usage&&integer(usage.input_tokens,0,10000000)&&integer(usage.output_tokens,0,1000000)){
+      const applyDelta=delta=>{
+        const m=state.meetings[record.meetingHash];
+        if(m)m.micros=Math.max(0,m.micros+delta);
+        if(state.day===record.day)state.daily.micros=Math.max(0,state.daily.micros+delta);
+        if(state.monthly.month===record.day.slice(0,7))state.monthly.micros=Math.max(0,state.monthly.micros+delta);
+      };
+      if(refund===true){
+        applyDelta(-record.held);
+      } else if(usage&&integer(usage.input_tokens,0,10000000)&&integer(usage.output_tokens,0,1000000)){
         const inputPrice=record.inputPrice??this.#cfg.pricing.inputUsdPerMillionTokens;
         const outputPrice=record.outputPrice??this.#cfg.pricing.outputUsdPerMillionTokens;
         if(!positive(inputPrice)||!positive(outputPrice))throw Error('budget_ledger_invalid');
         const measured=Math.ceil(usage.input_tokens*inputPrice+usage.output_tokens*outputPrice);
-        const delta=measured-record.held;
-        state.meetings[record.meetingHash].micros+=delta;
-        if(state.day===record.day)state.daily.micros+=delta;
-        if(state.monthly.month===record.day.slice(0,7))state.monthly.micros+=delta;
+        applyDelta(measured-record.held);
+      } else if(integer(estimatedOutputTokens,0,1000000)){
+        const inputPrice=record.inputPrice??this.#cfg.pricing.inputUsdPerMillionTokens;
+        const outputPrice=record.outputPrice??this.#cfg.pricing.outputUsdPerMillionTokens;
+        if(!positive(inputPrice)||!positive(outputPrice))throw Error('budget_ledger_invalid');
+        const estIn=integer(record.estimatedInputTokens,0,10000000)?record.estimatedInputTokens:this.#cfg.limits.maxInputTokens;
+        const measured=Math.min(record.held,Math.ceil(estIn*inputPrice+estimatedOutputTokens*outputPrice));
+        applyDelta(measured-record.held);
       }
+      // Unverified crash or unknown settle without refund/usage keeps full conservative hold.
       delete state.pending[reservationId];return true;
     });}catch{return false;}
   }
