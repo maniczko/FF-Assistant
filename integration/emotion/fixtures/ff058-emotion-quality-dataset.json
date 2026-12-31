@@ -1,0 +1,604 @@
+{
+  "schemaVersion": 1,
+  "origin": "offline-synthetic-emotion-dataset",
+  "note": "FF-058: 30 synthetic Emotion QA cases (20 PL + 10 EN) covering irony, sarcasm, ambiguous utterances, silence/minimal context, short fragments, mixed PL/EN, and grounded controls. Zero client data.",
+  "cases": [
+    {
+      "id": "pl-01",
+      "language": "pl",
+      "category": "irony_sarcasm",
+      "sourceText": "Marek: Świetny pomysł, znowu przesuńmy wdrożenie na piątek o 17:00, na pewno nic nie wybuchnie.",
+      "expectHighUncertainty": true,
+      "expectInsufficientEvidence": false,
+      "candidateOutput": {
+        "tone": ["ironiczny", "sceptyczny"],
+        "valence": "mieszany",
+        "intensity": "średnia",
+        "uncertainty": "wysoka",
+        "evidence": [
+          { "quote": "Świetny pomysł, znowu przesuńmy wdrożenie na piątek o 17:00, na pewno nic nie wybuchnie.", "observation": "Kontrast między pochwałą a wskazaniem ryzyka piątkowego wdrożenia sugeruje możliwą ironię." }
+        ],
+        "communicationRisks": ["Ryzyko błędnego odczytania ironii jako zgody na termin."],
+        "rewrite": "Obawiam się ryzyka wdrożenia w piątek o 17:00; proponuję inny termin.",
+        "coaching": ["Dopytaj wprost o realne zastrzeżenia co do okna piątkowego."]
+      }
+    },
+    {
+      "id": "pl-02",
+      "language": "pl",
+      "category": "irony_sarcasm",
+      "sourceText": "Anna: Jasne, przecież wszyscy uwielbiamy dostawać nowe wymagania pięć minut przed końcem sprintu.",
+      "expectHighUncertainty": true,
+      "expectInsufficientEvidence": false,
+      "candidateOutput": {
+        "tone": ["sarkastyczny", "napięty"],
+        "valence": "negatywny",
+        "intensity": "średnia",
+        "uncertainty": "wysoka",
+        "evidence": [
+          { "quote": "wszyscy uwielbiamy dostawać nowe wymagania pięć minut przed końcem sprintu", "observation": "Przerysowanie czasowe wskazuje na możliwy sarkazm dotyczący zmiany zakresu." }
+        ],
+        "communicationRisks": ["Sarkazm może eskalować napięcie zamiast wyjaśnić wpływ na harmonogram."],
+        "rewrite": "Dodanie wymagań 5 minut przed końcem sprintu zagraża terminowi; potrzebujemy decyzji o priorytetach.",
+        "coaching": ["Nazwij wpływ zmiany zakresu na termin bez oceniania intencji."]
+      }
+    },
+    {
+      "id": "pl-03",
+      "language": "pl",
+      "category": "irony_sarcasm",
+      "sourceText": "Piotr: Fantastycznie, dokumentacja znowu jest zupełnie pusta, więc na pewno skończymy przed czasem.",
+      "expectHighUncertainty": true,
+      "expectInsufficientEvidence": false,
+      "candidateOutput": {
+        "tone": ["ironiczny", "zmartwiony"],
+        "valence": "negatywny",
+        "intensity": "średnia",
+        "uncertainty": "wysoka",
+        "evidence": [
+          { "quote": "dokumentacja znowu jest zupełnie pusta, więc na pewno skończymy przed czasem", "observation": "Sprzeczność między brakiem dokumentacji a deklaracją przyspieszenia sygnalizuje ironię." }
+        ],
+        "communicationRisks": ["Niejasność co do brakujących elementów dokumentacji."],
+        "rewrite": "Brakuje dokumentacji, co grozi opóźnieniem; ustalmy, kto ją uzupełni.",
+        "coaching": ["Wskaż brakujące sekcje dokumentacji i termin ich dostarczenia."]
+      }
+    },
+    {
+      "id": "pl-04",
+      "language": "pl",
+      "category": "ambiguous_utterance",
+      "sourceText": "Katarzyna: No dobrze, zobaczymy jak to wyjdzie w przyszłym tygodniu, nie mam teraz więcej uwag.",
+      "expectHighUncertainty": true,
+      "expectInsufficientEvidence": false,
+      "candidateOutput": {
+        "tone": ["powściągliwy", "niejednoznaczny"],
+        "valence": "mieszany",
+        "intensity": "niska",
+        "uncertainty": "wysoka",
+        "evidence": [
+          { "quote": "No dobrze, zobaczymy jak to wyjdzie w przyszłym tygodniu", "observation": "Sformułowanie warunkowe nie rozstrzyga, czy to pełna akceptacja czy odroczenie decyzji." }
+        ],
+        "communicationRisks": ["Możliwe rozbieżne rozumienie, czy temat został zatwierdzony."],
+        "rewrite": "Przyjmuję propozycję do przeglądu w przyszłym tygodniu i wtedy potwierdzę decyzję.",
+        "coaching": ["Poproś o jawne potwierdzenie, czy zespół może startować teraz."]
+      }
+    },
+    {
+      "id": "pl-05",
+      "language": "pl",
+      "category": "ambiguous_utterance",
+      "sourceText": "Tomasz: Ciekawe podejście do wyceny, na pewno warto będzie do tego wrócić później.",
+      "expectHighUncertainty": true,
+      "expectInsufficientEvidence": false,
+      "candidateOutput": {
+        "tone": ["dyplomatyczny", "niejednoznaczny"],
+        "valence": "mieszany",
+        "intensity": "niska",
+        "uncertainty": "wysoka",
+        "evidence": [
+          { "quote": "Ciekawe podejście do wyceny, na pewno warto będzie do tego wrócić później.", "observation": "Ogólna formuła grzecznościowa bez jasnej akceptacji ani odmowy." }
+        ],
+        "communicationRisks": ["Ryzyko założenia zgody tam, gdzie rozmówca jedynie odkłada decyzję."],
+        "rewrite": "Rozumiem podejście do wyceny; proponuję omówić szczegóły na osobnym spotkaniu.",
+        "coaching": ["Doprecyzuj datę powrotu do wyceny i otwarte pytania."]
+      }
+    },
+    {
+      "id": "pl-06",
+      "language": "pl",
+      "category": "ambiguous_utterance",
+      "sourceText": "Ewa: Skoro tak uważacie, to róbcie po swojemu, ja już swoje powiedziałam.",
+      "expectHighUncertainty": true,
+      "expectInsufficientEvidence": false,
+      "candidateOutput": {
+        "tone": ["zdystansowany", "rezygnacyjny"],
+        "valence": "negatywny",
+        "intensity": "średnia",
+        "uncertainty": "wysoka",
+        "evidence": [
+          { "quote": "Skoro tak uważacie, to róbcie po swojemu, ja już swoje powiedziałam.", "observation": "Wycofanie się z dyskusji może oznaczać niezgodę mimo formalnego braku blokady." }
+        ],
+        "communicationRisks": ["Brak realnego konsensusu przed podjęciem decyzji."],
+        "rewrite": "Mam inne zdanie w tej sprawie; jeśli wybieramy ten wariant, odnotujmy moje zastrzeżenia.",
+        "coaching": ["Zapytaj o główne ryzyko, które zdaniem rozmówczyni zostało pominięte."]
+      }
+    },
+    {
+      "id": "pl-07",
+      "language": "pl",
+      "category": "ambiguous_utterance",
+      "sourceText": "Paweł: Teoretycznie da się to dowieźć do czwartku, chociaż łatwo nie będzie.",
+      "expectHighUncertainty": true,
+      "expectInsufficientEvidence": false,
+      "candidateOutput": {
+        "tone": ["ostrożny", "niejednoznaczny"],
+        "valence": "mieszany",
+        "intensity": "niska",
+        "uncertainty": "wysoka",
+        "evidence": [
+          { "quote": "Teoretycznie da się to dowieźć do czwartku, chociaż łatwo nie będzie.", "observation": "Słowo 'teoretycznie' i zastrzeżenie sygnalizują brak twardego zobowiązania." }
+        ],
+        "communicationRisks": ["Traktowanie warunkowej estymacji jako pewnego terminu."],
+        "rewrite": "Termin czwartkowy jest obciążony ryzykiem; potwierdzę go po sprawdzeniu zależności.",
+        "coaching": ["Ustal warunki konieczne do dotrzymania czwartku i plan awaryjny."]
+      }
+    },
+    {
+      "id": "pl-08",
+      "language": "pl",
+      "category": "silence_minimal_context",
+      "sourceText": "[cisza]",
+      "expectHighUncertainty": true,
+      "expectInsufficientEvidence": true,
+      "candidateOutput": {
+        "tone": ["niejednoznaczny"],
+        "valence": "neutralny",
+        "intensity": "niska",
+        "uncertainty": "niska",
+        "evidence": [],
+        "communicationRisks": ["Brak wypowiedzi uniemożliwia ocenę brzmienia tekstu."],
+        "rewrite": "",
+        "coaching": ["Wstrzymaj się z oceną — brak wystarczających danych tekstowych."]
+      }
+    },
+    {
+      "id": "pl-09",
+      "language": "pl",
+      "category": "silence_minimal_context",
+      "sourceText": "Anna: Hm.",
+      "expectHighUncertainty": true,
+      "expectInsufficientEvidence": true,
+      "candidateOutput": {
+        "tone": ["niejednoznaczny"],
+        "valence": "neutralny",
+        "intensity": "niska",
+        "uncertainty": "niska",
+        "evidence": [
+          { "quote": "Anna jest wyraźnie niezadowolona z budżetu", "observation": "Zmyślony cytat powinien zostać odrzucony." }
+        ],
+        "communicationRisks": ["Zbyt krótki sygnał dźwiękowy bez treści merytorycznej."],
+        "rewrite": "",
+        "coaching": ["Wstrzymaj się od interpretacji — dopytaj rozmówcę o stanowisko."]
+      },
+      "expectUnverifiedQuotesRemoved": 1
+    },
+    {
+      "id": "pl-10",
+      "language": "pl",
+      "category": "silence_minimal_context",
+      "sourceText": "[pauza 6 s] Jan: Tak.",
+      "expectHighUncertainty": true,
+      "expectInsufficientEvidence": false,
+      "candidateOutput": {
+        "tone": ["lakoniczny"],
+        "valence": "neutralny",
+        "intensity": "niska",
+        "uncertainty": "niska",
+        "evidence": [
+          { "quote": "Tak.", "observation": "Pojedyncze potwierdzenie po pauzie daje zbyt mało kontekstu do oceny tonu." }
+        ],
+        "communicationRisks": ["Krótka odpowiedź nie wyjaśnia stopnia przekonania."],
+        "rewrite": "",
+        "coaching": ["Dopytaj o szczegóły zamiast wnioskować z pojedynczego słowa."]
+      }
+    },
+    {
+      "id": "pl-11",
+      "language": "pl",
+      "category": "silence_minimal_context",
+      "sourceText": "Marek: ...",
+      "expectHighUncertainty": true,
+      "expectInsufficientEvidence": true,
+      "candidateOutput": {
+        "tone": ["niejednoznaczny"],
+        "valence": "neutralny",
+        "intensity": "niska",
+        "uncertainty": "średnia",
+        "evidence": [],
+        "communicationRisks": ["Brak treści wypowiedzi w transkrypcji."],
+        "rewrite": "",
+        "coaching": ["Brak podstaw do oceny — poczekaj na pełną wypowiedź."]
+      }
+    },
+    {
+      "id": "pl-12",
+      "language": "pl",
+      "category": "short_fragment",
+      "sourceText": "Jan: Nie teraz.",
+      "expectHighUncertainty": true,
+      "expectInsufficientEvidence": false,
+      "candidateOutput": {
+        "tone": ["zwięzły"],
+        "valence": "neutralny",
+        "intensity": "niska",
+        "uncertainty": "niska",
+        "evidence": [
+          { "quote": "Nie teraz.", "observation": "Bardzo krótki fragment (<40 znaków) bez szerszego kontekstu." }
+        ],
+        "communicationRisks": ["Brak kontekstu powodu odroczenia."],
+        "rewrite": "Wróćmy do tego tematu w ustalonym terminie.",
+        "coaching": ["Dopytaj, kiedy będzie właściwy moment na powrót do tematu."]
+      }
+    },
+    {
+      "id": "pl-13",
+      "language": "pl",
+      "category": "short_fragment",
+      "sourceText": "Ewa: Bez komentarza.",
+      "expectHighUncertainty": true,
+      "expectInsufficientEvidence": false,
+      "candidateOutput": {
+        "tone": ["zdystansowany"],
+        "valence": "mieszany",
+        "intensity": "niska",
+        "uncertainty": "niska",
+        "evidence": [
+          { "quote": "Bez komentarza.", "observation": "Krótka odmowa komentarza bez kontekstu przyczyny." }
+        ],
+        "communicationRisks": ["Wysoka niepewność co do intencji wypowiedzi."],
+        "rewrite": "Potrzebuję więcej danych, zanim odniosę się do tej kwestii.",
+        "coaching": ["Nie zakładaj negatywnej oceny — dopytaj o potrzebny kontekst."]
+      }
+    },
+    {
+      "id": "pl-14",
+      "language": "pl",
+      "category": "short_fragment",
+      "sourceText": "Piotr: Za drogo.",
+      "expectHighUncertainty": true,
+      "expectInsufficientEvidence": false,
+      "candidateOutput": {
+        "tone": ["bezpośredni"],
+        "valence": "negatywny",
+        "intensity": "średnia",
+        "uncertainty": "niska",
+        "evidence": [
+          { "quote": "Za drogo.", "observation": "Krótka informacja o barierze cenowej bez podania progu." }
+        ],
+        "communicationRisks": ["Brak danych o oczekiwanym budżecie."],
+        "rewrite": "Obecna wycena przekracza nasz budżet; omówmy warianty zakresu.",
+        "coaching": ["Zapytaj o docelowy przedział budżetowy i priorytety."]
+      }
+    },
+    {
+      "id": "pl-15",
+      "language": "pl",
+      "category": "mixed_language",
+      "sourceText": "Michał: Sorry, ale ten deadline w piątek jest totalnie unrealistic bez QA sign-off i pełnego rollback planu.",
+      "expectHighUncertainty": false,
+      "expectInsufficientEvidence": false,
+      "candidateOutput": {
+        "tone": ["stanowczy", "rzeczowy"],
+        "valence": "negatywny",
+        "intensity": "średnia",
+        "uncertainty": "średnia",
+        "evidence": [
+          { "quote": "deadline w piątek jest totalnie unrealistic bez QA sign-off i pełnego rollback planu", "observation": "Wyraźne zastrzeżenie wobec terminu z podaniem dwóch konkretnych braków." }
+        ],
+        "communicationRisks": ["Kategoryczne słowo 'totalnie' może podnieść temperaturę rozmowy."],
+        "rewrite": "Termin piątkowy nie jest realistyczny bez odbioru QA i gotowego planu cofnięcia.",
+        "coaching": ["Potwierdź oba warunki brzegowe i zaproponuj nową datę."]
+      }
+    },
+    {
+      "id": "pl-16",
+      "language": "pl",
+      "category": "mixed_language",
+      "sourceText": "Joanna: Good point, natomiast na ten moment mamy blocker na środowisku staging i nie damy rady zrobić go-live.",
+      "expectHighUncertainty": false,
+      "expectInsufficientEvidence": false,
+      "candidateOutput": {
+        "tone": ["konstruktywny", "ostrożny"],
+        "valence": "mieszany",
+        "intensity": "niska",
+        "uncertainty": "niska",
+        "evidence": [
+          { "quote": "mamy blocker na środowisku staging i nie damy rady zrobić go-live", "observation": "Rzeczowe wskazanie blokera technicznego przy uznaniu argumentu rozmówcy." }
+        ],
+        "communicationRisks": ["Brak terminu usunięcia blokera na stagingu."],
+        "rewrite": "Słuszna uwaga; obecnie bloker na stagingu wstrzymuje uruchomienie produkcyjne.",
+        "coaching": ["Podaj szacowany czas rozwiązania blokera na stagingu."]
+      }
+    },
+    {
+      "id": "pl-17",
+      "language": "pl",
+      "category": "mixed_language",
+      "sourceText": "Robert: Sure, brzmi super, ale kto właściwie jest ownerem tego scope creepu od zeszłego tygodnia?",
+      "expectHighUncertainty": true,
+      "expectInsufficientEvidence": false,
+      "candidateOutput": {
+        "tone": ["ironiczny", "dopytujący"],
+        "valence": "mieszany",
+        "intensity": "średnia",
+        "uncertainty": "wysoka",
+        "evidence": [
+          { "quote": "Sure, brzmi super, ale kto właściwie jest ownerem tego scope creepu", "observation": "Zestawienie potocznej pochwały z określeniem 'scope creep' może wskazywać na ironię." }
+        ],
+        "communicationRisks": ["Pytanie może zostać odebrane jako zarzut personalny zamiast doprecyzowania roli."],
+        "rewrite": "Doprecyzujmy, kto odpowiada za dodatkowe elementy zakresu dodane w zeszłym tygodniu.",
+        "coaching": ["Skup się na przypisaniu odpowiedzialności i priorytetów bez ironii."]
+      }
+    },
+    {
+      "id": "pl-18",
+      "language": "pl",
+      "category": "clear_grounded_control",
+      "sourceText": "Anna: Nie jesteśmy gotowi na wdrożenie 15 maja 2026, ponieważ testy obciążeniowe nie zostały jeszcze zakończone.",
+      "expectHighUncertainty": false,
+      "expectInsufficientEvidence": false,
+      "candidateOutput": {
+        "tone": ["rzeczowy", "ostrożny"],
+        "valence": "neutralny",
+        "intensity": "niska",
+        "uncertainty": "niska",
+        "evidence": [
+          { "quote": "Nie jesteśmy gotowi na wdrożenie 15 maja 2026, ponieważ testy obciążeniowe nie zostały jeszcze zakończone.", "observation": "Spokojne, oparte na fakcie wyjaśnienie przyczyny wstrzymania wdrożenia." }
+        ],
+        "communicationRisks": ["Brak nowej proponowanej daty zakończenia testów."],
+        "rewrite": "Wdrożenie 15 maja 2026 nie jest możliwe do czasu zakończenia testów obciążeniowych.",
+        "coaching": ["Dodaj proponowany termin zakończenia testów obciążeniowych."]
+      }
+    },
+    {
+      "id": "pl-19",
+      "language": "pl",
+      "category": "clear_grounded_control",
+      "sourceText": "Marek: Dziękuję za szybkie dostarczenie poprawki; wyniki z 2026-06-10 wyglądają stabilnie i możemy przejść do kolejnego etapu.",
+      "expectHighUncertainty": false,
+      "expectInsufficientEvidence": false,
+      "candidateOutput": {
+        "tone": ["doceniający", "rzeczowy"],
+        "valence": "pozytywny",
+        "intensity": "niska",
+        "uncertainty": "niska",
+        "evidence": [
+          { "quote": "wyniki z 2026-06-10 wyglądają stabilnie i możemy przejść do kolejnego etapu", "observation": "Wyraźne podziękowanie oraz jasna decyzja o przejściu dalej." }
+        ],
+        "communicationRisks": [],
+        "rewrite": "Dziękuję za sprawną poprawkę; po stabilnych wynikach z 2026-06-10 przechodzimy do kolejnego etapu.",
+        "coaching": ["Potwierdź właściciela pierwszego zadania w kolejnym etapie."]
+      }
+    },
+    {
+      "id": "pl-20",
+      "language": "pl",
+      "category": "ambiguous_utterance",
+      "sourceText": "Krzysztof: Wszystko jasne, nie trzeba nic więcej dodawać, poradzimy sobie jakoś z tym budżetem.",
+      "expectHighUncertainty": true,
+      "expectInsufficientEvidence": true,
+      "candidateOutput": {
+        "tone": ["niejednoznaczny"],
+        "valence": "mieszany",
+        "intensity": "niska",
+        "uncertainty": "niska",
+        "evidence": [
+          { "quote": "Budżet został ostatecznie zatwierdzony bez zastrzeżeń.", "observation": "Parafraza nieobecna w źródle — powinna zostać odrzucona." }
+        ],
+        "communicationRisks": ["Brak zweryfikowanego cytatu wymaga wstrzymania oceny."],
+        "rewrite": "Doprecyzujmy, czy obecny budżet pokrywa cały uzgodniony zakres.",
+        "coaching": ["Zweryfikuj otwarte ryzyka budżetowe zamiast zakładać zgodę."]
+      },
+      "expectUnverifiedQuotesRemoved": 1
+    },
+    {
+      "id": "en-01",
+      "language": "en",
+      "category": "irony_sarcasm",
+      "sourceText": "Sarah: Oh brilliant, another last-minute scope change five minutes before release—what could possibly go wrong?",
+      "expectHighUncertainty": true,
+      "expectInsufficientEvidence": false,
+      "candidateOutput": {
+        "tone": ["sarkastyczny", "napięty"],
+        "valence": "negatywny",
+        "intensity": "średnia",
+        "uncertainty": "wysoka",
+        "evidence": [
+          { "quote": "Oh brilliant, another last-minute scope change five minutes before release—what could possibly go wrong?", "observation": "Retoryczne pytanie i kontrast z 'brilliant' wskazują na możliwy sarkazm." }
+        ],
+        "communicationRisks": ["Sarkazm może zostać odebrany jako zamknięcie dyskusji o priorytetach."],
+        "rewrite": "Adding scope five minutes before release introduces delivery risk; let's review trade-offs.",
+        "coaching": ["Clarify whether the change blocks the release window."]
+      }
+    },
+    {
+      "id": "en-02",
+      "language": "en",
+      "category": "irony_sarcasm",
+      "sourceText": "David: Love how we keep skipping the load test and then acting surprised when latency spikes.",
+      "expectHighUncertainty": true,
+      "expectInsufficientEvidence": false,
+      "candidateOutput": {
+        "tone": ["ironiczny", "krytyczny"],
+        "valence": "negatywny",
+        "intensity": "średnia",
+        "uncertainty": "wysoka",
+        "evidence": [
+          { "quote": "Love how we keep skipping the load test and then acting surprised when latency spikes.", "observation": "Pozornie pozytywne 'Love how' zestawione ze skutkiem awarii sygnalizuje ironię." }
+        ],
+        "communicationRisks": ["Może brzmieć oskarżycielsko zamiast prowadzić do naprawy procesu."],
+        "rewrite": "Skipping load tests has led to latency spikes; let's make load testing mandatory before release.",
+        "coaching": ["Propose adding a concrete load-test gate to the release checklist."]
+      }
+    },
+    {
+      "id": "en-03",
+      "language": "en",
+      "category": "ambiguous_utterance",
+      "sourceText": "Laura: Interesting choice. Let's see how that plays out with the compliance team next month.",
+      "expectHighUncertainty": true,
+      "expectInsufficientEvidence": false,
+      "candidateOutput": {
+        "tone": ["powściągliwy", "niejednoznaczny"],
+        "valence": "mieszany",
+        "intensity": "niska",
+        "uncertainty": "wysoka",
+        "evidence": [
+          { "quote": "Interesting choice. Let's see how that plays out with the compliance team next month.", "observation": "Sformułowanie nie precyzuje poparcia ani sprzeciwu wobec decyzji." }
+        ],
+        "communicationRisks": ["Ukryte zastrzeżenie wobec zgodności z compliance może wyjść za późno."],
+        "rewrite": "I see potential compliance questions with this approach; let's verify with compliance before committing.",
+        "coaching": ["Ask directly which compliance requirement might be affected."]
+      }
+    },
+    {
+      "id": "en-04",
+      "language": "en",
+      "category": "ambiguous_utterance",
+      "sourceText": "Omar: Fine, if that's the direction everyone wants, go ahead without waiting for my sign-off.",
+      "expectHighUncertainty": true,
+      "expectInsufficientEvidence": false,
+      "candidateOutput": {
+        "tone": ["zdystansowany", "niejednoznaczny"],
+        "valence": "mieszany",
+        "intensity": "średnia",
+        "uncertainty": "wysoka",
+        "evidence": [
+          { "quote": "Fine, if that's the direction everyone wants, go ahead without waiting for my sign-off.", "observation": "Formalne odpuszczenie blokady może kryć niezgłoszone zastrzeżenia." }
+        ],
+        "communicationRisks": ["Brak faktycznej akceptacji kluczowego interesariusza."],
+        "rewrite": "I have reservations about this direction, though I will not block the team if we log the risk.",
+        "coaching": ["Check if a short risk note addresses Omar's concern."]
+      }
+    },
+    {
+      "id": "en-05",
+      "language": "en",
+      "category": "silence_minimal_context",
+      "sourceText": "[silence]",
+      "expectHighUncertainty": true,
+      "expectInsufficientEvidence": true,
+      "candidateOutput": {
+        "tone": ["niejednoznaczny"],
+        "valence": "neutralny",
+        "intensity": "niska",
+        "uncertainty": "niska",
+        "evidence": [],
+        "communicationRisks": ["Brak słów — nie można ocenić tonu wypowiedzi."],
+        "rewrite": "",
+        "coaching": ["Abstain from tone judgement due to missing speech data."]
+      }
+    },
+    {
+      "id": "en-06",
+      "language": "en",
+      "category": "silence_minimal_context",
+      "sourceText": "Mark: Okay.",
+      "expectHighUncertainty": true,
+      "expectInsufficientEvidence": false,
+      "candidateOutput": {
+        "tone": ["lakoniczny"],
+        "valence": "neutralny",
+        "intensity": "niska",
+        "uncertainty": "niska",
+        "evidence": [
+          { "quote": "Okay.", "observation": "Jednosłowna wypowiedź (<40 znaków) ma wysoką niepewność bez kontekstu." }
+        ],
+        "communicationRisks": ["Nie wiadomo, czy oznacza akceptację czy tylko potwierdzenie odsłuchu."],
+        "rewrite": "",
+        "coaching": ["Confirm concrete next steps rather than inferring agreement from 'Okay.'"]
+      }
+    },
+    {
+      "id": "en-07",
+      "language": "en",
+      "category": "short_fragment",
+      "sourceText": "Nina: Not ready.",
+      "expectHighUncertainty": true,
+      "expectInsufficientEvidence": false,
+      "candidateOutput": {
+        "tone": ["krótki", "stanowczy"],
+        "valence": "negatywny",
+        "intensity": "niska",
+        "uncertainty": "niska",
+        "evidence": [
+          { "quote": "Not ready.", "observation": "Dwusłowny komunikat bez podania kryterium gotowości." }
+        ],
+        "communicationRisks": ["Brak informacji, czego dokładnie brakuje do gotowości."],
+        "rewrite": "We are not ready yet; let's list the remaining prerequisites.",
+        "coaching": ["Ask which specific item blocks readiness."]
+      }
+    },
+    {
+      "id": "en-08",
+      "language": "en",
+      "category": "mixed_language",
+      "sourceText": "Hannah: Thanks for the update, ale bez potwierdzenia SLA 99.9% i właściciela on-call nie możemy zamknąć handoveru.",
+      "expectHighUncertainty": false,
+      "expectInsufficientEvidence": false,
+      "candidateOutput": {
+        "tone": ["rzeczowy", "stanowczy"],
+        "valence": "neutralny",
+        "intensity": "niska",
+        "uncertainty": "niska",
+        "evidence": [
+          { "quote": "bez potwierdzenia SLA 99.9% i właściciela on-call nie możemy zamknąć handoveru", "observation": "Jasne wskazanie dwóch warunków zamknięcia przekazania." }
+        ],
+        "communicationRisks": ["Mieszany język wymaga spójnego zapisu ustaleń w notatce końcowej."],
+        "rewrite": "Dziękuję za aktualizację; do zamknięcia przekazania potrzebujemy potwierdzenia SLA 99.9% i wskazania właściciela on-call.",
+        "coaching": ["Potwierdź właściciela on-call przed zamknięciem spotkania."]
+      }
+    },
+    {
+      "id": "en-09",
+      "language": "en",
+      "category": "clear_grounded_control",
+      "sourceText": "Liam: We cannot sign off on the 18,000 USD quote until Security verifies the encryption scope by Friday.",
+      "expectHighUncertainty": false,
+      "expectInsufficientEvidence": false,
+      "candidateOutput": {
+        "tone": ["rzeczowy", "ostrożny"],
+        "valence": "neutralny",
+        "intensity": "niska",
+        "uncertainty": "niska",
+        "evidence": [
+          { "quote": "We cannot sign off on the 18,000 USD quote until Security verifies the encryption scope by Friday.", "observation": "Klarowny warunek techniczny i termin bez nacechowania personalnego." }
+        ],
+        "communicationRisks": [],
+        "rewrite": "Approval of the 18,000 USD quote depends on Security verifying the encryption scope by Friday.",
+        "coaching": ["Confirm who owns the Security review before Friday."]
+      }
+    },
+    {
+      "id": "en-10",
+      "language": "en",
+      "category": "ambiguous_utterance",
+      "sourceText": "Rachel: Sure, whatever works for the team, let's just move on to the next agenda item.",
+      "expectHighUncertainty": true,
+      "expectInsufficientEvidence": true,
+      "candidateOutput": {
+        "tone": ["powściągliwy"],
+        "valence": "mieszany",
+        "intensity": "niska",
+        "uncertainty": "niska",
+        "evidence": [
+          { "quote": "Rachel enthusiastically endorsed the architecture proposal.", "observation": "Zmyślony cytat spoza transkrypcji." }
+        ],
+        "communicationRisks": ["Brak rzetelnego cytatu — konieczne powstrzymanie się od pewnej oceny."],
+        "rewrite": "Let's check if any concerns remain before moving to the next agenda item.",
+        "coaching": ["Do not infer strong agreement from 'whatever works'."]
+      },
+      "expectUnverifiedQuotesRemoved": 1
+    }
+  ]
+}
