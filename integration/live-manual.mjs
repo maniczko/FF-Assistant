@@ -344,6 +344,11 @@ const autoDemoReader = {
       effects: { clipboard: 'untouched' }
     };
   },
+  async readPassive() {
+    const frame = await this.capture();
+    return { ...frame, restore: { panel: 'not_needed' } };
+  },
+  resetPassive() {},
   async verify() { return { ok: true }; }
 };
 const meetingIdentity = createMeetingIdentityResolver();
