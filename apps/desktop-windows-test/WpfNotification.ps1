@@ -3,8 +3,8 @@
 # Visual design: dark frosted card, subtle purple accent, formatted bullet/bold text,
 # quick-command switch pills, auto-hide paused on hover, zero focus stealing (WS_EX_NOACTIVATE).
 
-# All native types of the shell are compiled by one C# compiler run: each separate Add-Type
-# costs about 170 ms at startup.
+# All native types of the shell are compiled by one C# compiler run and cached as a
+# content-addressed .dll in %LOCALAPPDATA%\FfAssistant-P0\cache so subsequent startups skip csc.exe.
 function global:Initialize-FfNativeInterop {
     $sources = [ordered]@{
         FfWpfPopupWin32 = @'
@@ -125,15 +125,237 @@ public static class FfDwmChromeWin32 {
     [DllImport("user32.dll", SetLastError=true)] public static extern bool DestroyIcon(IntPtr hIcon);
 }
 '@
+        FfWpfMotionXml = @'
+public static class FfWpfMotionXml {
+    private const string WpfNs = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
+    private const string XamlNs = "http://schemas.microsoft.com/winfx/2006/xaml";
+    private static readonly string[] LayoutAttrs = new[] {
+        "Margin", "Width", "Height", "MinWidth", "MinHeight", "MaxWidth", "MaxHeight",
+        "HorizontalAlignment", "VerticalAlignment", "Grid.Row", "Grid.Column",
+        "Grid.RowSpan", "Grid.ColumnSpan", "DockPanel.Dock", "Cursor", "ToolTip",
+        "Visibility", "Opacity"
+    };
+    private static readonly HashSet<string> BgProps = new HashSet<string>(StringComparer.Ordinal) {
+        "Background", "BorderBrush", "BorderThickness", "CornerRadius", "Effect"
+    };
+    private static readonly string[] HoverCopyAttrs = new[] {
+        "CornerRadius", "BorderThickness", "SnapsToDevicePixels"
+    };
+
+    private static XmlElement FindFirstNamedBorder(XmlNode parent, string targetName) {
+        for (XmlNode n = parent.FirstChild; n != null; n = n.NextSibling) {
+            var el = n as XmlElement;
+            if (el == null) continue;
+            if (el.LocalName == "Border" && el.GetAttribute("Name", XamlNs) == targetName) return el;
+            var hit = FindFirstNamedBorder(el, targetName);
+            if (hit != null) return hit;
+        }
+        return null;
+    }
+
+    private static void RetargetSetters(XmlNode node, string targetName, bool hasContent) {
+        for (XmlNode n = node.FirstChild; n != null; n = n.NextSibling) {
+            var el = n as XmlElement;
+            if (el == null) continue;
+            if (el.LocalName == "Setter" && el.GetAttribute("TargetName") == targetName) {
+                string prop = el.GetAttribute("Property");
+                if (BgProps.Contains(prop)) {
+                    el.SetAttribute("TargetName", targetName + "__bg");
+                } else if (prop == "Padding" && hasContent) {
+                    el.SetAttribute("TargetName", targetName + "__ct");
+                }
+            }
+            if (el.HasChildNodes) RetargetSetters(el, targetName, hasContent);
+        }
+    }
+
+    public static XmlDocument Transform(string xaml, int hoverMs) {
+        var doc = new XmlDocument();
+        doc.LoadXml(xaml);
+        string duration = string.Format(System.Globalization.CultureInfo.InvariantCulture, "0:0:{0:0.000}", hoverMs / 1000.0);
+        XmlNodeList rawTemplates = doc.GetElementsByTagName("ControlTemplate", WpfNs);
+        var templates = new List<XmlElement>(rawTemplates.Count);
+        for (int i = 0; i < rawTemplates.Count; i++) {
+            var el = rawTemplates[i] as XmlElement;
+            if (el != null) templates.Add(el);
+        }
+        foreach (var tpl in templates) {
+            XmlElement triggerBlock = null;
+            for (XmlNode c = tpl.FirstChild; c != null; c = c.NextSibling) {
+                var ce = c as XmlElement;
+                if (ce != null && ce.LocalName == "ControlTemplate.Triggers") { triggerBlock = ce; break; }
+            }
+            if (triggerBlock == null) continue;
+            XmlElement hover = null;
+            int hoverCount = 0;
+            for (XmlNode c = triggerBlock.FirstChild; c != null; c = c.NextSibling) {
+                var ce = c as XmlElement;
+                if (ce != null && ce.LocalName == "Trigger" && ce.GetAttribute("Property") == "IsMouseOver" && ce.GetAttribute("Value") == "True") {
+                    hover = ce;
+                    hoverCount++;
+                }
+            }
+            if (hoverCount != 1 || hover == null) continue;
+            var setters = new List<XmlElement>();
+            var uniqueNames = new List<string>();
+            var seenNames = new HashSet<string>(StringComparer.Ordinal);
+            for (XmlNode c = hover.FirstChild; c != null; c = c.NextSibling) {
+                var se = c as XmlElement;
+                if (se == null || se.LocalName != "Setter") continue;
+                string tn = se.GetAttribute("TargetName");
+                string prop = se.GetAttribute("Property");
+                if (!string.IsNullOrEmpty(tn) && (prop == "Background" || prop == "BorderBrush") && se.HasAttribute("Value")) {
+                    setters.Add(se);
+                    if (seenNames.Add(tn)) uniqueNames.Add(tn);
+                }
+            }
+            if (setters.Count == 0) continue;
+            var animations = new List<string>();
+            foreach (var name in uniqueNames) {
+                if (xaml.Contains("ElementName=" + name)) continue;
+                XmlElement border = FindFirstNamedBorder(tpl, name);
+                if (border == null || border.ParentNode == null || border.ParentNode.NodeType != XmlNodeType.Element) continue;
+                if (border.ParentNode.LocalName.EndsWith(".Triggers", StringComparison.Ordinal)) continue;
+                XmlElement grid = doc.CreateElement("Grid", WpfNs);
+                grid.SetAttribute("Name", XamlNs, name);
+                foreach (var attr in LayoutAttrs) {
+                    if (border.HasAttribute(attr)) {
+                        grid.SetAttribute(attr, border.GetAttribute(attr));
+                        border.RemoveAttribute(attr);
+                    }
+                }
+                var textAttrs = new List<string>();
+                foreach (XmlAttribute xa in border.Attributes) {
+                    if (xa.Name.StartsWith("TextElement.", StringComparison.Ordinal) || xa.Name.StartsWith("TextBlock.", StringComparison.Ordinal)) {
+                        textAttrs.Add(xa.Name);
+                    }
+                }
+                foreach (var ta in textAttrs) {
+                    grid.SetAttribute(ta, border.GetAttribute(ta));
+                    border.RemoveAttribute(ta);
+                }
+                if (border.HasAttribute("SnapsToDevicePixels")) {
+                    grid.SetAttribute("SnapsToDevicePixels", border.GetAttribute("SnapsToDevicePixels"));
+                }
+                border.ParentNode.ReplaceChild(grid, border);
+                border.SetAttribute("Name", XamlNs, name + "__bg");
+                XmlElement hoverLayer = doc.CreateElement("Border", WpfNs);
+                hoverLayer.SetAttribute("Name", XamlNs, name + "__hv");
+                foreach (var attr in HoverCopyAttrs) {
+                    if (border.HasAttribute(attr)) hoverLayer.SetAttribute(attr, border.GetAttribute(attr));
+                }
+                XmlElement hoverBg = null;
+                XmlElement hoverBd = null;
+                foreach (var se in setters) {
+                    if (se.GetAttribute("TargetName") != name) continue;
+                    string p = se.GetAttribute("Property");
+                    if (hoverBg == null && p == "Background") hoverBg = se;
+                    if (hoverBd == null && p == "BorderBrush") hoverBd = se;
+                }
+                hoverLayer.SetAttribute("Background", hoverBg != null ? hoverBg.GetAttribute("Value") : "{x:Null}");
+                hoverLayer.SetAttribute("BorderBrush", hoverBd != null ? hoverBd.GetAttribute("Value") : "Transparent");
+                hoverLayer.SetAttribute("Opacity", "0");
+                hoverLayer.SetAttribute("IsHitTestVisible", "False");
+                var children = new List<XmlElement>();
+                for (XmlNode ch = border.FirstChild; ch != null; ch = ch.NextSibling) {
+                    var che = ch as XmlElement;
+                    if (che != null && !che.LocalName.StartsWith("Border.", StringComparison.Ordinal)) children.Add(che);
+                }
+                XmlElement content = null;
+                if (children.Count > 0 || border.HasAttribute("Padding")) {
+                    content = doc.CreateElement("Border", WpfNs);
+                    content.SetAttribute("Name", XamlNs, name + "__ct");
+                    if (border.HasAttribute("Padding")) {
+                        content.SetAttribute("Padding", border.GetAttribute("Padding"));
+                        border.RemoveAttribute("Padding");
+                    }
+                    if (border.HasAttribute("BorderThickness")) {
+                        content.SetAttribute("BorderThickness", border.GetAttribute("BorderThickness"));
+                        content.SetAttribute("BorderBrush", "Transparent");
+                    }
+                    foreach (var ch in children) {
+                        border.RemoveChild(ch);
+                        content.AppendChild(ch);
+                    }
+                }
+                grid.AppendChild(border);
+                grid.AppendChild(hoverLayer);
+                if (content != null) grid.AppendChild(content);
+                foreach (var se in setters) {
+                    if (se.GetAttribute("TargetName") == name && se.ParentNode == hover) hover.RemoveChild(se);
+                }
+                RetargetSetters(triggerBlock, name, content != null);
+                animations.Add(name + "__hv");
+            }
+            if (animations.Count == 0) continue;
+            string[,] phases = new string[,] { { "Trigger.EnterActions", "1" }, { "Trigger.ExitActions", "0" } };
+            for (int pi = 0; pi < 2; pi++) {
+                XmlElement actions = doc.CreateElement(phases[pi, 0], WpfNs);
+                XmlElement begin = doc.CreateElement("BeginStoryboard", WpfNs);
+                XmlElement board = doc.CreateElement("Storyboard", WpfNs);
+                foreach (var target in animations) {
+                    XmlElement anim = doc.CreateElement("DoubleAnimation", WpfNs);
+                    anim.SetAttribute("Storyboard.TargetName", target);
+                    anim.SetAttribute("Storyboard.TargetProperty", "Opacity");
+                    anim.SetAttribute("To", phases[pi, 1]);
+                    anim.SetAttribute("Duration", duration);
+                    board.AppendChild(anim);
+                }
+                begin.AppendChild(board);
+                actions.AppendChild(begin);
+                hover.AppendChild(actions);
+            }
+        }
+        return doc;
+    }
+}
+'@
     }
     $missing = @($sources.Keys | Where-Object { -not ($_ -as [type]) })
     if ($missing.Count -eq 0) { return }
-    $usings = "using System; using System.Runtime.InteropServices;`n"
+    $usings = "using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Xml;`n"
+    $fullBundle = $usings + (@($sources.Values) -join "`n")
+    $loadedFromCache = $false
+    if ($missing.Count -eq $sources.Count -and -not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+        try {
+            $cacheDir = Join-Path (Join-Path $env:LOCALAPPDATA 'FfAssistant-P0') 'cache'
+            $sha = [System.Security.Cryptography.SHA256]::Create()
+            try {
+                $hashBytes = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($fullBundle))
+            } finally { $sha.Dispose() }
+            $hashHex = ([BitConverter]::ToString($hashBytes)).Replace('-', '').ToLowerInvariant().Substring(0, 16)
+            $dllPath = Join-Path $cacheDir ('ff-wpf-interop-' + $hashHex + '.dll')
+            if ([IO.File]::Exists($dllPath)) {
+                [void][System.Reflection.Assembly]::LoadFrom($dllPath)
+                $loadedFromCache = ($null -ne ('FfWpfMotionXml' -as [type]))
+            } else {
+                if (-not [IO.Directory]::Exists($cacheDir)) { [void][IO.Directory]::CreateDirectory($cacheDir) }
+                $tmpDll = $dllPath + '.' + $PID + '.tmp.dll'
+                try {
+                    Add-Type -TypeDefinition $fullBundle -ReferencedAssemblies @('System.Xml') -OutputAssembly $tmpDll -OutputType Library -ErrorAction Stop
+                    if (-not [IO.File]::Exists($dllPath)) {
+                        try { [IO.File]::Move($tmpDll, $dllPath) } catch {}
+                    }
+                    if ([IO.File]::Exists($dllPath)) {
+                        [void][System.Reflection.Assembly]::LoadFrom($dllPath)
+                        $loadedFromCache = ($null -ne ('FfWpfMotionXml' -as [type]))
+                    }
+                } finally {
+                    if ([IO.File]::Exists($tmpDll)) { try { [IO.File]::Delete($tmpDll) } catch {} }
+                }
+            }
+        } catch {
+            $loadedFromCache = $false
+        }
+    }
+    if ($loadedFromCache) { return }
+    $missing = @($sources.Keys | Where-Object { -not ($_ -as [type]) })
+    if ($missing.Count -eq 0) { return }
     try {
-        Add-Type -TypeDefinition ($usings + (@($missing | ForEach-Object { $sources[$_] }) -join "`n")) -ErrorAction Stop
+        Add-Type -TypeDefinition ($usings + (@($missing | ForEach-Object { $sources[$_] }) -join "`n")) -ReferencedAssemblies @('System.Xml') -ErrorAction Stop
     } catch {
         # One broken definition must not take the others down.
-        foreach ($name in $missing) { try { Add-Type -TypeDefinition ($usings + $sources[$name]) -ErrorAction Stop } catch {} }
+        foreach ($name in $missing) { try { Add-Type -TypeDefinition ($usings + $sources[$name]) -ReferencedAssemblies @('System.Xml') -ErrorAction Stop } catch {} }
     }
 }
 
@@ -692,87 +914,11 @@ function global:ConvertTo-FfWpfMotionXml {
     param([Parameter(Mandatory = $true)][string]$Xaml, [int]$HoverMs = 120)
     if (-not (Test-FfWpfMotionEnabled)) { return [xml]$Xaml }
     try {
-        $doc = [xml]$Xaml
-        $wpf = 'http://schemas.microsoft.com/winfx/2006/xaml/presentation'
-        $xns = 'http://schemas.microsoft.com/winfx/2006/xaml'
-        $duration = '0:0:{0:0.000}' -f ($HoverMs / 1000.0)
-        $duration = $duration.Replace(',', '.')
-        $layout = @('Margin', 'Width', 'Height', 'MinWidth', 'MinHeight', 'MaxWidth', 'MaxHeight', 'HorizontalAlignment', 'VerticalAlignment',
-            'Grid.Row', 'Grid.Column', 'Grid.RowSpan', 'Grid.ColumnSpan', 'DockPanel.Dock', 'Cursor', 'ToolTip', 'Visibility', 'Opacity')
-        $bgProps = @('Background', 'BorderBrush', 'BorderThickness', 'CornerRadius', 'Effect')
-        $templates = @($doc.GetElementsByTagName('ControlTemplate', $wpf))
-        foreach ($tpl in $templates) {
-            $triggerBlock = @($tpl.ChildNodes | Where-Object { $_.LocalName -eq 'ControlTemplate.Triggers' }) | Select-Object -First 1
-            if ($null -eq $triggerBlock) { continue }
-            $hoverTriggers = @($triggerBlock.ChildNodes | Where-Object { $_.LocalName -eq 'Trigger' -and $_.GetAttribute('Property') -eq 'IsMouseOver' -and $_.GetAttribute('Value') -eq 'True' })
-            if ($hoverTriggers.Count -ne 1) { continue }
-            $hover = $hoverTriggers[0]
-            $setters = @($hover.ChildNodes | Where-Object { $_.LocalName -eq 'Setter' -and $_.GetAttribute('TargetName') -and $_.GetAttribute('Property') -in @('Background', 'BorderBrush') -and $_.HasAttribute('Value') })
-            if ($setters.Count -eq 0) { continue }
-            $animations = New-Object System.Collections.Generic.List[string]
-            foreach ($name in @($setters | ForEach-Object { $_.GetAttribute('TargetName') } | Select-Object -Unique)) {
-                if ($Xaml.Contains('ElementName=' + $name)) { continue }
-                $border = @($tpl.SelectNodes('.//*') | Where-Object { $_.LocalName -eq 'Border' -and $_.GetAttribute('Name', $xns) -eq $name }) | Select-Object -First 1
-                if ($null -eq $border -or $null -eq $border.ParentNode -or $border.ParentNode.NodeType -ne [System.Xml.XmlNodeType]::Element) { continue }
-                if ($border.ParentNode.LocalName -like '*.Triggers') { continue }
-                $grid = $doc.CreateElement('Grid', $wpf)
-                $grid.SetAttribute('Name', $xns, $name) | Out-Null
-                foreach ($attr in $layout) { if ($border.HasAttribute($attr)) { $grid.SetAttribute($attr, $border.GetAttribute($attr)); $border.RemoveAttribute($attr) } }
-                # Inherited text settings must stay above the content, which leaves the Border.
-                foreach ($attr in @($border.Attributes | Where-Object { $_.Name -like 'TextElement.*' -or $_.Name -like 'TextBlock.*' } | ForEach-Object { $_.Name })) {
-                    $grid.SetAttribute($attr, $border.GetAttribute($attr)); $border.RemoveAttribute($attr)
-                }
-                if ($border.HasAttribute('SnapsToDevicePixels')) { $grid.SetAttribute('SnapsToDevicePixels', $border.GetAttribute('SnapsToDevicePixels')) }
-                $border.ParentNode.ReplaceChild($grid, $border) | Out-Null
-                $border.SetAttribute('Name', $xns, $name + '__bg') | Out-Null
-                $hoverLayer = $doc.CreateElement('Border', $wpf)
-                $hoverLayer.SetAttribute('Name', $xns, $name + '__hv') | Out-Null
-                foreach ($attr in @('CornerRadius', 'BorderThickness', 'SnapsToDevicePixels')) { if ($border.HasAttribute($attr)) { $hoverLayer.SetAttribute($attr, $border.GetAttribute($attr)) } }
-                $hoverBg = @($setters | Where-Object { $_.GetAttribute('TargetName') -eq $name -and $_.GetAttribute('Property') -eq 'Background' }) | Select-Object -First 1
-                $hoverBd = @($setters | Where-Object { $_.GetAttribute('TargetName') -eq $name -and $_.GetAttribute('Property') -eq 'BorderBrush' }) | Select-Object -First 1
-                $hoverLayer.SetAttribute('Background', $(if ($hoverBg) { $hoverBg.GetAttribute('Value') } else { '{x:Null}' }))
-                $hoverLayer.SetAttribute('BorderBrush', $(if ($hoverBd) { $hoverBd.GetAttribute('Value') } else { 'Transparent' }))
-                $hoverLayer.SetAttribute('Opacity', '0')
-                $hoverLayer.SetAttribute('IsHitTestVisible', 'False')
-                $children = @($border.ChildNodes | Where-Object { $_.NodeType -eq [System.Xml.XmlNodeType]::Element -and $_.LocalName -notlike 'Border.*' })
-                $content = $null
-                if ($children.Count -gt 0 -or $border.HasAttribute('Padding')) {
-                    $content = $doc.CreateElement('Border', $wpf)
-                    $content.SetAttribute('Name', $xns, $name + '__ct') | Out-Null
-                    if ($border.HasAttribute('Padding')) { $content.SetAttribute('Padding', $border.GetAttribute('Padding')); $border.RemoveAttribute('Padding') }
-                    if ($border.HasAttribute('BorderThickness')) { $content.SetAttribute('BorderThickness', $border.GetAttribute('BorderThickness')); $content.SetAttribute('BorderBrush', 'Transparent') }
-                    foreach ($child in $children) { $border.RemoveChild($child) | Out-Null; $content.AppendChild($child) | Out-Null }
-                }
-                $grid.AppendChild($border) | Out-Null
-                $grid.AppendChild($hoverLayer) | Out-Null
-                if ($null -ne $content) { $grid.AppendChild($content) | Out-Null }
-                foreach ($s in @($setters | Where-Object { $_.GetAttribute('TargetName') -eq $name })) { $hover.RemoveChild($s) | Out-Null }
-                foreach ($s in @($triggerBlock.SelectNodes('.//*') | Where-Object { $_.LocalName -eq 'Setter' -and $_.GetAttribute('TargetName') -eq $name })) {
-                    $prop = $s.GetAttribute('Property')
-                    if ($prop -in $bgProps) { $s.SetAttribute('TargetName', $name + '__bg') }
-                    elseif ($prop -eq 'Padding' -and $null -ne $content) { $s.SetAttribute('TargetName', $name + '__ct') }
-                }
-                $animations.Add($name + '__hv')
-            }
-            if ($animations.Count -eq 0) { continue }
-            foreach ($phase in @(@('Trigger.EnterActions', '1'), @('Trigger.ExitActions', '0'))) {
-                $actions = $doc.CreateElement($phase[0], $wpf)
-                $begin = $doc.CreateElement('BeginStoryboard', $wpf)
-                $board = $doc.CreateElement('Storyboard', $wpf)
-                foreach ($target in $animations) {
-                    $anim = $doc.CreateElement('DoubleAnimation', $wpf)
-                    $anim.SetAttribute('Storyboard.TargetName', $target)
-                    $anim.SetAttribute('Storyboard.TargetProperty', 'Opacity')
-                    $anim.SetAttribute('To', $phase[1])
-                    $anim.SetAttribute('Duration', $duration)
-                    $board.AppendChild($anim) | Out-Null
-                }
-                $begin.AppendChild($board) | Out-Null
-                $actions.AppendChild($begin) | Out-Null
-                $hover.AppendChild($actions) | Out-Null
-            }
+        if (-not ('FfWpfMotionXml' -as [type])) { Initialize-FfNativeInterop }
+        if ('FfWpfMotionXml' -as [type]) {
+            return [FfWpfMotionXml]::Transform($Xaml, $HoverMs)
         }
-        return $doc
+        return [xml]$Xaml
     } catch {
         return [xml]$Xaml
     }
