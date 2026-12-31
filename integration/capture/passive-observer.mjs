@@ -122,10 +122,12 @@ export function createPassiveObserver({launch,status=()=>{},idle=()=>true,now=Da
     if(polling)return polling;
     if(!idle()||pending){schedule(interval);return}
     const epoch=generation;
-    polling=sample().catch(()=>{if(epoch===generation)stop()}).finally(()=>{
-      if(epoch===generation){polling=null;schedule(misses?3000:delay)}
+    const task=sample().catch(()=>{if(epoch===generation)stop()}).finally(()=>{
+      if(polling===task)polling=null;
+      if(epoch===generation)schedule(misses?3000:delay);
     });
-    return polling;
+    if(epoch===generation)polling=task;
+    return task;
   }
   async function check(signal,take,sourceId){
     const epoch=generation;

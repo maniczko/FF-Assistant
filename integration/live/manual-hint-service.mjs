@@ -280,19 +280,25 @@ export class ManualHintService {
     this.#lastAttemptMs = now;
     this.#requests++;  // Count attempts, including failed HTTP; spending is never silently retried.
     let settled = false;
+    let firstDeltaSeen = false;
+    let streamedChars = 0;
+    let headersReceived = false;
+    let genTimings = null;
     try {
       if (signal?.aborted) { job.cancelled = true; return error('cancelled', jobId); }
       // Acknowledge only an accepted, chargeable request. No transcript is exposed.
       if (onAccepted) onAccepted(Object.freeze({commandId, requestNumber: this.#requests, jobId}));
       if (!sourceStillCurrent()) return error('stale_context', jobId);
       const modelStarted = latency ? performance.now() : null;
-      const genTimings = latency ? {} : null;
+      genTimings = {};
       const syncGenTimings = () => {
+        if (typeof genTimings?.headers_ms === 'number' && Number.isFinite(genTimings.headers_ms) && genTimings.headers_ms >= 0) {
+          headersReceived = true;
+        }
         if (!latency || !genTimings) return;
         if (typeof genTimings.headers_ms === 'number' && Number.isFinite(genTimings.headers_ms)) latency.headers_ms = genTimings.headers_ms;
         if (typeof genTimings.socket_reused === 'boolean') latency.socket_reused = genTimings.socket_reused;
       };
-      let firstDeltaSeen = false;
       const forwardDelta = typeof onDelta === 'function'
         ? ev => {
             if (job.cancelled || this.#closed || signal?.aborted) return;
@@ -303,8 +309,11 @@ export class ManualHintService {
             }
             if (!firstDeltaSeen) {
               firstDeltaSeen = true;
+              headersReceived = true;
               if (latency) latency.ttft_ms = genTimings?.ttft_ms ?? (performance.now() - modelStarted);
             }
+            if (typeof ev?.delta === 'string') streamedChars += ev.delta.length;
+            else if (typeof ev?.text === 'string' && ev.text.length > streamedChars) streamedChars = ev.text.length;
             onDelta({ jobId, commandId, delta: ev?.delta ?? '', text: ev?.text ?? '' });
           }
         : undefined;
@@ -409,6 +418,12 @@ export class ManualHintService {
         })
       } : {}) });
     } catch (cause) {
+      if (Number.isInteger(cause?.streamedChars) && cause.streamedChars > streamedChars) {
+        streamedChars = cause.streamedChars;
+      }
+      if (Number.isInteger(cause?.status) && cause.status >= 200 && cause.status < 300) {
+        headersReceived = true;
+      }
       const code = job.cancelled || this.#closed ? 'cancelled'
         : job.stale ? 'stale_context'
         : toAiErrorCode(cause?.message);
@@ -427,8 +442,22 @@ export class ManualHintService {
       return error(code, jobId);
     } finally {
       signal?.removeEventListener('abort', onExternalAbort);
-      // Network failures (or an unverified response) must not refund reserved cost.
-      if (allowance && !settled) this.#budgetGuard.settle({reservationId:allowance.reservationId});
+      if (allowance && !settled) {
+        const receivedOutput = firstDeltaSeen || streamedChars > 0;
+        const receivedHeaders = headersReceived || (typeof genTimings?.headers_ms === 'number' && Number.isFinite(genTimings.headers_ms) && genTimings.headers_ms >= 0);
+        if (!receivedOutput && !receivedHeaders) {
+          // Pre-first-byte cancel or connection/pre-flight failure: refund 100% of reservation.
+          this.#budgetGuard.settle({ reservationId: allowance.reservationId, refund: true });
+        } else if (receivedOutput) {
+          // Interrupted SSE stream after deltas: settle realistic estimated tokens instead of burning full ceiling.
+          this.#budgetGuard.settle({
+            reservationId: allowance.reservationId,
+            estimatedOutputTokens: Math.max(1, Math.ceil(streamedChars / 3))
+          });
+        } else {
+          this.#budgetGuard.settle({ reservationId: allowance.reservationId });
+        }
+      }
       if (this.#active === job) this.#active = null;
     }
   }

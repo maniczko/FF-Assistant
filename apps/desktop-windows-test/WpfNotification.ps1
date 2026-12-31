@@ -4909,3 +4909,17 @@ function global:Show-FfWpfClipboardActionDialog {
     if (-not (Import-FfWpfDialogsModule)) { throw 'Brak modulu dialogow WPF (scripts\WpfDialogs.ps1).' }
     & 'Show-FfWpfClipboardActionDialog' @PSBoundParameters
 }
+function global:Show-FfWpfDiagnosticsDialog {
+    param(
+        $OwnerForm = $null,
+        $StatsMessage = $null,
+        [string]$LegacySummaryText = '',
+        [string]$UiResourceLine = '',
+        [long]$MaxUiDelayMs = 0,
+        [scriptblock]$OnExportReport = $null,
+        [scriptblock]$OnCopySummary = $null,
+        [switch]$PassThru
+    )
+    if (-not (Import-FfWpfDialogsModule)) { throw 'Brak modulu dialogow WPF (scripts\WpfDialogs.ps1).' }
+    & 'Show-FfWpfDiagnosticsDialog' @PSBoundParameters
+}

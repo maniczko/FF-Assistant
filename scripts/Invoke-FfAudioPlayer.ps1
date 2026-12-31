@@ -122,6 +122,72 @@ namespace FfWasapiRender {
         public uint ProcessId { get; set; }
     }
 
+    public sealed class DuckRestoreGuard {
+        readonly string _deviceId;
+        readonly DuckSnapshotItem[] _items;
+        readonly string _ledgerPath;
+        readonly Func<string, DuckSnapshotItem[], int> _restoreFn;
+        int _restored;
+
+        public DuckRestoreGuard(string deviceId, DuckSnapshotItem[] items, string ledgerPath)
+            : this(deviceId, items, ledgerPath, WasapiStreamPlayer.RestoreDuckedSessions) { }
+
+        public DuckRestoreGuard(string deviceId, DuckSnapshotItem[] items, string ledgerPath, Func<string, DuckSnapshotItem[], int> restoreFn) {
+            _deviceId = deviceId;
+            _items = items;
+            _ledgerPath = ledgerPath;
+            _restoreFn = restoreFn ?? WasapiStreamPlayer.RestoreDuckedSessions;
+        }
+
+        public bool IsRestored { get { return Interlocked.CompareExchange(ref _restored, 0, 0) != 0; } }
+
+        public bool TryRestoreOnce() {
+            if (Interlocked.Exchange(ref _restored, 1) != 0) return false;
+            bool hadItems = _items != null && _items.Length > 0 && !string.IsNullOrEmpty(_deviceId);
+            if (hadItems) {
+                try { _restoreFn(_deviceId, _items); } catch { }
+            }
+            try {
+                if (!string.IsNullOrEmpty(_ledgerPath) && System.IO.File.Exists(_ledgerPath)) {
+                    System.IO.File.Delete(_ledgerPath);
+                }
+            } catch { }
+            return hadItems;
+        }
+
+        public static void VerifySingleRestoreConcurrency(string ledgerPath, int threadCount) {
+            int calls = 0;
+            int trueReturns = 0;
+            var item = new DuckSnapshotItem { InstanceId = "mock-teams-session", OriginalVolume = 0.75f, ProcessId = 4242 };
+            var guard = new DuckRestoreGuard("mock-device", new[] { item }, ledgerPath, (dev, its) => {
+                Interlocked.Increment(ref calls);
+                return its != null ? its.Length : 0;
+            });
+            int n = Math.Max(2, Math.Min(16, threadCount));
+            var gate = new ManualResetEventSlim(false);
+            var threads = new Thread[n];
+            for (int i = 0; i < n; i++) {
+                threads[i] = new Thread(() => {
+                    gate.Wait();
+                    if (guard.TryRestoreOnce()) Interlocked.Increment(ref trueReturns);
+                });
+                threads[i].IsBackground = true;
+                threads[i].Start();
+            }
+            gate.Set();
+            for (int i = 0; i < n; i++) {
+                threads[i].Join(2000);
+            }
+            if (guard.TryRestoreOnce()) Interlocked.Increment(ref trueReturns);
+            if (calls != 1 || trueReturns != 1 || !guard.IsRestored) {
+                throw new InvalidOperationException("DUCK_GUARD_RACE_FAILED: calls=" + calls + ", trueReturns=" + trueReturns + ", restored=" + guard.IsRestored);
+            }
+            if (!string.IsNullOrEmpty(ledgerPath) && System.IO.File.Exists(ledgerPath)) {
+                throw new InvalidOperationException("DUCK_GUARD_LEDGER_NOT_DELETED");
+            }
+        }
+    }
+
     public sealed class WasapiStreamPlayer : IDisposable {
         static readonly Guid IID_IAudioClient = new Guid("1CB9AD4C-DBFA-4c32-B178-C2F568A703B2");
         static readonly Guid IID_IAudioRenderClient = new Guid("F294ACFC-3146-4483-A7BF-ADDCA7C260E2");
@@ -139,12 +205,15 @@ namespace FfWasapiRender {
         uint _bufferFrames;
         volatile bool _stopRequested;
         bool _started;
-        bool _disposed;
+        volatile bool _disposed;
+        int _disposeOnce;
+        readonly object _comLock = new object();
         readonly object _asyncLock = new object();
         readonly Queue<byte[]> _asyncChunks = new Queue<byte[]>();
         bool _asyncEnded;
         bool _asyncRunning;
         Thread _asyncThread;
+        DuckRestoreGuard _duckGuard;
         public static readonly object StdoutSync = new object();
 
         public static void WriteSyncLine(string jsonLine) {
@@ -220,10 +289,12 @@ namespace FfWasapiRender {
         }
 
         public void SetVolume(float volume) {
-            if (_sessionVolume == null) return;
             float clamped = Math.Max(0.0f, Math.Min(1.0f, volume));
-            Guid ctx = Guid.Empty;
-            _sessionVolume.SetMasterVolume(clamped, ref ctx);
+            lock (_comLock) {
+                if (_disposed || _sessionVolume == null) return;
+                Guid ctx = Guid.Empty;
+                _sessionVolume.SetMasterVolume(clamped, ref ctx);
+            }
         }
 
         public void RequestStop() {
@@ -233,21 +304,39 @@ namespace FfWasapiRender {
                 _asyncEnded = true;
                 Monitor.PulseAll(_asyncLock);
             }
-            if (_client != null) {
-                try { _client.Stop(); } catch { }
-                try { _client.Reset(); } catch { }
+            lock (_comLock) {
+                if (!_disposed && _client != null) {
+                    try { _client.Stop(); } catch { }
+                    try { _client.Reset(); } catch { }
+                }
             }
         }
 
+        public void AttachDuckGuard(DuckRestoreGuard guard) {
+            _duckGuard = guard;
+        }
+
+        public bool TryRestoreDuckedSessionsOnce() {
+            var guard = _duckGuard;
+            return guard != null && guard.TryRestoreOnce();
+        }
+
         public void StartAsyncWriter(string requestId, DuckSnapshotItem[] duckedItems, string duckLedgerPath) {
+            DuckRestoreGuard guard = (duckedItems != null && duckedItems.Length > 0)
+                ? new DuckRestoreGuard(DeviceId, duckedItems, duckLedgerPath)
+                : null;
+            StartAsyncWriter(requestId, guard);
+        }
+
+        public void StartAsyncWriter(string requestId, DuckRestoreGuard duckGuard) {
             lock (_asyncLock) {
-                if (_asyncRunning) return;
+                if (_asyncRunning || _disposed) return;
                 _asyncRunning = true;
                 _asyncEnded = false;
+                if (duckGuard != null) _duckGuard = duckGuard;
             }
             var sw = System.Diagnostics.Stopwatch.StartNew();
             bool sentFirstAudible = false;
-            string devId = DeviceId;
             _asyncThread = new Thread(() => {
                 try {
                     while (!_stopRequested && !_disposed) {
@@ -266,7 +355,7 @@ namespace FfWasapiRender {
                         }
                         if (nextChunk != null) {
                             WritePcmBytes(nextChunk);
-                            if (!sentFirstAudible && _started && !_stopRequested) {
+                            if (!sentFirstAudible && _started && !_stopRequested && !_disposed) {
                                 sentFirstAudible = true;
                                 double fa = Math.Round(sw.Elapsed.TotalMilliseconds, 2);
                                 WriteSyncLine("{\"type\":\"first_audible\",\"requestId\":\"" + requestId + "\",\"first_audible_ms\":" + fa.ToString(System.Globalization.CultureInfo.InvariantCulture) + "}");
@@ -275,22 +364,16 @@ namespace FfWasapiRender {
                             Drain();
                             if (!_stopRequested && !_disposed) {
                                 double tot = Math.Round(sw.Elapsed.TotalMilliseconds, 2);
-                                if (duckedItems != null && duckedItems.Length > 0 && !string.IsNullOrEmpty(devId)) {
-                                    try { RestoreDuckedSessions(devId, duckedItems); } catch { }
-                                    try { if (!string.IsNullOrEmpty(duckLedgerPath) && System.IO.File.Exists(duckLedgerPath)) System.IO.File.Delete(duckLedgerPath); } catch { }
-                                }
+                                TryRestoreDuckedSessionsOnce();
                                 WriteSyncLine("{\"type\":\"completed\",\"requestId\":\"" + requestId + "\",\"total_ms\":" + tot.ToString(System.Globalization.CultureInfo.InvariantCulture) + "}");
                             }
                             break;
                         }
                     }
                 } catch (Exception ex) {
-                    if (!_stopRequested) {
+                    if (!_stopRequested && !_disposed) {
                         string code = (DeviceInvalidated || ex.Message == "output_disconnected") ? "output_disconnected" : "audio_unavailable";
-                        if (duckedItems != null && duckedItems.Length > 0 && !string.IsNullOrEmpty(devId)) {
-                            try { RestoreDuckedSessions(devId, duckedItems); } catch { }
-                            try { if (!string.IsNullOrEmpty(duckLedgerPath) && System.IO.File.Exists(duckLedgerPath)) System.IO.File.Delete(duckLedgerPath); } catch { }
-                        }
+                        TryRestoreDuckedSessionsOnce();
                         WriteSyncLine("{\"type\":\"error\",\"requestId\":\"" + requestId + "\",\"code\":\"" + code + "\"}");
                     }
                 } finally {
@@ -321,27 +404,34 @@ namespace FfWasapiRender {
             if (_disposed || _stopRequested || pcmBytes == null || pcmBytes.Length < 2) return;
             int totalFrames = pcmBytes.Length / 2;
             int offsetFrames = 0;
-            while (offsetFrames < totalFrames && !_stopRequested) {
-                uint padding;
-                CheckHr(_client.GetCurrentPadding(out padding));
-                uint avail = _bufferFrames > padding ? _bufferFrames - padding : 0;
-                if (avail == 0) {
-                    if (!_started) {
-                        CheckHr(_client.Start());
-                        _started = true;
+            while (offsetFrames < totalFrames && !_stopRequested && !_disposed) {
+                bool needSleep = false;
+                lock (_comLock) {
+                    if (_disposed || _stopRequested || _client == null || _render == null) return;
+                    uint padding;
+                    CheckHr(_client.GetCurrentPadding(out padding));
+                    uint avail = _bufferFrames > padding ? _bufferFrames - padding : 0;
+                    if (avail == 0) {
+                        if (!_started) {
+                            CheckHr(_client.Start());
+                            _started = true;
+                        }
+                        needSleep = true;
+                    } else {
+                        uint toWrite = (uint)Math.Min((int)avail, totalFrames - offsetFrames);
+                        IntPtr ptr;
+                        CheckHr(_render.GetBuffer(toWrite, out ptr));
+                        Marshal.Copy(pcmBytes, offsetFrames * 2, ptr, (int)(toWrite * 2));
+                        CheckHr(_render.ReleaseBuffer(toWrite, 0));
+                        offsetFrames += (int)toWrite;
+                        if (!_started) {
+                            CheckHr(_client.Start());
+                            _started = true;
+                        }
                     }
-                    Thread.Sleep(5);
-                    continue;
                 }
-                uint toWrite = (uint)Math.Min((int)avail, totalFrames - offsetFrames);
-                IntPtr ptr;
-                CheckHr(_render.GetBuffer(toWrite, out ptr));
-                Marshal.Copy(pcmBytes, offsetFrames * 2, ptr, (int)(toWrite * 2));
-                CheckHr(_render.ReleaseBuffer(toWrite, 0));
-                offsetFrames += (int)toWrite;
-                if (!_started) {
-                    CheckHr(_client.Start());
-                    _started = true;
+                if (needSleep) {
+                    Thread.Sleep(5);
                 }
             }
         }
@@ -349,25 +439,37 @@ namespace FfWasapiRender {
         public void Drain() {
             if (_disposed || _stopRequested || !_started) return;
             int maxWaitLoops = 120; // <= 600 ms safety bound
-            for (int i = 0; i < maxWaitLoops && !_stopRequested; i++) {
+            for (int i = 0; i < maxWaitLoops && !_stopRequested && !_disposed; i++) {
                 uint padding;
-                CheckHr(_client.GetCurrentPadding(out padding));
+                lock (_comLock) {
+                    if (_disposed || _stopRequested || _client == null) return;
+                    CheckHr(_client.GetCurrentPadding(out padding));
+                }
                 if (padding == 0) break;
                 Thread.Sleep(5);
             }
-            if (!_stopRequested) {
-                try { _client.Stop(); } catch { }
+            lock (_comLock) {
+                if (!_disposed && !_stopRequested && _client != null) {
+                    try { _client.Stop(); } catch { }
+                }
             }
         }
 
         public void Dispose() {
-            if (_disposed) return;
-            _disposed = true;
+            if (Interlocked.Exchange(ref _disposeOnce, 1) != 0) return;
             RequestStop();
-            if (_sessionVolume != null) { Marshal.ReleaseComObject(_sessionVolume); _sessionVolume = null; }
-            if (_render != null) { Marshal.ReleaseComObject(_render); _render = null; }
-            if (_client != null) { Marshal.ReleaseComObject(_client); _client = null; }
-            if (_device != null) { Marshal.ReleaseComObject(_device); _device = null; }
+            Thread worker = _asyncThread;
+            if (worker != null && worker != Thread.CurrentThread && worker.IsAlive) {
+                try { worker.Join(500); } catch { }
+            }
+            lock (_comLock) {
+                _disposed = true;
+                if (_sessionVolume != null) { try { Marshal.ReleaseComObject(_sessionVolume); } catch { } _sessionVolume = null; }
+                if (_render != null) { try { Marshal.ReleaseComObject(_render); } catch { } _render = null; }
+                if (_client != null) { try { Marshal.ReleaseComObject(_client); } catch { } _client = null; }
+                if (_device != null) { try { Marshal.ReleaseComObject(_device); } catch { } _device = null; }
+            }
+            TryRestoreDuckedSessionsOnce();
         }
 
         public static DuckSnapshotItem[] DuckOtherSessions(string deviceId, uint selfPid, float factor) {
@@ -542,6 +644,10 @@ if ($RestoreDuckOnly) { return }
 if ($SmokeSelfTest) {
     $chime = New-FfSoftChimePcm24k -DurationMs 80
     if ($chime.Length -lt 1000) { throw 'SILENT_CHIME_TOO_SHORT' }
+    # Verify atomic single-restore ducking guard across concurrent threads (FF-RA-02)
+    $tmpLedger = Join-Path ([IO.Path]::GetTempPath()) ('ff-duck-guard-' + [Guid]::NewGuid().ToString('N') + '.json')
+    [IO.File]::WriteAllText($tmpLedger, '{"deviceId":"mock","items":[]}', [Text.UTF8Encoding]::new($false))
+    [FfWasapiRender.DuckRestoreGuard]::VerifySingleRestoreConcurrency($tmpLedger, 8)
     if (-not [string]::IsNullOrWhiteSpace($DeviceId)) {
         $player = New-Object FfWasapiRender.WasapiStreamPlayer($DeviceId, ([float]0.0))
         try {
@@ -552,12 +658,27 @@ if ($SmokeSelfTest) {
             $stopSw = [Diagnostics.Stopwatch]::StartNew()
             $player.RequestStop()
             $stopSw.Stop()
-            Write-Output ("PASS: WASAPI render self-test on deviceId (firstFrameMs=" + [int]$sw.ElapsedMilliseconds + ", stopMs=" + [int]$stopSw.ElapsedMilliseconds + ")")
         } finally {
             $player.Dispose()
+            $player.Dispose()
         }
+        # FF-RA-02: rapid async writer start/enqueue/stop/dispose race stress check
+        $asyncZeros = New-Object byte[] 4800
+        for ($i = 0; $i -lt 5; $i++) {
+            $ap = New-Object FfWasapiRender.WasapiStreamPlayer($DeviceId, ([float]0.0))
+            try {
+                $ap.StartAsyncWriter(('smoke-' + $i), $null)
+                $ap.EnqueuePcmBytes($asyncZeros)
+                $ap.EnqueuePcmBytes($asyncZeros)
+                Start-Sleep -Milliseconds 10
+                $ap.RequestStop()
+            } finally {
+                $ap.Dispose()
+            }
+        }
+        Write-Output ("PASS: WASAPI render self-test on deviceId (firstFrameMs=" + [int]$sw.ElapsedMilliseconds + ", stopMs=" + [int]$stopSw.ElapsedMilliseconds + ", asyncDisposeCycles=5, duckGuard=1x)")
     } else {
-        Write-Output 'PASS: WASAPI render C# compile and PCM buffer checks passed (no hardware device played).'
+        Write-Output 'PASS: WASAPI render C# compile, atomic duck guard, and PCM buffer checks passed (no hardware device played).'
     }
     return
 }
@@ -565,11 +686,16 @@ if ($SmokeSelfTest) {
 if ($TestTone) {
     if ([string]::IsNullOrWhiteSpace($DeviceId)) { throw 'output_not_selected' }
     $ducked = @()
+    $duckGuard = $null
     $player = New-Object FfWasapiRender.WasapiStreamPlayer($DeviceId, ([float][Math]::Max(0.0, [Math]::Min(1.0, $Volume))))
     try {
         if ($DuckOther) {
             $ducked = [FfWasapiRender.WasapiStreamPlayer]::DuckOtherSessions($DeviceId, [uint32]$PID, ([float]$DuckFactor))
             Save-FfDuckLedger -LedgerPath $DuckRestorePath -TargetDeviceId $DeviceId -Items $ducked
+            if ($ducked.Length -gt 0) {
+                $duckGuard = New-Object FfWasapiRender.DuckRestoreGuard($DeviceId, $ducked, $DuckRestorePath)
+                $player.AttachDuckGuard($duckGuard)
+            }
         }
         $pcm = New-FfSoftChimePcm24k -DurationMs $ToneDurationMs
         $sw = [Diagnostics.Stopwatch]::StartNew()
@@ -579,9 +705,8 @@ if ($TestTone) {
         Write-FfNdjson @{ type = 'test_tone'; ok = $true; deviceId = $DeviceId; first_audible_ms = $firstMs }
     } finally {
         $player.Dispose()
-        if ($ducked.Length -gt 0) {
-            [void][FfWasapiRender.WasapiStreamPlayer]::RestoreDuckedSessions($DeviceId, $ducked)
-            try { if ([IO.File]::Exists($DuckRestorePath)) { [IO.File]::Delete($DuckRestorePath) } } catch {}
+        if ($null -ne $duckGuard) {
+            try { [void]$duckGuard.TryRestoreOnce() } catch {}
         }
     }
     return
@@ -595,6 +720,7 @@ if ($Daemon) {
     $activeDeviceId = ''
     $activeReqId = ''
     $activeDucked = @()
+    $activeDuckGuard = $null
     $firstFrameSent = $false
     $startSw = $null
 
@@ -605,11 +731,11 @@ if ($Daemon) {
             try { $player.Dispose() } catch {}
             $player = $null
         }
-        if ($activeDucked.Length -gt 0 -and $activeDeviceId) {
-            try { [void][FfWasapiRender.WasapiStreamPlayer]::RestoreDuckedSessions($activeDeviceId, $activeDucked) } catch {}
-            $activeDucked = @()
-            try { if ([IO.File]::Exists($DuckRestorePath)) { [IO.File]::Delete($DuckRestorePath) } } catch {}
+        if ($null -ne $activeDuckGuard) {
+            try { [void]$activeDuckGuard.TryRestoreOnce() } catch {}
+            $activeDuckGuard = $null
         }
+        $activeDucked = @()
         if ($EmitStopped -and $activeReqId) {
             Write-FfNdjson @{ type = 'stopped'; requestId = $activeReqId }
         }
@@ -668,10 +794,16 @@ if ($Daemon) {
                 if ($duck) {
                     $activeDucked = [FfWasapiRender.WasapiStreamPlayer]::DuckOtherSessions($devId, [uint32]$PID, $dFactor)
                     Save-FfDuckLedger -LedgerPath $DuckRestorePath -TargetDeviceId $devId -Items $activeDucked
+                    if ($activeDucked.Length -gt 0) {
+                        $activeDuckGuard = New-Object FfWasapiRender.DuckRestoreGuard($devId, $activeDucked, $DuckRestorePath)
+                    } else {
+                        $activeDuckGuard = $null
+                    }
                 } else {
                     $activeDucked = @()
+                    $activeDuckGuard = $null
                 }
-                $player.StartAsyncWriter($reqId, $activeDucked, $DuckRestorePath)
+                $player.StartAsyncWriter($reqId, $activeDuckGuard)
                 Write-FfNdjson @{ type = 'started'; requestId = $reqId; deviceId = $devId }
             } catch {
                 $errCode = if ($_.Exception.Message -eq 'output_disconnected' -or ($_.Exception.InnerException -and $_.Exception.InnerException.Message -eq 'output_disconnected')) {

@@ -64,7 +64,7 @@ try {
         throw 'Audio config persistence contract violated'
     }
 
-    # Verify real Windows CoreAudio output probe + WASAPI silent self-test on current host
+    # Verify real Windows CoreAudio output probe + WASAPI silent self-test + FF-RA-02 dispose/duck-guard contract
     $devs = & (Join-Path $root 'scripts\Get-FfAudioOutputs.ps1') -Detailed -IncludeCapture -Json | ConvertFrom-Json
     if ($devs.Outputs -and @($devs.Outputs).Count -gt 0) {
         $realId = @($devs.Outputs)[0].Id
@@ -75,7 +75,13 @@ try {
         if (($selfOut | Out-String) -notmatch 'PASS: WASAPI render') { throw ('Unexpected compile self-test output: ' + $selfOut) }
     }
 
-    Write-Output 'PASS: L3 audio WPF settings card (-STA), safe routing guard, unplug fail-closed, and Windows WASAPI render self-test verified.'
+    # FF-RA-02: Verify concurrent DuckRestoreGuard calls execute restore strictly once across 8 OS threads
+    $concurrentLedger = Join-Path $tmpDir 'duck-concurrent.json'
+    [IO.File]::WriteAllText($concurrentLedger, '{"deviceId":"mock","items":[]}', [Text.UTF8Encoding]::new($false))
+    [FfWasapiRender.DuckRestoreGuard]::VerifySingleRestoreConcurrency($concurrentLedger, 8)
+    if ([IO.File]::Exists($concurrentLedger)) { throw 'FF-RA-02 ledger file was not deleted after atomic restore' }
+
+    Write-Output 'PASS: L3 audio WPF settings card (-STA), safe routing guard, unplug fail-closed, FF-RA-02 WASAPI Dispose/duck guard, and Windows WASAPI render self-test verified.'
 } finally {
     if (Test-Path $tmpDir) { Remove-Item $tmpDir -Recurse -Force -ErrorAction SilentlyContinue }
 }

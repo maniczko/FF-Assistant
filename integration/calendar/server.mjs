@@ -1,7 +1,7 @@
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { join, resolve, extname } from 'node:path';
-import { existsSync, mkdirSync, readFileSync, writeFileSync, statSync, createReadStream } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, copyFileSync, statSync, createReadStream } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { createHash, randomBytes } from 'node:crypto';
 import { createNotionClient } from '../notion/notion-client.mjs';
@@ -267,6 +267,30 @@ export async function serveCalendar(archive, ai, {socketPath, coachHandler = nul
   await new Promise((ok,fail)=>{server.once('error',fail);if (socketPath) server.listen(socketPath,ok); else server.listen(0,'127.0.0.1',ok);});
   return {server,url:(socketPath ? 'http://127.0.0.1' : 'http://127.0.0.1:'+server.address().port)+'/#'+session};
 }
+export function resolveCoachBudgetFile(profileFolder, { bundledPath = resolve('config/coach-budget-2026-12-31.json'), envPath = process.env.FF_COACH_BUDGET_FILE, today } = {}) {
+  if (envPath) return envPath;
+  const fallbackBundled = existsSync(bundledPath) ? bundledPath : resolve('config/coach-budget-2026-12-13.json');
+  if (!profileFolder || !existsSync(fallbackBundled)) return fallbackBundled;
+  const userCopy = join(profileFolder, 'coach-budget.json');
+  const validateOpts = today ? { today } : undefined;
+  let needsSeed = !existsSync(userCopy);
+  if (!needsSeed) {
+    try {
+      readCoachBudgetConfig(userCopy, validateOpts);
+    } catch {
+      needsSeed = true;
+    }
+  }
+  if (needsSeed) {
+    try {
+      readCoachBudgetConfig(fallbackBundled, validateOpts);
+      mkdirSync(profileFolder, { recursive: true });
+      copyFileSync(fallbackBundled, userCopy);
+    } catch {}
+  }
+  return existsSync(userCopy) ? userCopy : fallbackBundled;
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const folder=join(process.env.LOCALAPPDATA,'FfAssistant-P0');
   const config=loadNotionSourcesConfigFromFile(process.env.FF_NOTION_CONFIG_FILE || join(folder,'notion-sources.json'));
@@ -287,7 +311,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
           return gen;
         })();
     const vault = new CoachProfileVault({ rootDir: coachRoot, masterSecret });
-    const coachCfgPath = process.env.FF_COACH_BUDGET_FILE || resolve('config/coach-budget-2026-12-13.json');
+    const coachCfgPath = resolveCoachBudgetFile(folder);
     const coachCfg = existsSync(coachCfgPath) ? readCoachBudgetConfig(coachCfgPath) : null;
     const budgetGuard = coachCfg ? new CoachBudgetGuard({ config: coachCfg, ledgerPath: join(coachRoot, 'coach-ledger.json') }) : null;
     const trainingPlanner = new TrainingPlanner({ vault });

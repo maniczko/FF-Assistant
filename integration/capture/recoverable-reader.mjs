@@ -109,6 +109,7 @@ export function createRecoverableReader({spawnWorker, spawnRestorer, journal, va
   let child = null;
   let job = null;
   let busy = false;
+  let activeMinimize = null;
   let stopping = false;
   let lastVerifiedCaptureMeta = null;
   const breaker=circuit({now});
@@ -514,12 +515,36 @@ export function createRecoverableReader({spawnWorker, spawnRestorer, journal, va
     });
   }
 
+  async function waitForMinimize(signal) {
+    while (activeMinimize && !stopping) {
+      if (signal?.aborted) return {ok: false, code: 'cancelled'};
+      const current = activeMinimize;
+      if (signal) {
+        let onAbort;
+        const aborted = new Promise(resolve => {
+          onAbort = () => resolve('aborted');
+          signal.addEventListener('abort', onAbort, {once: true});
+        });
+        const outcome = await Promise.race([current.then(() => 'done', () => 'done'), aborted]);
+        signal.removeEventListener('abort', onAbort);
+        if (outcome === 'aborted' || signal.aborted) return {ok: false, code: 'cancelled'};
+      } else {
+        await current.catch(() => {});
+      }
+    }
+    return null;
+  }
+
   return {
     get busy() { return busy; },
     /** Capture once; the lock covers restoration. Trials may pin the state/target before any intent. */
     resetCircuit(){breaker.reset()},
     async capture({signal, expectedStart, onCaptured, maxTokens, maxChars} = {}) {
       if (signal?.aborted) return {ok: false, code: 'cancelled'};
+      if (activeMinimize && !stopping) {
+        const waited = await waitForMinimize(signal);
+        if (waited) return waited;
+      }
       if (busy || stopping) return {ok: false, code: 'busy'};
       if (expectedStart && (!validTarget(expectedStart.target) || !state(expectedStart))) {
         return {ok: false, code: 'trial_start_unconfirmed'};
@@ -555,6 +580,10 @@ export function createRecoverableReader({spawnWorker, spawnRestorer, journal, va
     /** Observe only: confirm that the same recording is still active. No UI changes. */
     async verify({signal, sourceId} = {}) {
       if (signal?.aborted) return {ok: false, code: 'cancelled'};
+      if (activeMinimize && !stopping) {
+        const waited = await waitForMinimize(signal);
+        if (waited) return waited;
+      }
       if (busy || stopping) return {ok: false, code: 'busy'};
       if (typeof sourceId !== 'string' || !ID.test(sourceId)) return {ok: false, code: 'source_unconfirmed'};
       busy = true;
@@ -563,6 +592,10 @@ export function createRecoverableReader({spawnWorker, spawnRestorer, journal, va
     /** Explicit manual-only open of a docked Fireflies live surface inside the same warm STA worker. */
     async openLive({signal = null, timeoutMs = 8000} = {}) {
       if (signal?.aborted) return {ok: false, code: 'cancelled'};
+      if (activeMinimize && !stopping) {
+        const waited = await waitForMinimize(signal);
+        if (waited) return waited;
+      }
       if (busy || stopping) return {ok: false, code: 'busy'};
       busy = true;
       try {
@@ -581,19 +614,25 @@ export function createRecoverableReader({spawnWorker, spawnRestorer, journal, va
     },
     /** Push auto-opened Fireflies window behind user windows inside the same warm STA worker. */
     async minimizeLive({timeoutMs = 3500} = {}) {
+      if (activeMinimize && !stopping) return activeMinimize;
       if (busy || stopping) return {ok: false, code: 'busy'};
       busy = true;
-      try {
-        return await runSimpleWorkerCmd({
-          cmd: 'minimize_live', telemetryKind:'hide_sidebar',
-          expectEv: 'minimized',
-          timeoutMs,
-          failCode: 'minimize_failed',
-          timeoutCode: 'minimize_timeout'
-        });
-      } finally {
-        busy = false;
-      }
+      const run = (async () => {
+        try {
+          return await runSimpleWorkerCmd({
+            cmd: 'minimize_live', telemetryKind:'hide_sidebar',
+            expectEv: 'minimized',
+            timeoutMs,
+            failCode: 'minimize_failed',
+            timeoutCode: 'minimize_timeout'
+          });
+        } finally {
+          busy = false;
+          if (activeMinimize === run) activeMinimize = null;
+        }
+      })();
+      activeMinimize = run;
+      return run;
     },
     /** Run journal recovery explicitly, e.g. at application start. */
     async recover() {
