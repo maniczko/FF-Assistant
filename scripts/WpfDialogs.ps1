@@ -1,4 +1,4 @@
-#requires -Version 5.1
+﻿#requires -Version 5.1
 # Lazy-loaded WPF modal & viewer dialogs for WpfNotification.ps1 (ASCII-only source).
 
 function global:New-FfWpfFullResultWindow {
@@ -3204,6 +3204,297 @@ function global:Show-FfWpfQualityDashboardDialog {
     & $refreshView
     if ($PassThru) {
         return [pscustomobject]@{ Window = $win; PeriodBox = $periodCb; StatsText = $statsTb; LatencyText = $latTb; ClearHistoryBtn = $clearBtn; HistoryInfo = $histTb; CloseBtn = $closeBtn }
+    }
+    [void]$win.ShowDialog()
+    return $null
+}
+
+function global:Show-FfWpfDiagnosticsDialog {
+    param(
+        $OwnerForm = $null,
+        $StatsMessage = $null,
+        [string]$LegacySummaryText = '',
+        [string]$UiResourceLine = '',
+        [long]$MaxUiDelayMs = 0,
+        [scriptblock]$OnExportReport = $null,
+        [scriptblock]$OnCopySummary = $null,
+        [switch]$PassThru
+    )
+    if (Get-Command Initialize-FfWpfRuntime -CommandType Function -ErrorAction SilentlyContinue) { Initialize-FfWpfRuntime }
+    $xaml = @'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Diagnostyka FF Assistant (A-41 / FF-309 / FF-307)"
+        Width="780"
+        Height="660"
+        MinWidth="600"
+        MinHeight="480"
+        WindowStartupLocation="CenterScreen"
+        Background="#F7F7FA"
+        Foreground="#14141C"
+        FontFamily="Segoe UI">
+  <Grid Margin="18">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="*"/>
+      <RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+    <DockPanel Grid.Row="0" Margin="0,0,0,12">
+      <StackPanel DockPanel.Dock="Left">
+        <TextBlock x:Name="DiagTitle" Text="Panel diagnostyczny i jakosc podpowiedzi" FontSize="16" FontWeight="SemiBold" Foreground="#14141C"/>
+        <TextBlock x:Name="DiagSub" Text="" FontSize="12" Foreground="#55556A" Margin="0,3,0,0"/>
+      </StackPanel>
+      <Border x:Name="DiagOverallBadge" DockPanel.Dock="Right" HorizontalAlignment="Right" VerticalAlignment="Top" Background="#EFEFF4" BorderBrush="#D2D2DD" BorderThickness="1" CornerRadius="10" Padding="10,4">
+        <TextBlock x:Name="DiagOverallText" Text="NIEZNANY" FontSize="12" FontWeight="SemiBold" Foreground="#55556A"/>
+      </Border>
+    </DockPanel>
+    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+      <StackPanel Margin="0,0,4,0">
+        <Border Background="#FFFFFF" BorderBrush="#E4E4EC" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,10">
+          <StackPanel>
+            <TextBlock x:Name="DiagProbesHeading" Text="Kondycja komponentow (10 sond | A-41)" FontSize="13" FontWeight="SemiBold" Foreground="#14141C" Margin="0,0,0,8"/>
+            <UniformGrid x:Name="DiagProbesGrid" Columns="2"/>
+          </StackPanel>
+        </Border>
+        <Border Background="#FFFFFF" BorderBrush="#E4E4EC" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,10">
+          <StackPanel>
+            <TextBlock x:Name="DiagQualityHeading" Text="Jakosc podpowiedzi wedlug kategorii (FF-309 | 0 tresci rozmow)" FontSize="13" FontWeight="SemiBold" Foreground="#14141C" Margin="0,0,0,6"/>
+            <TextBlock x:Name="DiagQualityMeta" Text="" FontSize="11.5" Foreground="#55556A" Margin="0,0,0,6"/>
+            <TextBlock x:Name="DiagQualityText" Text="" FontFamily="Consolas, Segoe UI" FontSize="11.5" Foreground="#14141C" TextWrapping="NoWrap"/>
+          </StackPanel>
+        </Border>
+        <Border Background="#FFFFFF" BorderBrush="#E4E4EC" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,10">
+          <StackPanel>
+            <TextBlock x:Name="DiagSdHeading" Text="Stream Deck dla sugestii (FF-307 | 127.0.0.1)" FontSize="13" FontWeight="SemiBold" Foreground="#14141C" Margin="0,0,0,6"/>
+            <TextBlock x:Name="DiagStreamDeckText" Text="" FontSize="12" Foreground="#14141C" TextWrapping="Wrap"/>
+          </StackPanel>
+        </Border>
+        <Border Background="#FFFFFF" BorderBrush="#E4E4EC" BorderThickness="1" CornerRadius="8" Padding="12">
+          <StackPanel>
+            <TextBlock x:Name="DiagDetailsHeading" Text="Metryki sesji, pamiec i ostatnie incydenty (tylko kody)" FontSize="13" FontWeight="SemiBold" Foreground="#14141C" Margin="0,0,0,6"/>
+            <TextBlock x:Name="DiagDetailsText" Text="" FontFamily="Consolas, Segoe UI" FontSize="11.5" Foreground="#14141C" TextWrapping="Wrap"/>
+          </StackPanel>
+        </Border>
+      </StackPanel>
+    </ScrollViewer>
+    <DockPanel Grid.Row="2" Margin="0,12,0,0">
+      <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+        <Button x:Name="DiagCopyBtn" Content="Kopiuj raport" Padding="12,6" Margin="0,0,8,0" Background="#FFFFFF" BorderBrush="#D2D2DD" Cursor="Hand"/>
+        <Button x:Name="DiagExportBtn" Content="Eksportuj JSON/HTML" Padding="12,6" Margin="0,0,8,0" Background="#FFFFFF" BorderBrush="#D2D2DD" Cursor="Hand"/>
+        <TextBlock x:Name="DiagFeedback" Text="" VerticalAlignment="Center" FontSize="11.5" Foreground="#0F766E"/>
+      </StackPanel>
+      <Button x:Name="DiagCloseBtn" Content="Zamknij" HorizontalAlignment="Right" Padding="16,6" Background="#6A3DE8" Foreground="#FFFFFF" BorderBrush="#5830C7" Cursor="Hand"/>
+    </DockPanel>
+  </Grid>
+</Window>
+'@
+    $reader = [System.Xml.XmlReader]::Create([System.IO.StringReader]::new($xaml))
+    $win = [System.Windows.Markup.XamlReader]::Load($reader)
+    if (Get-Command Set-FfWpfDialogOwner -CommandType Function -ErrorAction SilentlyContinue) {
+        Set-FfWpfDialogOwner -Window $win -Owner $OwnerForm
+    }
+    $titleTb = $win.FindName('DiagTitle')
+    $subTb = $win.FindName('DiagSub')
+    $overallBadge = $win.FindName('DiagOverallBadge')
+    $overallTb = $win.FindName('DiagOverallText')
+    $probesHeading = $win.FindName('DiagProbesHeading')
+    $probesGrid = $win.FindName('DiagProbesGrid')
+    $qualityHeading = $win.FindName('DiagQualityHeading')
+    $qualityMeta = $win.FindName('DiagQualityMeta')
+    $qualityTb = $win.FindName('DiagQualityText')
+    $sdTb = $win.FindName('DiagStreamDeckText')
+    $detailsHeading = $win.FindName('DiagDetailsHeading')
+    $detailsTb = $win.FindName('DiagDetailsText')
+    $copyBtn = $win.FindName('DiagCopyBtn')
+    $exportBtn = $win.FindName('DiagExportBtn')
+    $feedbackTb = $win.FindName('DiagFeedback')
+    $closeBtn = $win.FindName('DiagCloseBtn')
+
+    $titleTb.Text = 'Panel diagnostyczny i jako' + [char]0x015B + [char]0x0107 + ' podpowiedzi'
+    $probesHeading.Text = 'Kondycja komponent' + [char]0x00F3 + 'w (10 sond ' + [char]0x00B7 + ' A-41)'
+    $qualityHeading.Text = 'Jako' + [char]0x015B + [char]0x0107 + ' podpowiedzi wed' + [char]0x0142 + 'ug kategorii (FF-309 ' + [char]0x00B7 + ' 0 tre' + [char]0x015B + 'ci rozm' + [char]0x00F3 + 'w)'
+    $detailsHeading.Text = 'Metryki sesji, pami' + [char]0x0119 + [char]0x0107 + ' i ostatnie incydenty (wy' + [char]0x0142 + [char]0x0105 + 'cznie kody)'
+
+    $statusPalette = @{
+        ok      = @{ Text = 'OK'; Bg = '#EEF8F1'; Border = '#B7E0C4'; Fg = '#15803D' }
+        partial = @{ Text = 'CZ' + [char]0x0118 + [char]0x015A + 'CIOWY'; Bg = '#EFF5FF'; Border = '#BFD3F7'; Fg = '#1D4ED8' }
+        warn    = @{ Text = 'OSTRZE' + [char]0x017B + 'ENIE'; Bg = '#FFF7E6'; Border = '#F2D19B'; Fg = '#8A5000' }
+        stale   = @{ Text = 'NIEAKTUALNE'; Bg = '#FFF7E6'; Border = '#F2D19B'; Fg = '#8A5000' }
+        error   = @{ Text = 'B' + [char]0x0141 + [char]0x0104 + 'D'; Bg = '#FDEEEE'; Border = '#F4C4C4'; Fg = '#B4232A' }
+        unknown = @{ Text = 'NIEZNANY'; Bg = '#EFEFF4'; Border = '#D2D2DD'; Fg = '#55556A' }
+    }
+    $bc = [System.Windows.Media.BrushConverter]::new()
+
+    $panel = if ($null -ne $StatsMessage -and $null -ne $StatsMessage.PSObject.Properties['diagnosticPanel']) { $StatsMessage.diagnosticPanel } else { $null }
+    $overallKey = if ($null -ne $panel -and $panel.overall) { [string]$panel.overall } else { 'unknown' }
+    $ovStyle = if ($statusPalette.ContainsKey($overallKey)) { $statusPalette[$overallKey] } else { $statusPalette['unknown'] }
+    $overallTb.Text = $ovStyle.Text
+    $overallTb.Foreground = $bc.ConvertFromString($ovStyle.Fg)
+    $overallBadge.Background = $bc.ConvertFromString($ovStyle.Bg)
+    $overallBadge.BorderBrush = $bc.ConvertFromString($ovStyle.Border)
+
+    $probeCount = 0
+    $probesList = if ($null -ne $panel -and $null -ne $panel.probes) { @($panel.probes) } else { @() }
+    foreach ($p in $probesList) {
+        if ($null -eq $p) { continue }
+        $probeCount++
+        $pStatus = if ($p.status) { [string]$p.status } else { 'unknown' }
+        $st = if ($statusPalette.ContainsKey($pStatus)) { $statusPalette[$pStatus] } else { $statusPalette['unknown'] }
+        $ageTxt = if ($null -ne $p.ageMs) { ([string][Math]::Round(([double]$p.ageMs) / 1000.0) + ' s') } else { 'brak pomiaru' }
+
+        $card = New-Object System.Windows.Controls.Border
+        $card.Background = $bc.ConvertFromString('#F7F7FA')
+        $card.BorderBrush = $bc.ConvertFromString('#E4E4EC')
+        $card.BorderThickness = New-Object System.Windows.Thickness(1)
+        $card.CornerRadius = New-Object System.Windows.CornerRadius(6)
+        $card.Padding = New-Object System.Windows.Thickness(9, 7, 9, 7)
+        $card.Margin = New-Object System.Windows.Thickness(0, 0, 6, 6)
+
+        $stack = New-Object System.Windows.Controls.StackPanel
+        $topRow = New-Object System.Windows.Controls.DockPanel
+        $lbl = New-Object System.Windows.Controls.TextBlock
+        $lbl.Text = ([string]$p.label + ' (' + [string]$p.id + ')')
+        $lbl.FontSize = 12
+        $lbl.FontWeight = [System.Windows.FontWeights]::SemiBold
+        $lbl.Foreground = $bc.ConvertFromString('#14141C')
+        [System.Windows.Controls.DockPanel]::SetDock($lbl, [System.Windows.Controls.Dock]::Left)
+
+        $badge = New-Object System.Windows.Controls.Border
+        $badge.Background = $bc.ConvertFromString($st.Bg)
+        $badge.BorderBrush = $bc.ConvertFromString($st.Border)
+        $badge.BorderThickness = New-Object System.Windows.Thickness(1)
+        $badge.CornerRadius = New-Object System.Windows.CornerRadius(6)
+        $badge.Padding = New-Object System.Windows.Thickness(6, 1, 6, 1)
+        $badge.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Right
+        [System.Windows.Controls.DockPanel]::SetDock($badge, [System.Windows.Controls.Dock]::Right)
+        $badgeTxt = New-Object System.Windows.Controls.TextBlock
+        $badgeTxt.Text = $st.Text
+        $badgeTxt.FontSize = 10.5
+        $badgeTxt.FontWeight = [System.Windows.FontWeights]::SemiBold
+        $badgeTxt.Foreground = $bc.ConvertFromString($st.Fg)
+        $badge.Child = $badgeTxt
+
+        [void]$topRow.Children.Add($badge)
+        [void]$topRow.Children.Add($lbl)
+
+        $meta = New-Object System.Windows.Controls.TextBlock
+        $meta.Text = ('kod: ' + [string]$p.detailCode + '  |  wiek: ' + $ageTxt)
+        $meta.FontSize = 11
+        $meta.Foreground = $bc.ConvertFromString('#55556A')
+        $meta.Margin = New-Object System.Windows.Thickness(0, 3, 0, 0)
+
+        [void]$stack.Children.Add($topRow)
+        [void]$stack.Children.Add($meta)
+        $card.Child = $stack
+        [void]$probesGrid.Children.Add($card)
+    }
+
+    if ($null -ne $panel -and $null -ne $panel.counts) {
+        $c = $panel.counts
+        $subTb.Text = ('Sondy (' + $probeCount + '): OK=' + $c.ok + ' | Ostrze' + [char]0x017C + 'enia=' + $c.warn + ' | B' + [char]0x0142 + [char]0x0119 + 'dy=' + $c.error + ' | Nieaktualne=' + $c.stale + ' | Nieznane=' + $c.unknown)
+    } else {
+        $subTb.Text = 'Brak rozszerzonych sond A-41 w tym pakiecie.'
+    }
+
+    $fmtPct = {
+        param($val)
+        if ($null -eq $val) { return '-' }
+        return ([string]::Format([Globalization.CultureInfo]::InvariantCulture, '{0:0.0}%', [double]$val))
+    }
+    $qual = if ($null -ne $StatsMessage -and $null -ne $StatsMessage.PSObject.Properties['suggestionQuality']) { $StatsMessage.suggestionQuality } else { $null }
+    $qLines = New-Object 'System.Collections.Generic.List[string]'
+    [void]$qLines.Add('Kategoria    | Pok. | Ocen. | Pom. | Niep. | Bez oc. | Pom.%  | Niep.% | Bez oc.%')
+    [void]$qLines.Add('-------------+------+-------+------+-------+---------+--------+--------+---------')
+    if ($null -ne $qual) {
+        $dupBlocked = if ($null -ne $qual.PSObject.Properties['duplicateVotesBlocked']) { [int]$qual.duplicateVotesBlocked } else { 0 }
+        $qualityMeta.Text = ('Zablokowane podw' + [char]0x00F3 + 'jne g' + [char]0x0142 + 'osy: ' + $dupBlocked + '  |  0 tre' + [char]0x015B + 'ci rozm' + [char]0x00F3 + 'w')
+        foreach ($row in @($qual.categories)) {
+            if ($null -eq $row) { continue }
+            [void]$qLines.Add(('{0,-12} | {1,4} | {2,5} | {3,4} | {4,5} | {5,7} | {6,6} | {7,6} | {8,8}' -f
+                [string]$row.category, [int]$row.shown, [int]$row.rated, [int]$row.helpful, [int]$row.unhelpful, [int]$row.unrated,
+                (& $fmtPct $row.helpfulPctOfRated), (& $fmtPct $row.unhelpfulPctOfRated), (& $fmtPct $row.unratedPctOfShown)))
+        }
+        if ($null -ne $qual.overall) {
+            $ov = $qual.overall
+            [void]$qLines.Add('-------------+------+-------+------+-------+---------+--------+--------+---------')
+            [void]$qLines.Add(('{0,-12} | {1,4} | {2,5} | {3,4} | {4,5} | {5,7} | {6,6} | {7,6} | {8,8}' -f
+                'RAZEM', [int]$ov.shown, [int]$ov.rated, [int]$ov.helpful, [int]$ov.unhelpful, [int]$ov.unrated,
+                (& $fmtPct $ov.helpfulPctOfRated), (& $fmtPct $ov.unhelpfulPctOfRated), (& $fmtPct $ov.unratedPctOfShown)))
+        }
+    } else {
+        $qualityMeta.Text = 'Brak zagregowanych danych FF-309 w tej sesji.'
+        [void]$qLines.Add('(brak pokazanych sugestii w bie' + [char]0x017C + [char]0x0105 + 'cej sesji)')
+    }
+    $qualityTb.Text = ($qLines.ToArray() -join "`n")
+
+    $sd = if ($null -ne $StatsMessage -and $null -ne $StatsMessage.PSObject.Properties['streamDeck']) { $StatsMessage.streamDeck } else { $null }
+    if ($null -ne $sd -and $sd.enabled -eq $true) {
+        $originTxt = if ($sd.ready -eq $true -and $sd.origin) { [string]$sd.origin } else { 'uruchamianie / lokalny kontroler' }
+        $offerTxt = if ($sd.hasOffer -eq $true) { ('tak (' + [string]$sd.offerCategory + ')') } else { 'nie' }
+        $sdTb.Text = ('Bridge: aktywny (127.0.0.1)  |  Adres: ' + $originTxt + '  |  Nag' + [char]0x0142 + [char]0x00F3 + 'wek: ' + [string]$sd.header + "`n" +
+            'Stan sugestii: ' + [string]$sd.suggestionsState + '  |  Aktywna propozycja: ' + $offerTxt + '  |  Ponowne pod' + [char]0x0142 + [char]0x0105 + 'czenia KVM/USB: ' + [int]$sd.kvmReconnectCount)
+    } else {
+        $sdTb.Text = 'Bridge Stream Deck wy' + [char]0x0142 + [char]0x0105 + 'czony w tym trybie sesji (np. profil techniczny P0).'
+    }
+
+    $detLines = New-Object 'System.Collections.Generic.List[string]'
+    if (-not [string]::IsNullOrWhiteSpace($LegacySummaryText)) { [void]$detLines.Add($LegacySummaryText.Trim()) }
+    if (-not [string]::IsNullOrWhiteSpace($UiResourceLine)) { [void]$detLines.Add($UiResourceLine.Trim()) }
+    if ($MaxUiDelayMs -gt 0) { [void]$detLines.Add(('Maks. op' + [char]0x00F3 + [char]0x017A + 'nienie UI: ' + $MaxUiDelayMs + ' ms')) }
+    $detailsTb.Text = if ($detLines.Count -gt 0) { ($detLines.ToArray() -join "`n") } else { 'Brak dodatkowych metryk sesji.' }
+
+    $plainSummary = @(
+        if ($null -ne $StatsMessage -and $null -ne $StatsMessage.PSObject.Properties['diagnosticSummary'] -and $StatsMessage.diagnosticSummary) { [string]$StatsMessage.diagnosticSummary } else { $subTb.Text },
+        '',
+        '=== FF-309 ===',
+        $qualityTb.Text,
+        '',
+        '=== FF-307 ===',
+        $sdTb.Text,
+        '',
+        '=== Sesja ===',
+        $detailsTb.Text
+    ) -join "`n"
+
+    $copyBtn.Add_Click({
+        try {
+            if ($OnCopySummary) { [void](& $OnCopySummary $plainSummary) }
+            else { [System.Windows.Clipboard]::SetText($plainSummary) }
+            $feedbackTb.Text = 'Skopiowano bezpieczny raport (0 tre' + [char]0x015B + 'ci rozm' + [char]0x00F3 + 'w).'
+        } catch {
+            $feedbackTb.Text = 'Nie uda' + [char]0x0142 + 'o si' + [char]0x0119 + ' skopiowa' + [char]0x0107 + ' do schowka.'
+        }
+    }.GetNewClosure())
+    $exportBtn.Add_Click({
+        try {
+            if ($OnExportReport) {
+                [void](& $OnExportReport)
+                $feedbackTb.Text = 'Zlecono eksport JSON/HTML do Reliability.'
+            } else {
+                $feedbackTb.Text = 'Eksport niedost' + [char]0x0119 + 'pny w trybie podgl' + [char]0x0105 + 'du.'
+            }
+        } catch {
+            $feedbackTb.Text = 'Nie uda' + [char]0x0142 + 'o si' + [char]0x0119 + ' zleci' + [char]0x0107 + ' eksportu.'
+        }
+    }.GetNewClosure())
+    $closeBtn.Add_Click({ $win.Close() }.GetNewClosure())
+    $win.Add_PreviewKeyDown({ if ($_.Key -eq [System.Windows.Input.Key]::Escape) { $win.Close(); $_.Handled = $true } }.GetNewClosure())
+
+    if ($PassThru) {
+        return [pscustomobject]@{
+            Window = $win
+            OverallText = $overallTb
+            SubText = $subTb
+            ProbesGrid = $probesGrid
+            ProbeCount = $probeCount
+            QualityText = $qualityTb
+            StreamDeckText = $sdTb
+            DetailsText = $detailsTb
+            CopyBtn = $copyBtn
+            ExportBtn = $exportBtn
+            CloseBtn = $closeBtn
+            SummaryText = $plainSummary
+        }
     }
     [void]$win.ShowDialog()
     return $null
