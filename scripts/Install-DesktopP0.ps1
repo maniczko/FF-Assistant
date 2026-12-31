@@ -49,8 +49,8 @@ $script:RequiredLiveReleaseFiles = @(
     'scripts\FirefliesCaptureWorker.ps1',
     'scripts\FfProcessLifecycle.ps1',
     'scripts\Preflight-Windows.ps1',
-    'config\acceptance-budget-2026-11-24.json',
     'config\acceptance-budget-2026-12-23.json',
+    'config\coach-budget-2026-12-31.json',
     'config\live-budget-default.json'
 )
 
@@ -442,6 +442,21 @@ $defaultBudgetSrc = Join-Path $target 'config\live-budget-default.json'
 $userBudgetDest = Join-Path $ProfileRoot 'live-budget.json'
 if ([IO.File]::Exists($defaultBudgetSrc) -and -not [IO.File]::Exists($userBudgetDest)) {
     try { Copy-Item -LiteralPath $defaultBudgetSrc -Destination $userBudgetDest -Force } catch {}
+}
+$defaultCoachBudgetSrc = Join-Path $target 'config\coach-budget-2026-12-31.json'
+$userCoachBudgetDest = Join-Path $ProfileRoot 'coach-budget.json'
+if ([IO.File]::Exists($defaultCoachBudgetSrc)) {
+    $seedCoachBudget = -not [IO.File]::Exists($userCoachBudgetDest)
+    if (-not $seedCoachBudget) {
+        try {
+            $curCoach = [IO.File]::ReadAllText($userCoachBudgetDest, [Text.Encoding]::UTF8) | ConvertFrom-Json
+            $vu = [string]$curCoach.validUntil
+            if ($vu -notmatch '^\d{4}-\d{2}-\d{2}$' -or $vu -lt [DateTime]::UtcNow.ToString('yyyy-MM-dd')) { $seedCoachBudget = $true }
+        } catch { $seedCoachBudget = $true }
+    }
+    if ($seedCoachBudget) {
+        try { Copy-Item -LiteralPath $defaultCoachBudgetSrc -Destination $userCoachBudgetDest -Force } catch {}
+    }
 }
 $newMf = [ordered]@{
     version = [string]$build.version

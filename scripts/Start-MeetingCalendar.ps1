@@ -96,7 +96,24 @@ try {
         $psi.EnvironmentVariables['FF_LIVE_BUDGET_FILE'] = Join-Path $root 'config\acceptance-budget-2026-12-23.json'
     }
     if (-not $env:FF_COACH_BUDGET_FILE) {
-        $psi.EnvironmentVariables['FF_COACH_BUDGET_FILE'] = Join-Path $root 'config\coach-budget-2026-12-13.json'
+        $coachBundled = Join-Path $root 'config\coach-budget-2026-12-31.json'
+        if (-not [IO.File]::Exists($coachBundled)) { $coachBundled = Join-Path $root 'config\coach-budget-2026-12-13.json' }
+        $coachResolved = $coachBundled
+        if (-not [string]::IsNullOrWhiteSpace($profileDir) -and [IO.File]::Exists($coachBundled)) {
+            $coachUserCopy = Join-Path $profileDir 'coach-budget.json'
+            try {
+                if (-not [IO.Directory]::Exists($profileDir)) { [void][IO.Directory]::CreateDirectory($profileDir) }
+                $needsSeed = -not [IO.File]::Exists($coachUserCopy)
+                if (-not $needsSeed) {
+                    $uObj = [IO.File]::ReadAllText($coachUserCopy, [Text.Encoding]::UTF8) | ConvertFrom-Json
+                    $vu = [string]$uObj.validUntil
+                    if ($vu -notmatch '^\d{4}-\d{2}-\d{2}$' -or $vu -lt [DateTime]::UtcNow.ToString('yyyy-MM-dd')) { $needsSeed = $true }
+                }
+                if ($needsSeed) { Copy-Item -LiteralPath $coachBundled -Destination $coachUserCopy -Force }
+                if ([IO.File]::Exists($coachUserCopy)) { $coachResolved = $coachUserCopy }
+            } catch {}
+        }
+        $psi.EnvironmentVariables['FF_COACH_BUDGET_FILE'] = $coachResolved
     }
     $worker = [Diagnostics.Process]::Start($psi)
     if (Test-Path 'Function:\Register-FfChildProcessInJob') {
