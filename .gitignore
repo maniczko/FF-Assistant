@@ -11,3 +11,7 @@ Thumbs.db
 coverage/
 *.zip
 *.bundle
+
+/P0-offline-*.json
+/P0-soak-*.json
+/P0-soak-*.json.tmp
