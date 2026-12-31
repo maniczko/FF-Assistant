@@ -8,7 +8,7 @@ import { createInterface } from 'node:readline';
 import { createAutoSuggestions, createManualPriority } from './live/auto-suggestions.mjs';
 import { parseProfileArg } from './live/suggestion-profile.mjs';
 import { rateLimitErrorCode } from './live/api-availability.mjs';
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DesktopSession } from './live/desktop-session.mjs';
@@ -24,6 +24,14 @@ import {createWindowsTextReader} from './capture/windows-text-reader.mjs';
 import {createDesktopReader} from './capture/desktop-reader.mjs';
 import {createMeetingIdentityResolver} from './capture/meeting-identity.mjs';
 import {createDesktopRequests} from './capture/desktop-requests.mjs';
+import {createDiagnosticPanel} from './capture/diagnostic-panel-model.mjs';
+import {createSuggestionQualityTracker} from './live/suggestion-quality-summary.mjs';
+import {
+  createAutoSuggestionsAdapter,
+  createStreamDeckSuggestionsController,
+  createStreamDeckSuggestionsServer,
+  buildStreamDeckButtonManifest
+} from './live/stream-deck-suggestions.mjs';
 import {buildEmotionRequestPayload,extractEmotionModelOutput,validateAndNormalizeEmotionResult} from './emotion/emotion-analyzer.mjs';
 import {createNotionService} from './notion/notion-service.mjs';
 import {acceptsTechnicalCommand} from './live/technical-profile.mjs';
@@ -56,13 +64,40 @@ if ((modeLive || modeDemoOpenAI || (modeDesktop && !modeDesktopDemo)) && (!argv.
 import {createHealth} from './capture/p0-health.mjs';
 import {createReliability} from './capture/reliability.mjs';
 const monitor=createReliability({dir:modeDesktop&&!modeDesktopDemo&&process.env.LOCALAPPDATA?join(process.env.LOCALAPPDATA,'FfAssistant-P0','Reliability'):null});
+const diagnosticPanel=createDiagnosticPanel({reliability:monitor});
+const suggestionQuality=createSuggestionQualityTracker();
+let lastReliabilitySaveOk=true;
+let livePricingDaysLeft=null;
+let streamDeckAdapter=null;
+let streamDeckController=null;
+let streamDeckServer=null;
+let streamDeckInfo=null;
+let streamDeckRuntimeFile=null;
+const pricingDaysLeftOf=validUntil=>{
+  if(typeof validUntil!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(validUntil))return null;
+  const endMs=Date.parse(`${validUntil}T23:59:59Z`);
+  return Number.isFinite(endMs)?Math.max(0,Math.floor((endMs-Date.now())/86400000)):null;
+};
+const refreshStorageProbe=()=>{
+  const journalPending=Boolean(modeDesktop&&!modeDesktopDemo&&process.env.LOCALAPPDATA&&existsSync(join(process.env.LOCALAPPDATA,'FfAssistant-P0','capture-journal.json')));
+  const detail=lastReliabilitySaveOk===false?'read_only':journalPending?'journal_pending':'ok';
+  diagnosticPanel.setProbe('storage',detail,{journalPending,writable:lastReliabilitySaveOk!==false});
+};
 monitor.sample();
-const healthTimer=setInterval(()=>{monitor.sample();monitor.save()},30000);
+const healthTimer=setInterval(()=>{monitor.sample();const saved=monitor.save();if(saved===false)lastReliabilitySaveOk=false;else if(saved===true)lastReliabilitySaveOk=true;refreshStorageProbe();},30000);
 healthTimer.unref();
 process.once('exit',()=>monitor.save());
 const health=createHealth();
 function emit(message) {
   monitor.observe(message);
+  diagnosticPanel.observe(message);
+  suggestionQuality.observeAutoEvent(message);
+  streamDeckAdapter?.observeEvent?.(message);
+  if (message?.type === 'hint.error' && ['budget_cost_limit','budget_session_limit','budget_day_limit','budget_month_limit'].includes(message.code)) {
+    diagnosticPanel.setProbe('budget', 'limit_reached', { pricingDaysLeft: livePricingDaysLeft, limitReached: true });
+  } else if (message?.type === 'audio.blocked' && message.code === 'output_disconnected') {
+    diagnosticPanel.setProbe('audio', 'disconnected');
+  }
   const sent=health.observe(message);
   if(sent!==undefined)message={...message,sentMs:sent};
   process.stdout.write(JSON.stringify(message)+'\n');
@@ -151,10 +186,12 @@ if (modeDesktopDemo) {
     }
     const config = readLiveBudgetConfig(budgetFilePath);
     if (config.pricing.modelId !== configuredModel) fail('Budget model differs from configured OpenAI model.');
+    livePricingDaysLeft = pricingDaysLeftOf(config.pricing.validUntil);
     budgetGuard = new LiveBudgetGuard({ config, ledgerPath: ledgerPathResolved });
   } catch (err) {
     if (err?.message === 'pricing_expired') {
       budgetStartupError = 'pricing_unavailable';
+      livePricingDaysLeft = 0;
       budgetGuard = createBlockedBudgetGuard('pricing_unavailable');
     } else {
       fail('Invalid configured desktop budget.');
@@ -496,6 +533,99 @@ if (modeDesktop && !technical) {
   }
 }
 const liveControls = (typeof wiredLiveControls !== 'undefined' && wiredLiveControls) ? wiredLiveControls : createLiveControls({ emit, auto: automatic });
+const syncAudioProbe = () => {
+  if (!modeDesktop) return;
+  const ctrl = liveControls?.status?.();
+  if (ctrl?.muted) {
+    diagnosticPanel.setProbe('audio', 'muted');
+    streamDeckAdapter?.setMuted?.(true);
+    return;
+  }
+  streamDeckAdapter?.setMuted?.(false);
+  const st = audioTtsService?.status?.();
+  if (audioTtsService && st?.automatic) diagnosticPanel.setProbe('audio', 'ready');
+  else diagnosticPanel.setProbe('audio', 'opt_in_off');
+};
+const syncBudgetProbe = () => {
+  if (!modeDesktop) return;
+  if (modeDesktopDemo) {
+    diagnosticPanel.setProbe('budget', 'ok', { pricingDaysLeft: null, limitReached: false });
+    return;
+  }
+  if (budgetStartupError) {
+    diagnosticPanel.setProbe('budget', 'pricing_unavailable', { pricingDaysLeft: 0, limitReached: false });
+    return;
+  }
+  const detail = livePricingDaysLeft !== null && livePricingDaysLeft <= 7 ? 'warning' : 'ok';
+  diagnosticPanel.setProbe('budget', detail, { pricingDaysLeft: livePricingDaysLeft, limitReached: false });
+};
+if (modeDesktop && !technical && automatic) {
+  const baseStreamDeckAdapter = createAutoSuggestionsAdapter({ auto: automatic });
+  streamDeckAdapter = {
+    ...baseStreamDeckAdapter,
+    async accept(offerId) {
+      if (liveControls.status().paused) return { ok: false, code: 'live_paused' };
+      return baseStreamDeckAdapter.accept(offerId);
+    },
+    resume() {
+      if (liveControls.status().paused) return { ok: false, code: 'live_paused' };
+      return baseStreamDeckAdapter.resume();
+    },
+    rate(value) {
+      const res = baseStreamDeckAdapter.rate(value);
+      if (res?.ok) suggestionQuality.rateLatest(value);
+      return res;
+    }
+  };
+  streamDeckController = createStreamDeckSuggestionsController({ adapter: streamDeckAdapter });
+  if (process.env.FF_STREAM_DECK_BRIDGE !== '0') {
+    try {
+      const envPort = Number.parseInt(process.env.FF_STREAM_DECK_PORT || '0', 10);
+      const sdPort = Number.isInteger(envPort) && envPort >= 1024 && envPort <= 65535 ? envPort : 0;
+      const srv = createStreamDeckSuggestionsServer({
+        controller: streamDeckController,
+        host: '127.0.0.1',
+        port: sdPort
+      });
+      streamDeckServer = srv;
+      void srv.start().then(info => {
+        if (ended) {
+          void srv.stop().catch(() => {});
+          return;
+        }
+        streamDeckInfo = info;
+        srv.server.unref?.();
+        const explicitRuntime = process.env.FF_STREAM_DECK_RUNTIME_FILE?.trim();
+        const targetFile = explicitRuntime || (!modeDesktopDemo && process.env.LOCALAPPDATA
+          ? join(process.env.LOCALAPPDATA, 'FfAssistant-P0', 'stream-deck-suggestions.json')
+          : '');
+        if (targetFile) {
+          try {
+            mkdirSync(dirname(targetFile), { recursive: true, mode: 0o700 });
+            writeFileSync(targetFile, JSON.stringify({
+              schemaVersion: 1,
+              origin: info.origin,
+              header: info.header,
+              session: srv.sessionToken,
+              pid: process.pid,
+              manifest: buildStreamDeckButtonManifest({ origin: info.origin })
+            }, null, 2), { mode: 0o600 });
+            streamDeckRuntimeFile = targetFile;
+          } catch {}
+        }
+      }).catch(() => {
+        streamDeckServer = null;
+        streamDeckInfo = null;
+      });
+    } catch {
+      streamDeckServer = null;
+      streamDeckInfo = null;
+    }
+  }
+}
+syncAudioProbe();
+syncBudgetProbe();
+refreshStorageProbe();
 import {analyzeHistory,dueBrief,replyLanguage,faithful,historyAnswer} from './productivity/decision-history.mjs';
 const shownBriefs=new Set();
 function projectHistory(client,project,transcript=''){
@@ -703,6 +833,15 @@ async function stop(){
     if (stopTimer) clearTimeout(stopTimer);
   }
   notionService?.clear?.();
+  if (streamDeckRuntimeFile) {
+    try { unlinkSync(streamDeckRuntimeFile); } catch {}
+    streamDeckRuntimeFile = null;
+  }
+  if (streamDeckServer) {
+    try { await streamDeckServer.stop(); } catch {}
+    streamDeckServer = null;
+    streamDeckInfo = null;
+  }
   audioTtsService?.endSession?.();
   audioPlayerBridge?.close?.();
   openAiTtsClient?.close?.();
@@ -756,8 +895,8 @@ rl.on('line',async line=>{
       if (trimmed === 'live-pause') { desktopReader?.resetPassive?.(); liveControls.pause(); }
       else if (trimmed === 'live-resume') liveControls.resume();
       else if (trimmed === 'audio-stop') liveControls.stopAudio();
-      else if (trimmed === 'audio-mute') liveControls.mute();
-      else if (trimmed === 'audio-unmute') liveControls.unmute();
+      else if (trimmed === 'audio-mute') { liveControls.mute(); syncAudioProbe(); }
+      else if (trimmed === 'audio-unmute') { liveControls.unmute(); syncAudioProbe(); }
       else liveControls.report('status');
       return;
     }
@@ -784,8 +923,48 @@ rl.on('line',async line=>{
           if(ok){desktopReader.resetCircuit();desktopReader.resetPassive();desktopReader.warmUp?.();monitor.incident('repair')}
           emit({type:'health.repair',ok});return;
         }
-        if (action === 'stats' && !first && desktop) { emit({type:'desktop.stats',reliability:monitor.snapshot(),...health.summary(),...desktop.captureStats(),...automatic?.ratings()});return; }
-        if (['helpful','unhelpful'].includes(action) && !first) { emit({type:'desktop.rating',ok:automatic?.rate(action)===true});return; }
+        if (action === 'stats' && !first && desktop) {
+          refreshStorageProbe();
+          syncAudioProbe();
+          const diagSnap = diagnosticPanel.snapshot();
+          const qualSummary = suggestionQuality.summarize({ includeEmptyCategories: false });
+          const sdStatus = streamDeckController ? streamDeckController.getStatus() : null;
+          emit({
+            type: 'desktop.stats',
+            reliability: monitor.snapshot(),
+            ...health.summary(),
+            ...desktop.captureStats(),
+            ...automatic?.ratings(),
+            diagnosticPanel: diagSnap,
+            diagnosticSummary: diagnosticPanel.formatSummary(),
+            suggestionQuality: qualSummary,
+            streamDeck: {
+              enabled: Boolean(streamDeckController),
+              ready: Boolean(streamDeckInfo?.origin),
+              origin: streamDeckInfo?.origin ?? null,
+              header: 'X-FF-Suggestions',
+              suggestionsState: sdStatus?.suggestionsState ?? 'off',
+              hasOffer: Boolean(sdStatus?.hasOffer),
+              offerCategory: sdStatus?.offerCategory ?? null,
+              kvmReconnectCount: sdStatus?.kvmReconnectCount ?? 0
+            }
+          });
+          return;
+        }
+        if (['helpful','unhelpful'].includes(action) && !first) {
+          const rated = automatic?.rate(action) === true;
+          if (rated) suggestionQuality.rateLatest(action);
+          emit({type:'desktop.rating',ok:rated});
+          return;
+        }
+        if (action === 'hotkeys-status' && ['ok','reregistered','failed'].includes(first || '') && !second) {
+          diagnosticPanel.setProbe('hotkeys', first);
+          return;
+        }
+        if (action === 'streamdeck-reconnect' && !first) {
+          streamDeckController?.notifyUsbReconnect?.();
+          return;
+        }
         if (action === 'auto-mute' && !first) { automatic?.mute(); return; }
         // FF-116: the user clicked (or closed) the discreet offer. Only an offer id is accepted.
         if (action === 'auto-accept' && /^o\d{1,6}$/.test(first || '') && !second) { void automatic?.accept(first); return; }
@@ -797,6 +976,7 @@ rl.on('line',async line=>{
         if (action === 'audio-optin' && (first === 'on' || first === 'off') && !second) {
           const enabled = first === 'on';
           const res = audioTtsService ? audioTtsService.setAutomatic(AUDIO_SESSION_ID, enabled) : { ok: false, code: 'audio_unavailable' };
+          syncAudioProbe();
           emit({ type: 'session.action', action: 'audio-optin', accepted: Boolean(res?.ok), automatic: Boolean(res?.automatic) });
           return;
         }
@@ -1236,9 +1416,11 @@ rl.on('line',async line=>{
       try {
         if (!modeDesktopDemo && budgetGuard && process.env.FF_LIVE_BUDGET_FILE?.trim()) {
           const nextCfg = readLiveBudgetConfig(process.env.FF_LIVE_BUDGET_FILE.trim());
+          livePricingDaysLeft = pricingDaysLeftOf(nextCfg.pricing.validUntil);
           budgetGuard.reloadConfig(nextCfg);
           service.setBudgetGuard?.(budgetGuard);
           autoService?.setBudgetGuard?.(budgetGuard);
+          syncBudgetProbe();
         }
         emit({ type: 'session.action', action: 'budget-reload', accepted: true });
       } catch {
