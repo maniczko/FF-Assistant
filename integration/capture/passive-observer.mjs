@@ -8,7 +8,7 @@ export function createPassiveObserver({launch,status=()=>{},idle=()=>true,now=Da
   interval=1500,ttl=3000,stallMs=60000,timeout=5000}){
   let processRef, pending, timer, expiry, snapshot, identity, digest, changedAt, lastPoll;
   const timeline=createTimeline();
-  let recovery=null;
+  let recovery=null, manualWaiters=0, sourceRevision=0;
   let surfaceKey, delay=interval, retryAfter=0, faults=0;
   let generation=0, serial=0, enabled=false, misses=0, state='idle', polling;
   const report=next=>{
@@ -94,7 +94,7 @@ export function createPassiveObserver({launch,status=()=>{},idle=()=>true,now=Da
       return;
     }
     const key=raw.key+'|'+frame.sourceId+'|'+(raw.meetingHint||'');
-    if(identity && identity!==key){stop();return}
+    if(identity && identity!==key){sourceRevision++;stop();return}
     if(!identity){
       const same=recovery&&start<=recovery.until&&recovery.key===key;
       recovery=null;identity=key;surfaceKey=raw.key;
@@ -129,6 +129,39 @@ export function createPassiveObserver({launch,status=()=>{},idle=()=>true,now=Da
     if(epoch===generation)polling=task;
     return task;
   }
+  // Join one in-flight poll instead of racing it with a visible panel read.
+  async function manualSample(signal,panelOnly){
+    if(signal?.aborted||now()<retryAfter)return null;
+    const epoch=generation;
+    const revision=sourceRevision;
+    const first=!enabled;
+    if(first){
+      enabled=true;misses=0;
+      if(!processRef){schedule(750);return null}
+    }
+    const task=first?poll():polling;
+    if(task){
+      manualWaiters++;
+      let timerId,abort;
+      try{
+        await Promise.race([task,new Promise(resolve=>{
+          abort=()=>resolve();
+          signal?.addEventListener('abort',abort,{once:true});
+          timerId=setTimeout(abort,first&&!panelOnly?250:60);
+        })]);
+      }finally{
+        manualWaiters--;
+        clearTimeout(timerId);
+        signal?.removeEventListener('abort',abort);
+      }
+    }
+    if(signal?.aborted)return null;
+    if(revision!==sourceRevision)return {ok:false,code:'source_changed'};
+    if(epoch!==generation||polling)return null;
+    // Translation must never use a truncated dock preview.
+    if(panelOnly&&!surfaceKey?.endsWith('|panel'))return null;
+    return check(signal,true);
+  }
   async function check(signal,take,sourceId){
     const epoch=generation;
     if(!enabled||signal?.aborted)return null;
@@ -159,30 +192,13 @@ export function createPassiveObserver({launch,status=()=>{},idle=()=>true,now=Da
       if(signal?.aborted||now()<retryAfter)return null;
       if(!enabled){enabled=true;misses=0}
       await poll();
-      if(signal?.aborted)return null;
+      // A manual command owns the verification slot when both await this poll.
+      if(signal?.aborted||manualWaiters)return null;
       if(enabled&&state==='unchanged'&&!snapshot)return {quiet:true};
       return check(signal,true);
     },
-    async takePanel(signal){
-      if(now()<retryAfter)return null;
-      // A dock preview is truncated, so translation must use the full panel reader.
-      if(!enabled){enabled=true;misses=0;schedule(750);return null}
-      if(!surfaceKey?.endsWith('|panel')||polling)return null;
-      return check(signal,true);
-    },
-    async firstOrCached(signal){
-      if(now()<retryAfter)return null;
-      if(signal?.aborted)return null;
-      if(!enabled){
-        enabled=true;misses=0;
-        if(!processRef){schedule(750);return null}
-        let timerId;
-        try{
-          await Promise.race([poll(),new Promise(resolve=>{timerId=setTimeout(resolve,250)})]);
-        }finally{clearTimeout(timerId)}
-      }
-      return check(signal,true);
-    },
+    takePanel:signal=>manualSample(signal,true),
+    firstOrCached:signal=>manualSample(signal,false),
     stop,poll,
     take:signal=>check(signal,true),
     async verify({sourceId,signal}){

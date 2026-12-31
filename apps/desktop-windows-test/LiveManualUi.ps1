@@ -3748,6 +3748,7 @@ public static class FfStdoutWakeup {
         $state.DrainingStdout = $true
         try {
             $p = $state.Process
+            $pendingStreamPaint = $null
             for ($i = 0; $i -lt 8 -and $null -ne $state.Process -and $null -ne $state.PendingLine -and $state.PendingLine.IsCompleted; $i++) {
             try {
                 $line = $state.PendingLine.GetAwaiter().GetResult()
@@ -4377,7 +4378,14 @@ public static class FfStdoutWakeup {
                         }
                         $state.LastBusyNoticeKey = ''
                         $preserveAutoAnswer = $isDesktop -and $state.AutoQuestionsOperation -and $state.AutoQuestionsOperation -ceq [string]$msg.operationId -and $state.LastAnswer
-                        if (-not $preserveAutoAnswer) { & $presentStreamNotice $state.StreamTitle $shownBody $state.StreamSource ([string]$msg.commandId) }
+                        # First text is immediate. Merge later paints within this single UI tick.
+                        if (-not $preserveAutoAnswer) {
+                            if ($msg.seq -eq 1) {
+                                & $presentStreamNotice $state.StreamTitle $shownBody $state.StreamSource ([string]$msg.commandId)
+                            } else {
+                                $pendingStreamPaint = $msg
+                            }
+                        }
                         if ($msg.PSObject.Properties['sentMs'] -and !$preserveAutoAnswer) {
                             $lag = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - [long]$msg.sentMs
                             if ($lag -ge 0 -and $lag -lt 600000) { $state.MaxUiDelayMs = [Math]::Max([long]$state.MaxUiDelayMs,[long]$lag) }
@@ -4927,6 +4935,12 @@ public static class FfStdoutWakeup {
                 & $terminate 'niepoprawny komunikat workera'
                 return
             }
+        }
+        if ($null -ne $pendingStreamPaint -and $state.ActiveHint -and $state.Connected -and
+            -not $state.Stopping -and -not $state.SessionLocked -and -not $state.CancelRequested -and
+            $state.StreamSeq -eq $pendingStreamPaint.seq -and $state.PendingJobId -ceq [string]$pendingStreamPaint.jobId -and
+            (!$isDesktop -or ($state.DesktopRequest -and $state.DesktopRequest -ceq [string]$pendingStreamPaint.operationId))) {
+            & $presentStreamNotice $state.StreamTitle $shownBody $state.StreamSource ([string]$pendingStreamPaint.commandId)
         }
         if ($i -ge 8 -and $null -ne $state.Process -and $null -ne $state.PendingLine -and $state.PendingLine.IsCompleted -and
             $Form.IsHandleCreated -and -not $Form.IsDisposed -and $null -ne $state.StdoutWakeupHandler) {
@@ -6406,15 +6420,26 @@ public static class FfStdoutWakeup {
             $legacyHost.Location = New-Object Drawing.Point(0, 0)
             $legacyHost.Size = New-Object Drawing.Size(0, 0)
             $legacyHost.TabStop = $false
-            foreach ($legacyCtrl in @($fForm.Controls | Where-Object { $_ -ne $eh -and $_.Name -cne 'SyntheticTypingTarget' })) {
-                $fForm.Controls.Remove($legacyCtrl)
-                $legacyCtrl.TabStop = $false
-                $legacyHost.Controls.Add($legacyCtrl)
+            # Avoid repeated layout of the visible form as each legacy control moves.
+            $fForm.SuspendLayout()
+            try {
+                $legacyHost.SuspendLayout()
+                try {
+                    foreach ($legacyCtrl in @($fForm.Controls | Where-Object { $_ -ne $eh -and $_.Name -cne 'SyntheticTypingTarget' })) {
+                        $fForm.Controls.Remove($legacyCtrl)
+                        $legacyCtrl.TabStop = $false
+                        $legacyHost.Controls.Add($legacyCtrl)
+                    }
+                    $fForm.Controls.Add($legacyHost)
+                    $legacyHost.SendToBack()
+                    $fForm.Controls.Add($eh)
+                    $eh.BringToFront()
+                } finally {
+                    $legacyHost.ResumeLayout($true)
+                }
+            } finally {
+                $fForm.ResumeLayout($true)
             }
-            $fForm.Controls.Add($legacyHost)
-            $legacyHost.SendToBack()
-            $fForm.Controls.Add($eh)
-            $eh.BringToFront()
 
             . (Join-Path $Root 'scripts\UnifiedEditorView.ps1')
             $askEditorLeave = {

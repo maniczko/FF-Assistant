@@ -54,6 +54,17 @@ export function createMeetingIdentityResolver({ maxGapSameSourceMs = 30 * 60 * 1
   let lastSourceId = '';
   let lastExternalId = '';
   let lastCapturedAt = 0;
+  let lastPairs = new Set();
+  // Exact adjacent utterances only. Never accept a common prefix or a time gap alone.
+  function pairs(lines) {
+    const result = new Set();
+    for (let i=1;i<lines.length;i++) {
+      const a=lines[i-1], b=lines[i];
+      if (a !== b && a.length >= 30 && b.length >= 30)
+        result.add(sha256Hex(a+' '+b));
+    }
+    return result;
+  }
   let lastLineHashes = new Set();
   let lastFirstLineHash = '';
   let lastFirstLineLen = 0;
@@ -61,6 +72,7 @@ export function createMeetingIdentityResolver({ maxGapSameSourceMs = 30 * 60 * 1
   function rememberLines(lines, hashes) {
     // Keep a bounded tail of irreversible SHA-256 line hashes so live ASR finishing or
     // correcting the very last utterance does not trigger a false meeting boundary.
+    lastPairs = pairs(lines.slice(-12));
     lastLineHashes = new Set(hashes.slice(-12));
     lastFirstLineHash = hashes[0] || '';
     lastFirstLineLen = lines[0]?.length || 0;
@@ -70,35 +82,44 @@ export function createMeetingIdentityResolver({ maxGapSameSourceMs = 30 * 60 * 1
   // before bridging an unrelated RuntimeId automatically; for same-WebContentsView AX node churn
   // (Fireflies 2.1.2 live_window blur/reopen), require >=2 matching lines (or a strict short-gap
   // verbatim first-line match when only 1 line has been spoken so far). Otherwise ask the operator.
-  function needsConfirmation({sourceId, text, externalMeetingId, nowMs = Date.now()}) {
-    if (!currentMeetingId || extractExternalMeetingId(externalMeetingId)) return false;
+  function boundaryReason({sourceId, text, externalMeetingId, nowMs = Date.now()}) {
+    if (!currentMeetingId || extractExternalMeetingId(externalMeetingId)) return '';
     const source = typeof sourceId === 'string' ? sourceId.trim() : '';
-    if (lastExternalId || !source ||
-        !Number.isFinite(nowMs) || nowMs < lastCapturedAt || nowMs - lastCapturedAt > maxGapSameSourceMs) return true;
-    if (lastLineHashes.size === 0) return true;
+    if (lastExternalId) return 'lost_external_id';
+    if (!source) return 'missing_source';
+    if (
+        !Number.isFinite(nowMs) || nowMs < lastCapturedAt || nowMs - lastCapturedAt > maxGapSameSourceMs) return 'time_gap';
+    if (lastLineHashes.size === 0) return 'empty_history';
     const sourceChanged = (source !== lastSourceId);
     const sameAxTree = sourceChanged && isSameChromiumAxTree(source, lastSourceId);
     const currentHashes = normalizeSentenceFingerprints(text);
+    // Reopening the same panel can merge or split two complete long lines.
+    if ((!sourceChanged || sameAxTree) && nowMs-lastCapturedAt <= maxGapAxRemountSingleLineMs) {
+      if (currentHashes.some(h=>lastPairs.has(h))) return '';
+      for (const h of pairs(normalizeSentenceLines(text))) if (lastLineHashes.has(h)) return '';
+    }
     if (sameAxTree && lastLineHashes.size === 1) {
-      if (nowMs - lastCapturedAt > maxGapAxRemountSingleLineMs) return true;
-      if (!lastFirstLineHash || currentHashes.length === 0 || currentHashes[0] !== lastFirstLineHash) return true;
+      if (nowMs - lastCapturedAt > maxGapAxRemountSingleLineMs) return 'remount_timeout';
+      if (!lastFirstLineHash || currentHashes.length === 0 || currentHashes[0] !== lastFirstLineHash) return 'remount_changed';
       // Allow repeating the exact same 1-line transcript, or growing from a substantive non-greeting utterance (>=30 chars).
-      if (currentHashes.length === 1 || lastFirstLineLen >= 30) return false;
-      return true;
+      if (currentHashes.length === 1 || lastFirstLineLen >= 30) return '';
+      return 'short_greeting';
     }
     let matches = 0;
     const seen = new Set();
     const required = (sourceChanged && !sameAxTree) ? 3 : (lastLineHashes.size >= 2 ? 2 : 1);
-    if (sourceChanged && !sameAxTree && lastLineHashes.size < required) return true;
+    if (sourceChanged && !sameAxTree && lastLineHashes.size < required) return 'new_source_short_history';
     for (const h of currentHashes) {
       if (lastLineHashes.has(h) && !seen.has(h)) {
         seen.add(h);
         matches++;
-        if (matches >= required) return false;
+        if (matches >= required) return '';
       }
     }
-    return true;
+    return sourceChanged && !sameAxTree ? 'new_source_overlap' : 'insufficient_overlap';
   }
+
+  function needsConfirmation(input) { return Boolean(boundaryReason(input)); }
 
   function resolve({
     confirmedContinuation = false,
@@ -201,10 +222,11 @@ export function createMeetingIdentityResolver({ maxGapSameSourceMs = 30 * 60 * 1
     lastSourceId = '';
     lastExternalId = '';
     lastCapturedAt = 0;
+    lastPairs.clear();
     lastLineHashes = new Set();
     lastFirstLineHash = '';
     lastFirstLineLen = 0;
   }
 
-  return { resolve, current, reset, needsConfirmation };
+  return { resolve, current, reset, needsConfirmation, boundaryReason };
 }

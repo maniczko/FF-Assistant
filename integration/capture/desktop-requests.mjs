@@ -124,12 +124,18 @@ export function createDesktopRequests({monitor,reader, session, service, emit, d
       return;
     }
     if (callerSignal.aborted) return;
-    await Promise.race([
-      current.promise.catch(() => {}),
-      new Promise(resolve => {
-        callerSignal.addEventListener('abort', resolve, { once: true });
-      })
-    ]);
+    let cancelled;
+    try {
+      await Promise.race([
+        current.promise.catch(() => {}),
+        new Promise(resolve => {
+          cancelled = resolve;
+          callerSignal.addEventListener('abort', cancelled, { once: true });
+        })
+      ]);
+    } finally {
+      callerSignal.removeEventListener('abort', cancelled);
+    }
   }
 
   async function captureWithAutoOpen({
@@ -417,7 +423,7 @@ export function createDesktopRequests({monitor,reader, session, service, emit, d
 
       let early = null;
       let previewPromise = null;
-      let fastNotionPromise = null;
+      let earlyNotionPromise = null;
 
       const onCaptured = frame => {
         if (!frame?.ok || early || signal.aborted) return;
@@ -433,13 +439,13 @@ export function createDesktopRequests({monitor,reader, session, service, emit, d
         // Wait for verified restoration only when boundary identity is ambiguous and needs user confirmation.
         if (confirmBoundaries && meetingIdentity.needsConfirmation?.({
           sourceId: frame.sourceId ?? '',
-          text: fullContext,
+          text: earlyChunks.active && frame.text ? selectTranscriptContext(frame.text, fullContextCap) : fullContext,
           externalMeetingId: frame.meetingHint ?? '',
           nowMs: capAt
         })) return;
         const idInfo = identify({
           sourceId: frame.sourceId ?? '',
-          text: fullContext,
+          text: earlyChunks.active && frame.text ? selectTranscriptContext(frame.text, fullContextCap) : fullContext,
           externalMeetingId: frame.meetingHint ?? '',
           nowMs: capAt
         });
@@ -455,13 +461,15 @@ export function createDesktopRequests({monitor,reader, session, service, emit, d
         };
         if (!fast && (!cmd.useNotion || !notionService)) {
           previewPromise = openPreviewGate(context, frame.notices);
-        } else if (fast && cmd.useNotion && notionService && !demo) {
+        } else if (cmd.useNotion && notionService && !demo) {
           const earlyHints = buildNotionHints({
             text: fullContext || context,
             windowTitle,
             frameMeetingTitle: early.meetingTitle
           });
-          fastNotionPromise = resolvePrecomputedNotion({
+          // Local lookup only. Do not expose results until restore and identity checks pass.
+          early.notionHints = earlyHints;
+          earlyNotionPromise = resolvePrecomputedNotion({
             operationId,
             transcriptText: context,
             queryText: cmd.id === 'adhoc' ? cmd.instruction : '',
@@ -531,13 +539,14 @@ export function createDesktopRequests({monitor,reader, session, service, emit, d
       }
       const identityInput = {
         sourceId: captured.sourceId ?? early?.sourceId ?? '',
-        text: fullContext,
+        text: finalChunkSelection.active && captured.text ? selectTranscriptContext(captured.text, fullContextCap) : fullContext,
         externalMeetingId: captured.meetingHint ?? early?.meetingHint ?? '',
         nowMs: capTimestamp
       };
       if (confirmBoundaries && !early && meetingIdentity.needsConfirmation(identityInput)) {
         // Keep RAM intact on cancel. Never resolve a background capture on behalf of the user.
         if (automatic) return error('source_unconfirmed');
+        reader.writeDiag?.({kind:'meeting_boundary',ok:false,code:meetingIdentity.boundaryReason?.(identityInput) || 'unconfirmed'});
         const answer = await askBoundary(job,operationId);
         if (signal.aborted || answer === 'cancel') return error('cancelled');
         identityInput.confirmedContinuation = answer === 'continue';
@@ -574,8 +583,12 @@ export function createDesktopRequests({monitor,reader, session, service, emit, d
       let approvalSliced = false;
       let precomputedNotionContext = null;
       let notionPreviewMeta = null;
-      if (fast && cmd.useNotion && notionService && fastNotionPromise) {
-        const preRes = await fastNotionPromise;
+      const reusableLookup = earlyNotionPromise && early.context === context &&
+        early.meetingMeta.meetingId === idInfo.meetingId &&
+        early.notionHints.meetingTitle === notionHints.meetingTitle &&
+        JSON.stringify(early.notionHints.attendees) === JSON.stringify(notionHints.attendees);
+      if (reusableLookup) {
+        const preRes = await earlyNotionPromise;
         if (typeof preRes?.retrievalMs === 'number') latency.retrieval_ms = preRes.retrievalMs;
         if (signal.aborted) return error('cancelled');
         if (!preRes?.ok) {
@@ -586,6 +599,13 @@ export function createDesktopRequests({monitor,reader, session, service, emit, d
           return error(preRes?.code || 'notion_unavailable');
         }
         precomputedNotionContext = preRes.precomputedNotionContext;
+        if ((typeof notionService.getPinRevision === 'function' &&
+             notionService.getPinRevision() !== precomputedNotionContext.pinRevision) ||
+            (typeof notionService.getIndexVersion === 'function' &&
+             notionService.getIndexVersion() !== precomputedNotionContext.indexVersion)) {
+          return error('stale_notion_index');
+        }
+        if (!fast) notionPreviewMeta = preRes.notionPreviewMeta;
       } else if (!fast && cmd.useNotion && notionService) {
         const preRes = await resolvePrecomputedNotion({
           operationId,

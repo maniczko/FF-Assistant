@@ -217,3 +217,62 @@ test('synchronous launch throw does not wedge polling and recovers cleanly after
   assert.equal(attempts,2);
   assert.equal(recovered?.text,'Recovered after sync spawn error.');
 });
+
+test('Manual request joins a pending poll, checking stability before reuse',async t=>{
+  const {reader,fixture}=setup(t);
+  const poll=reader.poll();
+  const result=await reader.firstOrCached();
+  await poll;
+  assert.equal(result.text,fixture.text);
+  assert.deepEqual(fixture.commands,['poll','take']);
+});
+test('Warm translation samples a panel only, including the first click',async t=>{
+  for(const panel of [false,true]){
+    const {reader,fixture}=setup(t,true);
+    if(panel)fixture.key='1|2|3|panel';
+    const result=await reader.takePanel();
+    assert.equal(result?.text,panel?fixture.text:undefined);
+    assert.deepEqual(fixture.commands,panel?['poll','take']:['poll']);
+  }
+});
+test('Joining a stalled read is bounded and abort never takes a sample',async t=>{
+  const {reader,fixture}=setup(t);
+  fixture.hang=true;
+  const poll=reader.poll();
+  const ctl=new AbortController();
+  const waiting=reader.firstOrCached(ctl.signal);
+  ctl.abort();
+  assert.equal(await waiting,null);
+  assert.equal(await reader.takePanel(),null);
+  assert.deepEqual(fixture.commands,['poll']);
+  reader.stop();
+  await poll;
+});
+test('Stopping a poll invalidates the waiting manual operation',async t=>{
+  const {reader,fixture}=setup(t);
+  const poll=reader.poll();
+  const waiting=reader.firstOrCached();
+  reader.stop();
+  await poll;
+  assert.equal(await waiting,null);
+  assert.deepEqual(fixture.commands,['poll']);
+});
+
+test('Manual short hint has priority over background refresh sharing the same poll',async t=>{
+  const {reader,fixture}=setup(t);
+  const background=reader.fresh();
+  const manual=reader.firstOrCached();
+  assert.equal(await background,null);
+  assert.equal((await manual).text,fixture.text);
+  assert.deepEqual(fixture.commands,['poll','take']);
+});
+test('A source change during the joined poll blocks a visible fallback',async t=>{
+  const {reader,fixture}=setup(t);
+  await reader.poll();
+  fixture.key='another|panel';
+  const poll=reader.poll();
+  const manual=reader.firstOrCached();
+  await poll;
+  assert.deepEqual(await manual,{ok:false,code:'source_changed'});
+  assert.deepEqual(fixture.commands,['poll','poll']);
+});

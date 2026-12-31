@@ -265,3 +265,23 @@ test('FF-060 / FF-196: bridges Fireflies 2.1.2 same-WebContentsView AX node chur
     nowMs: t0 + 10_000
   }), false);
 });
+
+test('Panel remount: exact long utterances survive joining and splitting, with bounded trust', () => {
+  const a='Project Delta has a delivery milestone on Friday';
+  const b='The acceptance owner will verify invoice number 78201';
+  const sourceId='42.52.4.13.1.201';
+  const next={sourceId:'42.52.4.13.1.202',nowMs:32000};
+  const r=createMeetingIdentityResolver();
+  const id=r.resolve({sourceId,text:a+'\n'+b,nowMs:1000}).meetingId;
+  assert.equal(r.needsConfirmation({...next,text:a+' '+b}),false);
+  assert.equal(r.needsConfirmation({...next,text:a+' '+b+' changed'}),true);
+  assert.equal(r.needsConfirmation({...next,text:a+' '+b,nowMs:210000}),true);
+  assert.equal(r.needsConfirmation({...next,text:a+' '+b,sourceId:'other'}),true);
+  assert.equal(r.resolve({...next,text:a+' '+b}).meetingId,id);
+  assert.equal(r.resolve({sourceId,text:a+'\n'+b,nowMs:35000}).meetingId,id);
+  assert.equal(r.boundaryReason({...next,nowMs:36000,text:'Different client project'}),'insufficient_overlap');
+  r.resolve({...next,nowMs:37000,text:a+'\n'+b,externalMeetingId:'client_123'});
+  assert.equal(r.boundaryReason({...next,nowMs:38000,text:a+' '+b}),'lost_external_id');
+  r.reset();
+  assert.equal(r.current(),null);
+});
