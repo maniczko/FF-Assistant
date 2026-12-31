@@ -382,34 +382,6 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Windows.Forms;
 using System.Runtime.InteropServices;
-public static class FfChildJobManager {
-    private static IntPtr _jobHandle = IntPtr.Zero;
-    private static readonly object _sync = new object();
-    [StructLayout(LayoutKind.Sequential)] private struct JOBOBJECT_BASIC_LIMIT_INFORMATION { public long PerProcessUserTimeLimit; public long PerJobUserTimeLimit; public uint LimitFlags; public UIntPtr MinimumWorkingSetSize; public UIntPtr MaximumWorkingSetSize; public uint ActiveProcessLimit; public UIntPtr Affinity; public uint PriorityClass; public uint SchedulingClass; }
-    [StructLayout(LayoutKind.Sequential)] private struct IO_COUNTERS { public ulong ReadOperationCount; public ulong WriteOperationCount; public ulong OtherOperationCount; public ulong ReadTransferCount; public ulong WriteTransferCount; public ulong OtherTransferCount; }
-    [StructLayout(LayoutKind.Sequential)] private struct JOBOBJECT_EXTENDED_LIMIT_INFORMATION { public JOBOBJECT_BASIC_LIMIT_INFORMATION BasicLimitInformation; public IO_COUNTERS IoInfo; public UIntPtr ProcessMemoryLimit; public UIntPtr JobMemoryLimit; public UIntPtr PeakProcessMemoryUsed; public UIntPtr PeakJobMemoryUsed; }
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern IntPtr CreateJobObject(IntPtr lpJobAttributes, string lpName);
-    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool SetInformationJobObject(IntPtr hJob, int infoType, IntPtr lpJobObjectInfo, uint cbJobObjectInfoLength);
-    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool AssignProcessToJobObject(IntPtr hJob, IntPtr hProcess);
-    private static IntPtr EnsureJob() {
-        lock (_sync) {
-            if (_jobHandle != IntPtr.Zero) return _jobHandle;
-            IntPtr h = CreateJobObject(IntPtr.Zero, null);
-            if (h == IntPtr.Zero) return IntPtr.Zero;
-            var info = new JOBOBJECT_EXTENDED_LIMIT_INFORMATION();
-            info.BasicLimitInformation.LimitFlags = 0x00002800;
-            int len = Marshal.SizeOf(typeof(JOBOBJECT_EXTENDED_LIMIT_INFORMATION));
-            IntPtr ptr = Marshal.AllocHGlobal(len);
-            try { Marshal.StructureToPtr(info, ptr, false); if (!SetInformationJobObject(h, 9, ptr, (uint)len)) return IntPtr.Zero; }
-            finally { Marshal.FreeHGlobal(ptr); }
-            _jobHandle = h; return _jobHandle;
-        }
-    }
-    public static bool Attach(Process proc) {
-        if (proc == null) return false;
-        try { if (proc.HasExited) return false; IntPtr j = EnsureJob(); return j != IntPtr.Zero && AssignProcessToJobObject(j, proc.Handle); } catch { return false; }
-    }
-}
 public static class FfLatencyExport {
     public static System.Threading.Tasks.Task Save(string path, string json) {
         return System.Threading.Tasks.Task.Run(() =>
@@ -2581,8 +2553,16 @@ public static class FfStdoutWakeup {
             }
             $selfSpeaker = if (-not [string]::IsNullOrWhiteSpace($env:FF_SELF_NAMES)) {
                 ([string]($env:FF_SELF_NAMES -split ',')[0]).Trim()
-            } else { 'Iwo' }
-            if (-not $selfSpeaker) { $selfSpeaker = 'Iwo' }
+            } else { '' }
+            if (-not $selfSpeaker -and (Test-Path 'Function:\Read-FfUiPreferences')) {
+                try {
+                    $uiPrefSp = Read-FfUiPreferences
+                    if ($uiPrefSp -and -not [string]::IsNullOrWhiteSpace($uiPrefSp.SelfSpeaker)) {
+                        $selfSpeaker = ([string]$uiPrefSp.SelfSpeaker).Trim()
+                    }
+                } catch {}
+            }
+            if (-not $selfSpeaker) { $selfSpeaker = 'Speaker 1' }
             $handoffObj = [ordered]@{
                 createdAtUtc = [DateTime]::UtcNow.ToString('o')
                 title = $cTitle
@@ -4297,7 +4277,7 @@ public static class FfStdoutWakeup {
                                 $state.ActiveFixActionLabel = 'Zapytaj samo Notion'
                             }
                         }
-                        $Status.Text = if ($diagTag) { $message + ' [' + $diagTag + ']' } else { $message }
+                        $Status.Text = if ($diagTag -and [string]$env:FF_SHOW_RAW_DIAG -eq '1') { $message + ' [' + $diagTag + ']' } else { $message }
                         $state.LastBusyNoticeKey = ''
                         if ($partialText -and !$autoError) {
                             & $presentNotice 'Odpowiedź niepełna' $partialText 'Przerwano połączenie. Sprawdź treść przed użyciem.' $false $false $false '' $false $false @() @()

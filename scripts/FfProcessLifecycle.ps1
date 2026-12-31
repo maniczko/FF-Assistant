@@ -189,15 +189,19 @@ function global:Get-FfUiPreferencesPath {
 function global:Read-FfUiPreferences {
     param([string]$ProfileRoot = (Get-FfProfileBaseDir))
     $p = Get-FfUiPreferencesPath -ProfileRoot $ProfileRoot
-    $defaults = [pscustomobject]@{ FastModeConsented = $null; UpdatedAtUtc = '' }
+    $defaults = [pscustomobject]@{ FastModeConsented = $null; SelfSpeaker = ''; UpdatedAtUtc = '' }
     if (-not [IO.File]::Exists($p)) { return $defaults }
     try {
         $raw = [IO.File]::ReadAllText($p, [Text.Encoding]::UTF8) | ConvertFrom-Json -ErrorAction Stop
         $fmc = if ($null -ne $raw -and $null -ne $raw.PSObject.Properties['FastModeConsented'] -and $null -ne $raw.FastModeConsented) {
             [bool]$raw.FastModeConsented
         } else { $null }
+        $sp = if ($null -ne $raw -and $null -ne $raw.PSObject.Properties['SelfSpeaker'] -and $null -ne $raw.SelfSpeaker) {
+            ([string]$raw.SelfSpeaker).Trim()
+        } else { '' }
         return [pscustomobject]@{
             FastModeConsented = $fmc
+            SelfSpeaker = $sp
             UpdatedAtUtc = [string]$(if ($raw.UpdatedAtUtc) { $raw.UpdatedAtUtc } else { '' })
         }
     } catch {
@@ -208,13 +212,22 @@ function global:Read-FfUiPreferences {
 function global:Save-FfUiPreferences {
     param(
         [bool]$FastModeConsented,
+        [string]$SelfSpeaker = '',
         [string]$ProfileRoot = (Get-FfProfileBaseDir)
     )
     $p = Get-FfUiPreferencesPath -ProfileRoot $ProfileRoot
     $dir = Split-Path -Parent $p
     if ($dir -and -not [IO.Directory]::Exists($dir)) { [void][IO.Directory]::CreateDirectory($dir) }
+    $effectiveSpeaker = $SelfSpeaker.Trim()
+    if (-not $effectiveSpeaker -and [IO.File]::Exists($p)) {
+        try {
+            $prev = Read-FfUiPreferences -ProfileRoot $ProfileRoot
+            if ($prev -and $prev.SelfSpeaker) { $effectiveSpeaker = [string]$prev.SelfSpeaker }
+        } catch {}
+    }
     $obj = [ordered]@{
         FastModeConsented = [bool]$FastModeConsented
+        SelfSpeaker = $effectiveSpeaker
         UpdatedAtUtc = [DateTime]::UtcNow.ToString('o')
     }
     $tmp = $p + '.' + $PID + '.tmp'

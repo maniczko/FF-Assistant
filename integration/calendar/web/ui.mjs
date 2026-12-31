@@ -217,7 +217,7 @@ async function briefDialog({client='',project='',meetingTitle=''}={}){
 
 async function productivityDialog(row){
   const out=dialog('Produktywność spotkania');
-  const speakerInp=el('input');speakerInp.placeholder='Np. Iwo (dla EN Coach i Moich zobowiązań)';
+  const speakerInp=el('input');speakerInp.placeholder='Np. Anna (dla EN Coach i Moich zobowiązań)';
   const langSel=el('select');fillSelect(langSel,[['pl','Polski (follow-up)'],['en','English (follow-up)']],'pl');
   const runBtn=btn('Przelicz offline',()=>run(),'accent');
   field(out,'Twój mówca w transkrypcji',speakerInp);field(out,'Język follow-up',langSel);out.append(runBtn);

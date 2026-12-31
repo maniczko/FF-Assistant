@@ -219,6 +219,12 @@ function global:New-FfWpfAudioSettingsCard {
         Outputs = @()
         CaptureDevices = @()
         ActiveProc = $null
+        ProbeProc = $null
+        ProbeReadTask = $null
+        ProbeTimer = $null
+        ProbeDeadline = [DateTime]::MinValue
+        ProbeInFlight = $false
+        ProbeAnnounce = $false
         LastErrorCode = ''
         SuppressSave = $true
     }
@@ -267,18 +273,22 @@ function global:New-FfWpfAudioSettingsCard {
         }
     }.GetNewClosure()
 
-    $refreshOutputs = {
-        $probeScript = Join-Path $Root 'scripts\Get-FfAudioOutputs.ps1'
-        $raw = $null
-        try {
-            if ($ListOutputsFn) {
-                $raw = & $ListOutputsFn
-            } elseif ([IO.File]::Exists($probeScript)) {
-                $raw = & $probeScript -Detailed -IncludeCapture
-            }
-        } catch { $raw = $null }
+    $stopProbe = {
+        if ($null -ne $state.ProbeTimer) {
+            try { $state.ProbeTimer.Stop() } catch {}
+        }
+        if ($null -ne $state.ProbeProc) {
+            try { if (-not $state.ProbeProc.HasExited) { $state.ProbeProc.Kill() } } catch {}
+            try { $state.ProbeProc.Dispose() } catch {}
+            $state.ProbeProc = $null
+        }
+        $state.ProbeReadTask = $null
+        $state.ProbeInFlight = $false
+    }.GetNewClosure()
 
-        $outs = if ($raw -and $raw.Outputs) { @($raw.Outputs) } elseif ($raw -is [System.Collections.IEnumerable]) { @($raw) } else { @() }
+    $applyOutputs = {
+        param($raw, [bool]$AnnounceCount = $false)
+        $outs = if ($raw -and $raw.Outputs) { @($raw.Outputs) } elseif ($raw -is [System.Collections.IEnumerable] -and -not ($raw -is [string])) { @($raw) } else { @() }
         $caps = if ($raw -and $raw.CaptureDevices) { @($raw.CaptureDevices) } else { @() }
         $state.Outputs = $outs
         $state.CaptureDevices = $caps
@@ -307,7 +317,83 @@ function global:New-FfWpfAudioSettingsCard {
             $state.SuppressSave = $false
         }
         & $updateSafetyBanner
+        if ($AnnounceCount) {
+            $statusTb.Text = ('Znaleziono: ' + $state.Outputs.Count)
+        } elseif ($statusTb.Text -match 'Wykrywanie|Skanowanie') {
+            $statusTb.Text = ''
+        }
     }.GetNewClosure()
+
+    $probeTimer = New-Object Windows.Threading.DispatcherTimer
+    $probeTimer.Interval = [TimeSpan]::FromMilliseconds(40)
+    $probeTimer.Add_Tick({
+        try {
+            $p = $state.ProbeProc
+            $rt = $state.ProbeReadTask
+            if ($null -eq $p -or $null -eq $rt) { & $stopProbe; return }
+            if ($rt.IsCompleted -and $p.HasExited) {
+                $txt = ''
+                try { $txt = [string]$rt.GetAwaiter().GetResult() } catch { $txt = '' }
+                $announceFlag = [bool]$state.ProbeAnnounce
+                & $stopProbe
+                $parsed = $null
+                if (-not [string]::IsNullOrWhiteSpace($txt)) {
+                    try { $parsed = $txt | ConvertFrom-Json -ErrorAction Stop } catch { $parsed = $null }
+                }
+                & $applyOutputs $parsed $announceFlag
+            } elseif ([DateTime]::UtcNow -gt $state.ProbeDeadline) {
+                $announceFlag = [bool]$state.ProbeAnnounce
+                & $stopProbe
+                & $applyOutputs $null $announceFlag
+            }
+        } catch {
+            & $stopProbe
+        }
+    }.GetNewClosure())
+    $state.ProbeTimer = $probeTimer
+
+    $refreshOutputs = {
+        param([bool]$AnnounceCount = $false)
+        & $stopProbe
+        $probeScript = Join-Path $Root 'scripts\Get-FfAudioOutputs.ps1'
+        if ($ListOutputsFn) {
+            $raw = $null
+            try { $raw = & $ListOutputsFn } catch { $raw = $null }
+            & $applyOutputs $raw $AnnounceCount
+            return
+        }
+        if (-not [IO.File]::Exists($probeScript)) {
+            & $applyOutputs $null $AnnounceCount
+            return
+        }
+        # FF-RA-09: enumerate CoreAudio outputs asynchronously off the WPF Dispatcher thread
+        try {
+            $psi = New-Object Diagnostics.ProcessStartInfo
+            $psi.FileName = 'powershell.exe'
+            $psi.Arguments = ('-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $probeScript + '" -Detailed -IncludeCapture -Json')
+            $psi.UseShellExecute = $false
+            $psi.CreateNoWindow = $true
+            $psi.RedirectStandardOutput = $true
+            $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
+            $proc = [Diagnostics.Process]::Start($psi)
+            $state.ProbeProc = $proc
+            $state.ProbeReadTask = $proc.StandardOutput.ReadToEndAsync()
+            $state.ProbeDeadline = [DateTime]::UtcNow.AddSeconds(8)
+            $state.ProbeAnnounce = [bool]$AnnounceCount
+            $state.ProbeInFlight = $true
+            $statusTb.Text = if ($AnnounceCount) {
+                'Skanowanie wyj' + [char]0x015B + [char]0x0107 + '...'
+            } else {
+                'Wykrywanie s' + [char]0x0142 + 'uchawek...'
+            }
+            $probeTimer.Start()
+        } catch {
+            & $stopProbe
+            & $applyOutputs $null $AnnounceCount
+        }
+    }.GetNewClosure()
+
+    $card.Add_Unloaded({ & $stopProbe }.GetNewClosure())
 
     $combo.Add_SelectionChanged({
         if (-not $state.SuppressSave) {
@@ -345,8 +431,7 @@ function global:New-FfWpfAudioSettingsCard {
 
     $btnRefresh.Add_Click({
         $statusTb.Text = 'Skanowanie wyj' + [char]0x015B + [char]0x0107 + '...'
-        & $refreshOutputs
-        $statusTb.Text = ('Znaleziono: ' + $state.Outputs.Count)
+        & $refreshOutputs $true
     }.GetNewClosure())
 
     $stopAudio = {
