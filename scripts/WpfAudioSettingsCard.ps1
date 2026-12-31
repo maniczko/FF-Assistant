@@ -224,6 +224,7 @@ function global:New-FfWpfAudioSettingsCard {
         ProbeTimer = $null
         ProbeDeadline = [DateTime]::MinValue
         ProbeInFlight = $false
+        ProbeAnnounce = $false
         LastErrorCode = ''
         SuppressSave = $true
     }
@@ -275,7 +276,6 @@ function global:New-FfWpfAudioSettingsCard {
     $stopProbe = {
         if ($null -ne $state.ProbeTimer) {
             try { $state.ProbeTimer.Stop() } catch {}
-            $state.ProbeTimer = $null
         }
         if ($null -ne $state.ProbeProc) {
             try { if (-not $state.ProbeProc.HasExited) { $state.ProbeProc.Kill() } } catch {}
@@ -324,6 +324,34 @@ function global:New-FfWpfAudioSettingsCard {
         }
     }.GetNewClosure()
 
+    $probeTimer = New-Object Windows.Threading.DispatcherTimer
+    $probeTimer.Interval = [TimeSpan]::FromMilliseconds(40)
+    $probeTimer.Add_Tick({
+        try {
+            $p = $state.ProbeProc
+            $rt = $state.ProbeReadTask
+            if ($null -eq $p -or $null -eq $rt) { & $stopProbe; return }
+            if ($rt.IsCompleted -and $p.HasExited) {
+                $txt = ''
+                try { $txt = [string]$rt.GetAwaiter().GetResult() } catch { $txt = '' }
+                $announceFlag = [bool]$state.ProbeAnnounce
+                & $stopProbe
+                $parsed = $null
+                if (-not [string]::IsNullOrWhiteSpace($txt)) {
+                    try { $parsed = $txt | ConvertFrom-Json -ErrorAction Stop } catch { $parsed = $null }
+                }
+                & $applyOutputs $parsed $announceFlag
+            } elseif ([DateTime]::UtcNow -gt $state.ProbeDeadline) {
+                $announceFlag = [bool]$state.ProbeAnnounce
+                & $stopProbe
+                & $applyOutputs $null $announceFlag
+            }
+        } catch {
+            & $stopProbe
+        }
+    }.GetNewClosure())
+    $state.ProbeTimer = $probeTimer
+
     $refreshOutputs = {
         param([bool]$AnnounceCount = $false)
         & $stopProbe
@@ -351,39 +379,14 @@ function global:New-FfWpfAudioSettingsCard {
             $state.ProbeProc = $proc
             $state.ProbeReadTask = $proc.StandardOutput.ReadToEndAsync()
             $state.ProbeDeadline = [DateTime]::UtcNow.AddSeconds(8)
+            $state.ProbeAnnounce = [bool]$AnnounceCount
             $state.ProbeInFlight = $true
             $statusTb.Text = if ($AnnounceCount) {
                 'Skanowanie wyj' + [char]0x015B + [char]0x0107 + '...'
             } else {
                 'Wykrywanie s' + [char]0x0142 + 'uchawek...'
             }
-            $announceFlag = $AnnounceCount
-            $timer = New-Object Windows.Threading.DispatcherTimer
-            $timer.Interval = [TimeSpan]::FromMilliseconds(40)
-            $timer.Add_Tick({
-                try {
-                    $p = $state.ProbeProc
-                    $rt = $state.ProbeReadTask
-                    if ($null -eq $p -or $null -eq $rt) { & $stopProbe; return }
-                    if ($rt.IsCompleted -and $p.HasExited) {
-                        $txt = ''
-                        try { $txt = [string]$rt.GetAwaiter().GetResult() } catch { $txt = '' }
-                        & $stopProbe
-                        $parsed = $null
-                        if (-not [string]::IsNullOrWhiteSpace($txt)) {
-                            try { $parsed = $txt | ConvertFrom-Json -ErrorAction Stop } catch { $parsed = $null }
-                        }
-                        & $applyOutputs $parsed $announceFlag
-                    } elseif ([DateTime]::UtcNow -gt $state.ProbeDeadline) {
-                        & $stopProbe
-                        & $applyOutputs $null $announceFlag
-                    }
-                } catch {
-                    & $stopProbe
-                }
-            }.GetNewClosure())
-            $state.ProbeTimer = $timer
-            $timer.Start()
+            $probeTimer.Start()
         } catch {
             & $stopProbe
             & $applyOutputs $null $AnnounceCount

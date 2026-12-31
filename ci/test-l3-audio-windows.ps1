@@ -91,7 +91,21 @@ try {
     if (-not $asyncCard.Tag.State.ProbeInFlight) {
         throw 'FF-RA-09 expected async ProbeInFlight=$true when no ListOutputsFn override is supplied'
     }
-    # Cleanly pump dispatcher briefly or tear down probe process before exiting
+    # Pump WPF Dispatcher until async probe completes end-to-end (exercises DispatcherTimer.Tick closure cleanly)
+    $waitUntil = [DateTime]::UtcNow.AddSeconds(6)
+    while ($asyncCard.Tag.State.ProbeInFlight -and [DateTime]::UtcNow -lt $waitUntil) {
+        $frame = New-Object Windows.Threading.DispatcherFrame
+        $t = New-Object Windows.Threading.DispatcherTimer
+        $t.Interval = [TimeSpan]::FromMilliseconds(50)
+        $t.Add_Tick({ $t.Stop(); $frame.Continue = $false }.GetNewClosure())
+        $t.Start()
+        [Windows.Threading.Dispatcher]::PushFrame($frame)
+    }
+    if ($asyncCard.Tag.State.ProbeInFlight) {
+        throw 'FF-RA-09 async probe did not complete within 6s when pumping Dispatcher'
+    }
+    # Also verify Unloaded cleans up an in-flight probe immediately
+    & $asyncCard.Tag.RefreshOutputs $false
     $asyncCard.RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.FrameworkElement]::UnloadedEvent)))
     if ($asyncCard.Tag.State.ProbeInFlight) {
         throw 'FF-RA-09 Unloaded event did not stop/dispose in-flight audio probe'
