@@ -3244,8 +3244,8 @@ function global:Show-FfWpfDiagnosticsDialog {
         <TextBlock x:Name="DiagTitle" Text="Panel diagnostyczny i jakosc podpowiedzi" FontSize="16" FontWeight="SemiBold" Foreground="#14141C"/>
         <TextBlock x:Name="DiagSub" Text="" FontSize="12" Foreground="#55556A" Margin="0,3,0,0"/>
       </StackPanel>
-      <Border x:Name="DiagOverallBadge" DockPanel.Dock="Right" HorizontalAlignment="Right" VerticalAlignment="Top" Background="#F1F5F9" BorderBrush="#CBD5E1" BorderThickness="1" CornerRadius="10" Padding="10,4">
-        <TextBlock x:Name="DiagOverallText" Text="NIEZNANY" FontSize="12" FontWeight="SemiBold" Foreground="#475569"/>
+      <Border x:Name="DiagOverallBadge" DockPanel.Dock="Right" HorizontalAlignment="Right" VerticalAlignment="Top" Background="#EFEFF4" BorderBrush="#D2D2DD" BorderThickness="1" CornerRadius="10" Padding="10,4">
+        <TextBlock x:Name="DiagOverallText" Text="NIEZNANY" FontSize="12" FontWeight="SemiBold" Foreground="#55556A"/>
       </Border>
     </DockPanel>
     <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
@@ -3316,12 +3316,12 @@ function global:Show-FfWpfDiagnosticsDialog {
     $detailsHeading.Text = 'Metryki sesji, pami' + [char]0x0119 + [char]0x0107 + ' i ostatnie incydenty (wy' + [char]0x0142 + [char]0x0105 + 'cznie kody)'
 
     $statusPalette = @{
-        ok      = @{ Text = 'OK'; Bg = '#EEF8F1'; Border = '#B7E0C4'; Fg = '#0F766E' }
-        partial = @{ Text = 'CZ' + [char]0x0118 + [char]0x015A + 'CIOWY'; Bg = '#EEF2FF'; Border = '#C7D2FE'; Fg = '#4338CA' }
-        warn    = @{ Text = 'OSTRZE' + [char]0x017B + 'ENIE'; Bg = '#FFF7ED'; Border = '#FDBA74'; Fg = '#B45309' }
-        stale   = @{ Text = 'NIEAKTUALNE'; Bg = '#FFF7ED'; Border = '#FDBA74'; Fg = '#B45309' }
-        error   = @{ Text = 'B' + [char]0x0141 + [char]0x0104 + 'D'; Bg = '#FEF2F2'; Border = '#FCA5A5'; Fg = '#B91C1C' }
-        unknown = @{ Text = 'NIEZNANY'; Bg = '#F1F5F9'; Border = '#CBD5E1'; Fg = '#475569' }
+        ok      = @{ Text = 'OK'; Bg = '#EEF8F1'; Border = '#B7E0C4'; Fg = '#15803D' }
+        partial = @{ Text = 'CZ' + [char]0x0118 + [char]0x015A + 'CIOWY'; Bg = '#EFF5FF'; Border = '#BFD3F7'; Fg = '#1D4ED8' }
+        warn    = @{ Text = 'OSTRZE' + [char]0x017B + 'ENIE'; Bg = '#FFF7E6'; Border = '#F2D19B'; Fg = '#8A5000' }
+        stale   = @{ Text = 'NIEAKTUALNE'; Bg = '#FFF7E6'; Border = '#F2D19B'; Fg = '#8A5000' }
+        error   = @{ Text = 'B' + [char]0x0141 + [char]0x0104 + 'D'; Bg = '#FDEEEE'; Border = '#F4C4C4'; Fg = '#B4232A' }
+        unknown = @{ Text = 'NIEZNANY'; Bg = '#EFEFF4'; Border = '#D2D2DD'; Fg = '#55556A' }
     }
     $bc = [System.Windows.Media.BrushConverter]::new()
 
@@ -3343,7 +3343,7 @@ function global:Show-FfWpfDiagnosticsDialog {
         $ageTxt = if ($null -ne $p.ageMs) { ([string][Math]::Round(([double]$p.ageMs) / 1000.0) + ' s') } else { 'brak pomiaru' }
 
         $card = New-Object System.Windows.Controls.Border
-        $card.Background = $bc.ConvertFromString('#FAFAFC')
+        $card.Background = $bc.ConvertFromString('#F7F7FA')
         $card.BorderBrush = $bc.ConvertFromString('#E4E4EC')
         $card.BorderThickness = New-Object System.Windows.Thickness(1)
         $card.CornerRadius = New-Object System.Windows.CornerRadius(6)
