@@ -8,6 +8,7 @@ const stages = [
   'context_ms', 'retrieval_ms', 'worker_to_snapshot_ms', 'snapshot_ms',
   'budget_reserve_ms', 'headers_ms', 'ttft_ms', 'generation_ms', 'budget_settle_ms',
   'worker_ms', 'bridge_ms', 'present_ms', 'card_paint_ms', 'full_paint_ms', 'clipboard_ms',
+  'max_chunk_gap_ms', 'max_text_gap_ms', 'max_loop_lag_ms', 'max_ui_delay_ms',
   'capture_age_ms', 'transcript_age_ms',
   'click_to_first_token_ms', 'click_to_widget_ms', 'click_to_terminal_ms',
   'obs_count', 'api_attempts', 'input_tokens', 'output_tokens', 'reasoning_tokens',

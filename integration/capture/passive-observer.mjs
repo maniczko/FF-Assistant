@@ -8,6 +8,7 @@ export function createPassiveObserver({launch,status=()=>{},idle=()=>true,now=Da
   interval=1500,ttl=3000,stallMs=60000,timeout=5000}){
   let processRef, pending, timer, expiry, snapshot, identity, digest, changedAt, lastPoll;
   const timeline=createTimeline();
+  let repairTimer, lastPanel=null;
   let recovery=null, manualWaiters=0, sourceRevision=0;
   let surfaceKey, delay=interval, retryAfter=0, faults=0;
   let generation=0, serial=0, enabled=false, misses=0, state='idle', polling;
@@ -22,10 +23,12 @@ export function createPassiveObserver({launch,status=()=>{},idle=()=>true,now=Da
   }
   function invalidate(){
     drop();
+    lastPanel=null;
     timeline.reset();
     surfaceKey=digest=identity=lastPoll=null;
   }
   function stop(){
+    clearTimeout(repairTimer);
     recovery=null;
     enabled=false;
     generation++;
@@ -39,11 +42,21 @@ export function createPassiveObserver({launch,status=()=>{},idle=()=>true,now=Da
     report('idle');
   }
   function fault(){
+    const resume=enabled;
     const prior=identity&&snapshot?.meetingHint?{key:identity,until:now()+30000}:null;
     stop();
     recovery=prior;
     retryAfter=now()+Math.min(60000,1000*2**Math.min(6,faults++));
     report('recovering');
+    // Only resume a previously active observer. Never start a capture from warm-up.
+    if(resume && faults<=3){
+      const epoch=generation;
+      repairTimer=setTimeout(()=>{
+        if(epoch!==generation||enabled||now()<retryAfter)return;
+        enabled=true;misses=0;
+        void poll();
+      },Math.max(1,retryAfter-now())).unref();
+    }
   }
   function request(cmd){
     if((!enabled&&cmd!=='warm')||pending)return Promise.resolve(null);
@@ -82,6 +95,18 @@ export function createPassiveObserver({launch,status=()=>{},idle=()=>true,now=Da
     const raw=await request('poll');
     if(epoch!==generation||!enabled)return;
     const age=now()-start;
+    const base=lastPanel;
+    lastPanel=null;
+    if(raw?.prefix!==undefined){
+      if(!base||!raw.ok||raw.key!==base.key||raw.sourceId!==base.sourceId||
+        raw.meetingHint!==base.meetingHint||raw.baseSeq!==base.seq||
+        !Number.isInteger(raw.prefix)||raw.prefix<1||raw.prefix>base.tokens.length||
+        !Array.isArray(raw.tokens)||raw.prefix+raw.tokens.length>1500||raw.rows||
+        start<base.at||start-base.at>6000){
+        sourceRevision++;stop();return;
+      }
+      raw.tokens=base.tokens.slice(0,raw.prefix).concat(raw.tokens);
+    }
     const frame=raw?.ok&&typeof raw.key==='string'&&raw.key.length<256&&
       (Array.isArray(raw.rows)||Array.isArray(raw.tokens))&&age>=0&&age<ttl
       ?validateDesktopCapture({ok:true,sourceId:raw.sourceId,...(raw.rows?{rows:raw.rows}:{tokens:raw.tokens})},{maxChars:12000,timed:true}):null;
@@ -99,6 +124,9 @@ export function createPassiveObserver({launch,status=()=>{},idle=()=>true,now=Da
       const same=recovery&&start<=recovery.until&&recovery.key===key;
       recovery=null;identity=key;surfaceKey=raw.key;
       if(!same)serial++;
+    }
+    if(Number.isSafeInteger(raw.panelSeq)&&Array.isArray(raw.tokens)&&raw.tokens.length<=1500){
+      lastPanel={at:start,key:raw.key,sourceId:raw.sourceId,meetingHint:raw.meetingHint,seq:raw.panelSeq,tokens:raw.tokens};
     }
     faults=0;misses=0;
     const rows=timeline.update(key,frame.timedRows,start);

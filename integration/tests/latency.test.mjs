@@ -233,3 +233,8 @@ test('FF-202: buildWorkerLatency and summarizeLatency track app/worker footprint
   assert.deepEqual(row.metrics.app_working_set_mb, { n: 2, p50: 80.5, p95: 82.5 });
   assert.equal(row.metrics.worker_working_set_mb.n, 2);
 });
+
+test('Stream timing separates delivery, text, event loop and Windows queue',()=>{
+  const [r]=summarizeLatency([{mode:'fireflies_desktop',outcome:'shown',max_chunk_gap_ms:320,max_text_gap_ms:550,max_loop_lag_ms:9,max_ui_delay_ms:15}]);
+  assert.deepEqual(['max_chunk_gap_ms','max_text_gap_ms','max_loop_lag_ms','max_ui_delay_ms'].map(k=>r.metrics[k].p95),[320,550,9,15]);
+});

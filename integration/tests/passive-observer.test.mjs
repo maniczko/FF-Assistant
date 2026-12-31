@@ -276,3 +276,46 @@ test('A source change during the joined poll blocks a visible fallback',async t=
   assert.deepEqual(await manual,{ok:false,code:'source_changed'});
   assert.deepEqual(fixture.commands,['poll','poll']);
 });
+
+test('Panel delta preserves unchanged rows and replaces corrected text, rejects cross-source suffix',async t=>{
+  const {reader,fixture,child}=setup(t);
+  child.stdin.removeAllListeners('data');
+  const chunks=[
+    {panelSeq:1,tokens:['A','Ania','-','0:24','Initial project decision.']},
+    {panelSeq:2,baseSeq:1,prefix:4,tokens:['Corrected project decision.']},
+    {panelSeq:3,baseSeq:2,prefix:5,tokens:[]},
+    {panelSeq:4,baseSeq:3,prefix:4,key:'other|panel',tokens:['Other client.']}
+  ];
+  child.stdin.on('data',data=>{
+    const f={ok:true,stable:true,sourceId:'42.123',key:'test|panel'};
+    if(data.toString().trim()==='poll')Object.assign(f,chunks.shift());
+    child.stdout.write(JSON.stringify(f)+'\n');
+  });
+  assert.match((await reader.fresh()).text,/Initial/);
+  const updated=await reader.fresh();
+  assert.match(updated.text,/Corrected/);
+  assert.doesNotMatch(updated.text,/Initial/);
+  assert.equal((await reader.fresh()).text,updated.text);
+  assert.equal(await reader.fresh(),null);
+  assert.equal(await reader.take(),null);
+});
+
+test('Observer recovers after worker exit without another click and respects explicit stop',async t=>{
+  let child,starts=0;
+  const reader=createPassiveObserver({launch:()=>{
+    starts++;
+    child=Object.assign(new EventEmitter(),{stdin:new PassThrough(),stdout:new PassThrough(),stderr:new PassThrough(),kill(){}});
+    child.stdin.on('data',()=>child.stdout.write(JSON.stringify({ok:true,key:'test|dock',sourceId:'42.1',stable:true,rows:[['Jan','0:05','Synthetic recovery.']]})+'\n'));
+    return child;
+  }});
+  t.after(()=>reader.stop());
+  await reader.fresh();
+  child.emit('close');
+  await new Promise(resolve=>setTimeout(resolve,1300));
+  assert.equal(starts,2);
+  assert.equal((await reader.take()).text,'Synthetic recovery.');
+  child.emit('close');
+  reader.stop();
+  await new Promise(resolve=>setTimeout(resolve,1150));
+  assert.equal(starts,2);
+});

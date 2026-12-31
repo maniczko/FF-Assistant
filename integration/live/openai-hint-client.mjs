@@ -534,6 +534,7 @@ async function readSseResponse(response, { signal, timeoutSignal, userSignal, id
   let accText = '';
   let completedResp = null;
   let completedSeen = false;
+  let lastChunkAt = null;
   let firstTokenMs = null;
 
   const processBlock = block => {
@@ -608,6 +609,11 @@ async function readSseResponse(response, { signal, timeoutSignal, userSignal, id
   resetIdle();
   try {
     for await (const chunk of iterateBodyChunks(response.body, streamSignal)) {
+      const receivedAt = performance.now();
+      if (timings && lastChunkAt !== null) {
+        timings.max_chunk_gap_ms = Math.max(timings.max_chunk_gap_ms || 0, receivedAt-lastChunkAt);
+      }
+      lastChunkAt = receivedAt;
       if (typeof chunk === 'string') {
         totalBytes += Buffer.byteLength(chunk, 'utf8');
         buffer += chunk.replace(/\r\n/g, '\n');

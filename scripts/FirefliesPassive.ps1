@@ -95,6 +95,28 @@ function Get-FfPassiveTarget {
     return @{kind='panel';region=$surface.region;anchor=$surface.stop;window=$w;buckets=$obs.buckets}
 }
 $script:ffObservedProcess = ''
+$script:panelSeq=0
+$script:panelBase=$null
+function Set-FfPanelDelta($frame) {
+    $previous=$script:panelBase
+    $script:panelBase=$null
+    if (!$frame.ok -or !$frame.tokens -or $env:FF_SOAK_METRICS -eq '1') { return }
+    $now=[Diagnostics.Stopwatch]::GetTimestamp()
+    $script:panelSeq++
+    $frame.panelSeq=$script:panelSeq
+    $tokens=$frame.tokens
+    $script:panelBase=@{key=$frame.key;hint=$frame.meetingHint;tokens=$tokens;seq=$frame.panelSeq;at=$now}
+    if (!$previous -or $previous.key -cne $frame.key -or $previous.hint -cne $frame.meetingHint -or
+        ($now-$previous.at) -gt 5*[Diagnostics.Stopwatch]::Frequency -or $frame.panelSeq % 10 -eq 0) { return }
+    $prefix=0
+    while ($prefix -lt $tokens.Count -and $prefix -lt $previous.tokens.Count -and
+        [string]::Equals($tokens[$prefix],$previous.tokens[$prefix],[StringComparison]::Ordinal)) { $prefix++ }
+    if ($prefix -lt 4) {return}
+    $frame.baseSeq=$previous.seq
+    $frame.prefix=$prefix
+    $frame.tokens=@()
+    if ($prefix -lt $tokens.Count) { $frame.tokens=@($tokens[$prefix..($tokens.Count-1)]) }
+}
 function Read-FfPassive($cmd) {
     $t=Get-FfPassiveTarget
     if (!$t) {return @{ok=$false;state='unavailable'}}
@@ -160,7 +182,8 @@ try {
             $result.clipboardChanged=($seq -ne [FfChanges]::GetClipboardSequenceNumber())
             $result.rss=[Diagnostics.Process]::GetCurrentProcess().WorkingSet64
         }
-        if (!$result.ok) {$script:bound=$null;[FfChanges]::Detach()}
+        if ($line -eq 'poll') { Set-FfPanelDelta $result }
+        if (!$result.ok) {$script:panelBase=$null;$script:bound=$null;[FfChanges]::Detach()}
         [Console]::Out.WriteLine((ConvertTo-Json -InputObject $result -Depth 6 -Compress))
         [Console]::Out.Flush()
         $result=$null

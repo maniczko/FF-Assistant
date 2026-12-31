@@ -73,7 +73,7 @@ try {
  if($commands.Count -eq 0){throw 'Nie ma włączonych poleceń.'}
  $form=New-Object Windows.Forms.Form;$form.Text='Ff Assistant — podpowiedzi (wersja testowa)';$form.StartPosition='CenterScreen';$form.ClientSize=New-Object Drawing.Size(700,540);$form.MinimumSize=New-Object Drawing.Size(700,540);$form.BackColor=[Drawing.Color]::FromArgb(28,27,37);$form.ForeColor=[Drawing.Color]::White;$form.Font=New-Object Drawing.Font('Segoe UI',10);$form.KeyPreview=$true
  $title=New-Object Windows.Forms.Label;$title.Text='Fireflies GPT';$title.SetBounds(20,14,366,30);$title.Font=New-Object Drawing.Font('Segoe UI',14,[Drawing.FontStyle]::Bold);$title.ForeColor=[Drawing.Color]::FromArgb(199,173,255)
- $mode=New-Object Windows.Forms.ComboBox;$mode.SetBounds(20,53,365,30);$mode.DropDownStyle='DropDownList';foreach($c in $commands){[void]$mode.Items.Add([string]$c.Name)};$mode.SelectedIndex=0
+ $mode=New-Object Windows.Forms.ComboBox;$mode.SetBounds(20,53,365,30);$mode.DropDownStyle='DropDownList';if (!$DesktopMode) {foreach($c in $commands){[void]$mode.Items.Add([string]$c.Name)};$mode.SelectedIndex=0}
  $capture=New-Object Windows.Forms.Button;$capture.Text='Pobierz transkrypcję';$capture.SetBounds(400,50,270,36)
  $instruction=New-Object Windows.Forms.Label;$instruction.Text='Sprawdź tekst i pozostaw tylko fragment, który chcesz wysłać.';$instruction.SetBounds(20,98,650,30)
  $editor=New-Object Windows.Forms.TextBox;$editor.Multiline=$true;$editor.AcceptsReturn=$true;$editor.ScrollBars='Vertical';$editor.SetBounds(20,130,650,270);$editor.Anchor='Top, Bottom, Left, Right';$editor.BackColor=[Drawing.Color]::FromArgb(43,41,55);$editor.ForeColor=[Drawing.Color]::White;$editor.BorderStyle='FixedSingle'
@@ -90,7 +90,7 @@ try {
  if (Test-Path 'Function:\Set-FfProcessAppIdentity') { [void](Set-FfProcessAppIdentity) }
  if (Test-Path 'Function:\Set-FfFormBrandIcon') { Set-FfFormBrandIcon -Form $form }
  if ($ExecutionContext.SessionState.PSVariable.GetValue('global:FfBootClock')) { $global:FfBootStages.scripts_ms = $global:FfBootClock.ElapsedMilliseconds }
- Register-FfLiveManualUi -Form $form -Status $status -Root (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) -AllowLive:$AllowLive -OpenAITest:$OpenAITest -DesktopMode $DesktopMode -DesktopPreview $editor
+ Register-FfLiveManualUi -Form $form -Status $status -Root (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) -AllowLive:$AllowLive -OpenAITest:$OpenAITest -DesktopMode $DesktopMode -DesktopPreview $editor -InitialDesktopCommands $commands
  # Test-only derived app: disable all legacy actions that touch Fireflies, the clipboard or OpenAI.
  $capture.Enabled=$false;$submit.Enabled=$false;$copyAgain.Enabled=$false;$settings.Enabled=$false;$mode.Enabled=$false
  $capture.Visible=$false;$mode.Visible=$false
@@ -112,6 +112,7 @@ try {
  $status.Text='Tryb demonstracyjny. Gotowy do uruchomienia sesji.'
  if ($DesktopMode) { $status.Text='Kliknij Uruchom Desktop. Wybierz polecenie i kliknij Podpowiedz.' }
  if ($OpenAITest) { $status.Text='Test OpenAI: gotowy do uruchomienia sesji.' }
+ if (-not $DesktopMode) {
  $timer=New-Object Windows.Forms.Timer;$timer.Interval=200
  $timer.Add_Tick({
   if($script:copyProcess -and $script:copyProcess.HasExited){
@@ -135,6 +136,7 @@ try {
  })
  $copyAgain.Add_Click({try{if([string]::IsNullOrWhiteSpace($editor.Text)){throw 'Pusty tekst.'};[Windows.Forms.Clipboard]::SetText($editor.Text);$status.Text='Skopiowano aktualny tekst.'}catch{$status.Text='Nie udało się skopiować tekstu.'}})
  $settings.Add_Click({[Windows.Forms.MessageBox]::Show('Zamknij to okno i uruchom Edytor-polecen.ps1. Zmiany wczytują się po ponownym uruchomieniu. Skróty nie są jeszcze rejestrowane.','Polecenia')|Out-Null})
+ }
  $form.Add_KeyDown({if($_.KeyCode -eq [Windows.Forms.Keys]::Escape){$form.Close()}})
  if (-not (Test-Path 'Function:\Register-FfLiveManualUi')) {
   $form.Add_Shown({$timer.Start()})

@@ -103,7 +103,8 @@ function global:Register-FfLiveManualUi {
         [ValidateSet('','Demo','Live')][string]$DesktopMode = '',
         $DesktopPreview,
         [ValidateRange(15,100)][int]$ActivePollMs = 25,
-        [System.Collections.Generic.List[object]]$LatencySamples
+        [System.Collections.Generic.List[object]]$LatencySamples,
+        [object[]]$InitialDesktopCommands
     )
     $worker = Join-Path $Root 'integration\live-manual.mjs'
     if (Test-Path 'Function:\Set-FfProcessAppIdentity') { [void](Set-FfProcessAppIdentity) }
@@ -336,8 +337,10 @@ function global:Register-FfLiveManualUi {
         Join-Path (Join-Path $env:LOCALAPPDATA 'FfAssistant-P0') 'notion-sources.json'
     }
     $loadCommandDefs = {
+        param([object[]]$Initial)
         try {
-            $loaded = @(Read-FirefliesCommands $commandsConfigPath | Where-Object { $_.Enabled })
+            if ($isDesktop -and $Initial -and $Initial.Count) { $loaded = $Initial }
+            else { $loaded = @(Read-FirefliesCommands $commandsConfigPath | Where-Object { $_.Enabled }) }
             if ($loaded.Count -gt 0) { $state.CommandDefs = $loaded }
             else { $state.CommandDefs = @(Get-DefaultFirefliesCommands) }
         } catch {
@@ -349,7 +352,7 @@ function global:Register-FfLiveManualUi {
             $state.ActionShortcuts = Get-DefaultFirefliesActionShortcuts
         }
     }.GetNewClosure()
-    & $loadCommandDefs
+    & $loadCommandDefs -Initial $InitialDesktopCommands
 
     $state.SaveBootTimes = {
         if ($null -eq $state.WorkerReadyMs -and $null -eq $state.UiRevealedMs) { return }
@@ -1318,10 +1321,12 @@ public static class FfStdoutWakeup {
                 click_to_first_token_ms = $null; click_to_widget_ms = $null
                 click_to_terminal_ms = [Math]::Round($watch.Elapsed.TotalMilliseconds, 3)
                 app_cpu_ms = $null; app_working_set_mb = $null; worker_working_set_mb = $null
+                max_chunk_gap_ms = $null; max_text_gap_ms = $null; max_loop_lag_ms = $null
+                max_ui_delay_ms = if ($null -ne $meta -and $null -ne $meta.first_token_ms) { $state.MaxUiDelayMs } else { $null }
                 capture_diag = $null
                 ai_diag = $null
             }
-            foreach ($key in @('capture_ms','restore_ms','worker_spawn_ms','observe_ms','expand_ms','tab_switch_ms','read_ms','settle_ms','obs_count','context_ms','retrieval_ms','worker_to_snapshot_ms','snapshot_ms','budget_reserve_ms','headers_ms','generation_ms','ttft_ms','budget_settle_ms','worker_ms','api_attempts','input_tokens','output_tokens','reasoning_tokens','worker_working_set_mb')) {
+            foreach ($key in @('capture_ms','restore_ms','worker_spawn_ms','observe_ms','expand_ms','tab_switch_ms','read_ms','settle_ms','obs_count','context_ms','retrieval_ms','worker_to_snapshot_ms','snapshot_ms','budget_reserve_ms','headers_ms','generation_ms','ttft_ms','max_chunk_gap_ms','max_text_gap_ms','max_loop_lag_ms','budget_settle_ms','worker_ms','api_attempts','input_tokens','output_tokens','reasoning_tokens','worker_working_set_mb')) {
                 if ($null -eq $timing) { break }
                 $value = $timing.$key
                 if (($value -is [double] -or $value -is [decimal] -or $value -is [int] -or $value -is [long]) -and
@@ -5302,6 +5307,17 @@ public static class FfStdoutWakeup {
         $exportCb = {
             if ($state.Connected -and -not $state.Stopping) { [void](& $sendCommand 'health-export') }
         }.GetNewClosure()
+        if ($null -ne $LatencySamples -and $LatencySamples.Count -gt 0) {
+            $recent = $LatencySamples[$LatencySamples.Count-1]
+            $parts = @()
+            foreach ($pair in @('max_chunk_gap_ms|odbiór danych','max_text_gap_ms|fragmenty tekstu','max_loop_lag_ms|proces Node','max_ui_delay_ms|kolejka okna')) {
+                $name,$label = $pair.Split('|')
+                if ($recent.PSObject.Properties[$name] -and $null -ne $recent.$name) {
+                    $parts += "$label $([Math]::Round([double]$recent.$name)) ms"
+                }
+            }
+            if ($parts.Count) { $legacyTxt += [Environment]::NewLine + 'Ostatnia odpowiedź - maksymalne opóźnienia: ' + ($parts -join ', ') }
+        }
         return (Show-FfWpfDiagnosticsDialog -OwnerForm $Form -StatsMessage $msgToShow -LegacySummaryText $legacyTxt -UiResourceLine $resLine -MaxUiDelayMs ([long]$state.MaxUiDelayMs) -OnExportReport $exportCb -PassThru:([bool]$PassThru))
     }.GetNewClosure()
 

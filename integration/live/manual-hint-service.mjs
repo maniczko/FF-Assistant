@@ -280,6 +280,7 @@ export class ManualHintService {
     this.#lastAttemptMs = now;
     this.#requests++;  // Count attempts, including failed HTTP; spending is never silently retried.
     let settled = false;
+    let lastDeltaAt = null;
     let firstDeltaSeen = false;
     let streamedChars = 0;
     let headersReceived = false;
@@ -296,6 +297,7 @@ export class ManualHintService {
           headersReceived = true;
         }
         if (!latency || !genTimings) return;
+        if (Number.isFinite(genTimings.max_chunk_gap_ms)) latency.max_chunk_gap_ms = genTimings.max_chunk_gap_ms;
         if (typeof genTimings.headers_ms === 'number' && Number.isFinite(genTimings.headers_ms)) latency.headers_ms = genTimings.headers_ms;
         if (typeof genTimings.socket_reused === 'boolean') latency.socket_reused = genTimings.socket_reused;
       };
@@ -307,6 +309,9 @@ export class ManualHintService {
               controller.abort();
               return;
             }
+            const deltaAt = performance.now();
+            if (latency && lastDeltaAt !== null) latency.max_text_gap_ms = Math.max(latency.max_text_gap_ms || 0,deltaAt-lastDeltaAt);
+            lastDeltaAt = deltaAt;
             if (!firstDeltaSeen) {
               firstDeltaSeen = true;
               headersReceived = true;
@@ -317,6 +322,13 @@ export class ManualHintService {
             onDelta({ jobId, commandId, delta: ev?.delta ?? '', text: ev?.text ?? '' });
           }
         : undefined;
+      // Measure event-loop stalls separately from inter-chunk and text gaps.
+      let tick = performance.now();
+      const probe = latency && forwardDelta ? setInterval(()=>{
+        const at = performance.now();
+        latency.max_loop_lag_ms = Math.max(latency.max_loop_lag_ms || 0,at-tick-100);
+        tick=at;
+      },100).unref() : null;
       let response;
       try {
         response = await this.#generate({
@@ -329,6 +341,7 @@ export class ManualHintService {
           ...(forwardDelta ? { onDelta: forwardDelta } : {})
         });
       } finally {
+        if (probe) clearInterval(probe);
         if (latency) latency.generation_ms = performance.now() - modelStarted;
         syncGenTimings();
       }
