@@ -167,17 +167,20 @@ function Get-FfTranscriptTokens {
         }
         $pieces = [Collections.Generic.List[string]]::new([Math]::Min($MaxTokens, 64))
         $chars = 0; $sawNonEmpty = $false; $tooLong = $false; $usedTailWalk = $false
-        if ([string]$env:FF_CAPTURE_TAIL_WALK -eq '1' -and $rootKind -eq 'scroll') {
-            # Opt-in Hypothesis C prototype: walk only the newest row containers in scrollArea
-            # backwards so read_ms stays O(K_tail) instead of O(N_total) on long meetings.
+        $tailWalkForceOn = ([string]$env:FF_CAPTURE_TAIL_WALK -eq '1')
+        $tailWalkDisabled = ([string]$env:FF_CAPTURE_TAIL_WALK -eq '0')
+        $tailWalkMinRows = if ($tailWalkForceOn) { 6 } else { 20 }
+        if ((-not $tailWalkDisabled) -and $rootKind -eq 'scroll') {
+            # FF-RA-06: walk only the newest row containers in scrollArea backwards so read_ms
+            # stays O(K_tail) instead of O(N_total) on long meetings (>=20 rows by default; >=6 with =1; opt-out via =0).
             try {
                 $rowParent = $root
                 $rows = @($rowParent.FindAll($scope::Children, [System.Windows.Automation.Condition]::TrueCondition))
                 if ($rows.Count -eq 1) {
                     $innerRows = @($rows[0].FindAll($scope::Children, [System.Windows.Automation.Condition]::TrueCondition))
-                    if ($innerRows.Count -ge 6) { $rows = $innerRows }
+                    if ($innerRows.Count -ge $tailWalkMinRows) { $rows = $innerRows }
                 }
-                if ($rows.Count -ge 6) {
+                if ($rows.Count -ge $tailWalkMinRows) {
                     $tailPieces = [Collections.Generic.List[string]]::new([Math]::Min($MaxTokens, 256))
                     $tailChars = 0; $tailNonEmpty = $false; $tailTooLong = $false
                     for ($r = $rows.Count - 1; $r -ge 0; $r--) {
