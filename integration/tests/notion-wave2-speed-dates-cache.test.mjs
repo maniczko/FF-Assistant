@@ -150,3 +150,93 @@ test('Wave 2 P2-5: buildDecisionTimeline orders proposal -> negotiation -> decis
   assert.equal(tl.entries[2].stage, 'decyzja');
   assert.ok(tl.entries.every(e => e.pageId !== 'other'));
 });
+
+test('Wave 2 Fast Startup: fastInitialPages bounds first-query sync and caches relation titles across syncs', async () => {
+  const dbId = '429e1de1-f67a-81ec-b7bc-fe81a13375bc';
+  const relId = '11111111-1111-4111-8111-111111111111';
+  const allPages = Array.from({ length: 12 }, (_, i) => ({
+    id: `22222222-2222-4222-8222-${String(i + 1).padStart(12, '0')}`,
+    url: `https://www.notion.so/p-${i + 1}`,
+    last_edited_time: `2026-12-${String(20 - i).padStart(2, '0')}T10:00:00.000Z`,
+    properties: {
+      Name: { type: 'title', title: [{ plain_text: `Spotkanie Vastint #${i + 1}` }] },
+      Klient: { type: 'relation', relation: [{ id: relId }] },
+      Data: { type: 'date', date: { start: `2026-12-${String(20 - i).padStart(2, '0')}` } }
+    }
+  }));
+  let relFetches = 0;
+  let blockFetches = 0;
+  const fetchImpl = async (url, init = {}) => {
+    const u = String(url);
+    if (u.endsWith(`/databases/${dbId}/query`)) {
+      const body = JSON.parse(init.body || '{}');
+      const limit = Math.min(allPages.length, Number(body.page_size || 100));
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          results: allPages.slice(0, limit),
+          has_more: limit < allPages.length,
+          next_cursor: limit < allPages.length ? 'c2' : null
+        })
+      };
+    }
+    if (u.endsWith(`/pages/${relId}`)) {
+      relFetches++;
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          id: relId,
+          properties: { Name: { type: 'title', title: [{ plain_text: 'Vastint' }] } }
+        })
+      };
+    }
+    if (u.includes('/blocks/') && u.includes('/children')) {
+      blockFetches++;
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          results: [{
+            id: `blk-${blockFetches}`,
+            type: 'paragraph',
+            has_children: false,
+            paragraph: { rich_text: [{ plain_text: 'Ustalono budżet 120 000 PLN i harmonogram Q1.' }] }
+          }],
+          has_more: false
+        })
+      };
+    }
+    return { ok: false, status: 404, text: async () => '{}' };
+  };
+
+  const svc = createNotionService({
+    token: 'secret_test_token_1234567890',
+    config: {
+      accessScope: 'allowlist',
+      sources: [{ id: dbId, kind: 'database', label: 'Spotkania Fireflies', enabled: true }]
+    },
+    fetchImpl,
+    fastInitialPages: 3
+  });
+
+  const ctx = await svc.resolveContextForPrompt({
+    queryText: 'Jaki budżet Vastint?',
+    notionOnly: true,
+    command: { useNotion: true, notionMode: 'auto', notionLimit: 5 }
+  });
+  assert.equal(ctx.ok, true);
+  assert.equal(ctx.status, 'ready');
+  assert.equal(ctx.resolvedClient, 'Vastint');
+  assert.equal(blockFetches, 3, 'First query must fetch only fastInitialPages (3) instead of all 12');
+  assert.equal(relFetches, 1, 'Relation title fetched once');
+
+  // Subsequent full sync reuses cached relation title without re-fetching GET /pages/{relId}
+  const full = await svc.sync();
+  assert.equal(full.ok, true);
+  assert.equal(full.noteCount, 12);
+  assert.equal(full.indexComplete, true);
+  assert.equal(relFetches, 1, 'Cached relation title must not be re-fetched on subsequent sync');
+  svc.clear();
+});

@@ -75,7 +75,7 @@ export function createNotionClient({
   sleep = defaultSleep,
   maxRetries429 = 4,
   maxRetriesTransient = 2,
-  minRequestIntervalMs = fetchImpl === globalThis.fetch ? 350 : 0,
+  minRequestIntervalMs = fetchImpl === globalThis.fetch ? 260 : 0,
   sharedCooldown = null
 } = {}) {
   const trimmedToken = typeof token === 'string' ? token.trim() : '';
@@ -598,17 +598,17 @@ export function createNotionClient({
     });
   }
 
-  async function fetchPagesWithBlocks(toFetch, src, { relationTitles, relationInFlight, mapping, signal }) {
+  async function fetchPagesWithBlocks(toFetch, src, { relationTitles, relationInFlight, mapping, signal, maxBlockDepth = 3, maxBlocksPerPage = 250, maxRelationLookups = 120 }) {
     if (!Array.isArray(toFetch) || toFetch.length === 0) {
       return { notes: [], complete: true, truncatedBlocks: 0 };
     }
-    await resolveRelationTitles(toFetch.map(x => x.p), mapping, relationTitles, signal, 120, relationInFlight);
+    await resolveRelationTitles(toFetch.map(x => x.p), mapping, relationTitles, signal, maxRelationLookups, relationInFlight);
     let complete = true;
     let truncatedBlocks = 0;
-    const fetched = await mapWithConcurrency(toFetch, 3, async ({ p, pid }) => {
+    const fetched = await mapWithConcurrency(toFetch, 4, async ({ p, pid }) => {
       if (signal?.aborted) throw Error('cancelled');
       const tracker = { count: 0, complete: true };
-      const blocks = await listBlockChildren(pid, { signal, tracker });
+      const blocks = await listBlockChildren(pid, { signal, maxDepth: maxBlockDepth, maxBlocks: maxBlocksPerPage, tracker });
       if (!tracker.complete) {
         complete = false;
         truncatedBlocks++;
@@ -618,10 +618,10 @@ export function createNotionClient({
     return { notes: fetched.filter(Boolean), complete, truncatedBlocks };
   }
 
-  async function syncAllowlistedNotes({ config, existingUpdatedAt = new Map(), existingChildRefs = null, signal, maxPagesPerSource = 2000 } = {}) {
+  async function syncAllowlistedNotes({ config, existingUpdatedAt = new Map(), existingChildRefs = null, existingRelationTitles = null, signal, maxPagesPerSource = 2000, maxBlockDepth = 3, maxBlocksPerPage = 250, maxRelationLookups = 120 } = {}) {
     let truncatedBlocks = 0;
     let truncatedPages = 0;
-    const relationTitles = new Map();
+    const relationTitles = existingRelationTitles instanceof Map ? existingRelationTitles : new Map();
     const relationInFlight = new Map();
     const childRefsByParent = new Map();
     const readCachedChildRefs = parentId => {
@@ -654,7 +654,10 @@ export function createNotionClient({
         relationTitles,
         relationInFlight,
         mapping: config.mapping,
-        signal
+        signal,
+        maxBlockDepth,
+        maxBlocksPerPage,
+        maxRelationLookups
       });
       if (!bodyRes.complete) complete = false;
       truncatedBlocks += bodyRes.truncatedBlocks;
@@ -702,7 +705,10 @@ export function createNotionClient({
           relationTitles,
           relationInFlight,
           mapping: config.mapping,
-          signal
+          signal,
+          maxBlockDepth,
+          maxBlocksPerPage,
+          maxRelationLookups
         });
         if (!bodyRes.complete) localComplete = false;
         localTruncatedBlocks += bodyRes.truncatedBlocks;
@@ -735,7 +741,7 @@ export function createNotionClient({
                 return { unchangedId: ref.id, note: null, nestedRefs: reusedNested };
               }
               const tracker = { count: 0, complete: true };
-              const blocks = await listBlockChildren(ref.id, { signal, tracker });
+              const blocks = await listBlockChildren(ref.id, { signal, maxDepth: maxBlockDepth, maxBlocks: maxBlocksPerPage, tracker });
               if (!tracker.complete) {
                 localComplete = false;
                 localTruncatedBlocks++;
