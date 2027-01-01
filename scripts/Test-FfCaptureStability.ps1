@@ -82,3 +82,18 @@ foreach ($case in @('same','different','changed')) {
     if (!$verified -or $verified.ok -ne $matching -or $probes -ne $(if($changed){1}else{2})) {throw "verify failed $case"}
 }
 'PASS: 3 sidebar verification checks'
+$script:FfBoundPill=$null
+$script:FfLastVerifyWindowId='sidebar'
+function Test-FfActiveRecording {
+    param($ProcessIds,$ExpectedRecordingId,[switch]$AllowDockedV2,$WindowId,$ExpectedMeetingHint)
+    $script:probes++
+    if ($WindowId -ne 'sidebar' -or $ExpectedRecordingId -ne '42.2') {throw 'unbound retry lost source'}
+    if ($script:probes -eq 1 -or $script:missing) {return @{ok=$false;code='no_active_recording'}}
+    return @{ok=$true;windowId='sidebar';recordingId='42.2'}
+}
+foreach ($missing in @($false,$true)) {
+    $script:probes=0
+    Invoke-FfVerify @{sourceId='42.2';allowDockedV2=$true;meetingHint='fixture123'}
+    if ($verified.ok -eq $missing -or $probes -ne $(if($missing){3}else{2})) {throw 'tray verification failed'}
+}
+'PASS: transient tray UI loss and persistent recording loss'

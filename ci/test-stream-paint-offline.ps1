@@ -34,3 +34,16 @@ foreach ($mode in 'burst','cancel','done','switch','lock','auto') {
     if (($frames -join ',') -cne $expected) { throw "Stream rendering failed for $mode" }
     Write-Output "PASS $mode"
 }
+
+$frames.Clear()
+$pendingStreamPaint=$null
+$ActivePollMs=25
+$poll=@{Interval=100}
+$state=@{ActiveHint=$true;Connected=$true;PendingJobId='a';DesktopRequest='op';StreamSeq=0;StreamTitle='T';StreamText=''}
+foreach($seq in 1..6){
+    $msg=[pscustomobject]@{schemaVersion=1;jobId='a';operationId='op';commandId='cmd';seq=$seq;delta=('z'*2000)}
+    . $delta
+}
+. $paint
+if($frames[-1].Length -ne 12000 -or $poll.Interval -ne 25){throw 'Long answer or active poll cadence'}
+'PASS long stream'

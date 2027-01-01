@@ -29,7 +29,11 @@ for(const id of ['summarize','translate-fr','assess-risk'])for(const fast of [tr
   const {run,frame,inputs,bills,events}=fixture();
   const first=await run(id,{fast});assert.equal(first.type,'hint.ready',first.code);
   assert.equal(inputs[0].context,base);
-  assert.equal((await run(id,{fast})).type,'desktop.skipped');
+  const repeated=await run(id,{fast});
+  assert.equal(repeated.type,'desktop.skipped');
+  assert.equal(repeated.previousAnswer,first.shortAnswer);
+  assert.equal(repeated.commandId,id);
+  assert.equal(repeated.reusableContext,true);
   assert.equal(bills.length,1);
   frame.text+='\nNew total 200 EUR.';
   const second=await run(id,{fast});
@@ -72,6 +76,16 @@ test('switch command on retained capture and force full without double billing',
  assert.equal(inputs.at(-1).context,frame.text);
  await run('translate-fr',{forceFull:true},'rerun');
  assert.equal(inputs.at(-1).context,frame.text);
+});
+test('switches restore only the matching answer, never a different client',async()=>{
+ const {run,frame,bills}=fixture();
+ await run('translate-fr');await run('summarize');
+ assert.equal((await run('translate-fr',{},'rerun')).previousAnswer,'Result 1');
+ assert.equal((await run('summarize')).previousAnswer,'Result 2');
+ assert.equal(bills.length,2);
+ frame.meetingHint='meeting999';
+ const next=await run('translate-fr');
+ assert.equal(next.previousAnswer,undefined);assert.equal(next.shortAnswer,'Result 3');
 });
 test('client re-selection resets previous results',async()=>{
  const {run,inputs,desktop,frame}=fixture();

@@ -48,4 +48,58 @@ try {
     $state.LastMarkdown='## Earlier'
     if(!(& $copyAnswerToClipboard $false) -or $probe.payload -cne 'Earlier'){throw 'Stale previous result'}
     'PASS: long answer, scroll, copy, failure, success, plain text and next card'
+    $start=$src.IndexOf('if ($msg.PSObject.Properties[''manual''] -and $msg.manual')
+    $end=$src.IndexOf('} elseif (-not $state.LastAnswer)', $start)
+    $repeat=[scriptblock]::Create($src.Substring($start,$end-$start)+'}')
+    $msg=[pscustomobject]@{manual=$true;commandId='translate-fr';previousAnswer='**Bonjour**'}
+    $state.Connected=$true
+    $state.LastCommandId='translate-fr'
+    $state.LastCommandTitle='French'
+    $state.HasCapturedContext=$true
+    $syncCardHistoryControls={}
+    $presentNotice={ & $card.SetState @args }
+    $state.SessionLocked=$true
+    & $repeat
+    if($state.LastAnswer -ne 'Earlier'){throw 'Locked screen restored answer'}
+    $state.SessionLocked=$false
+    & $repeat
+    if($state.LastMarkdown -ne '**Bonjour**' -or $state.LastSourceLabel -notlike 'Bez zmian*' -or
+       !$controls.CopyBtn.IsEnabled -or !$controls.FullBtn.IsEnabled){throw 'Repeat card missing result or controls'}
+    if(!(& $copyAnswerToClipboard $false) -or $probe.payload -ne 'Bonjour'){throw 'Repeat copy failed'}
+    $start=$src.IndexOf('if ($isDesktop -and $Rerun -and $state.CapturedFromFireflies')
+    $end=$src.IndexOf('if ($technical -and $Rerun)', $start)
+    $route=[scriptblock]::Create($src.Substring($start,$end-$start))
+    $isDesktop=$true
+    foreach($tray in @($true,$false)){
+        $state.MinimizedToTray=$tray
+        $state.TrayRefreshDue=!$tray
+        $Rerun=$true
+        $RefreshFragment=$false
+        . $route
+        if($Rerun -or !$RefreshFragment){throw 'Tray used old recording handle'}
+    }
+    $state.CapturedFromFireflies=$false
+    $Rerun=$true
+    $RefreshFragment=$false
+    . $route
+    if(!$Rerun -or $RefreshFragment){throw 'Tray switched away from clipboard'}
+    $state.AnswerHistory=[Collections.ArrayList]::new()
+    $state.CapturedFromFireflies=$true
+    $state.IncrementalCard=$true
+    $start=$src.IndexOf('$recordAnswerHistory = {')
+    $end=$src.IndexOf('$state.OnHistoryBridge =',$start)
+    $block=$src.Substring($start,$end-$start)
+    # Isolate the in-memory history from optional disk persistence.
+    $block=$block.Replace('if (Get-Command Add-FfLocalHistoryEntry -CommandType Function -ErrorAction SilentlyContinue)', 'if ($false)')
+    . ([scriptblock]::Create($block))
+    & $recordAnswerHistory 'French' 'Bonjour' '**Bonjour**' 'Live' 'translate-fr' $true $true $true
+    & $recordAnswerHistory 'Summary' 'Summary' 'Summary' 'Live' 'summarize' $true $true $true
+    & $repeat
+    if ($state.HistoryIndex -ne 0){throw 'Repeat points at summary'}
+    & $navigateHistory 1
+    if ($state.LastCommandId -ne 'summarize' -or $state.LastAnswer -ne 'Summary'){throw 'History forward'}
+    & $navigateHistory -1
+    if ($state.LastCommandId -ne 'translate-fr' -or $state.LastMarkdown -ne '**Bonjour**'){throw 'History backward'}
+    'PASS: repeat and history command identity'
+    'PASS: unchanged result, lock guard, copy, tray refresh and clipboard isolation'
 } finally { & $card.Close }

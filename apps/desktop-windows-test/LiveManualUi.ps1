@@ -269,6 +269,8 @@ function global:Register-FfLiveManualUi {
         TrayUsesBrandIcon = $false
         TrayLastFormIconHandle = [IntPtr]::Zero
         MinimizedToTray = $false
+        TrayRefreshDue = $false
+        CapturedFromFireflies = $false
         TrayBalloonShown = $false
         HideToTrayFn = $null
         RestoreFromTrayFn = $null
@@ -316,6 +318,7 @@ function global:Register-FfLiveManualUi {
         MouseHook = $null
         StartSessionFn = $null
         PrepareNoticeFn = $null
+        SetWidgetOrder = $null
     }
 
     $closeDeltaReview = {
@@ -985,7 +988,8 @@ public static class FfStdoutWakeup {
         param([string]$action)
         if ($state.OnAutoControl) { & $state.OnAutoControl $action }
     }.GetNewClosure()) -OnFreshCapture ({
-        if ($state.OnRefreshBridge) { & $state.OnRefreshBridge }
+        param([bool]$preview = $false)
+        if ($state.OnRefreshBridge) { & $state.OnRefreshBridge $preview }
     }.GetNewClosure()) -OnSwitchCommand ({
         param([string]$cid)
         if ($state.OnSwitchBridge) { & $state.OnSwitchBridge $cid }
@@ -1021,6 +1025,7 @@ public static class FfStdoutWakeup {
     & $wpfNotice.SetCommands $state.CommandDefs ([string]$state.CommandDefs[0].Id) $false
     & $wpfNotice.SetActionShortcuts $state.ActionShortcuts
     $state.PrepareNoticeFn = $wpfNotice.Prepare
+    $state.SetWidgetOrder = $wpfNotice.SetOrder
     $Form.Tag = @{ WpfNotification = $wpfNotice; ConfigPath = $commandsConfigPath }
 
     $resetStream = {
@@ -1220,7 +1225,7 @@ public static class FfStdoutWakeup {
         quota_exceeded = 'Wykorzystano limit podpowiedzi w tej sesji.'
         empty_context = 'Brak tekstu spotkania do analizy.'
         not_ready = 'Połączenie nie jest jeszcze gotowe.'
-        stale_context = 'Transkrypcja się zmieniła. Spróbuj ponownie.'
+        stale_context = 'Nie można już potwierdzić poprzedniego fragmentu. Wybierz „Podgląd”, aby sprawdzić aktualną treść.'
         cancelled = 'Podpowiedź została anulowana.'
         ai_unavailable = 'Usługa AI nie odpowiada. Spróbuj ponownie.'
         ai_unauthorized = 'OpenAI odrzuciło dostęp. Sprawdź klucz i uprawnienia projektu.'
@@ -1445,10 +1450,10 @@ public static class FfStdoutWakeup {
     $state.ShowLiveConfirmFn = $showLiveConfirm
 
     $syncCardHistoryControls = {
-        if ($state.AnswerHistory.Count -le 0) {
+        if ($state.AnswerHistory.Count -le 0 -or $state.HistoryIndex -lt 0) {
             & $wpfNotice.SetHistory 0 0
         } else {
-            & $wpfNotice.SetHistory ($state.HistoryIndex + 1) $state.AnswerHistory.Count
+            & $wpfNotice.SetHistory ($state.HistoryIndex + 1) $state.AnswerHistory.Count @($state.AnswerHistory)
         }
     }.GetNewClosure()
 
@@ -1480,6 +1485,12 @@ public static class FfStdoutWakeup {
             Markdown = $Markdown
             Source = $Source
             CommandId = $CommandId
+            Time = (Get-Date -Format 'HH:mm')
+            Incremental = $state.IncrementalCard
+            Fireflies = $state.CapturedFromFireflies
+            Instruction = $(if ($CommandId -eq 'adhoc') { $state.LastAdHocInstruction })
+            Role = $state.LastAdHocRole
+            UseNotion = $state.LastAdHocUseNotion
             AllowSwitch = $AllowSwitch
             CanCopy = $CanCopy
             CanFull = $CanFull
@@ -1507,6 +1518,12 @@ public static class FfStdoutWakeup {
         if ($nextIdx -eq $state.HistoryIndex -or $nextIdx -lt 0 -or $nextIdx -ge $state.AnswerHistory.Count) { return }
         $state.HistoryIndex = $nextIdx
         $item = $state.AnswerHistory[$nextIdx]
+        $state.LastCommandId = [string]$item.CommandId
+        $state.IncrementalCard = $item.Incremental
+        $state.CapturedFromFireflies = $item.Fireflies
+        $state.LastAdHocInstruction = [string]$item.Instruction
+        $state.LastAdHocRole = $item.Role
+        $state.LastAdHocUseNotion = $item.UseNotion
         $state.LastCommandTitle = [string]$item.Title
         $state.LastAnswer = [string]$item.Answer
         $state.LastMarkdown = [string]$item.Markdown
@@ -1515,7 +1532,7 @@ public static class FfStdoutWakeup {
         $state.NotionConflicts = @($item.NotionConflicts)
         $state.NotionClient = [string]$item.NotionClient
         if ($state.FullForm -and -not $state.FullForm.IsDisposed) { & $state.FullForm.Close; $state.FullForm = $null }
-        & $presentNotice $item.Title $item.Markdown $item.Source $item.CanCopy $false $false $item.CommandId $item.AllowSwitch $item.CanFull $item.NotionSources $item.NotionConflicts
+        & $presentNotice $item.Title $item.Markdown ($item.Time + "  " + $item.Source) $item.CanCopy $false $false $item.CommandId $item.AllowSwitch $item.CanFull $item.NotionSources $item.NotionConflicts
         & $syncCardHistoryControls
     }.GetNewClosure()
     $state.OnHistoryBridge = $navigateHistory
@@ -1850,11 +1867,17 @@ public static class FfStdoutWakeup {
     }.GetNewClosure()
 
     $ask = {
-        param([string]$ExplicitCommandId = '', [switch]$Rerun, [switch]$RefreshFragment, [string]$AdHocInstruction = '', [string]$AdHocRole = '', [switch]$AutomaticQuestions, [switch]$UseNotion, [switch]$NotionOnly, [switch]$FollowUp)
+        param([string]$ExplicitCommandId = '', [switch]$Rerun, [switch]$RefreshFragment, [switch]$PreviewOnly, [string]$AdHocInstruction = '', [string]$AdHocRole = '', [switch]$AutomaticQuestions, [switch]$UseNotion, [switch]$NotionOnly, [switch]$FollowUp)
         if (-not $state.Connected -or $state.Stopping) { return }
         if ($technical -and ($AutomaticQuestions -or $UseNotion -or $NotionOnly -or $FollowUp)) {
             $Status.Text = 'Profil P0 obsługuje podgląd bieżącej rozmowy bez Notion i automatyki.'
             return
+        }
+        # Cached UIA handles may expire while the main form is hidden.
+        if ($isDesktop -and $Rerun -and $state.CapturedFromFireflies -and
+            ($state.MinimizedToTray -or $state.TrayRefreshDue) -and !$FollowUp -and !$NotionOnly -and !$AutomaticQuestions) {
+            $Rerun = $false
+            $RefreshFragment = $true
         }
         if ($technical -and $Rerun) { $Rerun = $false }
         if ($state.DesktopRequest -or $state.ActiveHint) {
@@ -1897,6 +1920,10 @@ public static class FfStdoutWakeup {
         if ($AutomaticQuestions) { $chosenDef = [pscustomobject]@{ Id = 'suggest-questions'; Name = 'Pytania do spotkania' } }
         if ($ExplicitCommandId -and -not $AdHocInstruction) {
             $chosenDef = & $findCommandDef $ExplicitCommandId
+            if ($null -eq $chosenDef) {
+                $Status.Text = 'Polecenie nie jest dostępne. Wybierz inne polecenie.'
+                return
+            }
             for ($k = 0; $k -lt $state.CommandDefs.Count; $k++) {
                 if ([string]$state.CommandDefs[$k].Id -ceq $ExplicitCommandId) { $selector.SelectedIndex = $k; break }
             }
@@ -1912,14 +1939,14 @@ public static class FfStdoutWakeup {
             $state.LastCommandId = $cmdId
             $state.LastCommandTitle = $cmdTitle
         }
-        if ($DesktopMode -eq 'Live' -and $chkFastMode.Checked -and -not $state.FastModeConsented -and -not $technical) {
+        if (!$PreviewOnly -and $DesktopMode -eq 'Live' -and $chkFastMode.Checked -and -not $state.FastModeConsented -and -not $technical) {
             $state.FastModeConsented = & $showLiveConfirm 'Tryb szybki' 'Po wywołaniu wysyłaj fragment do OpenAI bez podglądu do końca tej sesji?' 'Question' 'Włącz' 'Anuluj'
             if (-not $state.FastModeConsented) { $chkFastMode.Checked = $false; return }
             if (Get-Command Save-FfUiPreferences -CommandType Function -ErrorAction SilentlyContinue) {
                 try { Save-FfUiPreferences -FastModeConsented $true } catch {}
             }
         }
-        $useFast = -not $technical -and $isDesktop -and ($chkFastMode.Checked -or $AutomaticQuestions) -and (-not $Rerun)
+        $useFast = !$PreviewOnly -and -not $technical -and $isDesktop -and ($chkFastMode.Checked -or $AutomaticQuestions) -and (-not $Rerun)
         $verb = if ($isDesktop -and $Rerun) { 'rerun' } else { 'hint' }
         $command = $verb + ' ' + $cmdId
         $id = ''
@@ -3208,15 +3235,18 @@ public static class FfStdoutWakeup {
     $state.OnCopyBridge = { return (& $copyAnswerToClipboard $false) }.GetNewClosure()
     $state.OnFullBridge = { & $openFullView }.GetNewClosure()
     $state.OnRefreshBridge = {
+        param([bool]$preview = $false)
         if ($state.LastCommandId -ceq 'adhoc' -and $state.LastAdHocInstruction) {
-            & $ask -RefreshFragment -AdHocInstruction $state.LastAdHocInstruction -AdHocRole $state.LastAdHocRole -UseNotion:([bool]$state.LastAdHocUseNotion)
+            & $ask -RefreshFragment -PreviewOnly:$preview -AdHocInstruction $state.LastAdHocInstruction -AdHocRole $state.LastAdHocRole -UseNotion:([bool]$state.LastAdHocUseNotion)
         } else {
-            & $ask -RefreshFragment -ExplicitCommandId $state.LastCommandId
+            & $ask -RefreshFragment -PreviewOnly:$preview -ExplicitCommandId $state.LastCommandId
         }
     }.GetNewClosure()
     $state.OnSwitchBridge = {
         param([string]$cid)
-        if ($isDesktop -and $state.IncrementalCard -and $cid -ceq $state.LastCommandId -and $cid -in @('summarize','translate-fr','assess-risk')) {
+        # A live card may outlast its passive reader snapshot, even in the foreground.
+        # Refresh before switching commands. Never retry a rejected AI request.
+        if ($isDesktop -and $state.CapturedFromFireflies) {
             & $ask -RefreshFragment -ExplicitCommandId $cid
         } elseif ($isDesktop -and $state.HasCapturedContext) {
             & $ask -ExplicitCommandId $cid -Rerun
@@ -4008,8 +4038,30 @@ public static class FfStdoutWakeup {
                         $Status.Text = 'Brak nowego fragmentu do sugestii pytań.'
                         if ($msg.PSObject.Properties['manual'] -and $msg.manual -and !$state.CancelRequested -and !$state.Stopping) {
                             $state.ActiveHint = $false
-                            $Status.Text = 'Brak nowych wypowiedzi. Bez wysyłki do AI.'
-                            & $presentNotice 'Bez zmian' $Status.Text 'Zaznacz „Pełny fragment”, aby powtórzyć.' $false $false $false '' $state.HasCapturedContext
+                            $Status.Text = 'Bez zmian · Bez ponownej wysyłki do AI'
+                            if ($state.Connected -and !$state.SessionLocked -and !$state.PowerSuspended -and
+                                $msg.commandId -ceq $state.LastCommandId -and $msg.previousAnswer -is [string] -and
+                                $msg.previousAnswer.Length -gt 0 -and $msg.previousAnswer.Length -le 12000) {
+                                $state.HistoryIndex = -1
+                                for ($iHistory = $state.AnswerHistory.Count - 1; $iHistory -ge 0; $iHistory--) {
+                                    $oldEntry = $state.AnswerHistory[$iHistory]
+                                    if ($oldEntry.CommandId -ceq $msg.commandId -and $oldEntry.Fireflies -and
+                                        ($oldEntry.Markdown -ceq $msg.previousAnswer -or $oldEntry.Answer -ceq $msg.previousAnswer)) {
+                                        $state.HistoryIndex = $iHistory
+                                        break
+                                    }
+                                }
+                                $state.LastAnswer = [string]$msg.previousAnswer
+                                $state.LastMarkdown = if ($state.HistoryIndex -ge 0) { $state.AnswerHistory[$state.HistoryIndex].Markdown } else { $state.LastAnswer }
+                                $state.LastSourceLabel = $Status.Text
+                                $state.NotionSources = @(); $state.NotionConflicts = @(); $state.NotionClient = ''
+                                $state.IncrementalCard = $true
+                                $state.CapturedFromFireflies = $true
+                                $state.TrayRefreshDue = $false
+                                $state.LastErrorCode = ''
+                                & $presentNotice $state.LastCommandTitle $state.LastMarkdown $Status.Text $true $false $false $state.LastCommandId $state.HasCapturedContext $true
+                                & $syncCardHistoryControls
+                            }
                         } elseif (-not $state.LastAnswer) { & $wpfNotice.Dismiss }
                     }
                 } elseif ($isDesktop -and $msg.type -eq 'desktop.rating') {
@@ -4093,12 +4145,16 @@ public static class FfStdoutWakeup {
                         [void][System.Windows.Forms.MessageBox]::Show($Status.Text, 'Diagnostyka FF Assistant')
                     }
                 } elseif ($isDesktop -and $msg.type -eq 'desktop.passive') {
-                    if ($msg.state -eq 'hung') { $Status.Text = 'Okno Fireflies nie odpowiada. Wstrzymano odczyt. Sprawdź nagranie.' }
-                    $passiveWarning = 'Tekst Fireflies nie zmienił się od minuty. Jeśli ktoś mówi, sprawdź transkrypcję.'
-                    if ($msg.state -eq 'unchanged' -and !$state.DesktopRequest -and !$state.Stopping) {
-                        $Status.Text = $passiveWarning
-                    } elseif ($Status.Text -eq $passiveWarning) {
-                        $Status.Text = $(if ($msg.state -eq 'ready') {'Transkrypcja znów się aktualizuje.'} else {'Brak potwierdzenia aktualności transkrypcji.'})
+                    $passiveWarning = 'Od minuty nie ma zmian w transkrypcji. Sesja nadal trwa.'
+                    $passiveRetry = 'Odczyt Fireflies chwilowo niedostępny. Ponawiam w tle.'
+                    if ($state.Connected -and !$state.DesktopRequest -and !$state.ActiveHint -and !$state.Stopping -and !$state.SessionLocked -and !$state.PowerSuspended) {
+                        if ($msg.state -eq 'unchanged') {
+                            $Status.Text = $passiveWarning
+                        } elseif ($msg.state -in @('hung','recovering','unavailable')) {
+                            $Status.Text = $passiveRetry
+                        } elseif ($Status.Text -in @($passiveWarning,$passiveRetry)) {
+                            $Status.Text = if ($msg.state -eq 'ready') { 'Odczyt Fireflies aktywny.' } else { 'Brak potwierdzenia aktualności transkrypcji.' }
+                        }
                     }
                 } elseif ($isDesktop -and $msg.type -eq 'desktop.stage') {
                     if ($state.DesktopRequest -and $msg.operationId -ceq $state.DesktopRequest -and
@@ -4149,6 +4205,7 @@ public static class FfStdoutWakeup {
                     & $wpfNotice.SetAdHocNotion $false
                     & $wpfNotice.SetNotionCandidates @()
                     $state.IncrementalCard = $false
+                    $state.CapturedFromFireflies = $false
                     $state.LastAdHocInstruction = ''; $state.LastAdHocUseNotion = $false
                     if (-not $defaultFastMode) {
                         $state.FastModeConsented = $false; $chkFastMode.Checked = $false
@@ -4418,9 +4475,16 @@ public static class FfStdoutWakeup {
                         if ($msg.seq -eq 1) { $state.MaxUiDelayMs = 0 }
                         $state.StreamSeq = [int]$msg.seq
                         $piece = [string]$msg.delta
-                        if ($piece.Length -gt 0 -and $state.StreamText.Length -lt 6000) {
+                        if ($piece.Length -gt 0 -and $state.StreamText.Length -lt 12000) {
                             $state.StreamText += $piece
-                            if ($state.StreamText.Length -gt 6000) { $state.StreamText = $state.StreamText.Substring(0, 6000) }
+                            if ($state.StreamText.Length -gt 12000) {
+                                $limit = if ([char]::IsHighSurrogate($state.StreamText[11999])) { 11999 } else { 12000 }
+                                $state.StreamText = $state.StreamText.Substring(0, $limit)
+                            }
+                            if ($null -ne $poll -and $ActivePollMs -gt 0 -and $ActivePollMs -lt 100) {
+                                if ($poll.Interval -ne $ActivePollMs) { $poll.Interval = $ActivePollMs }
+                                $state.FastPollUntil = [DateTime]::UtcNow.AddSeconds(5)
+                            }
                         }
                         if ($null -ne $msg.PSObject.Properties['truncated'] -and $msg.truncated -eq $true) {
                             $state.StreamTruncated = $true
@@ -4578,12 +4642,19 @@ public static class FfStdoutWakeup {
                         $state.ActiveFixActionId = ''
                         $state.ActiveFixActionLabel = ''
                         $state.CachedBudgetDiagUtc = [DateTime]::MinValue
+                        if ($isDesktop -and $msg.PSObject.Properties['externalSource'] -and $msg.externalSource) {
+                            $state.CapturedFromFireflies = $false
+                        } elseif ($isDesktop -and $msg.PSObject.Properties['capturedAt']) {
+                            $state.CapturedFromFireflies = $true
+                            if (!$msg.reusedContext) { $state.TrayRefreshDue = $false }
+                        }
                         $state.IncrementalCard = [bool]$msg.PSObject.Properties['range']
                         if ($msg.PSObject.Properties['range'] -and $msg.range) {
                             $kind = if ($msg.range.delta) { 'Aktualizacja' } else { 'Pełny fragment' }
                             $srcText += " · $kind · $($msg.range.chars) zn."
                             if ($msg.range.estimatedTokensSaved -gt 0) { $srcText += " · oszcz. ok. $($msg.range.estimatedTokensSaved) tok." }
                         }
+                        $state.LastSourceLabel = $srcText
                         $cardDisplayBody = if ($hasFullMd) { $state.LastMarkdown } else { $state.LastAnswer }
                         $cardCanCopy = ($isShortComplete -or $hasFullMd)
                         & $recordAnswerHistory $readyTitle $state.LastAnswer $cardDisplayBody $srcText ([string]$msg.commandId) ($isDesktop -and $state.HasCapturedContext) $cardCanCopy $true $state.NotionSources $state.NotionConflicts ([string]$state.NotionClient)
@@ -4591,6 +4662,15 @@ public static class FfStdoutWakeup {
                         & $presentNotice $readyTitle $cardDisplayBody $srcText $cardCanCopy $false $false ([string]$msg.commandId) ($isDesktop -and $state.HasCapturedContext) $true $state.NotionSources $state.NotionConflicts
                         $paintSw.Stop()
                         & $syncCardHistoryControls
+                        if ($msg.PSObject.Properties['range'] -and $msg.range -and $msg.range.delta -and $wpfNotice.HighlightChanges) {
+                            for ($prevIdx = $state.HistoryIndex - 1; $prevIdx -ge 0; $prevIdx--) {
+                                $prior = $state.AnswerHistory[$prevIdx]
+                                if ($prior.Fireflies -and $prior.CommandId -ceq $msg.commandId) {
+                                    & $wpfNotice.HighlightChanges $prior.Markdown
+                                    break
+                                }
+                            }
+                        }
                         $outMode = if ($null -ne $msg.PSObject.Properties['outputMode'] -and $msg.outputMode) { [string]$msg.outputMode } elseif ($null -ne $readyCmd -and $null -ne $readyCmd.PSObject.Properties['OutputMode']) { [string]$readyCmd.OutputMode } else { 'both' }
                         $fullPaintMs = $null
                         if ($outMode -eq 'full') {
@@ -5416,6 +5496,7 @@ public static class FfStdoutWakeup {
     $hideToTray = {
         if ($Form.IsDisposed -or $state.Closing -or $null -eq $state.TrayIcon) { return }
         $state.MinimizedToTray = $true
+        $state.TrayRefreshDue = $true
         $state.TrayIcon.Visible = $true
         $Form.Hide()
         & $syncTrayState
@@ -6221,6 +6302,7 @@ public static class FfStdoutWakeup {
                     }
                 } catch { $buildId = 'SHA nieustalone' }
                 if ($technical) { $fForm.Text += ' | P0 · podgląd · bez Notion · nie udostępniaj ekranu' }
+                if ($buildId -match '^[a-f0-9]{40}$') { $buildId = $buildId.Substring(0,8) }
                 $fForm.Text += ' | ' + $buildId
             }
             $dpiScale = 1.0
@@ -6292,7 +6374,7 @@ public static class FfStdoutWakeup {
             $badgeLbl = if ($fDesktopMode -eq 'Live') { 'Desktop Live' } elseif ($fDesktopMode -eq 'Demo') { 'Desktop Demo' } elseif ($fIsLive) { 'Live API' } elseif ($fIsOpenAI) { 'Test OpenAI' } else { 'Tryb Demo' }
             $guardedCalendar = { if ($fState.UnifiedEditor -and -not (& $fState.UnifiedEditor.Leave)) { return }; & $fOpenCalendar }.GetNewClosure()
             $guardedCoach = { if ($fState.UnifiedEditor -and -not (& $fState.UnifiedEditor.Leave)) { return }; & $fOpenCoach }.GetNewClosure()
-            $surface = New-FfWpfMainSurface -OnCalendar $guardedCalendar -OnCoach $guardedCoach -ModeBadgeText $badgeLbl -IsDesktop $fIsDesktop -HasExport ($null -ne $fExport) -StartLabel ([string]$fStart.Text) -ApproveLabel ([string]$fApprove.Text) -OnStart ({
+            $surface = New-FfWpfMainSurface -OnOrderChanged $fState.SetWidgetOrder -OnCalendar $guardedCalendar -OnCoach $guardedCoach -ModeBadgeText $badgeLbl -IsDesktop $fIsDesktop -HasExport ($null -ne $fExport) -StartLabel ([string]$fStart.Text) -ApproveLabel ([string]$fApprove.Text) -OnStart ({
                 $fStart.PerformClick()
             }.GetNewClosure()) -OnStop ({
                 $fStop.PerformClick()

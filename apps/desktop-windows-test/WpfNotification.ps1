@@ -1348,6 +1348,7 @@ function global:Set-FfWpfFormattedBody {
             $Panel.Children[0] -is [System.Windows.Controls.TextBlock] -and
             [string]$Panel.Children[0].Tag -ceq 'plain') {
             $existing = [System.Windows.Controls.TextBlock]$Panel.Children[0]
+            $existing.Background = $null
             if ($existing.Text -cne $plain) { $existing.Text = $plain }
             return
         }
@@ -1760,6 +1761,9 @@ function global:Get-FfWpfSavedPosition {
         if ([IO.File]::Exists($path)) {
             $v = [IO.File]::ReadAllText($path, [Text.UTF8Encoding]::new($false)) | ConvertFrom-Json
             $rx = [double]$v.x; $ry = [double]$v.y
+            if ($v.PSObject.Properties['width'] -and $v.width -ge 508 -and $v.width -le 900) {
+                $Width = [double]$v.width
+            }
             $pt = New-Object Drawing.Point([int][Math]::Round(($rx + ($Width / 2.0)) * $dpiScale), [int][Math]::Round(($ry + 24) * $dpiScale))
             $matchedScreen = $null
             foreach ($s in [Windows.Forms.Screen]::AllScreens) {
@@ -1769,22 +1773,23 @@ function global:Get-FfWpfSavedPosition {
                 $scr = $matchedScreen.WorkingArea
                 $sL = [double]$scr.Left / $dpiScale; $sR = [double]$scr.Right / $dpiScale
                 $sT = [double]$scr.Top / $dpiScale; $sB = [double]$scr.Bottom / $dpiScale
+                $Width = [Math]::Max(508.0,[Math]::Min($Width, $sR - $sL - 16))
                 $x = [Math]::Max($sL + 8, [Math]::Min($rx, $sR - $Width - 8))
                 $y = [Math]::Max($sT + 8, [Math]::Min($ry, $sB - $Height - 8))
-                return @{ x = [double]$x; y = [double]$y; saved = $true; screenWaHeight = [double]($sB - $sT) }
+                return @{ x = [double]$x; y = [double]$y; saved = $true; width = $Width; screenWaHeight = [double]($sB - $sT) }
             }
         }
     } catch {}
-    return @{ x = [double]$defaultX; y = [double]$defaultY; saved = $false; screenWaHeight = [double]$defaultHeight }
+    return @{ x = [double]$defaultX; y = [double]$defaultY; saved = $false; width = 508; screenWaHeight = [double]$defaultHeight }
 }
 
 function global:Save-FfWpfPosition {
-    param([double]$Left, [double]$Top, [switch]$Desktop)
+    param([double]$Left, [double]$Top, [switch]$Desktop, [double]$Width = 508)
     $profile = if ($Desktop) { 'FfAssistant-P0' } else { 'FfAssistant-Preview' }
     try {
         $folder = Join-Path $env:LOCALAPPDATA $profile
         [void](New-Item -ItemType Directory -Path $folder -Force)
-        $data = @{ x = [int][Math]::Round($Left); y = [int][Math]::Round($Top) } | ConvertTo-Json -Compress
+        $data = @{ x = [int][Math]::Round($Left); y = [int][Math]::Round($Top); width = [int][Math]::Round($Width) } | ConvertTo-Json -Compress
         [IO.File]::WriteAllText((Join-Path $folder 'widget-position.json'), $data, [Text.UTF8Encoding]::new($false))
     } catch {}
 }
@@ -1996,32 +2001,31 @@ function global:New-FfWpfNotification {
         <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
           <Border x:Name="HistoryNavPanel" Visibility="Collapsed" Background="#1D1A30" BorderBrush="#353054" BorderThickness="1" CornerRadius="7" Padding="2,1" Margin="0,0,6,0" VerticalAlignment="Center">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-              <Button x:Name="HistPrevBtn" Style="{StaticResource FfIconBtn}" Padding="4,2" Margin="0"/>
-              <TextBlock x:Name="HistCounterText" Text="1/1" Foreground="#C4BCE0" FontSize="10" FontFamily="Consolas" VerticalAlignment="Center" Margin="3,0,3,0"/>
-              <Button x:Name="HistNextBtn" Style="{StaticResource FfIconBtn}" Padding="4,2" Margin="0"/>
+              <Button AutomationProperties.Name="Poprzednia odpowied&#378;" x:Name="HistPrevBtn" Style="{StaticResource FfIconBtn}" Padding="4,2" Margin="0"/>
+              <Button x:Name="HistoryListBtn" Style="{StaticResource FfIconBtn}" Padding="2,0" ToolTip="Historia odpowiedzi" AutomationProperties.Name="Historia odpowiedzi"><TextBlock x:Name="HistCounterText" Text="1/1" Foreground="#C4BCE0" FontSize="10" FontFamily="Consolas" VerticalAlignment="Center" Margin="3,0,3,0"/></Button>
+              <Button AutomationProperties.Name="Nast&#281;pna odpowied&#378;" x:Name="HistNextBtn" Style="{StaticResource FfIconBtn}" Padding="4,2" Margin="0"/>
             </StackPanel>
           </Border>
           <Button x:Name="PinBtn" Style="{StaticResource FfIconBtn}" Content="Przypnij" Margin="0,0,2,0"/>
           <Button x:Name="CloseBtn" Style="{StaticResource FfIconBtn}" Content="X" FontWeight="Bold"/>
         </StackPanel>
       </Grid>
-      <!-- Subtle divider & persistent top copy bar -->
-      <Border Grid.Row="1" BorderThickness="0,1,0,1" BorderBrush="#24FFFFFF" Padding="0,7" Margin="0,0,0,8">
-        <Grid>
-          <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
-          </Grid.RowDefinitions>
-          <StackPanel Grid.Row="0" Orientation="Horizontal">
-            <Button x:Name="CopyBtn" Style="{StaticResource FfActionBtn}" Padding="9.5,5" Margin="0,0,6,0" Background="#6D4AD8" BorderBrush="#9B7BFF" Content="Kopiuj" AutomationProperties.Name="Kopiuj wynik"/>
-            <Button x:Name="FullBtn" Style="{StaticResource FfActionBtn}" Padding="9.5,5" Margin="0,0,6,0" Content="Pelny widok"/>
-          </StackPanel>
-          <TextBlock x:Name="SourceText" Grid.Row="1" Text="" Foreground="#BBB4D3" FontSize="10.5" Margin="0,4,0,0" HorizontalAlignment="Left" TextWrapping="Wrap" Visibility="Collapsed"/>
-        </Grid>
+      <!-- Subtle divider -->
+      <Border Grid.Row="1" BorderThickness="0,1,0,1" BorderBrush="#24FFFFFF" Padding="0,5" Margin="0,0,0,6">
+        <DockPanel LastChildFill="True">
+          <Button x:Name="CopyBtn" Style="{StaticResource FfActionBtn}" Padding="9.5,5" Margin="0,0,6,0" Background="#6D4AD8" BorderBrush="#9B7BFF" Content="Kopiuj" AutomationProperties.Name="Kopiuj wynik"/>
+          <Button x:Name="FullBtn" Style="{StaticResource FfActionBtn}" Padding="9.5,5" Margin="0,0,6,0" Content="Pelny widok"/>
+          <Button x:Name="ViewModeBtn" DockPanel.Dock="Right" Style="{StaticResource FfPillBtn}" Content="Mini" ToolTip="Prze&#322;&#261;cz widok czytania" Padding="8,4"/>
+          <Button AutomationProperties.Name="Rozmiar tekstu" x:Name="ZoomTextBtn" DockPanel.Dock="Right" Style="{StaticResource FfPillBtn}" Content="A+" ToolTip="Rozmiar tekstu: 100%, 115%, 130%" Padding="7,4" Margin="0,0,5,0"/>
+          <TextBlock x:Name="SourceText" Foreground="#BBB4D3" FontSize="10.5" Margin="5,0,0,0" VerticalAlignment="Center" TextWrapping="Wrap" MaxHeight="32" Visibility="Collapsed"/>
+        </DockPanel>
       </Border>
       <!-- Formatted scrollable response body -->
-      <ScrollViewer x:Name="BodyScroll" Grid.Row="2" MaxHeight="340" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,4,0" Margin="0,0,0,8">
+      <ScrollViewer x:Name="BodyScroll" Grid.Row="2" MaxHeight="520" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,4,0" Margin="0,0,0,8">
         <StackPanel x:Name="BodyPanel" Margin="0,0,4,0"/>
+      </ScrollViewer>
+      <ScrollViewer Grid.Row="2" x:Name="HistorySheet" Visibility="Collapsed" Background="#171625" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel x:Name="HistoryRows"/>
       </ScrollViewer>
       <!-- Notion Source Attribution Strip -->
       <Border x:Name="NotionSourcesBar" Grid.Row="3" Visibility="Collapsed" Margin="0,2,0,6" Padding="0,6,0,2" BorderBrush="#232138" BorderThickness="0,1,0,0">
@@ -2035,7 +2039,10 @@ function global:New-FfWpfNotification {
         </Grid>
       </Border>
       <!-- Quick command pills (re-run on same context) -->
-      <WrapPanel x:Name="CommandPills" Grid.Row="4" Margin="0,2,0,4" Visibility="Collapsed"/>
+      <StackPanel x:Name="CardTools" Grid.Row="4">
+      <ScrollViewer MaxHeight="72" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+      <WrapPanel x:Name="CommandPills" Margin="0,2,0,4" Visibility="Collapsed"/>
+      </ScrollViewer>
       <!-- Inline custom prompt bar (keeps layout cohesive, activates only on explicit click) -->
       <Border x:Name="AdHocPanel" Grid.Row="5" Background="#1B182C" BorderBrush="#3F3666" BorderThickness="1" CornerRadius="10" Padding="8,5" Margin="0,2,0,8" Visibility="Collapsed" Cursor="IBeam">
         <Grid>
@@ -2069,6 +2076,7 @@ function global:New-FfWpfNotification {
           <Button Grid.Column="3" x:Name="AdHocSendBtn" Style="{StaticResource FfActionBtn}" Background="#5B3DB8" BorderBrush="#8B6EFF" Padding="10,4" Margin="6,0,0,0" Content="Zapytaj" VerticalAlignment="Center"/>
         </Grid>
       </Border>
+      </StackPanel>
       <!-- Footer -->
       <StackPanel Grid.Row="6">
         <Border x:Name="BoundaryDecisionBar" Background="#2C213D" BorderBrush="#F59E0B" BorderThickness="1" CornerRadius="8" Padding="9,7" Margin="0,0,0,8" Visibility="Collapsed">
@@ -2087,9 +2095,12 @@ function global:New-FfWpfNotification {
             <WrapPanel x:Name="NotionCandidatesPanel" Orientation="Horizontal"/>
           </StackPanel>
         </Border>
-        <WrapPanel Orientation="Horizontal">
-          <Button x:Name="FreshBtn" Style="{StaticResource FfActionBtn}" Content="Pobierz aktualny fragment" Margin="0,0,8,6" Visibility="Collapsed"/>
+        <WrapPanel x:Name="CaptureActions" Orientation="Horizontal">
+          <Button x:Name="PreviewCaptureBtn" Style="{StaticResource FfActionBtn}" Content="Podgl&#261;d" ToolTip="Pobierz fragment do zatwierdzenia przed wysy&#322;k&#261; do AI" Margin="0,0,6,6" Visibility="Collapsed"/>
+          <Button x:Name="FreshBtn" Style="{StaticResource FfActionBtn}" Content="Aktualizuj z AI" Margin="0,0,8,6" Visibility="Collapsed"/>
           <CheckBox x:Name="FullRange" Content="Pe&#322;ny fragment" Foreground="#DDD6FE" VerticalAlignment="Center" Margin="6,0,10,6" Visibility="Collapsed" ToolTip="Podsumowanie, francuski i ryzyka. Zaznacz, aby ponownie przetworzy&#263; ca&#322;y dost&#281;pny fragment."/>
+        </WrapPanel>
+        <WrapPanel>
           <Button x:Name="ErrorActionBtn" Style="{StaticResource FfActionBtn}" Background="#4A2736" BorderBrush="#F87171" Foreground="#FFE4E6" Content="" Margin="0,0,8,6" Visibility="Collapsed"/>
         </WrapPanel>
         <StackPanel x:Name="AutoControls" Orientation="Horizontal" Visibility="Collapsed">
@@ -2099,6 +2110,13 @@ function global:New-FfWpfNotification {
       </StackPanel>
     </Grid>
     </Border>
+    <Thumb x:Name="WidthGrip" Width="12" HorizontalAlignment="Left" Margin="0,32,0,32" Cursor="SizeWE" ToolTip="Przeci&#261;gnij, aby zmieni&#263; szeroko&#347;&#263;" AutomationProperties.Name="Szeroko&#347;&#263; okna">
+      <Thumb.Template>
+        <ControlTemplate TargetType="Thumb">
+          <Border Background="Transparent"><Border Width="3" Height="26" CornerRadius="1.5" Background="#665C5290"/></Border>
+        </ControlTemplate>
+      </Thumb.Template>
+    </Thumb>
   </Grid>
 </Window>
 '@
@@ -2148,6 +2166,29 @@ function global:New-FfWpfNotification {
     $fullBtn = $win.FindName('FullBtn')
     $sourceText = $win.FindName('SourceText')
     $freshBtn = $win.FindName('FreshBtn')
+    $previewBtn = $win.FindName('PreviewCaptureBtn')
+    $viewModeBtn = $win.FindName('ViewModeBtn')
+    $zoomBtn = $win.FindName('ZoomTextBtn')
+    $setReading = {
+        param([bool]$mini)
+        $visibility = if ($mini) { 'Collapsed' } else { 'Visible' }
+        $win.FindName('CardTools').Visibility = $visibility
+        $win.FindName('CaptureActions').Visibility = $visibility
+        $viewModeBtn.Content = if ($mini) { 'Akcje' } else { 'Mini' }
+        $viewModeBtn.Tag = $mini
+        $win.FindName('CardRoot').Child.Margin = if ($mini) { '14,6,14,6' } else { '16,13,16,13' }
+        $win.FindName('HeaderDrag').Margin = if ($mini) { '0,0,0,4' } else { '0,0,0,9' }
+        $bodyScroll.Margin = if ($mini) { '0' } else { '0,0,0,8' }
+        if ($mini) { $win.FindName('FullRange').IsChecked = $false }
+    }.GetNewClosure()
+    $viewModeBtn.Add_Click({ & $setReading (!$viewModeBtn.Tag) }.GetNewClosure())
+    $zoomBtn.Add_Click({
+        $step = ([int]$zoomBtn.Tag + 1) % 3
+        $zoomBtn.Tag = $step
+        $scale = 1.0 + 0.15 * $step
+        $bodyPanel.LayoutTransform = [Windows.Media.ScaleTransform]::new($scale,$scale)
+        $zoomBtn.Content = @('A+','A++','A-')[$step]
+    }.GetNewClosure())
     $errorActionBtn = $win.FindName('ErrorActionBtn')
     $adHocPanel = $win.FindName('AdHocPanel')
     $adHocPlaceholder = $win.FindName('AdHocPlaceholder')
@@ -2168,7 +2209,8 @@ function global:New-FfWpfNotification {
     }
     if ($Desktop -and $OnFreshCapture) {
         $freshBtn.Visibility = [System.Windows.Visibility]::Visible
-        $win.FindName('FullRange').Visibility = [System.Windows.Visibility]::Visible
+        $previewBtn.Visibility = 'Visible'
+        $previewBtn.Add_Click({ & $OnFreshCapture $true }.GetNewClosure())
         $freshBtn.Add_Click({ & $OnFreshCapture }.GetNewClosure())
     }
     if ($Desktop -and $OnSubmitAdHoc) {
@@ -2206,12 +2248,38 @@ function global:New-FfWpfNotification {
     $closeBtn.ToolTip = 'Zamknij'
 
     $pos = Get-FfWpfSavedPosition -Desktop:$Desktop -Width 508 -Height 220
+    $win.Width = $pos.width
     $win.Left = $pos.x
     $win.Top = $pos.y
+    # SizeToContent handles short answers. Keep taller answers on the current screen.
+    $win.Add_SizeChanged({
+        if (!$win.IsVisible -or !$win.ActualHeight) { return }
+        $scale = Get-FfSystemDpiScale
+        $point = [Drawing.Point]::new([int](($win.Left + 30)*$scale),[int](($win.Top + 20)*$scale))
+        $area = [Windows.Forms.Screen]::FromPoint($point).WorkingArea
+        $limit = [Math]::Max(260.0,[Math]::Min(580.0,($area.Height / $scale - 48)))
+        if ($win.MaxHeight -ne $limit) { $win.MaxHeight = $limit }
+        $win.Top = [Math]::Max($area.Top / $scale + 8,[Math]::Min($win.Top,$area.Bottom / $scale - $win.ActualHeight - 8))
+    }.GetNewClosure())
+    $grip = $win.FindName('WidthGrip')
+    $grip.Add_DragDelta({
+        param($sender,$eventArgs)
+        $right = $win.Left + $win.Width
+        $scale = Get-FfSystemDpiScale
+        $point = [Drawing.Point]::new([int](($right - 20)*$scale),[int](($win.Top + 24)*$scale))
+        $leftLimit = [Windows.Forms.Screen]::FromPoint($point).WorkingArea.Left / $scale + 8
+        $max = [Math]::Min(900.0, $right - $leftLimit)
+        $win.Width = [Math]::Max(508.0,[Math]::Min($max,$win.Width - $eventArgs.HorizontalChange))
+        $win.Left = $right - $win.Width
+    }.GetNewClosure())
+    $grip.Add_DragCompleted({
+        Save-FfWpfPosition -Left $win.Left -Top $win.Top -Desktop:$Desktop -Width $win.Width
+    }.GetNewClosure())
     if ($pos.screenWaHeight -gt 100) {
         $win.MaxHeight = [Math]::Max(260, [Math]::Min(580, ($pos.screenWaHeight - 48)))
     }
 
+    if ($win.MaxHeight -lt 440) { & $setReading $true }
     $ctx = [pscustomobject]@{
         Window = $win
         Handle = [IntPtr]::Zero
@@ -2228,6 +2296,8 @@ function global:New-FfWpfNotification {
         Commands = @()
         ActiveCommandId = ''
         PillButtons = @()
+        OriginalItems = @()
+        UserOrder = @()
         PillSignature = ''
         LastPillActiveId = ''
         LastPillAllowClick = $null
@@ -2296,10 +2366,10 @@ function global:New-FfWpfNotification {
         } else {
             'Zapytaj' + [char]0x2026
         }
-        Set-FfWpfBtnIconText -Button $copyBtn -IconName 'copy' -Text 'Kopiuj wynik' -IconHex '#FFFFFF' -IconSize 12 -ShortcutTag $scCopy -ShortcutBg '#3E2578' -ShortcutFg '#F5F3FF'
+        Set-FfWpfBtnIconText -Button $copyBtn -IconName 'copy' -Text 'Kopiuj' -IconHex '#FFFFFF' -IconSize 12
         $copyBtn.ToolTip = 'Kopiuj odpowied' + [char]0x017A + ' do schowka' + $(if ($scCopy) { ' (' + $scCopy + ')' } else { '' })
-        Set-FfWpfBtnIconText -Button $freshBtn -IconName 'refresh' -Text 'Pobierz aktualny fragment' -IconHex '#C4B5FD' -IconSize 12 -ShortcutTag $scRefresh -ShortcutBg '#2A2546' -ShortcutFg '#C4B5FD'
-        $freshBtn.ToolTip = 'Od' + [char]0x015B + 'wie' + [char]0x017C + ': pobierz aktualny fragment z Fireflies' + $(if ($scRefresh) { ' (' + $scRefresh + ')' } else { '' })
+        Set-FfWpfBtnIconText -Button $freshBtn -IconName 'refresh' -Text 'Aktualizuj z AI' -IconHex '#C4B5FD' -IconSize 12
+        $freshBtn.ToolTip = 'Od' + [char]0x015B + 'wie' + [char]0x017C + ': pobierz fragment z Fireflies i wykonaj polecenie AI' + $(if ($scRefresh) { ' (' + $scRefresh + ')' } else { '' })
         $pinBtn.ToolTip = 'Przypnij / odepnij kart' + [char]0x0119 + ' nad innymi oknami' + $(if ($scPin) { ' (' + $scPin + ')' } else { '' })
         $fullBtn.ToolTip = 'Pe' + [char]0x0142 + 'ny widok i lokalna edycja' + $(if ($scFull) { ' (' + $scFull + ')' } else { '' })
     }.GetNewClosure()
@@ -2369,6 +2439,7 @@ function global:New-FfWpfNotification {
     }.GetNewClosure()
     $presentCardAdHocFocus = {
         if (!(& $canPresentPrivateCard)) { return }
+        & $setReading $false
         if ($ctx.IsBusy) { return }
         $adHocInputBox.IsEnabled = $true
         $adHocSendBtn.IsEnabled = $true
@@ -2431,7 +2502,7 @@ function global:New-FfWpfNotification {
     $headerDrag.Add_MouseLeftButtonDown({
         if ($_.LeftButton -eq [System.Windows.Input.MouseButtonState]::Pressed) {
             try { $win.DragMove() } catch {}
-            Save-FfWpfPosition -Left $win.Left -Top $win.Top -Desktop:$ctx.Desktop
+            Save-FfWpfPosition -Left $win.Left -Top $win.Top -Desktop:$ctx.Desktop -Width $win.Width
         }
     }.GetNewClosure())
 
@@ -2723,13 +2794,25 @@ function global:New-FfWpfNotification {
 
     $pinBtn.Add_Click($togglePin)
 
+    $sheet = $win.FindName('HistorySheet')
+    $rows = $win.FindName('HistoryRows')
+    $historyListBtn = $win.FindName('HistoryListBtn')
+    $historyListBtn.Add_Click({
+        if ($ctx.IsBusy -or !$rows.Children.Count) { return }
+        $sheet.Visibility = if ($sheet.Visibility -eq 'Visible') { 'Collapsed' } else { 'Visible' }
+        if ($sheet.Visibility -eq 'Visible') { $sheet.ScrollToTop() }
+    }.GetNewClosure())
     $syncHistNavUi = {
+        $sheet.Visibility = 'Collapsed'
+        $historyListBtn.IsEnabled = !$ctx.IsBusy
         if ($null -eq $historyNavPanel) { return }
         if ($ctx.HistoryTotal -le 1) {
             $historyNavPanel.Visibility = [System.Windows.Visibility]::Collapsed
             return
         }
         $historyNavPanel.Visibility = [System.Windows.Visibility]::Visible
+        $histPrevBtn.ToolTip = 'Poprzednia odpowied' + [char]0x017A
+        $histNextBtn.ToolTip = 'Nast' + [char]0x0119 + 'pna odpowied' + [char]0x017A
         $histCounterText.Text = ([string]$ctx.HistoryCurrent + '/' + [string]$ctx.HistoryTotal)
         $histPrevBtn.IsEnabled = (-not $ctx.IsBusy) -and ($ctx.HistoryCurrent -gt 1)
         $histNextBtn.IsEnabled = (-not $ctx.IsBusy) -and ($ctx.HistoryCurrent -lt $ctx.HistoryTotal)
@@ -2865,6 +2948,8 @@ function global:New-FfWpfNotification {
                 $ReasonText = 'Transkrypcja zmieni' + [char]0x0142 + 'a si' + [char]0x0119 + ' - poprzednia podpowied' + [char]0x017A + ' zosta' + [char]0x0142 + 'a wycofana.'
             }
             $ctx.IsBusy = $false
+            $rows.Children.Clear()
+            $sheet.Visibility = 'Collapsed'
             $ctx.PlainText = ''
             $ctx.Pinned = $false
             $ctx.Invalidated = $true
@@ -2911,9 +2996,18 @@ function global:New-FfWpfNotification {
             }
             return $true
         }.GetNewClosure()
+        SetOrder = {
+            param([string[]]$Order)
+            $ctx.UserOrder = @($Order)
+            if ($ctx.OriginalItems.Count) {
+                $ctx.Commands = @(Get-FfOrderedTiles $ctx.OriginalItems $Order)
+                & $rebuildPills $ctx.Commands $ctx.ActiveCommandId ([bool]$ctx.LastPillAllowClick)
+            }
+        }.GetNewClosure()
         SetCommands = {
             param([object[]]$Items, [string]$ActiveId = '', [bool]$AllowSwitch = $false)
-            $ctx.Commands = @($Items)
+            $ctx.OriginalItems = @($Items)
+            $ctx.Commands = @(Get-FfOrderedTiles $Items $ctx.UserOrder)
             $ctx.ActiveCommandId = $ActiveId
             & $rebuildPills $ctx.Commands $ActiveId $AllowSwitch
         }.GetNewClosure()
@@ -2933,6 +3027,8 @@ function global:New-FfWpfNotification {
                 [string]$ErrorActionId = '',
                 [string]$ErrorActionLabel = ''
             )
+            $preserveOffset = ($ctx.PlainText -ceq $Body -or ($ctx.IsBusy -and $bodyPanel.Children.Count -eq 1 -and $bodyPanel.Children[0].Tag -eq 'stream')) -and ($bodyScroll.ScrollableHeight - $bodyScroll.VerticalOffset -gt 3)
+            $oldOffset = $bodyScroll.VerticalOffset
             $ctx.IsBusy = $Busy
             $ctx.Invalidated = $false
             if ($null -ne $autoControls) {
@@ -2944,6 +3040,11 @@ function global:New-FfWpfNotification {
             $titleText.Text = $Title
             & $setCardSource $Source
             $freshBtn.IsEnabled = -not $Busy
+            $previewBtn.IsEnabled = -not $Busy
+            $range = $win.FindName('FullRange')
+            $range.Visibility = if ($Desktop -and $OnFreshCapture -and $ActiveCommandId -in @('summarize','translate-fr','assess-risk')) { 'Visible' } else { 'Collapsed' }
+            $range.IsEnabled = !$Busy
+            if (!$Busy) { $range.IsChecked = $false }
             $adHocInputBox.IsEnabled = -not $Busy
             $adHocSendBtn.IsEnabled = -not $Busy
             if ($null -ne $adHocNotionToggle) { $adHocNotionToggle.IsEnabled = -not $Busy }
@@ -3020,7 +3121,7 @@ function global:New-FfWpfNotification {
                 $notionSourcesPanel.Visibility = [System.Windows.Visibility]::Collapsed
                 if ($null -ne $notionSourcesBar) { $notionSourcesBar.Visibility = [System.Windows.Visibility]::Collapsed }
             }
-            $bodyScroll.ScrollToTop()
+            if ($preserveOffset) { $bodyScroll.ScrollToVerticalOffset($oldOffset) } else { $bodyScroll.ScrollToTop() }
             if ($ActiveCommandId) { $ctx.ActiveCommandId = $ActiveCommandId }
             & $rebuildPills $ctx.Commands $ctx.ActiveCommandId ($AllowSwitch -and (-not $Busy))
             if ($Busy) { $timer.Stop() }
@@ -3043,8 +3144,9 @@ function global:New-FfWpfNotification {
             if ($alreadyStreaming) {
                 $existingStream = [System.Windows.Controls.TextBlock]$bodyPanel.Children[0]
                 if ($existingStream.Text -cne $Body) {
+                    $followTail = $bodyScroll.ScrollableHeight - $bodyScroll.VerticalOffset -le 3
                     $existingStream.Text = $Body
-                    $bodyScroll.ScrollToEnd()
+                    if ($followTail) { $bodyScroll.ScrollToEnd() }
                 }
                 if ($titleText.Text -cne $Title) { $titleText.Text = $Title }
                 if ($ctx.LastStreamSource -cne $Source) {
@@ -3061,6 +3163,8 @@ function global:New-FfWpfNotification {
             $ctx.LastStreamSource = $Source
             & $endAdHocFocus
             $freshBtn.IsEnabled = $false
+            $previewBtn.IsEnabled = $false
+            $win.FindName('FullRange').IsEnabled = $false
             $adHocInputBox.IsEnabled = $false
             $adHocSendBtn.IsEnabled = $false
             if ($null -ne $adHocNotionToggle) { $adHocNotionToggle.IsEnabled = $false }
@@ -3087,8 +3191,50 @@ function global:New-FfWpfNotification {
             $timer.Stop()
             & $syncHistNavUi
         }.GetNewClosure()
+        HighlightChanges = {
+            param([string]$Previous)
+            if (!$Previous -or $ctx.IsBusy) { return }
+            $before = (ConvertTo-FfPlainText $Previous) -replace '\s+', ' '
+            $pending = [Collections.Stack]::new()
+            $pending.Push($bodyPanel)
+            while ($pending.Count) {
+                $block = $pending.Pop()
+                if ($block -is [Windows.Controls.Panel]) {
+                    foreach ($child in $block.Children) { $pending.Push($child) }
+                } elseif ($block -is [Windows.Controls.Border] -and $block.Child) {
+                    $pending.Push($block.Child)
+                } elseif ($block -is [Windows.Controls.TextBlock]) {
+                    $rangeText = [Windows.Documents.TextRange]::new($block.ContentStart,$block.ContentEnd)
+                    $line = ($rangeText.Text -replace '\s+', ' ').Trim()
+                    if ($line -match '[\p{L}\p{N}]' -and !$before.Contains($line)) {
+                        $block.Background = New-FfWpfBrush '#352957'
+                    }
+                }
+            }
+        }.GetNewClosure()
         SetHistory = {
-            param([int]$Current = 0, [int]$Total = 0)
+            param([int]$Current = 0, [int]$Total = 0, [object[]]$Entries = @())
+            $rows.Children.Clear()
+            for ($h=$Entries.Count-1; $h -ge 0; $h--) {
+                $row = [Windows.Controls.Button]::new()
+                $row.Style = $win.FindResource('FfActionBtn')
+                $row.HorizontalContentAlignment = 'Left'
+                $row.Margin = '0,0,4,4'
+                $delta = $h + 1 - $Current
+                $label = [Windows.Controls.TextBlock]::new()
+                $label.Text = $Entries[$h].Time + '    ' + $Entries[$h].Title
+                $label.TextTrimming = 'CharacterEllipsis'
+                $row.Content = $label
+                if (!$delta) { $row.Background = New-FfWpfBrush '#50368B' }
+                $historyView = $sheet
+                $historyCtx = $ctx
+                $stepHistory = $OnHistoryStep
+                $row.Add_Click({
+                    $historyView.Visibility = 'Collapsed'
+                    if ($delta -and !$historyCtx.IsBusy -and $stepHistory) { & $stepHistory $delta }
+                }.GetNewClosure())
+                [void]$rows.Children.Add($row)
+            }
             $ctx.HistoryCurrent = [Math]::Max(0, $Current)
             $ctx.HistoryTotal = [Math]::Max(0, $Total)
             & $syncHistNavUi
@@ -3232,6 +3378,14 @@ function global:Set-FfWindowDarkChrome {
     $Form.Add_HandleCreated($applyDwm)
 }
 
+function global:Get-FfOrderedTiles {
+    param([object[]]$Items,[string[]]$Order)
+    foreach ($id in $Order) {
+        foreach ($cmd in $Items) { if ($cmd.Id -ceq $id) { $cmd; break } }
+    }
+    foreach ($cmd in $Items) { if ($cmd.Id -cnotin $Order) { $cmd } }
+}
+
 function global:New-FfWpfMainSurface {
     param(
         [string]$ModeBadgeText = 'Desktop Live',
@@ -3271,7 +3425,8 @@ function global:New-FfWpfMainSurface {
         [scriptblock]$OnResetMemory,
         [scriptblock]$OnViewMemory,
         [scriptblock]$OnProductivity,
-        [scriptblock]$OnSettings
+        [scriptblock]$OnSettings,
+        [scriptblock]$OnOrderChanged
     )
     Initialize-FfWpfRuntime
 
@@ -3281,6 +3436,7 @@ function global:New-FfWpfMainSurface {
       Background="#F7F7FA" TextElement.FontFamily="Segoe UI" TextElement.Foreground="#14141C"
       SnapsToDevicePixels="True" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
   <Grid.Resources>
+    __MAIN_COMBO__
     <SolidColorBrush x:Key="FfMainInk" Color="#14141C"/>
     <SolidColorBrush x:Key="FfMainMuted" Color="#55556A"/>
     <SolidColorBrush x:Key="FfMainAccent" Color="#6A3DE8"/>
@@ -3323,19 +3479,19 @@ function global:New-FfWpfMainSurface {
 
     <Style x:Key="FfMainCard" TargetType="Border">
       <Setter Property="Background" Value="White"/>
-      <Setter Property="BorderBrush" Value="{StaticResource FfMainLine}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource FfMainLine}"/>
       <Setter Property="BorderThickness" Value="1"/>
       <Setter Property="CornerRadius" Value="12"/>
       <Setter Property="Padding" Value="14"/>
     </Style>
     <Style x:Key="FfMainHeading" TargetType="TextBlock">
-      <Setter Property="Foreground" Value="{StaticResource FfMainInk}"/>
+      <Setter Property="Foreground" Value="{DynamicResource FfMainInk}"/>
       <Setter Property="FontSize" Value="15"/>
       <Setter Property="FontWeight" Value="SemiBold"/>
       <Setter Property="TextWrapping" Value="Wrap"/>
     </Style>
     <Style x:Key="FfMainBody" TargetType="TextBlock">
-      <Setter Property="Foreground" Value="{StaticResource FfMainMuted}"/>
+      <Setter Property="Foreground" Value="{DynamicResource FfMainMuted}"/>
       <Setter Property="FontSize" Value="12"/>
       <Setter Property="TextWrapping" Value="Wrap"/>
     </Style>
@@ -3370,7 +3526,7 @@ function global:New-FfWpfMainSurface {
               </Trigger>
               <Trigger Property="IsEnabled" Value="False">
                 <Setter TargetName="bd" Property="Background" Value="#EFEFF4"/>
-                <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource FfMainLine}"/>
+                <Setter TargetName="bd" Property="BorderBrush" Value="{DynamicResource FfMainLine}"/>
                 <Setter Property="Foreground" Value="#55556A"/>
                 <Setter Property="Cursor" Value="Arrow"/>
               </Trigger>
@@ -3396,9 +3552,9 @@ function global:New-FfWpfMainSurface {
       <Setter Property="HorizontalContentAlignment" Value="Left"/>
     </Style>
     <Style x:Key="FfMainTile" TargetType="Button" BasedOn="{StaticResource FfSecondaryBtn}">
-      <Setter Property="MinHeight" Value="74"/>
+      <Setter Property="MinHeight" Value="50"/>
       <Setter Property="Padding" Value="10,6"/>
-      <Setter Property="Margin" Value="0,0,8,8"/>
+      <Setter Property="Margin" Value="0,0,6,6"/>
       <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
     </Style>
     <Style x:Key="FfDiagPillBtn" TargetType="Button" BasedOn="{StaticResource FfSecondaryBtn}">
@@ -3424,7 +3580,7 @@ function global:New-FfWpfMainSurface {
       <Setter Property="FontSize" Value="12.5"/>
       <Setter Property="FontWeight" Value="SemiBold"/>
       <Setter Property="MinHeight" Value="26"/>
-      <Setter Property="Foreground" Value="{StaticResource FfMainInk}"/>
+      <Setter Property="Foreground" Value="{DynamicResource FfMainInk}"/>
       <Setter Property="Cursor" Value="Hand"/>
       <Setter Property="Template">
         <Setter.Value>
@@ -3478,7 +3634,7 @@ function global:New-FfWpfMainSurface {
           <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <Border x:Name="MainNavigation" Grid.Column="1" Background="White" BorderBrush="{StaticResource FfMainLine}" BorderThickness="0,0,0,1" Padding="12">
+        <Border x:Name="MainNavigation" Grid.Column="1" Background="White" BorderBrush="{DynamicResource FfMainLine}" BorderThickness="0,0,0,1" Padding="12">
           <StackPanel>
             <Grid Margin="0,0,0,10">
               <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
@@ -3493,7 +3649,7 @@ function global:New-FfWpfMainSurface {
               <TextBlock Grid.Column="1" Style="{StaticResource FfMainHeading}" Text="FF Assistant" VerticalAlignment="Center"/>
             </Grid>
             <WrapPanel x:Name="MainNavItems">
-              <Border CornerRadius="8" Background="{StaticResource FfMainTint}" Padding="10,8" Margin="0,0,0,3" AutomationProperties.Name="Asystent, bie&#x017C;&#x0105;cy widok">
+              <Border CornerRadius="8" Background="{DynamicResource FfMainTint}" Padding="10,8" Margin="0,0,0,3" AutomationProperties.Name="Asystent, bie&#x017C;&#x0105;cy widok">
                 <StackPanel Orientation="Horizontal">
                   <Path Data="M7.5 1L9 5L13 6.5L9 8L7.5 12L6 8L2 6.5L6 5Z" Fill="{StaticResource FfMainAccent}" Width="14" Height="14" Stretch="Uniform" Margin="0,0,7,0"/>
                   <TextBlock Text="Asystent" Foreground="#5830C7" FontWeight="SemiBold" FontSize="12.5"/>
@@ -3522,10 +3678,13 @@ function global:New-FfWpfMainSurface {
             <StackPanel Margin="0,0,10,0">
               <TextBlock x:Name="HeaderSubtitle" Style="{StaticResource FfMainHeading}" Text="Asystent spotka&#x0144;" FontSize="24"/>
               <WrapPanel Margin="0,6,0,0">
-                <Border x:Name="ModeBadge" Background="{StaticResource FfMainTint}" CornerRadius="8" Padding="8,3" Margin="0,0,6,3">
+                <Border x:Name="ModeBadge" Background="{DynamicResource FfMainTint}" CornerRadius="8" Padding="8,3" Margin="0,0,6,3">
                   <TextBlock x:Name="ModeBadgeText" Text="Desktop Live" Foreground="#5830C7" FontSize="11.5" FontWeight="SemiBold"/>
                 </Border>
-                <Border x:Name="ConnBadge" Background="#EFEFF4" BorderBrush="{StaticResource FfMainLine}" BorderThickness="1" CornerRadius="8" Padding="8,2" Margin="0,0,0,3">
+                <Border x:Name="PrivateBadge" Visibility="Collapsed" CornerRadius="8" Padding="8,3" Background="#DCFCE7" Margin="0,0,6,3" ToolTip="Tryb prywatny Windows. Przed spotkaniem sprawd&#378; ekran odbiorcy.">
+                  <TextBlock Text="Tryb prywatny" FontSize="11.5" Foreground="#166534" FontWeight="SemiBold"/>
+                </Border>
+                <Border x:Name="ConnBadge" Background="#EFEFF4" BorderBrush="{DynamicResource FfMainLine}" BorderThickness="1" CornerRadius="8" Padding="8,2" Margin="0,0,0,3">
                   <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <Ellipse x:Name="ConnDot" Width="7" Height="7" Fill="#6B6B80" Margin="0,0,6,0" VerticalAlignment="Center"/>
                     <TextBlock x:Name="ConnText" Text="Sesja nieaktywna" Foreground="#55556A" FontSize="11.5" FontWeight="SemiBold"/>
@@ -3540,10 +3699,10 @@ function global:New-FfWpfMainSurface {
             <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="0"/><ColumnDefinition Width="0"/></Grid.ColumnDefinitions>
             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
             <StackPanel>
-              <Border x:Name="ManualModeCard" Style="{StaticResource FfMainCard}" Background="{StaticResource FfMainTint}" BorderBrush="#D9CCFF" Padding="12,8" Margin="0,0,0,12">
+              <Border x:Name="ManualModeCard" Style="{StaticResource FfMainCard}" Background="{DynamicResource FfMainTint}" BorderBrush="#D9CCFF" Padding="10,6" Margin="0,0,0,8">
                 <StackPanel>
                   <CheckBox x:Name="ToggleFastMode" AutomationProperties.HelpText="Tryb dotyczy r&#x0119;cznych podpowiedzi. Tryb szybki pomija podgl&#x0105;d przed wys&#x0142;aniem do OpenAI." Style="{StaticResource FfToggleSwitch}" Content="Tryb szybki"/>
-                  <TextBlock x:Name="PrivacyModeText" AutomationProperties.LiveSetting="Polite" Style="{StaticResource FfMainBody}" TextWrapping="Wrap" Margin="0,3,0,2"/>
+                  <TextBlock x:Name="PrivacyModeText" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" Style="{StaticResource FfMainBody}" TextWrapping="Wrap" Margin="0,3,0,2"/>
                 </StackPanel>
               </Border>
 
@@ -3558,7 +3717,7 @@ function global:New-FfWpfMainSurface {
                       <Button x:Name="BtnQuickMenu" Style="{StaticResource FfSecondaryBtn}" Content="Szybkie menu" MinHeight="28" Padding="8,3" Margin="0,0,0,2" AutomationProperties.Name="Szybkie menu komend"/>
                     </WrapPanel>
                   </DockPanel>
-                  <TextBlock x:Name="ActiveCmdHint" AutomationProperties.LiveSetting="Polite" Foreground="{StaticResource FfMainMuted}" FontSize="12" TextTrimming="CharacterEllipsis" Margin="0,3,8,8"/>
+                  <TextBlock x:Name="ActiveCmdHint" AutomationProperties.LiveSetting="Polite" Foreground="{DynamicResource FfMainMuted}" FontSize="12" TextTrimming="CharacterEllipsis" Margin="0,3,8,8"/>
                   <UniformGrid x:Name="CommandPillsPanel" Columns="2"/>
                 </StackPanel>
               </Border>
@@ -3590,14 +3749,14 @@ function global:New-FfWpfMainSurface {
                 <StackPanel>
                   <WrapPanel Margin="0,0,0,4">
                     <TextBlock x:Name="PreviewHeader" Style="{StaticResource FfMainHeading}" Text="Podglad pobranej transkrypcji" Margin="0,0,8,3"/>
-                    <Border Background="{StaticResource FfMainTint}" CornerRadius="6" Padding="8,2" Margin="0,0,0,3">
+                    <Border Background="{DynamicResource FfMainTint}" CornerRadius="6" Padding="8,2" Margin="0,0,0,3">
                       <TextBlock x:Name="PreviewCharCount" Text="0 zn." Foreground="#5830C7" FontSize="11" FontWeight="SemiBold"/>
                     </Border>
                   </WrapPanel>
                   <TextBlock x:Name="PreviewTip" Style="{StaticResource FfMainBody}" Text="Zaznacz tekst, aby przyciac zakres" Margin="0,0,0,8"/>
                   <TextBox x:Name="PreviewTextBox" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" Height="160"
                            VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                           Foreground="{StaticResource FfMainInk}" Background="#F7F7FA" BorderBrush="{StaticResource FfMainLine}"
+                           Foreground="{DynamicResource FfMainInk}" Background="#F7F7FA" BorderBrush="{DynamicResource FfMainLine}"
                            SelectionBrush="#6A3DE8" Padding="8" FontSize="13.5"/>
                   <WrapPanel Margin="0,10,-6,-6">
                     <Button x:Name="BtnSlice" Style="{StaticResource FfSecondaryBtn}" Content="Wyslij zaznaczenie" Margin="0,0,6,6" IsEnabled="False"/>
@@ -3627,7 +3786,7 @@ function global:New-FfWpfMainSurface {
                       <Button x:Name="BtnResetMemory" Style="{StaticResource FfSecondaryBtn}" Content="Resetuj pamiec" Padding="8,3" MinHeight="28" Margin="0,0,0,6" IsEnabled="False"/>
                     </WrapPanel>
                   </StackPanel>
-                  <Expander x:Name="SessionSettings" Foreground="{StaticResource FfMainInk}" Margin="0,5,0,0" AutomationProperties.Name="Ustawienia sesji">
+                  <Expander x:Name="SessionSettings" Foreground="{DynamicResource FfMainInk}" Margin="0,5,0,0" AutomationProperties.Name="Ustawienia sesji">
                     <Expander.Header><TextBlock FontWeight="SemiBold" Text="Ustawienia sesji"/></Expander.Header>
                     <StackPanel Margin="0,8,0,0">
                       <StackPanel x:Name="AutoQuestionSettings">
@@ -3679,7 +3838,7 @@ function global:New-FfWpfMainSurface {
       </Grid>
     </ScrollViewer>
 
-    <Border Grid.Row="1" Background="White" BorderBrush="{StaticResource FfMainLine}" BorderThickness="0,1,0,0" Padding="12,6">
+    <Border Grid.Row="1" Background="White" BorderBrush="{DynamicResource FfMainLine}" BorderThickness="0,1,0,0" Padding="12,6">
       <Grid>
         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
         <Grid Grid.Column="0" Margin="0,0,10,0">
@@ -3691,16 +3850,73 @@ function global:New-FfWpfMainSurface {
           </Grid>
           <Button Grid.Column="1" x:Name="BtnFooterFix" Style="{StaticResource FfDangerBtn}" Content="" Padding="8,3" Margin="8,0,0,0" Visibility="Collapsed" VerticalAlignment="Center"/>
         </Grid>
-        <Button Grid.Column="1" x:Name="BtnMinimizeTray" Style="{StaticResource FfSecondaryBtn}" Content="Do zasobnika" VerticalAlignment="Center"/>
+        <StackPanel Grid.Column="1" Orientation="Horizontal">
+          <Button x:Name="ToggleNavigation" Content="Menu" Style="{StaticResource FfSecondaryBtn}" ToolTip="Poka&#380; lub ukryj nawigacj&#281;" Margin="0,0,6,0"/>
+          <Button x:Name="ChangeTheme" MinWidth="84" Content="Jasny" Style="{StaticResource FfSecondaryBtn}" ToolTip="Motyw okna: jasny, ciemny lub systemowy" Margin="0,0,6,0"/>
+          <Button x:Name="BtnMinimizeTray" Style="{StaticResource FfSecondaryBtn}" Content="Do zasobnika" VerticalAlignment="Center"/>
+        </StackPanel>
       </Grid>
     </Border>
   </Grid>
 </Grid>
 '@
 
+    # Reuse the rounded dropdown templates without replacing the shell's scrollbar.
+    $combo = Get-FfWpfLightControlStylesXaml
+    $xaml = $xaml.Replace('__MAIN_COMBO__',$combo.Substring($combo.IndexOf('<Style TargetType="ComboBoxItem">')))
+    $palette = @{
+        FfMainInk=@('#14141C','#F6F5FF'); FfMainMuted=@('#55556A','#C6C4D8')
+        FfMainTint=@('#F4F1FF','#332856'); FfMainLine=@('#E4E4EC','#38374D')
+        MainCanvas=@('#F7F7FA','#13131E'); MainSurface=@('#FFFFFF','#1F1E2F')
+        MainText=@('#3C3C4C','#E7E5F8'); MainEdge=@('#D2D2DD','#514F69')
+        MainViolet=@('#5830C7','#CEBBFF'); MainSoft=@('#EFEFF4','#343348')
+        MainRim=@('#D9CCFF','#53467D'); MainSubtle=@('#6B6B80','#C2C0D4')
+    }
+    $xaml = $xaml.Replace('Background="White"','Background="#FFFFFF"').Replace('Property="Background" Value="White"','Property="Background" Value="#FFFFFF"')
+    foreach ($key in $palette.Keys) {
+        $hex = $palette[$key][0]
+        foreach ($attr in 'Background','Foreground','TextElement.Foreground','BorderBrush','Value') {
+            $xaml = $xaml.Replace(($attr + '="' + $hex + '"'), ($attr + '="{DynamicResource ' + $key + '}"'))
+        }
+    }
     $reader = New-Object System.Xml.XmlNodeReader (ConvertTo-FfWpfMotionXml $xaml)
     $root = [Windows.Markup.XamlReader]::Load($reader)
 
+    $layoutFolder = if ($IsDesktop) { 'FfAssistant-P0' } else { 'FfAssistant-Preview' }
+    $layoutFile = Join-Path (Join-Path $env:LOCALAPPDATA $layoutFolder) 'main-layout.json'
+    $prefs = @{ Hidden=$false; Theme='light'; Order=@(); Render=$null }
+    try {
+        if ([IO.File]::Exists($layoutFile)) {
+            $saved = [IO.File]::ReadAllText($layoutFile) | ConvertFrom-Json
+            $prefs.Hidden = ($saved.hidden -eq $true)
+            if ($saved.theme -in @('light','dark','system')) { $prefs.Theme = $saved.theme }
+            $prefs.Order = @($saved.order | Where-Object { $_ -is [string] -and $_ -match '^[a-z0-9_-]{1,100}$' } | Select-Object -Unique -First 100)
+        }
+    } catch { }
+    $saveLayout = {
+        try {
+            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($layoutFile))
+            $json = @{hidden=$prefs.Hidden;theme=$prefs.Theme;order=$prefs.Order} | ConvertTo-Json -Compress
+            [IO.File]::WriteAllText($layoutFile,$json)
+        } catch { $root.FindName('FooterStatusText').Text = 'Nie zapisano ustawienia widoku.' }
+    }.GetNewClosure()
+    if ($OnOrderChanged) { & $OnOrderChanged $prefs.Order }
+    $themeBtn = $root.FindName('ChangeTheme')
+    $applyPalette = {
+        $dark = $prefs.Theme -eq 'dark'
+        if ($prefs.Theme -eq 'system') {
+            $dark = [Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize','AppsUseLightTheme',1) -eq 0
+        }
+        foreach ($key in $palette.Keys) { $root.Resources[$key] = New-FfWpfBrush $palette[$key][[int]$dark] }
+        $themeBtn.Content = @{light='Jasny';dark='Ciemny';system='System'}[$prefs.Theme]
+    }.GetNewClosure()
+    & $applyPalette
+    $themeBtn.Add_Click({
+        $prefs.Theme = @{light='dark';dark='system';system='light'}[$prefs.Theme]
+        & $applyPalette
+        & $saveLayout
+    }.GetNewClosure())
+    if ($env:FF_PRIVATE_DISPLAY -eq '1') { $root.FindName('PrivateBadge').Visibility = 'Visible' }
     $mainBrandBadge = $root.FindName('MainBrandBadge')
     $modeBadgeTb = $root.FindName('ModeBadgeText')
     $connBadge = $root.FindName('ConnBadge')
@@ -3912,11 +4128,10 @@ function global:New-FfWpfMainSurface {
     }.GetNewClosure()
     if ($null -ne $mainScrollView) { $mainScrollView.Add_ScrollChanged({ & $pinNavigation }.GetNewClosure()) }
     # Move the existing controls in DIP-based breakpoints without reparenting or resetting focus.
-    $root.Add_SizeChanged({
-        param($sender, $eventArgs)
-        if (-not $eventArgs.WidthChanged) { return }
-        $width = $eventArgs.NewSize.Width
-        $hasSidebar = $width -ge 720
+    $layoutMain = {
+        param([double]$width)
+        $navigation.Visibility = if ($prefs.Hidden) { 'Collapsed' } else { 'Visible' }
+        $hasSidebar = !$prefs.Hidden -and $width -ge 720
         $hasRail = $width -ge 960
         $navWidth = if ($hasSidebar) { 174 } else { 0 }
         $mainShell.ColumnDefinitions[0].Width = [Windows.GridLength]::new($navWidth)
@@ -3934,6 +4149,15 @@ function global:New-FfWpfMainSurface {
         [Windows.Controls.Grid]::SetRowSpan($sessionRail, $(if ($hasRail) { 2 } else { 1 }))
         $tilesWidth = $width - $navWidth - $railGap - $railWidth - 82
         $pillsPanel.Columns = if ($tilesWidth -ge 540) { 3 } elseif ($tilesWidth -ge 320) { 2 } else { 1 }
+    }.GetNewClosure()
+    $root.Add_SizeChanged({
+        param($sender,$eventArgs)
+        if ($eventArgs.WidthChanged) { & $layoutMain $eventArgs.NewSize.Width }
+    }.GetNewClosure())
+    $root.FindName('ToggleNavigation').Add_Click({
+        $prefs.Hidden = !$prefs.Hidden
+        & $layoutMain $root.ActualWidth
+        & $saveLayout
     }.GetNewClosure())
     $btnHint = $root.FindName('BtnHint')
     $btnAdHoc = $root.FindName('BtnAdHoc')
@@ -4151,6 +4375,7 @@ function global:New-FfWpfMainSurface {
 
     $refreshReadyCopy = {
         if ($IsDesktop) {
+            $privacyModeText.Visibility = 'Visible'
             $privacyModeText.Text = if ($ModeBadgeText -eq 'Desktop Demo') {
                 'Demo: bez po' + [char]0x0142 + [char]0x0105 + 'czenia z OpenAI i Fireflies.'
             } elseif ($ctx.FastMode) {
@@ -4247,6 +4472,7 @@ function global:New-FfWpfMainSurface {
             if ($isFav) { [void]$favList.Add($d) } else { [void]$normList.Add($d) }
         }
         $ctx.Commands = @($favList.ToArray() + $normList.ToArray())
+        if ($prefs.Order.Count) { $ctx.Commands = @(Get-FfOrderedTiles $ctx.Commands $prefs.Order) }
         $ctx.ActiveCommandId = $ActiveId
         $focusedElement = [Windows.Input.Keyboard]::FocusedElement
         $focusedId = if ($pillsPanel.IsKeyboardFocusWithin -and $focusedElement -is [Windows.Controls.Button]) { [string]$focusedElement.Tag } else { '' }
@@ -4266,21 +4492,23 @@ function global:New-FfWpfMainSurface {
             $pillBtn = New-Object Windows.Controls.Button
             $pillBtn.Style = $tileStyle
             $pillBtn.Tag = $cid
-            $pillBtn.ToolTip = $accessLabel
+            $pillBtn.ToolTip = $accessLabel + [Environment]::NewLine + 'Prawy przycisk myszy: zmiana kolejno' + [char]0x15B + 'ci'
             [Windows.Automation.AutomationProperties]::SetName($pillBtn, $accessLabel)
             if ($isAct) {
-                $pillBtn.Background = New-FfWpfBrush '#F4F1FF'
+                $pillBtn.SetResourceReference([Windows.Controls.Button]::BackgroundProperty,'FfMainTint')
                 $pillBtn.BorderBrush = New-FfWpfBrush '#6A3DE8'
-                $pillBtn.Foreground = New-FfWpfBrush '#5830C7'
+                $pillBtn.SetResourceReference([Windows.Controls.Button]::ForegroundProperty,'MainViolet')
             }
 
-            $tile = New-Object Windows.Controls.StackPanel
+            $tile = New-Object Windows.Controls.DockPanel
             $symbol = New-Object Windows.Controls.Border
             $symbol.Background = New-FfWpfBrush '#EBE5FF'
             $symbol.CornerRadius = [Windows.CornerRadius]::new(6)
             $symbol.Width = 23
             $symbol.Height = 23
-            $symbol.HorizontalAlignment = [Windows.HorizontalAlignment]::Left
+            $symbol.Margin = [Windows.Thickness]::new(0,0,8,0)
+            $symbol.VerticalAlignment = 'Center'
+            $tileText = New-Object Windows.Controls.StackPanel
             $iconName = switch -Wildcard ($cid) {
                 'summar*' { 'book' }
                 '*question*' { 'chat' }
@@ -4293,21 +4521,46 @@ function global:New-FfWpfMainSurface {
             $lbl = New-Object Windows.Controls.TextBlock
             $lbl.Text = $cname
             $lbl.TextTrimming = [Windows.TextTrimming]::CharacterEllipsis
-            $lbl.Margin = [Windows.Thickness]::new(0,3,0,0)
-            [void]$tile.Children.Add($lbl)
+            $lbl.Margin = [Windows.Thickness]::new(0)
+            [void]$tileText.Children.Add($lbl)
             if ($csc) {
                 $scTb = New-Object Windows.Controls.TextBlock
                 $scTb.Text = $csc
                 $scTb.TextTrimming = [Windows.TextTrimming]::CharacterEllipsis
-                $scTb.Foreground = New-FfWpfBrush '#55556A'
+                $scTb.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty,'FfMainMuted')
                 $scTb.FontFamily = Get-FfWpfConsolasFont
                 $scTb.FontSize = 11
                 $scTb.Margin = [Windows.Thickness]::new(0,2,0,0)
-                [void]$tile.Children.Add($scTb)
+                [void]$tileText.Children.Add($scTb)
             }
+            [void]$tile.Children.Add($tileText)
             $pillBtn.Content = $tile
+            $menu = [Windows.Controls.ContextMenu]::new()
+            $uiPrefs = $prefs
+            $savePrefs = $saveLayout
+            $notifyOrder = $OnOrderChanged
+            $commandState = $ctx
+            $pin = [Windows.Controls.MenuItem]::new()
+            $pin.Header = 'Przenie' + [char]0x15B + ' na pocz' + [char]0x105 + 'tek'
+            $pin.Add_Click({
+                $uiPrefs.Order = @($cid) + @($uiPrefs.Order | Where-Object { $_ -cne $cid })
+                & $savePrefs
+                if ($notifyOrder) { & $notifyOrder $uiPrefs.Order }
+                & $uiPrefs.Render $commandState.AllCommands $commandState.ActiveCommandId
+            }.GetNewClosure())
+            [void]$menu.Items.Add($pin)
+            $reset = [Windows.Controls.MenuItem]::new()
+            $reset.Header = 'Przywr' + [char]0xF3 + [char]0x107 + ' domy' + [char]0x15B + 'lny uk' + [char]0x142 + 'ad'
+            $reset.Add_Click({
+                $uiPrefs.Order = @()
+                & $savePrefs
+                if ($notifyOrder) { & $notifyOrder $uiPrefs.Order }
+                & $uiPrefs.Render $commandState.AllCommands $commandState.ActiveCommandId
+            }.GetNewClosure())
+            [void]$menu.Items.Add($reset)
+            $pillBtn.ContextMenu = $menu
             if ($focusedId -and $focusedId -ceq $cid) { $focusedTile = $pillBtn }
-            $capturedIdx = $idx
+            $capturedIdx = [array]::IndexOf($ctx.AllCommands,$cmd)
             $capturedId = $cid
             $cbSelect = $OnSelectCommand
             $pillBtn.Add_Click({
@@ -4321,6 +4574,7 @@ function global:New-FfWpfMainSurface {
         $activeCmdHint.ToolTip = if ($selectedLabel) { $selectedLabel } else { $null }
     }.GetNewClosure()
 
+    $prefs.Render = $renderCommands
     if ($null -ne $cmbWorkProfile) {
         $cmbWorkProfile.Add_SelectionChanged({
             if ($ctx.SuppressFilterEvents) { return }
@@ -4495,11 +4749,11 @@ function global:New-FfWpfMainSurface {
                     Set-FfWpfBtnIconText -Button $btnSession -IconName 'play' -Text $ctx.StartLabel -UseButtonForeground -IconSize 11.5
                     [Windows.Automation.AutomationProperties]::SetName($btnSession, $ctx.StartLabel)
                     $btnSession.Style = $primaryBtnStyle
-                    $connBadge.Background = New-FfWpfBrush '#EFEFF4'
+                    $connBadge.SetResourceReference([Windows.Controls.Border]::BackgroundProperty,'MainSoft')
                     $connBadge.BorderBrush = New-FfWpfBrush '#E4E4EC'
                     $connDot.Fill = New-FfWpfBrush '#6B6B80'
                     $connText.Text = 'Sesja nieaktywna'
-                    $connText.Foreground = New-FfWpfBrush '#55556A'
+                    $connText.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty,'FfMainMuted')
                 }
                 $btnSession.IsEnabled = $StartEnabled
             }
