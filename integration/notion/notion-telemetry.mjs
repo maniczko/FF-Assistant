@@ -66,8 +66,10 @@ export function buildNotionMeta(notionCtx, { sourceOrigin = 'current_retrieval' 
     .filter(s => s && typeof s === 'object' && (s.title || s.url || s.excerpt))
     .map((s, idx) => Object.freeze({
       ref: `N${idx + 1}`,
+      pageId: s.pageId ? String(s.pageId) : '',
       title: String(s.title || 'Notatka Notion'),
       url: String(s.url || ''),
+      heading: s.heading ? String(s.heading) : '',
       meetingDate: s.meetingDate ? String(s.meetingDate) : '',
       updatedAt: s.updatedAt ? String(s.updatedAt) : '',
       evidenceKind: String(s.evidenceKind || 'note'),

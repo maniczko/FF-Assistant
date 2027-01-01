@@ -465,6 +465,7 @@ function global:Get-DefaultFirefliesActionShortcuts {
     [pscustomobject]@{
         openCalendar = 'Ctrl+Alt+Shift+9'
         adhocFocus = 'Ctrl+Alt+Q'
+        notionOnlyFocus = 'Ctrl+Alt+N'
         copyAnswer = 'Ctrl+Alt+K'
         refreshCapture = 'Ctrl+Alt+R'
         togglePin = 'Ctrl+Alt+P'
@@ -480,7 +481,7 @@ function global:Get-DefaultFirefliesActionShortcuts {
     }
 }
 function global:Get-FirefliesAllowedMouseActions {
-    @('none', 'default_hint', 'adhoc_focus', 'refresh_capture', 'copy_answer', 'toggle_pin', 'open_full', 'clipboard_assist', 'stop_audio', 'pause_live', 'mute_audio')
+    @('none', 'default_hint', 'adhoc_focus', 'notion_only_focus', 'refresh_capture', 'copy_answer', 'toggle_pin', 'open_full', 'clipboard_assist', 'stop_audio', 'pause_live', 'mute_audio')
 }
 function global:Get-FirefliesActionShortcutsPath {
     param([string]$CommandsPath = '')
@@ -520,9 +521,15 @@ function global:ConvertTo-NormalizedFirefliesActionShortcuts {
         $taken = @($Config.PSObject.Properties | Where-Object { $_.Value -ieq $calendarDefault })
         if ($taken.Count -gt 0) { $calendarDefault = '' }
     }
+    $notionOnlyDefault = $defaults.notionOnlyFocus
+    if (-not $Config.PSObject.Properties['notionOnlyFocus']) {
+        $takenN = @($Config.PSObject.Properties | Where-Object { $_.Value -ieq $notionOnlyDefault })
+        if ($takenN.Count -gt 0) { $notionOnlyDefault = '' }
+    }
     [pscustomobject]@{
         openCalendar = (& $readKeyField 'openCalendar' $calendarDefault)
         adhocFocus = (& $readKeyField 'adhocFocus' $defaults.adhocFocus)
+        notionOnlyFocus = (& $readKeyField 'notionOnlyFocus' $notionOnlyDefault)
         copyAnswer = (& $readKeyField 'copyAnswer' $defaults.copyAnswer)
         refreshCapture = (& $readKeyField 'refreshCapture' $defaults.refreshCapture)
         togglePin = (& $readKeyField 'togglePin' $defaults.togglePin)
@@ -553,6 +560,7 @@ function global:Assert-FirefliesActionShortcuts {
     $labels = [ordered]@{
         openCalendar = 'Kalendarz spotkan'
         adhocFocus = ('Fokus w' + [char]0x0142 + 'asnego pytania')
+        notionOnlyFocus = 'Zapytaj tylko Notion'
         copyAnswer = ('Kopiuj odpowied' + [char]0x017A)
         refreshCapture = 'Pobierz aktualny fragment'
         togglePin = 'Przypnij / odepnij kart' + [char]0x0119

@@ -3505,4 +3505,136 @@ function global:Show-FfWpfDiagnosticsDialog {
     return $null
 }
 
+function global:Show-FfWpfNotionOutlineDialog {
+    param(
+        [string]$Title = 'Dokument Notion',
+        [string]$Url = '',
+        [string]$MeetingDate = '',
+        [string]$Client = '',
+        [object[]]$Sections = @(),
+        [bool]$IsPinned = $false,
+        [scriptblock]$OnOpenUrl = $null,
+        [scriptblock]$OnTogglePin = $null,
+        [switch]$PassThru
+    )
+    Initialize-FfWpfRuntime
+    $xaml = @'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Podglad dokumentu Notion"
+        Width="740" Height="480" MinWidth="560" MinHeight="360"
+        WindowStartupLocation="CenterScreen"
+        Background="#131420" Foreground="#F3F0FF" FontFamily="Segoe UI">
+  <Grid Margin="14">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="*"/>
+      <RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+    <DockPanel Grid.Row="0" Margin="0,0,0,10">
+      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+        <Button x:Name="PinDocBtn" Content="Przypnij" Padding="10,4" Margin="0,0,6,0" Background="#25223B" Foreground="#DDD6FE" BorderBrush="#4C3F78" Cursor="Hand"/>
+        <Button x:Name="OpenNotionBtn" Content="Otworz w Notion" Padding="10,4" Background="#5B3DB8" Foreground="#FFFFFF" BorderBrush="#8B6EFF" Cursor="Hand"/>
+      </StackPanel>
+      <StackPanel>
+        <TextBlock x:Name="DocTitleText" Text="" FontSize="15" FontWeight="SemiBold" Foreground="#FFFFFF" TextTrimming="CharacterEllipsis"/>
+        <TextBlock x:Name="DocMetaText" Text="" FontSize="11.5" Foreground="#A8A1C4" Margin="0,2,0,0"/>
+      </StackPanel>
+    </DockPanel>
+    <Grid Grid.Row="1">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="220"/>
+        <ColumnDefinition Width="10"/>
+        <ColumnDefinition Width="*"/>
+      </Grid.ColumnDefinitions>
+      <Border Grid.Column="0" Background="#1B192B" BorderBrush="#332E52" BorderThickness="1" CornerRadius="8" Padding="6">
+        <ListBox x:Name="OutlineList" Background="Transparent" BorderThickness="0" Foreground="#E5E1F5" FontSize="12"/>
+      </Border>
+      <Border Grid.Column="2" Background="#1B192B" BorderBrush="#332E52" BorderThickness="1" CornerRadius="8" Padding="10">
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+          <TextBox x:Name="SectionBodyBox" IsReadOnly="True" TextWrapping="Wrap" Background="Transparent" BorderThickness="0" Foreground="#F3F0FF" FontSize="12.5"/>
+        </ScrollViewer>
+      </Border>
+    </Grid>
+    <DockPanel Grid.Row="2" Margin="0,10,0,0">
+      <Button x:Name="CloseBtn" DockPanel.Dock="Right" Content="Zamknij" Padding="12,5" Background="#25223B" Foreground="#E5E1F5" BorderBrush="#4C3F78" Cursor="Hand"/>
+      <Button x:Name="CopySecBtn" DockPanel.Dock="Left" Content="Kopiuj sekcje" Padding="12,5" Background="#6D4AD8" Foreground="#FFFFFF" BorderBrush="#9B7BFF" Cursor="Hand"/>
+      <TextBlock x:Name="StatusText" VerticalAlignment="Center" Margin="10,0,0,0" Foreground="#5EEAD4" FontSize="11.5"/>
+    </DockPanel>
+  </Grid>
+</Window>
+'@
+    $reader = New-Object System.Xml.XmlNodeReader ([xml]$xaml)
+    $win = [Windows.Markup.XamlReader]::Load($reader)
+    Set-FfWpfWindowDarkChrome -Window $win
+    $docTitleText = $win.FindName('DocTitleText')
+    $docMetaText = $win.FindName('DocMetaText')
+    $outlineList = $win.FindName('OutlineList')
+    $sectionBodyBox = $win.FindName('SectionBodyBox')
+    $pinDocBtn = $win.FindName('PinDocBtn')
+    $openNotionBtn = $win.FindName('OpenNotionBtn')
+    $copySecBtn = $win.FindName('CopySecBtn')
+    $closeBtn = $win.FindName('CloseBtn')
+    $statusText = $win.FindName('StatusText')
+
+    $docTitleText.Text = $Title
+    $metaParts = @()
+    if ($MeetingDate) { $metaParts += ('Data: ' + $MeetingDate) } else { $metaParts += 'brak daty' }
+    if ($Client) { $metaParts += ('Klient: ' + $Client) }
+    $docMetaText.Text = ($metaParts -join '  |  ')
+    $pinnedState = [pscustomobject]@{ Value = [bool]$IsPinned }
+    $pinDocBtn.Content = if ($pinnedState.Value) { 'Odepnij' } else { 'Przypnij' }
+    if ($null -eq $OnTogglePin) { $pinDocBtn.Visibility = [System.Windows.Visibility]::Collapsed }
+    if (-not $Url -or $null -eq $OnOpenUrl) { $openNotionBtn.Visibility = [System.Windows.Visibility]::Collapsed }
+
+    $secArr = @($Sections | Where-Object { $null -ne $_ })
+    foreach ($s in $secArr) {
+        $lbl = if ($s.PSObject.Properties['headingPath'] -and $s.headingPath) { [string]$s.headingPath } elseif ($s.PSObject.Properties['heading'] -and $s.heading) { [string]$s.heading } else { 'Sekcja' }
+        [void]$outlineList.Items.Add($lbl)
+    }
+    $outlineList.Add_SelectionChanged({
+        $idx = $outlineList.SelectedIndex
+        if ($idx -ge 0 -and $idx -lt $secArr.Count) {
+            $sectionBodyBox.Text = [string]$secArr[$idx].text
+        }
+    }.GetNewClosure())
+    if ($secArr.Count -gt 0) { $outlineList.SelectedIndex = 0 } else { $sectionBodyBox.Text = 'Brak wyodrebnionych sekcji w indeksie.' }
+
+    $copySecBtn.Add_Click({
+        try {
+            if ($sectionBodyBox.Text) {
+                [System.Windows.Clipboard]::SetText($sectionBodyBox.Text)
+                $statusText.Text = 'Skopiowano sekcje.'
+            }
+        } catch {
+            $statusText.Text = 'Nie udalo sie skopiowac.'
+        }
+    }.GetNewClosure())
+    $openNotionBtn.Add_Click({
+        if ($OnOpenUrl -and $Url) { & $OnOpenUrl $Url }
+    }.GetNewClosure())
+    $pinDocBtn.Add_Click({
+        $pinnedState.Value = -not $pinnedState.Value
+        $pinDocBtn.Content = if ($pinnedState.Value) { 'Odepnij' } else { 'Przypnij' }
+        if ($OnTogglePin) { & $OnTogglePin $Title $pinnedState.Value }
+        $statusText.Text = if ($pinnedState.Value) { 'Przypieto do ulubionych.' } else { 'Odpieto z ulubionych.' }
+    }.GetNewClosure())
+    $closeBtn.Add_Click({ $win.Close() }.GetNewClosure())
+    $win.Add_PreviewKeyDown({ if ($_.Key -eq [System.Windows.Input.Key]::Escape) { $win.Close(); $_.Handled = $true } }.GetNewClosure())
+
+    if ($PassThru) {
+        return [pscustomobject]@{
+            Window = $win
+            OutlineList = $outlineList
+            SectionBodyBox = $sectionBodyBox
+            PinDocBtn = $pinDocBtn
+            CopySecBtn = $copySecBtn
+            OpenNotionBtn = $openNotionBtn
+            CloseBtn = $closeBtn
+        }
+    }
+    [void]$win.ShowDialog()
+    return $null
+}
+
 $global:FfWpfDialogsLoaded = $true

@@ -34,6 +34,7 @@ import {
   buildStreamDeckButtonManifest
 } from './live/stream-deck-suggestions.mjs';
 import {createNotionService} from './notion/notion-service.mjs';
+import {createDpapiNotionCacheStore} from './notion/dpapi-cache-store.mjs';
 import {acceptsTechnicalCommand} from './live/technical-profile.mjs';
 import {createMeetingMemory} from './live/meeting-memory.mjs';
 import {createProductivitySuite} from './productivity/suite.mjs';
@@ -265,11 +266,15 @@ const technical = modeDesktop && !modeDesktopDemo && process.env.FF_P0_TECHNICAL
 let notionService = null;
 let runtimeNotionToken = (technical || modeDesktopDemo) ? '' : (process.env.NOTION_API_KEY?.trim() || '');
 if (modeDesktop && !technical) {
+  const notionCacheStore = (!modeDesktopDemo && process.env.LOCALAPPDATA && process.env.FF_NOTION_DPAPI_CACHE !== '0')
+    ? createDpapiNotionCacheStore({ filePath: join(process.env.LOCALAPPDATA, 'FfAssistant-P0', 'notion-index-cache.dpapi') })
+    : null;
   notionService = createNotionService({
     token: runtimeNotionToken,
     configPath: process.env.FF_NOTION_CONFIG_FILE?.trim() || '',
     demo: modeDesktopDemo,
     fastInitialPages: modeDesktopDemo ? 0 : 20,
+    cacheStore: notionCacheStore,
     budgetGuard
   });
 }
@@ -664,10 +669,23 @@ if (modeDesktop && !modeDesktopDemo && desktop?.warmUp) {
 if (!technical && modeDesktop && !modeDesktopDemo && notionService && runtimeNotionToken && process.env.FF_NOTION_AUTO_SYNC !== '0') {
   setTimeout(() => {
     if (ended) return;
-    const st0 = notionService.status();
-    if (!st0.hasToken || st0.sourcesCount === 0 || st0.noteCount > 0 || st0.syncInProgress) return;
-    void notionService.sync({ maxPagesPerSource: 20, maxBlockDepth: 1, maxBlocksPerPage: 80, maxRelationLookups: 20, fastWarmup: true })
-      .then(quickRes => {
+    void (async () => {
+      try {
+        const hyd = await notionService.hydrateFromCache();
+        if (ended) return;
+        if (hyd?.hydrated) {
+          emit({ type: 'notion.status', ...hyd });
+          setTimeout(() => {
+            if (ended) return;
+            void notionService.sync().then(deltaRes => {
+              if (!ended && deltaRes) emit({ type: 'notion.status', ...deltaRes });
+            }).catch(() => {});
+          }, 1200).unref?.();
+          return;
+        }
+        const st0 = notionService.status();
+        if (!st0.hasToken || st0.sourcesCount === 0 || st0.noteCount > 0 || st0.syncInProgress) return;
+        const quickRes = await notionService.sync({ maxPagesPerSource: 20, maxBlockDepth: 1, maxBlocksPerPage: 80, maxRelationLookups: 20, fastWarmup: true });
         if (ended) return;
         emit({ type: 'notion.status', ...quickRes });
         if (quickRes?.ok && quickRes.indexComplete === false) {
@@ -678,8 +696,9 @@ if (!technical && modeDesktop && !modeDesktopDemo && notionService && runtimeNot
             }).catch(() => {});
           }, 500).unref?.();
         }
-      }).catch(() => {});
-  }, 400).unref?.();
+      } catch {}
+    })();
+  }, 250).unref?.();
 }
 let prewarmTimer = null;
 if (!technical && modeDesktop && !modeDesktopDemo && generate?.prewarm) {
@@ -1112,6 +1131,42 @@ rl.on('line',async line=>{
           limit: Number.isInteger(params.limit) ? params.limit : 15
         });
         emit({ type: 'notion.results', operationId: nArg1, ...res });
+        return;
+      }
+      if (nAct === 'notion-titles' && /^[a-f0-9]{32}$/.test(nArg1 || '')) {
+        let query = '';
+        if (nArg2) {
+          try { query = Buffer.from(nArg2, 'base64').toString('utf8').slice(0, 120); } catch { return; }
+        }
+        const res = notionService.listTitles({ query, limit: 12 });
+        emit({ type: 'notion.titles', operationId: nArg1, query, ...res });
+        return;
+      }
+      if (nAct === 'notion-instant' && /^[a-f0-9]{32}$/.test(nArg1 || '') && nArg2) {
+        let params = {};
+        try { params = JSON.parse(Buffer.from(nArg2, 'base64').toString('utf8')); } catch { return; }
+        const qText = typeof params.query === 'string' ? params.query.slice(0, 600) : '';
+        const cl = typeof params.client === 'string' ? params.client.slice(0, 80) : '';
+        const res = notionService.instantLookup({ queryText: qText, client: cl });
+        emit({ type: 'notion.instant', operationId: nArg1, query: qText, ...res });
+        return;
+      }
+      if (nAct === 'notion-outline' && /^[a-f0-9]{32}$/.test(nArg1 || '') && nArg2) {
+        let params = {};
+        try { params = JSON.parse(Buffer.from(nArg2, 'base64').toString('utf8')); } catch { return; }
+        const res = notionService.getDocumentOutline({
+          pageId: typeof params.pageId === 'string' ? params.pageId.slice(0, 64) : '',
+          title: typeof params.title === 'string' ? params.title.slice(0, 160) : ''
+        });
+        emit({ type: 'notion.outline', operationId: nArg1, ...res });
+        return;
+      }
+      if (nAct === 'notion-pin-doc' && nArg1 && !nArg2) {
+        let params = {};
+        try { params = JSON.parse(Buffer.from(nArg1, 'base64').toString('utf8')); } catch { return; }
+        const nextList = Array.isArray(params.pinnedDocs) ? params.pinnedDocs : [];
+        const st = notionService.setPinnedDocs(nextList);
+        emit({ type: 'notion.status', ...st });
         return;
       }
       enqueueNotionWork({type:({'notion-test':'notion.connection','notion-discover':'notion.discovered','notion-brief':'notion.brief'})[nAct]||'notion.status',operationId:nArg1},async () => {

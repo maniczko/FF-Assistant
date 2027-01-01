@@ -83,7 +83,7 @@ function global:New-FfDeferredNotice {
             else { $cache.Pending[$method]=$args }
         }.GetNewClosure())
     }
-    foreach ($member in @('Context','Window','Present','Invalidate','IsEnabled','SetState','SetStream','SetAdHocNotion','SetNotionCandidates','SetBoundaryPrompt','TogglePin','SubmitAdHoc','FocusAdHoc','EndAdHocFocus','MarkCopied')) {
+    foreach ($member in @('Context','Window','Present','Invalidate','IsEnabled','SetState','SetStream','SetAdHocNotion','SetAdHocNotionOnly','SetNotionTitleSuggestions','SetNotionPinnedDocs','SetNotionCandidates','SetBoundaryPrompt','TogglePin','SubmitAdHoc','FocusAdHoc','EndAdHocFocus','MarkCopied')) {
         $proxy | Add-Member -MemberType ScriptProperty -Name $member -Value ({
             $card=& $ensure
             if ($card) { return $card.$member }
@@ -203,6 +203,10 @@ function global:Register-FfLiveManualUi {
         NotionConflicts = @()
         NotionClient = ''
         LastNotionStatus = $null
+        LastInstantQuery = ''
+        LastTitlesOpId = ''
+        LastInstantOpId = ''
+        LastOutlineOpId = ''
         WrapUpForm = $null
         LastWrapUpData = $null
         ProductivityForm = $null
@@ -1010,6 +1014,33 @@ public static class FfStdoutWakeup {
         $saveTitle = if ($state.LastCommandTitle) { [string]$state.LastCommandTitle } elseif ($cardTitle) { $cardTitle } else { 'Ustalenie ze spotkania' }
         $saveMd = if ($state.LastMarkdown) { [string]$state.LastMarkdown } elseif ($state.LastAnswer) { [string]$state.LastAnswer } else { [string]$cardBody }
         if ($saveMd) { & $openNotionWritePreview $saveTitle $saveMd ([string]$state.NotionClient) }
+    }.GetNewClosure()) -OnRequestTitles ({
+        param([string]$prefix = '')
+        if (-not $state.Connected -or $state.Stopping) { return }
+        $opId = [Guid]::NewGuid().ToString('N')
+        $state.LastTitlesOpId = $opId
+        $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$prefix))
+        [void](& $sendCommand ('notion-titles ' + $opId + ' ' + $b64))
+    }.GetNewClosure()) -OnInstantLookup ({
+        param([string]$qText = '')
+        if (-not $state.Connected -or $state.Stopping -or [string]::IsNullOrWhiteSpace($qText)) { return }
+        $opId = [Guid]::NewGuid().ToString('N')
+        $state.LastInstantOpId = $opId
+        $state.LastInstantQuery = $qText
+        $payload = ConvertTo-Json -Compress -InputObject @{ query = $qText; client = [string]$state.NotionClient }
+        $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($payload))
+        [void](& $sendCommand ('notion-instant ' + $opId + ' ' + $b64))
+    }.GetNewClosure()) -OnOpenNotionOutline ({
+        param([string]$pageId = '', [string]$docTitle = '', [string]$fallbackUrl = '')
+        if ($state.Connected -and -not $state.Stopping -and ($pageId -or $docTitle)) {
+            $opId = [Guid]::NewGuid().ToString('N')
+            $state.LastOutlineOpId = $opId
+            $payload = ConvertTo-Json -Compress -InputObject @{ pageId = $pageId; title = $docTitle }
+            $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($payload))
+            [void](& $sendCommand ('notion-outline ' + $opId + ' ' + $b64))
+        } elseif ($fallbackUrl) {
+            & $openSafeNotionUrl $fallbackUrl
+        }
     }.GetNewClosure()) -OnHistoryStep ({
         param([int]$delta)
         if ($null -ne $state.OnHistoryBridge) { & $state.OnHistoryBridge $delta }
@@ -2402,6 +2433,7 @@ public static class FfStdoutWakeup {
         $actCfg = if ($null -ne $state.ActionShortcuts) { $state.ActionShortcuts } else { Get-DefaultFirefliesActionShortcuts }
         foreach ($actItem in @(
             @{ id = '__ff_action:adhoc_focus';      prop = 'adhocFocus' }
+            @{ id = '__ff_action:notion_only_focus'; prop = 'notionOnlyFocus' }
             @{ id = '__ff_action:copy_answer';      prop = 'copyAnswer' }
             @{ id = '__ff_action:refresh_capture';  prop = 'refreshCapture' }
             @{ id = '__ff_action:toggle_pin';       prop = 'togglePin' }
@@ -3340,6 +3372,19 @@ public static class FfStdoutWakeup {
             $Status.Text = 'Wpisz własne pytanie na karcie i zatwierdź Enterem (Esc anuluje).'
         }
     }.GetNewClosure()
+    $focusCardNotionOnly = {
+        if (-not $state.Connected -or $state.Stopping) { return }
+        if ($state.DesktopRequest -or $state.ActiveHint) {
+            $Status.Text = 'LIVE: poczekaj na zakończenie bieżącej odpowiedzi przed wpisaniem pytania do Notion.'
+            return
+        }
+        if (-not (& $wpfNotice.IsShown)) {
+            & $presentNotice 'Tylko Notion' 'Wpisz pytanie lub użyj @dokument (Shift+Enter = szybki podgląd bez AI).' 'Notion' $false $false $false 'adhoc' $false $false @() @() '' ''
+        }
+        & $wpfNotice.SetAdHocNotionOnly $true
+        & $wpfNotice.FocusAdHoc
+        $Status.Text = 'Tryb Tylko Notion: wpisz pytanie lub @dokument (Enter = AI, Shift+Enter = szybki podgląd $0).'
+    }.GetNewClosure()
     $triggerCopyShortcut = {
         if (-not $wpfNotice.Context.Controls.CopyBtn.IsEnabled) {
             $Status.Text = 'Brak gotowej podpowiedzi do skopiowania.'
@@ -3434,6 +3479,7 @@ public static class FfStdoutWakeup {
             'open_calendar'    { & $openCalendar; return $true }
             'default_hint'     { & $ask; return $true }
             'adhoc_focus'      { & $focusCardAdHoc; return $true }
+            'notion_only_focus'{ & $focusCardNotionOnly; return $true }
             'copy_answer'      { & $triggerCopyShortcut; return $true }
             'refresh_capture'  { & $triggerRefreshShortcut; return $true }
             'toggle_pin'       { & $triggerPinShortcut; return $true }
@@ -4824,6 +4870,9 @@ public static class FfStdoutWakeup {
                         }
                     }
                     $state.LastNotionStatus = $msg
+                    if ($null -ne $msg.PSObject.Properties['pinnedDocs'] -and $null -ne $msg.pinnedDocs) {
+                        & $wpfNotice.SetNotionPinnedDocs @($msg.pinnedDocs)
+                    }
                     if ($state.KnowledgeForm -and -not $state.KnowledgeForm.IsDisposed) { & $state.KnowledgeForm.UpdateStatus $msg }
                     $nErr = if ($null -ne $msg.PSObject.Properties['errorCode']) { [string]$msg.errorCode } else { '' }
                     $nInc = ($null -ne $msg.PSObject.Properties['lastSyncIncomplete'] -and $msg.lastSyncIncomplete -eq $true)
@@ -4852,6 +4901,62 @@ public static class FfStdoutWakeup {
                 } elseif ($msg.type -eq 'notion.results') {
                     if (-not $state.LastSearchOpId -or [string]$msg.operationId -ceq $state.LastSearchOpId) {
                         if ($state.KnowledgeForm -and -not $state.KnowledgeForm.IsDisposed) { & $state.KnowledgeForm.UpdateResults $msg }
+                    }
+                } elseif ($msg.type -eq 'notion.titles') {
+                    if (-not $state.LastTitlesOpId -or [string]$msg.operationId -ceq $state.LastTitlesOpId) {
+                        $tItems = if ($null -ne $msg.PSObject.Properties['items']) { @($msg.items) } else { @() }
+                        & $wpfNotice.SetNotionTitleSuggestions $tItems
+                    }
+                } elseif ($msg.type -eq 'notion.instant') {
+                    if (-not $state.LastInstantOpId -or [string]$msg.operationId -ceq $state.LastInstantOpId) {
+                        $iStatus = if ($null -ne $msg.PSObject.Properties['status']) { [string]$msg.status } else { '' }
+                        $iMs = if ($null -ne $msg.PSObject.Properties['retrievalMs']) { [Math]::Round([double]$msg.retrievalMs, 1) } else { 0 }
+                        if ($iStatus -eq 'ready' -and $msg.PSObject.Properties['content']) {
+                            $iTitle = if ($msg.PSObject.Properties['title'] -and $msg.title) { [string]$msg.title } else { 'Podgląd Notion' }
+                            $iHeading = if ($msg.PSObject.Properties['heading'] -and $msg.heading) { [string]$msg.heading } else { '' }
+                            $iBody = if ($iHeading) { "## $iHeading`n`n" + [string]$msg.content } else { [string]$msg.content }
+                            $iSources = if ($null -ne $msg.PSObject.Properties['sources']) { @($msg.sources) } else { @() }
+                            $state.LastCommandTitle = $iTitle
+                            $state.LastAnswer = $iBody
+                            $state.LastMarkdown = $iBody
+                            $state.NotionSources = $iSources
+                            $state.NotionConflicts = @()
+                            $state.LastSourceLabel = ('Notion · Szybki podgląd (' + $iMs + ' ms, $0)')
+                            & $presentNotice $iTitle $iBody $state.LastSourceLabel $true $false $false 'adhoc' $state.HasCapturedContext $true $iSources @() 'instant_escalate_ai' 'Streść przez AI'
+                        } elseif ($iStatus -eq 'ambiguous' -and $null -ne $msg.PSObject.Properties['candidates']) {
+                            $cands = @($msg.candidates)
+                            & $presentNotice 'Wybierz dokument' 'Kilka dokumentów pasuje do zapytania — doprecyzuj nazwę lub wybierz z @dokument.' 'Notion · Szybki podgląd' $false $false $false 'adhoc' $state.HasCapturedContext $false @() @() 'instant_escalate_ai' 'Zapytaj przez AI'
+                            if ($cands.Count -gt 0) { & $wpfNotice.SetNotionTitleSuggestions (@($cands | ForEach-Object { [pscustomobject]@{ title = [string]$_ } })) }
+                        } else {
+                            & $presentNotice 'Brak sekcji w indeksie' 'Nie znaleziono pasującego fragmentu w lokalnym indeksie Notion.' 'Notion · Szybki podgląd' $false $false $false 'adhoc' $state.HasCapturedContext $false @() @() 'instant_escalate_ai' 'Zapytaj przez AI'
+                        }
+                    }
+                } elseif ($msg.type -eq 'notion.outline') {
+                    if (-not $state.LastOutlineOpId -or [string]$msg.operationId -ceq $state.LastOutlineOpId) {
+                        if ($msg.ok -eq $true -and (Get-Command Show-FfWpfNotionOutlineDialog -CommandType Function -ErrorAction SilentlyContinue)) {
+                            $oTitle = [string]$msg.title
+                            $oUrl = [string]$msg.url
+                            $oDate = [string]$msg.meetingDate
+                            $oClient = [string]$msg.client
+                            $oSecs = if ($null -ne $msg.PSObject.Properties['sections']) { @($msg.sections) } else { @() }
+                            $curPinned = @()
+                            if ($null -ne $state.LastNotionStatus -and $null -ne $state.LastNotionStatus.PSObject.Properties['pinnedDocs']) { $curPinned = @($state.LastNotionStatus.pinnedDocs) }
+                            $isPin = ($curPinned -contains $oTitle)
+                            Show-FfWpfNotionOutlineDialog -Title $oTitle -Url $oUrl -MeetingDate $oDate -Client $oClient -Sections $oSecs -IsPinned $isPin -OnOpenUrl $openSafeNotionUrl -OnTogglePin ({
+                                param([string]$docT, [bool]$wantPin)
+                                $nextP = @($curPinned | Where-Object { $_ -cne $docT })
+                                if ($wantPin) { $nextP = @($docT) + $nextP }
+                                $nextP = @($nextP | Select-Object -First 10)
+                                if ($notionConfigPath -and (Import-FfNotionKnowledgeModule)) {
+                                    try {
+                                        $cfgNow = Read-FfNotionSourcesFile -Path $notionConfigPath
+                                        Save-FfNotionSourcesFile -Path $notionConfigPath -Sources $cfgNow.sources -AccessScope $cfgNow.accessScope -Mapping $cfgNow.mapping -WriteTarget $cfgNow.writeTarget -PinnedDocs $nextP
+                                    } catch {}
+                                }
+                                $pJson = ConvertTo-Json -Compress -InputObject @{ pinnedDocs = @($nextP) }
+                                [void](& $sendCommand ('notion-pin-doc ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($pJson))))
+                            }.GetNewClosure())
+                        }
                     }
                 } elseif ($msg.type -eq 'notion.brief') {
                     if ($state.LastBriefOpId -and [string]$msg.operationId -ceq $state.LastBriefOpId) {
@@ -6069,6 +6174,12 @@ public static class FfStdoutWakeup {
                 if ($state.Connected -and -not $state.Stopping -and $state.LastAdHocInstruction) {
                     $state.LastAskUtc = [DateTime]::MinValue
                     & $ask -ExplicitCommandId 'adhoc' -AdHocInstruction $state.LastAdHocInstruction -AdHocRole $state.LastAdHocRole -NotionOnly
+                }
+            }
+            'instant_escalate_ai' {
+                if ($state.Connected -and -not $state.Stopping -and $state.LastInstantQuery) {
+                    $state.LastAskUtc = [DateTime]::MinValue
+                    & $ask -ExplicitCommandId 'adhoc' -AdHocInstruction $state.LastInstantQuery -NotionOnly
                 }
             }
             'open_budget_config' {

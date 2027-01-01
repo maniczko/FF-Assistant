@@ -177,6 +177,56 @@ export function detectConflicts(chunks) {
   return conflicts;
 }
 
+export function parseDocumentReference(rawQuery = '') {
+  const q = String(rawQuery || '').trim();
+  if (!q) return { type: 'none', docQuery: '', docs: [], sectionQuery: '', remainingQuery: '' };
+
+  // Extract optional #section or #"Section Name"
+  let sectionQuery = '';
+  let working = q.replace(/#(?:"([^"]{1,80})"|([^\s,.;:?]{2,60}))/u, (_, quoted, bare) => {
+    if (!sectionQuery) sectionQuery = String(quoted || bare || '').replace(/_/g, ' ').trim();
+    return ' ';
+  }).replace(/\s+/g, ' ').trim();
+
+  // Extract all explicit @"Doc Title" or @Doc_Title mentions
+  const mentions = [];
+  const mentionRe = /@(?:"([^"]{1,120})"|([^\s,.;:?#]{2,80}))/gu;
+  let m;
+  while ((m = mentionRe.exec(working)) !== null) {
+    const val = String(m[1] || m[2] || '').replace(/_/g, ' ').trim();
+    if (val) mentions.push(val);
+  }
+  if (mentions.length >= 2) {
+    const remaining = working.replace(mentionRe, ' ').replace(/\b(?:vs\.?|versus|porównaj|porownaj|różnice|roznice|między|miedzy|oraz|i|a)\b/giu, ' ').replace(/\s+/g, ' ').trim();
+    return { type: 'compare', docQuery: mentions[0], docs: [mentions[0], mentions[1]], sectionQuery, remainingQuery: remaining };
+  }
+  if (mentions.length === 1) {
+    const remaining = working.replace(mentionRe, ' ').replace(/\s+/g, ' ').trim();
+    return { type: 'direct', docQuery: mentions[0], docs: [mentions[0]], sectionQuery, remainingQuery: remaining };
+  }
+
+  // Natural language PL/EN document reference: "w dokumencie XYZ jaki jest opis..." / "in document XYZ ..."
+  const natQuoted = /(?:w\s+dokumencie|z\s+dokumentu|w\s+pliku|na\s+stronie|dokument|strona|in\s+document|from\s+document)\s+["„«]([^"”»]{2,120})["”»]/iu.exec(working);
+  if (natQuoted) {
+    const docQuery = natQuoted[1].trim();
+    const remaining = working.replace(natQuoted[0], ' ').replace(/\s+/g, ' ').trim();
+    return { type: 'direct', docQuery, docs: [docQuery], sectionQuery, remainingQuery: remaining };
+  }
+  const natBare = /(?:w\s+dokumencie|z\s+dokumentu|w\s+pliku|na\s+stronie|in\s+document|from\s+document)\s+([^\n?:,;]{2,80}?)(?=\s+(?:jaki|jakie|jaka|co\b|kiedy|kto|ile|gdzie|czy|podaj|poka[zż]|stre[sś][cć]|sprawd[zź]|opis\b|what|how|where|when|describe)\b|[?:,;]|$)/iu.exec(working);
+  if (natBare) {
+    const docQuery = natBare[1].trim();
+    if (docQuery.length >= 2) {
+      const remaining = working.replace(natBare[0], ' ').replace(/\s+/g, ' ').trim();
+      return { type: 'direct', docQuery, docs: [docQuery], sectionQuery, remainingQuery: remaining };
+    }
+  }
+
+  if (sectionQuery) {
+    return { type: 'section_only', docQuery: '', docs: [], sectionQuery, remainingQuery: working };
+  }
+  return { type: 'none', docQuery: '', docs: [], sectionQuery: '', remainingQuery: q };
+}
+
 export function createNotionKnowledgeIndex({ now = () => Date.now() } = {}) {
   const notesById = new Map();
   let entries = []; // pre-tokenized chunk entries in RAM
@@ -190,7 +240,7 @@ export function createNotionKnowledgeIndex({ now = () => Date.now() } = {}) {
     const next = [];
     for (const note of notesById.values()) {
       for (const ch of note.chunks || []) {
-        const searchBlob = `${note.title} ${note.client} ${note.project} ${(note.attendees || []).join(' ')} ${(note.keywords || []).join(' ')} ${ch.heading} ${ch.text}`;
+        const searchBlob = `${note.title} ${note.client} ${note.project} ${(note.attendees || []).join(' ')} ${(note.keywords || []).join(' ')} ${ch.headingPath || ch.heading} ${ch.text}`;
         const tokens = tokenizeText(searchBlob);
         const tf = new Map();
         for (const t of tokens) tf.set(t, (tf.get(t) || 0) + 1);
@@ -198,10 +248,13 @@ export function createNotionKnowledgeIndex({ now = () => Date.now() } = {}) {
           ...ch,
           pageId: ch.pageId ?? note.pageId,
           sourceId: ch.sourceId ?? note.sourceId,
+          sourceRole: ch.sourceRole ?? note.sourceRole ?? 'client_notes',
           title: ch.title ?? note.title,
           url: ch.url ?? note.url,
           client: ch.client ?? note.client,
           project: ch.project ?? note.project,
+          headingPath: ch.headingPath ?? ch.heading ?? '',
+          headingLevel: Number.isInteger(ch.headingLevel) ? ch.headingLevel : 0,
           meetingDate: ch.meetingDate ?? note.meetingDate,
           updatedAt: ch.updatedAt ?? note.updatedAt
         };
@@ -269,9 +322,288 @@ export function createNotionKnowledgeIndex({ now = () => Date.now() } = {}) {
   function listClients() {
     const clients = new Set();
     for (const note of notesById.values()) {
+      if (note.sourceRole === 'knowledge_base') continue;
       if (note.client) clients.add(note.client);
     }
     return [...clients].sort((a, b) => a.localeCompare(b));
+  }
+
+  function hasKnowledgeBaseNotes() {
+    for (const note of notesById.values()) {
+      if (note.sourceRole === 'knowledge_base') return true;
+    }
+    return false;
+  }
+
+  function scoreTitleMatch(docQuery, noteTitle) {
+    const qFold = foldDiacritics(docQuery).trim();
+    const tFold = foldDiacritics(noteTitle).trim();
+    if (!qFold || !tFold) return 0;
+    if (tFold === qFold) return 100;
+    if (tFold.startsWith(qFold)) return 82;
+    if (tFold.includes(qFold)) return 68;
+    const qToks = tokenizeText(qFold).filter(t => !t.startsWith('_c'));
+    const tToks = new Set(tokenizeText(tFold).filter(t => !t.startsWith('_c')));
+    if (qToks.length === 0) return 0;
+    let hits = 0;
+    for (const qt of qToks) {
+      if (tToks.has(qt)) hits++;
+      else {
+        for (const tt of tToks) {
+          if (tt.startsWith(qt) || (qt.length >= 4 && tt.includes(qt))) { hits += 0.8; break; }
+        }
+      }
+    }
+    const ratio = hits / qToks.length;
+    if (ratio >= 0.99) return 58 + Math.min(10, qToks.length * 2);
+    if (ratio >= 0.6 && hits >= 1) return Math.round(ratio * 45);
+    return 0;
+  }
+
+  function matchSingleDocument(docQuery) {
+    if (!docQuery) return { status: 'none', note: null, candidates: [] };
+    const scored = [];
+    for (const note of notesById.values()) {
+      if (allowedSourceIds.size > 0 && note.sourceId && !allowedSourceIds.has(note.sourceId)) continue;
+      const sc = scoreTitleMatch(docQuery, note.title);
+      if (sc >= 30) scored.push({ note, score: sc });
+    }
+    if (scored.length === 0) return { status: 'none', note: null, candidates: [] };
+    scored.sort((a, b) => b.score - a.score || parseExplicitMeetingDateMs(b.note.meetingDate) - parseExplicitMeetingDateMs(a.note.meetingDate));
+    const top = scored[0];
+    const second = scored[1];
+    if (second && second.score >= top.score - 4 && (top.score < 100 || second.score === 100)) {
+      return {
+        status: 'ambiguous',
+        note: null,
+        candidates: scored.slice(0, 6).map(s => s.note.title),
+        notes: scored.slice(0, 6).map(s => s.note)
+      };
+    }
+    return { status: 'matched', note: top.note, score: top.score, candidates: [top.note.title] };
+  }
+
+  function resolveDirectDocument({ query = '' } = {}) {
+    const parsed = parseDocumentReference(query);
+    if (parsed.type === 'compare') {
+      const mA = matchSingleDocument(parsed.docs[0]);
+      const mB = matchSingleDocument(parsed.docs[1]);
+      if (mA.status === 'matched' && mB.status === 'matched' && mA.note.pageId !== mB.note.pageId) {
+        return {
+          status: 'compare',
+          notes: [mA.note, mB.note],
+          sectionQuery: parsed.sectionQuery,
+          remainingQuery: parsed.remainingQuery
+        };
+      }
+      if (mA.status === 'ambiguous') return { status: 'ambiguous', candidates: mA.candidates, sectionQuery: parsed.sectionQuery, remainingQuery: parsed.remainingQuery };
+      if (mB.status === 'ambiguous') return { status: 'ambiguous', candidates: mB.candidates, sectionQuery: parsed.sectionQuery, remainingQuery: parsed.remainingQuery };
+      return { status: 'none', note: null, sectionQuery: parsed.sectionQuery, remainingQuery: parsed.remainingQuery };
+    }
+    if (parsed.type === 'direct') {
+      const m = matchSingleDocument(parsed.docQuery);
+      return { ...m, docQuery: parsed.docQuery, sectionQuery: parsed.sectionQuery, remainingQuery: parsed.remainingQuery };
+    }
+    return { status: 'none', note: null, docQuery: '', sectionQuery: parsed.sectionQuery, remainingQuery: parsed.remainingQuery };
+  }
+
+  function listDocumentTitles({ query = '', limit = 12, pinnedDocs = [] } = {}) {
+    const maxItems = Number.isInteger(limit) ? Math.min(50, Math.max(1, limit)) : 12;
+    const pinnedSet = new Set((Array.isArray(pinnedDocs) ? pinnedDocs : []).map(p => foldDiacritics(p).trim()).filter(Boolean));
+    const qClean = String(query || '').trim();
+    const arr = [];
+    for (const n of notesById.values()) {
+      if (allowedSourceIds.size > 0 && n.sourceId && !allowedSourceIds.has(n.sourceId)) continue;
+      const isPinned = pinnedSet.has(foldDiacritics(n.title).trim()) || pinnedSet.has(String(n.pageId || '').toLowerCase());
+      const score = qClean ? scoreTitleMatch(qClean, n.title) : (isPinned ? 90 : 50);
+      if (qClean && score < 20) continue;
+      arr.push({
+        pageId: n.pageId,
+        title: n.title,
+        url: n.url,
+        meetingDate: n.meetingDate || '',
+        client: n.client || '',
+        sourceRole: n.sourceRole || 'client_notes',
+        pinned: isPinned,
+        score: score + (isPinned ? 15 : 0),
+        _dateMs: parseExplicitMeetingDateMs(n.meetingDate)
+      });
+    }
+    arr.sort((a, b) => b.score - a.score || b._dateMs - a._dateMs || a.title.localeCompare(b.title));
+    return arr.slice(0, maxItems).map(({ _dateMs, ...pub }) => Object.freeze(pub));
+  }
+
+  function getDocumentOutline({ pageId = '', title = '' } = {}) {
+    let note = null;
+    const cleanId = String(pageId || '').trim();
+    if (cleanId && notesById.has(cleanId)) {
+      note = notesById.get(cleanId);
+    } else if (title) {
+      const m = matchSingleDocument(title);
+      if (m.status === 'matched') note = m.note;
+    }
+    if (!note) return Object.freeze({ ok: false, code: 'document_not_found', sections: Object.freeze([]) });
+    const grouped = [];
+    const byHeading = new Map();
+    for (const ch of note.chunks || []) {
+      const key = ch.headingPath || ch.heading || 'Overview';
+      let sec = byHeading.get(key);
+      if (!sec) {
+        sec = {
+          heading: ch.heading || 'Overview',
+          headingPath: key,
+          headingLevel: Number.isInteger(ch.headingLevel) ? ch.headingLevel : 0,
+          evidenceKind: ch.evidenceKind || 'note',
+          parts: []
+        };
+        byHeading.set(key, sec);
+        grouped.push(sec);
+      }
+      if (ch.text) sec.parts.push(ch.text);
+    }
+    const sections = grouped.map(s => Object.freeze({
+      heading: s.heading,
+      headingPath: s.headingPath,
+      headingLevel: s.headingLevel,
+      evidenceKind: s.evidenceKind,
+      text: s.parts.join('\n').slice(0, 2500)
+    }));
+    return Object.freeze({
+      ok: true,
+      pageId: note.pageId,
+      title: note.title,
+      url: note.url,
+      meetingDate: note.meetingDate || '',
+      client: note.client || '',
+      sourceRole: note.sourceRole || 'client_notes',
+      sections: Object.freeze(sections)
+    });
+  }
+
+  function instantSectionLookup({ query = '', client = '', pinnedClient = '' } = {}) {
+    const t0 = performance.now();
+    const direct = resolveDirectDocument({ query });
+    if (direct.status === 'ambiguous') {
+      return Object.freeze({
+        ok: true,
+        status: 'ambiguous',
+        candidates: Object.freeze(direct.candidates || []),
+        retrievalMs: Number((performance.now() - t0).toFixed(3)),
+        sections: Object.freeze([]),
+        sources: Object.freeze([])
+      });
+    }
+    let targetPageId = '';
+    let sectionQuery = direct.sectionQuery || '';
+    let searchQuery = direct.remainingQuery || query;
+    if (direct.status === 'matched' && direct.note) {
+      targetPageId = direct.note.pageId;
+    }
+    const effClient = String(client || pinnedClient || '').trim();
+    const sr = search({
+      query: searchQuery,
+      client: targetPageId ? null : (effClient || null),
+      pageIds: targetPageId ? [targetPageId] : null,
+      sectionQuery,
+      limit: 6,
+      requireClientWhenTagged: !targetPageId && !hasKnowledgeBaseNotes(),
+      onlyKnowledgeBase: !targetPageId && !effClient && hasKnowledgeBaseNotes() && listClients().length > 0
+    });
+
+    let bestItem = sr.items[0] || null;
+    if (!bestItem && targetPageId) {
+      const outline = getDocumentOutline({ pageId: targetPageId });
+      if (outline.ok && outline.sections.length > 0) {
+        const firstSec = outline.sections[0];
+        return Object.freeze({
+          ok: true,
+          status: 'ready',
+          mode: 'instant_no_llm',
+          pageId: outline.pageId,
+          title: outline.title,
+          url: outline.url,
+          meetingDate: outline.meetingDate,
+          client: outline.client || null,
+          heading: firstSec.headingPath || firstSec.heading,
+          content: firstSec.text,
+          outline: Object.freeze(outline.sections.map(s => s.headingPath || s.heading)),
+          sources: Object.freeze([Object.freeze({
+            pageId: outline.pageId,
+            title: outline.title,
+            url: outline.url,
+            meetingDate: outline.meetingDate,
+            evidenceKind: firstSec.evidenceKind,
+            heading: firstSec.heading,
+            excerpt: firstSec.text.slice(0, 320)
+          })]),
+          retrievalMs: Number((performance.now() - t0).toFixed(3))
+        });
+      }
+    }
+    if (!bestItem) {
+      return Object.freeze({
+        ok: true,
+        status: 'no_matches',
+        mode: 'instant_no_llm',
+        retrievalMs: Number((performance.now() - t0).toFixed(3)),
+        content: '',
+        outline: Object.freeze([]),
+        sources: Object.freeze([])
+      });
+    }
+    const outline = getDocumentOutline({ pageId: bestItem.pageId });
+    const targetHeadingKey = bestItem.headingPath || bestItem.heading || 'Overview';
+    const matchedSection = outline.ok
+      ? (outline.sections.find(s => (s.headingPath || s.heading) === targetHeadingKey) || outline.sections[0])
+      : null;
+    const fullText = matchedSection ? matchedSection.text : bestItem.excerpt;
+    return Object.freeze({
+      ok: true,
+      status: 'ready',
+      mode: 'instant_no_llm',
+      pageId: bestItem.pageId,
+      title: bestItem.title,
+      url: bestItem.url,
+      meetingDate: bestItem.meetingDate || '',
+      client: bestItem.client || null,
+      heading: targetHeadingKey,
+      content: fullText,
+      outline: Object.freeze(outline.ok ? outline.sections.map(s => s.headingPath || s.heading) : []),
+      sources: Object.freeze([Object.freeze({
+        pageId: bestItem.pageId,
+        title: bestItem.title,
+        url: bestItem.url,
+        meetingDate: bestItem.meetingDate || '',
+        evidenceKind: bestItem.evidenceKind || 'note',
+        heading: bestItem.heading || '',
+        excerpt: fullText.slice(0, 320)
+      })]),
+      retrievalMs: Number((performance.now() - t0).toFixed(3))
+    });
+  }
+
+  function exportSnapshot() {
+    return {
+      notes: [...notesById.values()],
+      lastSyncedAt,
+      indexVersion
+    };
+  }
+
+  function importSnapshot(snapshot = null) {
+    if (!snapshot || !Array.isArray(snapshot.notes) || snapshot.notes.length === 0) return false;
+    notesById.clear();
+    for (const n of snapshot.notes) {
+      if (!n?.pageId) continue;
+      if (allowedSourceIds.size > 0 && n.sourceId && !allowedSourceIds.has(n.sourceId)) continue;
+      notesById.set(n.pageId, n);
+    }
+    rebuildEntries();
+    indexVersion++;
+    lastSyncedAt = String(snapshot.lastSyncedAt || '');
+    lastStatus = 'synced';
+    lastErrorCode = '';
+    return notesById.size > 0;
   }
 
   function listProjects(client = '') {
@@ -430,6 +762,9 @@ export function createNotionKnowledgeIndex({ now = () => Date.now() } = {}) {
     limit = 5,
     dateFrom = '',
     dateTo = '',
+    pageIds = null,
+    sectionQuery = '',
+    onlyKnowledgeBase = false,
     requireClientWhenTagged = true,
     excludeTaggedClients = false
   } = {}) {
@@ -437,11 +772,13 @@ export function createNotionKnowledgeIndex({ now = () => Date.now() } = {}) {
     const maxItems = Number.isInteger(limit) ? Math.min(8, Math.max(1, limit)) : 5;
     const clientNorm = typeof client === 'string' && client.trim() ? client.trim().toLowerCase() : '';
     const projNorm = typeof project === 'string' && project.trim() ? project.trim().toLowerCase() : '';
+    const pageIdSet = Array.isArray(pageIds) && pageIds.length > 0 ? new Set(pageIds.map(p => String(p).trim()).filter(Boolean)) : null;
+    const sectionFold = foldDiacritics(sectionQuery).trim();
     const hasTaggedClients = listClients().length > 0;
 
     // REQ-N03 / REQ-N11: if tagged clients exist in the index and caller required tenant resolution
     // without resolving a client, fail closed with 0 results instead of global search.
-    if (requireClientWhenTagged && hasTaggedClients && !clientNorm && !excludeTaggedClients) {
+    if (requireClientWhenTagged && hasTaggedClients && !clientNorm && !excludeTaggedClients && !pageIdSet && !onlyKnowledgeBase) {
       return {
         ok: true,
         blockedReason: 'client_not_resolved',
@@ -475,7 +812,9 @@ export function createNotionKnowledgeIndex({ now = () => Date.now() } = {}) {
     for (const item of entries) {
       const ch = item.chunk;
       if (allowedSourceIds.size > 0 && ch.sourceId && !allowedSourceIds.has(ch.sourceId)) continue;
-      if (excludeTaggedClients && ch.client) continue;
+      if (pageIdSet && !pageIdSet.has(ch.pageId)) continue;
+      if (onlyKnowledgeBase && ch.sourceRole !== 'knowledge_base') continue;
+      if (excludeTaggedClients && ch.client && ch.sourceRole !== 'knowledge_base') continue;
       if (clientNorm) {
         if (String(ch.client || '').trim().toLowerCase() !== clientNorm) continue;
       }
@@ -491,7 +830,7 @@ export function createNotionKnowledgeIndex({ now = () => Date.now() } = {}) {
         missingMeetingDateCount++;
       }
 
-      if (qClass.isLatestMeetingQuery || !combinedQuery) {
+      if ((qClass.isLatestMeetingQuery || (!combinedQuery && !sectionFold)) && !pageIdSet) {
         // Strict chronological ordering by explicit meetingDate DESC (never updatedAt).
         const hasDateBonus = explicitDateMs > 0 ? 100 : 0;
         const recScore = explicitDateMs > 0 ? (explicitDateMs / 1e13) : 0;
@@ -516,8 +855,33 @@ export function createNotionKnowledgeIndex({ now = () => Date.now() } = {}) {
         phraseBonus = 3.5;
       }
 
-      const rawMatch = lexScore + triScore + phraseBonus;
-      if (rawMatch < 0.75 && directMatches === 0) continue;
+      // N-DOC-04: strong boost for #section / headingPath & table column key match
+      let headingBoost = 0;
+      const headFold = foldDiacritics(`${ch.headingPath || ''} ${ch.heading || ''}`).trim();
+      if (sectionFold && headFold) {
+        if (headFold === sectionFold) headingBoost += 8.0;
+        else if (headFold.includes(sectionFold)) headingBoost += 6.0;
+        else {
+          const secToks = tokenizeText(sectionFold).filter(t => !t.startsWith('_c'));
+          for (const st of secToks) {
+            if (headFold.includes(st)) headingBoost += 3.0;
+          }
+        }
+      } else if (headFold && qUnique.length > 0) {
+        for (const qt of qUnique) {
+          if (!qt.startsWith('_c') && headFold.includes(qt)) headingBoost += 1.6;
+        }
+      }
+      // Boost table row key match (e.g. "Parametr: wartość | Opis: ...")
+      if (ch.text && ch.text.includes(': ') && ch.text.includes(' | ')) {
+        const textFold = foldDiacritics(ch.text);
+        for (const qt of qUnique) {
+          if (!qt.startsWith('_c') && textFold.includes(`${qt}:`)) headingBoost += 2.2;
+        }
+      }
+
+      const rawMatch = lexScore + triScore + phraseBonus + headingBoost;
+      if (!pageIdSet && rawMatch < 0.75 && directMatches === 0 && headingBoost === 0) continue;
 
       let kindBoost = 0;
       if (modePreferredKinds.size > 0 && modePreferredKinds.has(ch.evidenceKind)) kindBoost = 1.25;
@@ -526,7 +890,7 @@ export function createNotionKnowledgeIndex({ now = () => Date.now() } = {}) {
       const ageDays = explicitDateMs > 0 ? Math.max(0, (refTimeMs - explicitDateMs) / 86400000) : 30;
       const recencyBoost = 1 / (1 + ageDays / 21);
 
-      const totalScore = rawMatch + kindBoost + recencyBoost * 0.75;
+      const totalScore = rawMatch + kindBoost + recencyBoost * 0.75 + (pageIdSet ? 0.5 : 0);
       scored.push({ item, explicitDateMs, score: totalScore });
     }
 
@@ -556,6 +920,7 @@ export function createNotionKnowledgeIndex({ now = () => Date.now() } = {}) {
         client: candidate.item.chunk.client,
         project: candidate.item.chunk.project,
         heading: candidate.item.chunk.heading,
+        headingPath: candidate.item.chunk.headingPath || candidate.item.chunk.heading,
         evidenceKind: candidate.item.chunk.evidenceKind,
         excerpt: candidate.item.chunk.text,
         score: Number(candidate.score.toFixed(3)),
@@ -675,6 +1040,13 @@ export function createNotionKnowledgeIndex({ now = () => Date.now() } = {}) {
       invalidate,
       clear: () => invalidate('cleared'),
       buildDecisionTimeline,
+      resolveDirectDocument,
+      listDocumentTitles,
+      getDocumentOutline,
+      instantSectionLookup,
+      hasKnowledgeBaseNotes,
+      exportSnapshot,
+      importSnapshot,
       hasUntaggedNotes: () => {
         for (const n of notesById.values()) {
           if (!n.client) return true;
