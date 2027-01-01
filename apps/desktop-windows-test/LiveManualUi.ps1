@@ -4582,9 +4582,18 @@ public static class FfStdoutWakeup {
                         $hasFullMd = ($null -ne $msg.PSObject.Properties['fullResultMarkdown'] -and -not [string]::IsNullOrWhiteSpace([string]$msg.fullResultMarkdown))
                         $state.LastMarkdown = if ($hasFullMd) { [string]$msg.fullResultMarkdown } else { [string]$msg.shortAnswer }
                         $state.LastHintJobId = [string]$msg.jobId
-                        $state.NotionSources = if ($null -ne $msg.PSObject.Properties['notionSources'] -and $null -ne $msg.notionSources) { @($msg.notionSources) } else { @() }
-                        $state.NotionConflicts = if ($null -ne $msg.PSObject.Properties['notionConflicts'] -and $null -ne $msg.notionConflicts) { @($msg.notionConflicts) } else { @() }
-                        $state.NotionClient = if ($null -ne $msg.PSObject.Properties['notionClient'] -and $null -ne $msg.notionClient) { [string]$msg.notionClient } else { '' }
+                        $notionMeta = if ($null -ne $msg.PSObject.Properties['notionMeta'] -and $null -ne $msg.notionMeta) { $msg.notionMeta } else { $null }
+                        if ($null -ne $notionMeta) {
+                            $state.NotionSources = if ($notionMeta.status -ceq 'ready' -and $null -ne $notionMeta.sources) { @($notionMeta.sources) } else { @() }
+                            $state.NotionConflicts = if ($notionMeta.status -ceq 'ready' -and $null -ne $notionMeta.conflicts) { @($notionMeta.conflicts) } else { @() }
+                            $state.NotionClient = if ($notionMeta.resolvedClient) { [string]$notionMeta.resolvedClient } else { '' }
+                        } else {
+                            $rawNS = if ($null -ne $msg.PSObject.Properties['notionSources'] -and $null -ne $msg.notionSources) { @($msg.notionSources) } else { @() }
+                            $rawSt = if ($null -ne $msg.PSObject.Properties['notionStatus']) { [string]$msg.notionStatus } else { '' }
+                            $state.NotionSources = if ($rawSt -ceq 'no_matches') { @() } else { $rawNS }
+                            $state.NotionConflicts = if ($rawSt -ceq 'no_matches') { @() } elseif ($null -ne $msg.PSObject.Properties['notionConflicts'] -and $null -ne $msg.notionConflicts) { @($msg.notionConflicts) } else { @() }
+                            $state.NotionClient = if ($null -ne $msg.PSObject.Properties['notionClient'] -and $msg.notionClient) { [string]$msg.notionClient } else { '' }
+                        }
                         $state.PendingPreviewNotion = $null
                         $readyTitle = if ($null -ne $readyCmd) { [string]$readyCmd.Name } elseif ($state.LastCommandTitle) { $state.LastCommandTitle } else { 'Podpowiedź' }
                         $srcText = 'Fragment: +' + ([int][Math]::Round([double]$msg.sourceEndSeconds)).ToString() + ' s  |  rewizja ' + [string]$msg.sourceRevision
@@ -4612,7 +4621,9 @@ public static class FfStdoutWakeup {
                                 $srcText += ' + Pamięć spotkania'
                             }
                         }
-                        if ($state.NotionSources.Count -gt 0) {
+                        if ($null -ne $notionMeta -and $notionMeta.label) {
+                            $srcText += ' + ' + [string]$notionMeta.label
+                        } elseif ($state.NotionSources.Count -gt 0) {
                             $srcText += ' + Notion (' + $state.NotionSources.Count + $(if($state.NotionClient){', ' + $state.NotionClient}else{''}) + ')'
                         } elseif ($null -ne $msg.PSObject.Properties['notionUsed'] -and $msg.notionUsed -eq $true) {
                             $srcText += ' + Notion (brak trafień)'

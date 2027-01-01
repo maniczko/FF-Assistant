@@ -8,6 +8,7 @@ import { boundLiveContext } from './bounded-live-context.mjs';
 import { toAiErrorCode } from './api-availability.mjs';
 import { extractSpeakersFromText, mergeSpeakerLists } from './meeting-memory.mjs';
 import {createHash,randomUUID} from 'node:crypto';
+import { buildNotionMeta } from '../notion/notion-telemetry.mjs';
 
 const ERROR_CODES = new Set([
   'ai_disabled', 'not_ready', 'busy', 'cooldown', 'quota_exceeded',
@@ -408,16 +409,18 @@ export class ManualHintService {
         shortAnswerIsComplete: shortComplete,
         ...(needsFull ? { needsFullView: true } : {}),
         ...(fullValue && fullValue !== value ? { fullResultMarkdown: fullValue } : {}),
-        ...(notionCtx ? {
-          notionUsed: true,
-          notionStatus: notionCtx.status,
-          notionClient: notionCtx.resolvedClient || null,
-          notionIndexVersion: notionCtx.indexVersion,
-          notionSources: Object.freeze((notionCtx.snippets || []).map(s => ({
-            title: s.title, url: s.url, meetingDate: s.meetingDate, evidenceKind: s.evidenceKind, excerpt: s.excerpt
-          }))),
-          notionConflicts: notionCtx.conflicts || []
-        } : {}),
+        ...(notionCtx ? (() => {
+          const meta = notionCtx.notionMeta || buildNotionMeta(notionCtx, { sourceOrigin: 'current_retrieval' });
+          return {
+            notionUsed: meta.used,
+            notionStatus: meta.status,
+            notionClient: meta.resolvedClient,
+            notionIndexVersion: meta.indexVersion,
+            notionSources: meta.sources,
+            notionConflicts: meta.conflicts,
+            notionMeta: meta
+          };
+        })() : {}),
         outputMode: command.outputMode ?? 'both',
         stale: false, origin: this.#origin, commandId
       }),

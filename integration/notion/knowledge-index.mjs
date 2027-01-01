@@ -22,7 +22,7 @@ const STOPWORDS = new Set([
 const CONCEPT_GROUPS = [
   ['decyzja', 'decyzje', 'ustalono', 'ustalenia', 'uzgodniono', 'zadecydowano', 'zaakceptowano', 'zatwierdzono', 'decision', 'decisions', 'decided', 'agreed', 'approved', 'validation'],
   ['termin', 'data', 'piatek', 'grudnia', 'grudzien', 'harmonogram', 'deadline', 'date', 'schedule', 'timeline', 'echeance', 'calendrier'],
-  ['budzet', 'koszt', 'koszty', 'cena', 'kwota', 'wycena', 'budget', 'cost', 'costs', 'price', 'amount', 'cout', 'prix', 'montant'],
+  ['budzet', 'koszt', 'koszty', 'cena', 'ceny', 'cene', 'kwota', 'kwoty', 'wycena', 'budget', 'cost', 'costs', 'price', 'amount', 'cout', 'prix', 'montant'],
   ['wdrozenie', 'wdrozenia', 'preprodukcja', 'produkcja', 'uruchomienie', 'deployment', 'deploy', 'rollout', 'golive', 'release', 'deploiement', 'miseenproduction'],
   ['ryzyko', 'ryzyka', 'bloker', 'blokery', 'zagrozenie', 'uwaga', 'risk', 'risks', 'blocker', 'issue', 'concern', 'risque', 'risques', 'blocage'],
   ['zadanie', 'zadania', 'akcja', 'wlasciciel', 'kto', 'task', 'tasks', 'action', 'owner', 'assignee', 'tache', 'responsable'],
@@ -41,6 +41,42 @@ for (let cIdx = 0; cIdx < CONCEPT_GROUPS.length; cIdx++) {
 
 export function foldDiacritics(input) {
   return String(input ?? '').toLowerCase().replace(/[^\x00-\x7F]/g, ch => DIACRITIC_MAP[ch] || ch);
+}
+
+const LATEST_MEETING_RE = /\b(ostatni(?:e|m|ego)?\s+(?:spotkani\w*|rozmow\w*|call\w*|notatk\w*)|najnowsz(?:e|ym|ego)?\s+(?:spotkani\w*|rozmow\w*|notatk\w*)|kiedy\s+ostatnio|last\s+meeting|latest\s+(?:meeting|call|note|update)|most\s+recent\s+(?:meeting|call)|dernier\w*\s+(?:reunion|appel))\b/i;
+const TIMELINE_RE = /\b(jak\s+zmienial\w*|historia\s+zmian|os\s+czasu|ewolucj\w*|timeline|how\s+did\s+.*\s+change|evolution|historique)\b/i;
+const SYNTHESIS_RE = /\b(podsumuj|porownaj|wszystkie|przeglad|ryzyk\w*|sprzeczn\w*|konflikt\w*|brief|summarize|compare|all\s+decisions|risks|conflicts|synthese)\b/i;
+const SIMPLE_FACT_RE = /\b(kiedy|jaka\s+kwot\w*|ile\s+koszt\w*|kto\s+odpowiad\w*|jaki\s+termin|jaki\s+budzet|when|what\s+price|who\s+owns|deadline|budget|quel\s+prix|quand)\b/i;
+
+export function classifyNotionQueryComplexity(query) {
+  const folded = foldDiacritics(String(query || '').trim());
+  const isLatestMeetingQuery = LATEST_MEETING_RE.test(folded);
+  const isTimelineQuery = TIMELINE_RE.test(folded);
+  if (isTimelineQuery) {
+    return Object.freeze({ kind: 'timeline', suggestedLimit: 6, maxCharsBudget: 3600, isLatestMeetingQuery, isTimelineQuery: true });
+  }
+  if (SYNTHESIS_RE.test(folded) && !isLatestMeetingQuery) {
+    return Object.freeze({ kind: 'synthesis', suggestedLimit: 5, maxCharsBudget: 3200, isLatestMeetingQuery: false, isTimelineQuery: false });
+  }
+  if (isLatestMeetingQuery) {
+    return Object.freeze({ kind: 'date_lookup', suggestedLimit: 3, maxCharsBudget: 1800, isLatestMeetingQuery: true, isTimelineQuery: false });
+  }
+  if (SIMPLE_FACT_RE.test(folded) || (folded.length > 0 && folded.length <= 65)) {
+    return Object.freeze({ kind: 'simple_fact', suggestedLimit: 3, maxCharsBudget: 1800, isLatestMeetingQuery: false, isTimelineQuery: false });
+  }
+  return Object.freeze({ kind: 'synthesis', suggestedLimit: 5, maxCharsBudget: 3200, isLatestMeetingQuery: false, isTimelineQuery: false });
+}
+
+function parseExplicitMeetingDateMs(meetingDate) {
+  const s = String(meetingDate || '').trim();
+  if (!s) return 0;
+  const iso = s.match(/^(\d{4}-\d{2}-\d{2})/);
+  if (iso) {
+    const t = Date.parse(`${iso[1]}T12:00:00Z`);
+    return Number.isFinite(t) ? t : 0;
+  }
+  const t = Date.parse(s);
+  return Number.isFinite(t) ? t : 0;
 }
 
 function stemPolishSimple(tok) {
@@ -158,12 +194,23 @@ export function createNotionKnowledgeIndex({ now = () => Date.now() } = {}) {
         const tokens = tokenizeText(searchBlob);
         const tf = new Map();
         for (const t of tokens) tf.set(t, (tf.get(t) || 0) + 1);
+        const normChunk = {
+          ...ch,
+          pageId: ch.pageId ?? note.pageId,
+          sourceId: ch.sourceId ?? note.sourceId,
+          title: ch.title ?? note.title,
+          url: ch.url ?? note.url,
+          client: ch.client ?? note.client,
+          project: ch.project ?? note.project,
+          meetingDate: ch.meetingDate ?? note.meetingDate,
+          updatedAt: ch.updatedAt ?? note.updatedAt
+        };
         next.push({
-          chunk: ch,
+          chunk: normChunk,
           tf,
           tokenSet: new Set(tokens),
           trigrams: buildTrigrams(searchBlob),
-          timestampMs: Date.parse(ch.meetingDate || ch.updatedAt || '') || 0
+          timestampMs: parseExplicitMeetingDateMs(normChunk.meetingDate) || Date.parse(normChunk.updatedAt || '') || 0
         });
       }
     }
@@ -407,6 +454,7 @@ export function createNotionKnowledgeIndex({ now = () => Date.now() } = {}) {
     }
 
     const combinedQuery = `${query} ${recentText}`.trim();
+    const qClass = classifyNotionQueryComplexity(query || combinedQuery);
     const qTokens = tokenizeText(combinedQuery);
     const qUnique = [...new Set(qTokens)];
     const qTrigrams = buildTrigrams(combinedQuery);
@@ -422,6 +470,8 @@ export function createNotionKnowledgeIndex({ now = () => Date.now() } = {}) {
     );
 
     const scored = [];
+    let missingMeetingDateCount = 0;
+    const seenMissingPages = new Set();
     for (const item of entries) {
       const ch = item.chunk;
       if (allowedSourceIds.size > 0 && ch.sourceId && !allowedSourceIds.has(ch.sourceId)) continue;
@@ -435,10 +485,17 @@ export function createNotionKnowledgeIndex({ now = () => Date.now() } = {}) {
       if (dateFrom && ch.meetingDate && ch.meetingDate < dateFrom) continue;
       if (dateTo && ch.meetingDate && ch.meetingDate > dateTo) continue;
 
-      if (!combinedQuery) {
-        // Browse mode ordered by recency
-        const recScore = item.timestampMs ? item.timestampMs / 1e13 : 0;
-        scored.push({ item, score: 1 + recScore });
+      const explicitDateMs = parseExplicitMeetingDateMs(ch.meetingDate);
+      if (explicitDateMs === 0 && !seenMissingPages.has(ch.pageId)) {
+        seenMissingPages.add(ch.pageId);
+        missingMeetingDateCount++;
+      }
+
+      if (qClass.isLatestMeetingQuery || !combinedQuery) {
+        // Strict chronological ordering by explicit meetingDate DESC (never updatedAt).
+        const hasDateBonus = explicitDateMs > 0 ? 100 : 0;
+        const recScore = explicitDateMs > 0 ? (explicitDateMs / 1e13) : 0;
+        scored.push({ item, explicitDateMs, score: 1 + hasDateBonus + recScore });
         continue;
       }
 
@@ -466,14 +523,18 @@ export function createNotionKnowledgeIndex({ now = () => Date.now() } = {}) {
       if (modePreferredKinds.size > 0 && modePreferredKinds.has(ch.evidenceKind)) kindBoost = 1.25;
       else if (ch.evidenceKind === 'decision') kindBoost = 0.4;
 
-      const ageDays = item.timestampMs > 0 ? Math.max(0, (refTimeMs - item.timestampMs) / 86400000) : 30;
+      const ageDays = explicitDateMs > 0 ? Math.max(0, (refTimeMs - explicitDateMs) / 86400000) : 30;
       const recencyBoost = 1 / (1 + ageDays / 21);
 
       const totalScore = rawMatch + kindBoost + recencyBoost * 0.75;
-      scored.push({ item, score: totalScore });
+      scored.push({ item, explicitDateMs, score: totalScore });
     }
 
-    scored.sort((a, b) => b.score - a.score || b.item.timestampMs - a.item.timestampMs);
+    if (qClass.isLatestMeetingQuery) {
+      scored.sort((a, b) => b.explicitDateMs - a.explicitDateMs || b.score - a.score);
+    } else {
+      scored.sort((a, b) => b.score - a.score || b.explicitDateMs - a.explicitDateMs);
+    }
 
     // Keep diversity across distinct notes first unless a single note dominates strongly
     const selected = [];
@@ -510,10 +571,65 @@ export function createNotionKnowledgeIndex({ now = () => Date.now() } = {}) {
       blockedReason: null,
       indexVersion,
       resolvedClient: clientNorm ? items[0]?.client || client : null,
+      queryComplexity: qClass.kind,
+      chronologicalMode: qClass.isLatestMeetingQuery,
+      missingMeetingDateCount,
       items,
       conflicts,
       retrievalMs: Number((performance.now() - t0).toFixed(3))
     };
+  }
+
+  function buildDecisionTimeline({ client = '', topicQuery = '', limit = 6 } = {}) {
+    const cNorm = String(client || '').trim().toLowerCase();
+    if (!cNorm) {
+      return Object.freeze({ ok: false, reason: 'client_required', entries: Object.freeze([]), undatedEntries: Object.freeze([]) });
+    }
+    const maxItems = Number.isInteger(limit) ? Math.min(12, Math.max(1, limit)) : 6;
+    const qTokens = topicQuery ? [...new Set(tokenizeText(topicQuery))] : [];
+    const dated = [];
+    const undated = [];
+    for (const item of entries) {
+      const ch = item.chunk;
+      if (allowedSourceIds.size > 0 && ch.sourceId && !allowedSourceIds.has(ch.sourceId)) continue;
+      if (String(ch.client || '').trim().toLowerCase() !== cNorm) continue;
+      if (qTokens.length > 0) {
+        let hits = 0;
+        for (const qt of qTokens) {
+          if ((item.tf.get(qt) || 0) > 0) hits++;
+        }
+        if (hits === 0) continue;
+      }
+      const explicitDateMs = parseExplicitMeetingDateMs(ch.meetingDate);
+      const stage = ch.evidenceKind === 'decision' ? 'decyzja'
+        : (ch.evidenceKind === 'proposal' ? 'propozycja'
+          : (ch.evidenceKind === 'unconfirmed' ? 'niepotwierdzone' : 'notatka'));
+      const rec = {
+        pageId: ch.pageId,
+        title: ch.title,
+        url: ch.url,
+        meetingDate: ch.meetingDate || null,
+        hasExplicitMeetingDate: explicitDateMs > 0,
+        updatedAt: ch.updatedAt || null,
+        evidenceKind: ch.evidenceKind,
+        stage,
+        excerpt: ch.text,
+        _ms: explicitDateMs
+      };
+      if (explicitDateMs > 0) dated.push(rec);
+      else undated.push(rec);
+    }
+    dated.sort((a, b) => a._ms - b._ms);
+    const trimmedDated = dated.slice(-maxItems).map(({ _ms, ...pub }, idx) => Object.freeze({ ref: `N${idx + 1}`, ...pub }));
+    const trimmedUndated = undated.slice(0, 3).map(({ _ms, ...pub }) => Object.freeze(pub));
+    return Object.freeze({
+      ok: true,
+      client,
+      topicQuery,
+      indexVersion,
+      entries: Object.freeze(trimmedDated),
+      undatedEntries: Object.freeze(trimmedUndated)
+    });
   }
 
   function status() {
@@ -544,7 +660,12 @@ export function createNotionKnowledgeIndex({ now = () => Date.now() } = {}) {
         chunkCount: (n.chunks || []).length
       });
     }
-    arr.sort((a, b) => String(b.meetingDate || b.updatedAt).localeCompare(String(a.meetingDate || a.updatedAt)));
+    arr.sort((a, b) => {
+      const am = parseExplicitMeetingDateMs(a.meetingDate);
+      const bm = parseExplicitMeetingDateMs(b.meetingDate);
+      if (am !== bm) return bm - am;
+      return String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''));
+    });
     return arr.slice(0, limit);
   }
 
@@ -553,6 +674,7 @@ export function createNotionKnowledgeIndex({ now = () => Date.now() } = {}) {
       setAllowedSources,
       invalidate,
       clear: () => invalidate('cleared'),
+      buildDecisionTimeline,
       hasUntaggedNotes: () => {
         for (const n of notesById.values()) {
           if (!n.client) return true;
