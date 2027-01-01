@@ -37,12 +37,58 @@ public static class FfChildJobManager {
 }
 '@
 
+function global:Initialize-FfChildJobManagerType {
+    if ('FfChildJobManager' -as [type]) { return $true }
+    $loadedFromCache = $false
+    if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+        try {
+            $cacheDir = Join-Path (Get-FfProfileBaseDir) 'cache'
+            $sha = [System.Security.Cryptography.SHA256]::Create()
+            try {
+                $hashBytes = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($script:FfJobManagerCs))
+            } finally { $sha.Dispose() }
+            $hashHex = ([BitConverter]::ToString($hashBytes)).Replace('-', '').ToLowerInvariant().Substring(0, 16)
+            $dllPath = Join-Path $cacheDir ('ff-jobmgr-' + $hashHex + '.dll')
+            if ([IO.File]::Exists($dllPath)) {
+                $fi = New-Object IO.FileInfo($dllPath)
+                if (($fi.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0) {
+                    [void][System.Reflection.Assembly]::LoadFrom($dllPath)
+                    $loadedFromCache = ($null -ne ('FfChildJobManager' -as [type]))
+                }
+            } else {
+                if (-not [IO.Directory]::Exists($cacheDir)) { [void][IO.Directory]::CreateDirectory($cacheDir) }
+                $tmpDll = $dllPath + '.' + $PID + '.tmp.dll'
+                try {
+                    Add-Type -TypeDefinition $script:FfJobManagerCs -OutputAssembly $tmpDll -OutputType Library -ErrorAction Stop
+                    if (-not [IO.File]::Exists($dllPath)) {
+                        try { [IO.File]::Move($tmpDll, $dllPath) } catch {}
+                    }
+                    if ([IO.File]::Exists($dllPath)) {
+                        $fi2 = New-Object IO.FileInfo($dllPath)
+                        if (($fi2.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0) {
+                            [void][System.Reflection.Assembly]::LoadFrom($dllPath)
+                            $loadedFromCache = ($null -ne ('FfChildJobManager' -as [type]))
+                        }
+                    }
+                } finally {
+                    if ([IO.File]::Exists($tmpDll)) { try { [IO.File]::Delete($tmpDll) } catch {} }
+                }
+            }
+        } catch {
+            $loadedFromCache = $false
+        }
+    }
+    if ($loadedFromCache -or ('FfChildJobManager' -as [type])) { return $true }
+    Add-Type -TypeDefinition $script:FfJobManagerCs -ErrorAction Stop
+    return ($null -ne ('FfChildJobManager' -as [type]))
+}
+
 function global:Register-FfChildProcessInJob {
     param($Process)
     if ($null -eq $Process) { return $false }
     try {
         if (-not ('FfChildJobManager' -as [type])) {
-            Add-Type -TypeDefinition $script:FfJobManagerCs -ErrorAction Stop
+            [void](Initialize-FfChildJobManagerType)
         }
         return [FfChildJobManager]::Attach($Process)
     } catch { return $false }

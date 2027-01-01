@@ -116,21 +116,99 @@ public static class FfDwmChromeWin32 {
     [DllImport("user32.dll", SetLastError=true)] public static extern bool DestroyIcon(IntPtr hIcon);
 }
 '@
-    # Reuse the host's literal C# block, also compiled separately in the standalone UI test.
-    # No DLLs are loaded from writable user caches.
+    # Reuse the host's literal C# blocks (LiveManualUi + FfProcessLifecycle) in one assembly
+    # and cache the compiled .dll by SHA-256 in %LOCALAPPDATA%\FfAssistant-P0\cache so warm
+    # startups skip csc.exe completely. Falls back cleanly to in-memory Add-Type if unavailable.
+    $tryLoadCachedAssembly = {
+        param(
+            [string]$Prefix,
+            [string]$SourceCode,
+            [string[]]$RefAssemblies,
+            [string]$VerifyTypeName
+        )
+        if ([string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) { return $false }
+        try {
+            $cacheDir = Join-Path (Join-Path $env:LOCALAPPDATA 'FfAssistant-P0') 'cache'
+            $sha = [System.Security.Cryptography.SHA256]::Create()
+            try {
+                $hashBytes = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($SourceCode))
+            } finally { $sha.Dispose() }
+            $hashHex = ([BitConverter]::ToString($hashBytes)).Replace('-', '').ToLowerInvariant().Substring(0, 16)
+            $dllPath = Join-Path $cacheDir ($Prefix + '-' + $hashHex + '.dll')
+            if ([IO.File]::Exists($dllPath)) {
+                $fi = New-Object IO.FileInfo($dllPath)
+                if (($fi.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0) {
+                    [void][System.Reflection.Assembly]::LoadFrom($dllPath)
+                    return ($null -ne ($VerifyTypeName -as [type]))
+                }
+                return $false
+            }
+            if (-not [IO.Directory]::Exists($cacheDir)) { [void][IO.Directory]::CreateDirectory($cacheDir) }
+            $tmpDll = $dllPath + '.' + $PID + '.tmp.dll'
+            try {
+                if ($RefAssemblies -and $RefAssemblies.Count -gt 0) {
+                    Add-Type -TypeDefinition $SourceCode -ReferencedAssemblies $RefAssemblies -OutputAssembly $tmpDll -OutputType Library -ErrorAction Stop
+                } else {
+                    Add-Type -TypeDefinition $SourceCode -OutputAssembly $tmpDll -OutputType Library -ErrorAction Stop
+                }
+                if (-not [IO.File]::Exists($dllPath)) {
+                    try { [IO.File]::Move($tmpDll, $dllPath) } catch {}
+                }
+                if ([IO.File]::Exists($dllPath)) {
+                    $fi2 = New-Object IO.FileInfo($dllPath)
+                    if (($fi2.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0) {
+                        [void][System.Reflection.Assembly]::LoadFrom($dllPath)
+                        return ($null -ne ($VerifyTypeName -as [type]))
+                    }
+                }
+            } finally {
+                if ([IO.File]::Exists($tmpDll)) { try { [IO.File]::Delete($tmpDll) } catch {} }
+            }
+        } catch {}
+        return $false
+    }
+
     $compiledHost = $false
     if ($DesktopHost -and !('FfLiveHotkeyFilter' -as [type]) -and !('FfChildJobManager' -as [type])) {
-        $uiPath = Join-Path (Split-Path -Parent $PSScriptRoot) 'apps\desktop-windows-test\LiveManualUi.ps1'
+        $repoRoot = Split-Path -Parent $PSScriptRoot
+        $uiPath = Join-Path $repoRoot 'apps\desktop-windows-test\LiveManualUi.ps1'
         if ([IO.File]::Exists($uiPath)) {
             $native = [regex]::Match([IO.File]::ReadAllText($uiPath), "(?s)Add-Type\s+-TypeDefinition\s+@'\s*\n(.*?)\r?\n'@")
             if ($native.Success -and $native.Groups[1].Value.Contains('class FfLiveHotkeyFilter')) {
                 $shellTypes = $batchedWin32Cs.Substring($batchedWin32Cs.IndexOf('public static class FfDpiAwarenessWin32'))
-                Add-Type -TypeDefinition ($native.Groups[1].Value + [Environment]::NewLine + $shellTypes) -ReferencedAssemblies @('System.Windows.Forms','System.Drawing') -ErrorAction Stop
-                $compiledHost = $true
+                $combinedCs = "using System.Xml;`n" + $native.Groups[1].Value + [Environment]::NewLine + $shellTypes
+                $jobPath = Join-Path $repoRoot 'scripts\FfProcessLifecycle.ps1'
+                if ([IO.File]::Exists($jobPath)) {
+                    $jobMatch = [regex]::Match([IO.File]::ReadAllText($jobPath), "(?s)\`$script:FfJobManagerCs\s*=\s*@'\s*\n(.*?)\r?\n'@")
+                    if ($jobMatch.Success -and $jobMatch.Groups[1].Value.Contains('public static class FfChildJobManager')) {
+                        $jobIdx = $jobMatch.Groups[1].Value.IndexOf('public static class FfChildJobManager')
+                        if ($jobIdx -ge 0) {
+                            $combinedCs = $combinedCs + [Environment]::NewLine + $jobMatch.Groups[1].Value.Substring($jobIdx)
+                        }
+                    }
+                }
+                $wpfPath = Join-Path $repoRoot 'apps\desktop-windows-test\WpfNotification.ps1'
+                if ([IO.File]::Exists($wpfPath) -and !('FfWpfMotionXml' -as [type])) {
+                    $wpfMatch = [regex]::Match([IO.File]::ReadAllText($wpfPath), "(?s)FfWpfMotionXml\s*=\s*@'\s*\n(.*?)\r?\n'@")
+                    if ($wpfMatch.Success -and $wpfMatch.Groups[1].Value.Contains('public static class FfWpfMotionXml')) {
+                        $combinedCs = $combinedCs + [Environment]::NewLine + $wpfMatch.Groups[1].Value
+                    }
+                }
+                $hostRefs = @('System.Windows.Forms','System.Drawing','System.Xml')
+                if (& $tryLoadCachedAssembly 'ff-desktop-host' $combinedCs $hostRefs 'FfLiveHotkeyFilter') {
+                    $compiledHost = $true
+                } else {
+                    Add-Type -TypeDefinition $combinedCs -ReferencedAssemblies $hostRefs -ErrorAction Stop
+                    $compiledHost = $true
+                }
             }
         }
     }
-    if (!$compiledHost) { Add-Type -TypeDefinition $batchedWin32Cs }
+    if (!$compiledHost) {
+        if (-not (& $tryLoadCachedAssembly 'ff-dpi-win32' $batchedWin32Cs @() 'FfDpiAwarenessWin32')) {
+            Add-Type -TypeDefinition $batchedWin32Cs
+        }
+    }
 }
 
 # Returns the awareness of the calling thread: 0 unaware, 1 system aware, 2 per-monitor aware, -1 unknown.

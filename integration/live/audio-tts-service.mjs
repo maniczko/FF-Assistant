@@ -386,3 +386,223 @@ export function createAudioTtsService({
     })
   });
 }
+
+const NON_TERMINAL_ABBREV_RE = /(?:^|[\s(])(?:np|tzn|itd|itp|ok|dr|mgr|prof|ul|godz|al|pl|os|tel|art|ust|pkt|nr|str|vs|mr|ms|mrs|sr|jr|st|m\.in|e\.g|i\.e)\.$/i;
+
+function cleanSpeechMarkdown(text) {
+  return String(text || '')
+    .replace(/\r\n/g, '\n')
+    .replace(/^\s*(?:#{1,6}\s+|[-*•–—]\s+|\d+[.)]\s+)/gm, '')
+    .replace(/\*\*|__|~~|`/g, '')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Extracts the first complete speakable sentence from a live hint stream buffer so L3 TTS
+ * can start synthesis concurrently with remaining LLM tokens (lower TTFA).
+ * Requires trailing whitespace after terminal punctuation so incomplete numbers/ellipses are never split.
+ */
+export function extractFirstSpeakableSentence(rawText, { minChars = 24, maxChars = 220 } = {}) {
+  const cleaned = cleanSpeechMarkdown(rawText);
+  if (!cleaned || cleaned.length < minChars) return null;
+  // Require at least one trailing space/newline after punctuation in raw text so we know the token boundary completed.
+  const hasTrailingSpaceAfterPunct = /[.!?…](?:["'”»)\]]*)\s+\S/.test(String(rawText || '').replace(/\r\n/g, '\n'));
+  const hasLineBreakAfterPunct = /[.!?…](?:["'”»)\]]*)\s*\n/.test(String(rawText || '').replace(/\r\n/g, '\n'));
+  if (!hasTrailingSpaceAfterPunct && !hasLineBreakAfterPunct) return null;
+
+  const re = /([.!?…])(["'”»)\]]*)(\s+|$)/g;
+  let match;
+  while ((match = re.exec(cleaned)) !== null) {
+    const punct = match[1];
+    const endIdx = match.index + punct.length + match[2].length;
+    const afterStart = endIdx + match[3].length;
+    const nextChar = cleaned[afterStart] || '';
+    if (punct === '.' && match.index > 0 && /\d/.test(cleaned[match.index - 1]) && /\d/.test(nextChar)) {
+      continue; // Decimal or date like 3.5 or 12.01.2027
+    }
+    const candidate = cleaned.slice(0, endIdx).trim();
+    if (punct === '.' && NON_TERMINAL_ABBREV_RE.test(candidate)) {
+      continue;
+    }
+    if (candidate.length < minChars) continue;
+    if (candidate.length > maxChars) return null;
+    // Ensure we actually saw whitespace after this boundary (or a newline in raw text)
+    if (!match[3] && !hasLineBreakAfterPunct) continue;
+    return Object.freeze({ sentence: candidate, length: candidate.length });
+  }
+  return null;
+}
+
+/**
+ * Strips an already-spoken first sentence from the final shortAnswer so hint.ready
+ * only synthesizes the remaining tail (zero duplicate reading).
+ */
+export function extractRemainingSpeechText(finalText, spokenFirstSentence) {
+  const fullClean = cleanSpeechMarkdown(finalText);
+  const firstClean = cleanSpeechMarkdown(spokenFirstSentence);
+  if (!fullClean) return '';
+  if (!firstClean) return fullClean;
+  const fullLow = fullClean.toLowerCase();
+  const firstLow = firstClean.toLowerCase();
+  if (fullLow === firstLow) return '';
+  if (fullLow.startsWith(firstLow)) {
+    const tail = fullClean.slice(firstClean.length).replace(/^[\s\-–—:,;]+/, '').trim();
+    return tail.length >= 6 ? tail : '';
+  }
+  // Fallback when final answer slightly rephrased punctuation: avoid double-reading if first 24 chars match.
+  const probe = firstLow.slice(0, Math.min(28, firstLow.length));
+  if (probe.length >= 16 && fullLow.startsWith(probe)) {
+    const cutIdx = fullClean.indexOf(firstClean.slice(-12));
+    if (cutIdx >= 0) {
+      const tail = fullClean.slice(cutIdx + Math.min(12, firstClean.length)).replace(/^[\s\-–—:,;]+/, '').trim();
+      return tail.length >= 6 ? tail : '';
+    }
+  }
+  return fullClean;
+}
+
+/**
+ * Coordinates first-sentence L3 TTS streaming across hint.started -> hint.delta -> hint.ready / hint.error / cancel.
+ * Preserves budgetGuard, routing safety, liveControls, and zero duplicate playback.
+ */
+export function createStreamingTtsCoordinator({
+  audioTtsService,
+  sessionId = 'desktop-live-l3',
+  isEligible = () => false,
+  minSentenceChars = 24,
+  maxSentenceChars = 220
+} = {}) {
+  let active = null;
+  let seqId = 0;
+
+  function jobKeyOf(msg) {
+    return String(msg?.jobId || msg?.operationId || '');
+  }
+
+  function abort() {
+    if (active) {
+      active.cancelled = true;
+      active = null;
+    }
+    try { audioTtsService?.stop?.(); } catch {}
+  }
+
+  function observe(message) {
+    if (!message || !audioTtsService) return;
+    const type = message.type;
+
+    if (type === 'hint.started') {
+      const key = jobKeyOf(message);
+      active = {
+        id: ++seqId,
+        key,
+        commandId: message.commandId || '',
+        buffer: '',
+        firstSpoken: false,
+        firstSentence: '',
+        firstPromise: null,
+        cancelled: false
+      };
+      return;
+    }
+
+    if (type === 'hint.delta') {
+      const cmdId = message.commandId || active?.commandId || '';
+      if (!isEligible(cmdId)) return;
+      const key = jobKeyOf(message);
+      if (!active || (key && active.key && active.key !== key)) {
+        active = {
+          id: ++seqId,
+          key,
+          commandId: cmdId,
+          buffer: '',
+          firstSpoken: false,
+          firstSentence: '',
+          firstPromise: null,
+          cancelled: false
+        };
+      }
+      if (active.cancelled || active.firstSpoken) return;
+      if (typeof message.delta === 'string' && message.delta) {
+        active.buffer += message.delta;
+      }
+      const extracted = extractFirstSpeakableSentence(active.buffer, {
+        minChars: minSentenceChars,
+        maxChars: maxSentenceChars
+      });
+      if (!extracted) return;
+      active.firstSpoken = true;
+      active.firstSentence = extracted.sentence;
+      const jobRef = active;
+      jobRef.firstPromise = Promise.resolve(audioTtsService.speak({
+        sessionId,
+        mode: 'automatic',
+        replaceActive: true,
+        text: extracted.sentence,
+        preStages: { streaming_first_sentence: true }
+      })).catch(() => ({ ok: false, code: 'audio_unavailable' }));
+      return;
+    }
+
+    if (type === 'hint.error' || type === 'hint.invalidate' || type === 'desktop.error') {
+      const key = jobKeyOf(message);
+      if (active && (!key || !active.key || active.key === key)) {
+        const hadAudio = active.firstSpoken;
+        active.cancelled = true;
+        active = null;
+        if (hadAudio) {
+          try { audioTtsService.stop?.(); } catch {}
+        }
+      }
+      return;
+    }
+
+    if (type === 'hint.ready') {
+      const shortAnswer = typeof message.shortAnswer === 'string' ? message.shortAnswer.trim() : '';
+      const cmdId = message.commandId || active?.commandId || '';
+      const key = jobKeyOf(message);
+      const matchedJob = active && (!key || !active.key || active.key === key) ? active : null;
+      if (matchedJob) active = null;
+      if (!shortAnswer || !isEligible(cmdId)) return;
+
+      const preStages = {
+        source_capture_ms: message.latency?.capture_ms,
+        ai_first_token_ms: message.latency?.ttft_ms
+      };
+
+      if (matchedJob && !matchedJob.cancelled && matchedJob.firstSpoken) {
+        const tail = extractRemainingSpeechText(shortAnswer, matchedJob.firstSentence);
+        if (!tail) return;
+        const myId = matchedJob.id;
+        void Promise.resolve(matchedJob.firstPromise).then(firstRes => {
+          if (matchedJob.cancelled || !firstRes?.ok || !isEligible(cmdId)) return;
+          if (active && active.id !== myId) return;
+          return audioTtsService.speak({
+            sessionId,
+            mode: 'automatic',
+            replaceActive: false,
+            text: tail,
+            preStages
+          });
+        }).catch(() => {});
+        return;
+      }
+
+      void Promise.resolve(audioTtsService.speak({
+        sessionId,
+        mode: 'automatic',
+        replaceActive: true,
+        text: shortAnswer,
+        preStages
+      })).catch(() => {});
+    }
+  }
+
+  return Object.freeze({
+    observe,
+    abort,
+    state: () => active ? Object.freeze({ key: active.key, firstSpoken: active.firstSpoken, firstSentence: active.firstSentence }) : null
+  });
+}
