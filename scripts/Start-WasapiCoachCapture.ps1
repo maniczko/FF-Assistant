@@ -266,25 +266,368 @@ if (-not [IO.Directory]::Exists($SpoolDir)) { [void][IO.Directory]::CreateDirect
 
 Add-Type @'
 using System;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 
-namespace FfCoachMci {
-    public static class WinMmRecorder {
-        [DllImport("winmm.dll", CharSet = CharSet.Unicode)]
-        public static extern uint mciSendString(string command, StringBuilder returnValue, int returnLength, IntPtr winHandle);
-        [DllImport("winmm.dll")]
-        public static extern uint waveInGetNumDevs();
-        public static string Query(string command, out uint rc) {
-            var sb = new StringBuilder(128);
-            rc = mciSendString(command, sb, sb.Capacity, IntPtr.Zero);
-            return sb.ToString();
+namespace FfCoachWasapi {
+    internal enum EDataFlow { eRender = 0, eCapture = 1, eAll = 2 }
+    internal enum ERole { eConsole = 0, eMultimedia = 1, eCommunications = 2 }
+
+    [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IMMDeviceEnumerator {
+        [PreserveSig] int EnumAudioEndpoints(EDataFlow dataFlow, uint dwStateMask, out IMMDeviceCollection ppDevices);
+        [PreserveSig] int GetDefaultAudioEndpoint(EDataFlow dataFlow, ERole role, out IMMDevice ppEndpoint);
+    }
+
+    [ComImport, Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IMMDeviceCollection {
+        [PreserveSig] int GetCount(out uint pcDevices);
+        [PreserveSig] int Item(uint nDevice, out IMMDevice ppDevice);
+    }
+
+    [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IMMDevice {
+        [PreserveSig] int Activate(ref Guid iid, uint dwClsCtx, IntPtr pActivationParams, [MarshalAs(UnmanagedType.IUnknown)] out object ppInterface);
+        [PreserveSig] int OpenPropertyStore(uint stgmAccess, out IntPtr ppProperties);
+        [PreserveSig] int GetId([MarshalAs(UnmanagedType.LPWStr)] out string ppstrId);
+        [PreserveSig] int GetState(out uint pdwState);
+    }
+
+    [ComImport, Guid("1CB9AD4C-DBFA-4c32-B178-C2F568A703B2"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IAudioClient {
+        [PreserveSig] int Initialize(int ShareMode, uint StreamFlags, long hnsBufferDuration, long hnsPeriodicity, IntPtr pFormat, ref Guid AudioSessionGuid);
+        [PreserveSig] int GetBufferSize(out uint pNumBufferFrames);
+        [PreserveSig] int GetStreamLatency(out long phnsLatency);
+        [PreserveSig] int GetCurrentPadding(out uint pNumPaddingFrames);
+        [PreserveSig] int IsFormatSupported(int ShareMode, IntPtr pFormat, out IntPtr ppClosestMatch);
+        [PreserveSig] int GetMixFormat(out IntPtr ppDeviceFormat);
+        [PreserveSig] int GetDevicePeriod(out long phnsDefaultDevicePeriod, out long phnsMinimumDevicePeriod);
+        [PreserveSig] int Start();
+        [PreserveSig] int Stop();
+        [PreserveSig] int Reset();
+        [PreserveSig] int SetEventHandle(IntPtr eventHandle);
+        [PreserveSig] int GetService(ref Guid riid, [MarshalAs(UnmanagedType.IUnknown)] out object ppv);
+    }
+
+    [ComImport, Guid("C8ADBD64-E71E-48a0-A4DE-185C395CD317"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IAudioCaptureClient {
+        [PreserveSig] int GetBuffer(out IntPtr ppData, out uint pNumFramesToRead, out uint pdwFlags, out ulong pu64DevicePosition, out ulong pu64QPCPosition);
+        [PreserveSig] int ReleaseBuffer(uint NumFramesRead);
+        [PreserveSig] int GetNextPacketSize(out uint pNumFramesInNextPacket);
+    }
+
+    [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
+    internal class MMDeviceEnumeratorCom { }
+
+    public sealed class WasapiRecorder : IDisposable {
+        private static readonly Guid IID_IAudioClient = new Guid("1CB9AD4C-DBFA-4c32-B178-C2F568A703B2");
+        private static readonly Guid IID_IAudioCaptureClient = new Guid("C8ADBD64-E71E-48a0-A4DE-185C395CD317");
+        private static readonly Guid KSDATAFORMAT_SUBTYPE_IEEE_FLOAT = new Guid("00000003-0000-0010-8000-00aa00389b71");
+        private const int AUDCLNT_SHAREMODE_SHARED = 0;
+        private const uint CLSCTX_ALL = 23;
+        private const uint AUDCLNT_BUFFERFLAGS_SILENT = 0x2;
+        private const int TargetSampleRate = 16000;
+
+        private readonly object _gate = new object();
+        private MemoryStream _pcm = new MemoryStream();
+        private Thread _thread;
+        private volatile bool _stopRequested;
+        private volatile bool _isRecording;
+        private volatile bool _deviceLost;
+        private volatile int _lastError;
+        private volatile int _lastLevel;
+        private string _activeDeviceId = "";
+        private int _srcRate = 48000;
+        private int _srcChannels = 1;
+        private int _srcBits = 32;
+        private bool _srcFloat = true;
+        private double _phase = 0.0;
+        private float _prevSample = 0f;
+        private bool _hasPrev = false;
+
+        public bool IsRecording { get { return _isRecording; } }
+        public bool DeviceLost { get { return _deviceLost; } }
+        public int LastError { get { return _lastError; } }
+        public int LastLevel { get { return _lastLevel; } }
+        public string ActiveDeviceId { get { return _activeDeviceId; } }
+
+        public static int GetCaptureDeviceCount() {
+            try {
+                var enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorCom();
+                IMMDeviceCollection col;
+                uint count = 0;
+                if (enumerator.EnumAudioEndpoints(EDataFlow.eCapture, 1, out col) == 0 && col != null) {
+                    col.GetCount(out count);
+                    Marshal.ReleaseComObject(col);
+                }
+                Marshal.ReleaseComObject(enumerator);
+                return (int)count;
+            } catch { return 0; }
+        }
+
+        public static string GetDefaultCaptureDeviceId() {
+            try {
+                var enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorCom();
+                IMMDevice dev = null;
+                int hr = enumerator.GetDefaultAudioEndpoint(EDataFlow.eCapture, ERole.eCommunications, out dev);
+                if (hr != 0 || dev == null) hr = enumerator.GetDefaultAudioEndpoint(EDataFlow.eCapture, ERole.eConsole, out dev);
+                string id = "";
+                if (hr == 0 && dev != null) {
+                    dev.GetId(out id);
+                    Marshal.ReleaseComObject(dev);
+                }
+                Marshal.ReleaseComObject(enumerator);
+                return id ?? "";
+            } catch { return ""; }
+        }
+
+        public int Start() {
+            StopInternal();
+            _stopRequested = false;
+            _deviceLost = false;
+            _lastError = 0;
+            _lastLevel = 0;
+            _phase = 0.0;
+            _prevSample = 0f;
+            _hasPrev = false;
+            lock (_gate) {
+                if (_pcm != null) _pcm.Dispose();
+                _pcm = new MemoryStream(65536);
+            }
+
+            var ready = new ManualResetEventSlim(false);
+            int initHr = -1;
+            _thread = new Thread(() => {
+                IMMDeviceEnumerator enumerator = null;
+                IMMDevice dev = null;
+                IAudioClient client = null;
+                IAudioCaptureClient cap = null;
+                IntPtr fmtPtr = IntPtr.Zero;
+                try {
+                    enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorCom();
+                    int hr = enumerator.GetDefaultAudioEndpoint(EDataFlow.eCapture, ERole.eCommunications, out dev);
+                    if (hr != 0 || dev == null) hr = enumerator.GetDefaultAudioEndpoint(EDataFlow.eCapture, ERole.eConsole, out dev);
+                    if (hr != 0 || dev == null) { initHr = hr != 0 ? hr : -2; ready.Set(); return; }
+
+                    string devId = "";
+                    dev.GetId(out devId);
+                    _activeDeviceId = devId ?? "";
+
+                    object clientObj;
+                    Guid iidClient = IID_IAudioClient;
+                    hr = dev.Activate(ref iidClient, CLSCTX_ALL, IntPtr.Zero, out clientObj);
+                    if (hr != 0 || clientObj == null) { initHr = hr != 0 ? hr : -3; ready.Set(); return; }
+                    client = (IAudioClient)clientObj;
+
+                    hr = client.GetMixFormat(out fmtPtr);
+                    if (hr != 0 || fmtPtr == IntPtr.Zero) { initHr = hr != 0 ? hr : -4; ready.Set(); return; }
+
+                    ushort tag = (ushort)Marshal.ReadInt16(fmtPtr, 0);
+                    _srcChannels = Math.Max(1, (int)(ushort)Marshal.ReadInt16(fmtPtr, 2));
+                    _srcRate = Math.Max(8000, Marshal.ReadInt32(fmtPtr, 4));
+                    _srcBits = Math.Max(8, (int)(ushort)Marshal.ReadInt16(fmtPtr, 14));
+                    if (tag == 3) {
+                        _srcFloat = true;
+                    } else if (tag == 0xFFFE) {
+                        byte[] gBytes = new byte[16];
+                        Marshal.Copy(IntPtr.Add(fmtPtr, 24), gBytes, 0, 16);
+                        _srcFloat = new Guid(gBytes) == KSDATAFORMAT_SUBTYPE_IEEE_FLOAT;
+                    } else {
+                        _srcFloat = false;
+                    }
+
+                    Guid sessionGuid = Guid.Empty;
+                    hr = client.Initialize(AUDCLNT_SHAREMODE_SHARED, 0, 10000000, 0, fmtPtr, ref sessionGuid);
+                    if (hr != 0) { initHr = hr; ready.Set(); return; }
+
+                    object capObj;
+                    Guid iidCap = IID_IAudioCaptureClient;
+                    hr = client.GetService(ref iidCap, out capObj);
+                    if (hr != 0 || capObj == null) { initHr = hr != 0 ? hr : -5; ready.Set(); return; }
+                    cap = (IAudioCaptureClient)capObj;
+
+                    hr = client.Start();
+                    if (hr != 0) { initHr = hr; ready.Set(); return; }
+
+                    initHr = 0;
+                    _isRecording = true;
+                    ready.Set();
+
+                    double step = (double)_srcRate / (double)TargetSampleRate;
+                    while (!_stopRequested) {
+                        uint pktFrames = 0;
+                        hr = cap.GetNextPacketSize(out pktFrames);
+                        if (hr != 0) {
+                            _lastError = hr;
+                            _deviceLost = true;
+                            break;
+                        }
+                        if (pktFrames == 0) {
+                            Thread.Sleep(15);
+                            continue;
+                        }
+                        while (pktFrames > 0 && !_stopRequested) {
+                            IntPtr dataPtr;
+                            uint framesRead, flags;
+                            ulong devPos, qpcPos;
+                            hr = cap.GetBuffer(out dataPtr, out framesRead, out flags, out devPos, out qpcPos);
+                            if (hr != 0) {
+                                _lastError = hr;
+                                _deviceLost = true;
+                                break;
+                            }
+                            try {
+                                if (framesRead > 0) {
+                                    bool silent = (flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0 || dataPtr == IntPtr.Zero;
+                                    ProcessPacket(dataPtr, (int)framesRead, silent, step);
+                                }
+                            } finally {
+                                cap.ReleaseBuffer(framesRead);
+                            }
+                            hr = cap.GetNextPacketSize(out pktFrames);
+                            if (hr != 0) {
+                                _lastError = hr;
+                                _deviceLost = true;
+                                break;
+                            }
+                        }
+                        if (_deviceLost) break;
+                    }
+                } catch {
+                    if (initHr != 0) { initHr = -99; ready.Set(); }
+                    else { _deviceLost = true; }
+                } finally {
+                    _isRecording = false;
+                    try { if (client != null) client.Stop(); } catch { }
+                    if (fmtPtr != IntPtr.Zero) Marshal.FreeCoTaskMem(fmtPtr);
+                    if (cap != null) Marshal.ReleaseComObject(cap);
+                    if (client != null) Marshal.ReleaseComObject(client);
+                    if (dev != null) Marshal.ReleaseComObject(dev);
+                    if (enumerator != null) Marshal.ReleaseComObject(enumerator);
+                }
+            });
+            _thread.IsBackground = true;
+            _thread.SetApartmentState(ApartmentState.MTA);
+            _thread.Start();
+            if (!ready.Wait(4000)) {
+                _stopRequested = true;
+                return -10;
+            }
+            return initHr;
+        }
+
+        private void ProcessPacket(IntPtr dataPtr, int frames, bool silent, double step) {
+            float[] mono = new float[frames];
+            int peak = 0;
+            if (!silent) {
+                int ch = _srcChannels;
+                int bytesPerSample = Math.Max(1, _srcBits / 8);
+                int totalBytes = frames * ch * bytesPerSample;
+                byte[] raw = new byte[totalBytes];
+                Marshal.Copy(dataPtr, raw, 0, totalBytes);
+                for (int i = 0; i < frames; i++) {
+                    float sum = 0f;
+                    int frameOff = i * ch * bytesPerSample;
+                    for (int c = 0; c < ch; c++) {
+                        int off = frameOff + c * bytesPerSample;
+                        float s = 0f;
+                        if (_srcFloat && bytesPerSample == 4) {
+                            s = BitConverter.ToSingle(raw, off);
+                        } else if (bytesPerSample == 2) {
+                            s = BitConverter.ToInt16(raw, off) / 32768f;
+                        } else if (bytesPerSample == 4) {
+                            s = BitConverter.ToInt32(raw, off) / 2147483648f;
+                        } else if (bytesPerSample == 3) {
+                            int v = raw[off] | (raw[off + 1] << 8) | ((sbyte)raw[off + 2] << 16);
+                            s = v / 8388608f;
+                        }
+                        sum += s;
+                    }
+                    float m = sum / ch;
+                    if (m > 1f) m = 1f;
+                    else if (m < -1f) m = -1f;
+                    mono[i] = m;
+                    int lvl = (int)(Math.Abs(m) * 32767f);
+                    if (lvl > peak) peak = lvl;
+                }
+            }
+            _lastLevel = peak;
+
+            int estOut = (int)(frames / step) + 4;
+            byte[] outBuf = new byte[estOut * 2];
+            int outBytes = 0;
+            double pos = _phase;
+            while (pos < frames) {
+                int idx = (int)Math.Floor(pos);
+                double frac = pos - idx;
+                float s0 = idx < 0 ? (_hasPrev ? _prevSample : mono[0]) : mono[idx];
+                float s1 = (idx + 1) < frames ? mono[idx + 1] : mono[frames - 1];
+                float val = (float)(s0 + (s1 - s0) * frac);
+                short pcm16 = (short)Math.Max(-32768, Math.Min(32767, (int)Math.Round(val * 32767f)));
+                if (outBytes + 2 > outBuf.Length) Array.Resize(ref outBuf, outBuf.Length * 2);
+                outBuf[outBytes++] = (byte)(pcm16 & 0xFF);
+                outBuf[outBytes++] = (byte)((pcm16 >> 8) & 0xFF);
+                pos += step;
+            }
+            _phase = pos - frames;
+            _prevSample = mono[frames - 1];
+            _hasPrev = true;
+
+            if (outBytes > 0) {
+                lock (_gate) {
+                    _pcm.Write(outBuf, 0, outBytes);
+                }
+            }
+        }
+
+        private void StopInternal() {
+            _stopRequested = true;
+            if (_thread != null && _thread.IsAlive) {
+                _thread.Join(2000);
+            }
+            _thread = null;
+            _isRecording = false;
+        }
+
+        public bool StopAndWriteWav(string plainPath) {
+            StopInternal();
+            byte[] data;
+            lock (_gate) {
+                data = _pcm != null ? _pcm.ToArray() : new byte[0];
+            }
+            if (data.Length == 0) return false;
+            using (var fs = File.Open(plainPath, FileMode.Create, FileAccess.Write))
+            using (var bw = new BinaryWriter(fs)) {
+                bw.Write(Encoding.ASCII.GetBytes("RIFF"));
+                bw.Write(36 + data.Length);
+                bw.Write(Encoding.ASCII.GetBytes("WAVE"));
+                bw.Write(Encoding.ASCII.GetBytes("fmt "));
+                bw.Write(16);
+                bw.Write((short)1);
+                bw.Write((short)1);
+                bw.Write(TargetSampleRate);
+                bw.Write(TargetSampleRate * 2);
+                bw.Write((short)2);
+                bw.Write((short)16);
+                bw.Write(Encoding.ASCII.GetBytes("data"));
+                bw.Write(data.Length);
+                bw.Write(data);
+            }
+            return true;
+        }
+
+        public void Dispose() {
+            StopInternal();
+            lock (_gate) {
+                if (_pcm != null) { _pcm.Dispose(); _pcm = null; }
+            }
         }
     }
 }
 '@
 
-$alias = 'ffcoachrec'
 $self = Get-Process -Id $PID
 $manifest = [pscustomobject]@{
     version = 1
@@ -303,9 +646,11 @@ $manifest = [pscustomobject]@{
     levelSupported = $true
     lastLevel = $null
     encryption = 'dpapi_current_user'
+    captureBackend = 'wasapi_shared'
 }
 $script:segIndex = 0
 $script:isOpen = $false
+$script:recorder = New-Object FfCoachWasapi.WasapiRecorder
 
 function Add-FfSpoolEvent {
     param([string]$Type, [string]$Detail = '')
@@ -313,30 +658,22 @@ function Add-FfSpoolEvent {
     Save-FfSpoolManifest -Dir $SpoolDir -Manifest $manifest
 }
 
-function Send-FfMci { param([string]$Cmd) return [FfCoachMci.WinMmRecorder]::mciSendString($Cmd, $null, 0, [IntPtr]::Zero) }
-
 function Open-FfRecorder {
-    [void](Send-FfMci "close $alias")
     $script:isOpen = $false
-    $rc = Send-FfMci "open new Type waveaudio Alias $alias"
+    $rc = $script:recorder.Start()
     if ($rc -ne 0) { return $rc }
-    [void](Send-FfMci "set $alias time format ms bitspersample 16 channels 1 samplespersec 16000")
-    $rc = Send-FfMci "record $alias"
-    if ($rc -ne 0) { [void](Send-FfMci "close $alias"); return $rc }
     $script:isOpen = $true
     return 0
 }
 
 function Save-FfSegment {
     if (-not $script:isOpen) { return }
-    [void](Send-FfMci "stop $alias")
     $script:segIndex++
     $plain = Join-Path $SpoolDir ('seg-{0:D4}.wav' -f $script:segIndex)
-    $rc = Send-FfMci "save $alias `"$plain`""
-    [void](Send-FfMci "close $alias")
+    $wrote = $script:recorder.StopAndWriteWav($plain)
     $script:isOpen = $false
-    if ($rc -ne 0 -or -not [IO.File]::Exists($plain)) {
-        Add-FfSpoolEvent -Type 'segment_lost' -Detail ('mci_save:' + $rc)
+    if (-not $wrote -or -not [IO.File]::Exists($plain)) {
+        Add-FfSpoolEvent -Type 'segment_lost' -Detail 'wasapi_empty_segment'
         return
     }
     $bin = Protect-FfSpoolFile -PlainPath $plain
@@ -349,7 +686,7 @@ function Wait-FfDevice {
     param($TotalWatch)
     while ($TotalWatch.Elapsed.TotalSeconds -lt $MaxSeconds) {
         if ($StopFlagPath -and [IO.File]::Exists($StopFlagPath)) { return $false }
-        if ([FfCoachMci.WinMmRecorder]::waveInGetNumDevs() -gt 0 -and (Open-FfRecorder) -eq 0) { return $true }
+        if ([FfCoachWasapi.WasapiRecorder]::GetCaptureDeviceCount() -gt 0 -and (Open-FfRecorder) -eq 0) { return $true }
         Start-Sleep -Milliseconds 500
     }
     return $false
@@ -359,14 +696,14 @@ $stoppedEarly = $false
 try {
     Save-FfSpoolManifest -Dir $SpoolDir -Manifest $manifest
     $rc = Open-FfRecorder
-    if ($rc -ne 0) { throw "WINMM_RECORD_FAILED:$rc" }
+    if ($rc -ne 0) { throw "WASAPI_RECORD_FAILED:$rc" }
 
     $total = [Diagnostics.Stopwatch]::StartNew()
     $segWatch = [Diagnostics.Stopwatch]::StartNew()
     $silentSince = $null
-    $levelFailures = 0
     $lastBeat = 0
-    $devCount = [FfCoachMci.WinMmRecorder]::waveInGetNumDevs()
+    $devCount = [FfCoachWasapi.WasapiRecorder]::GetCaptureDeviceCount()
+    $activeDevId = $script:recorder.ActiveDeviceId
 
     while ($total.Elapsed.TotalSeconds -lt $MaxSeconds) {
         if ($StopFlagPath -and [IO.File]::Exists($StopFlagPath)) { $stoppedEarly = $true; break }
@@ -378,47 +715,42 @@ try {
                 if (-not (Wait-FfDevice -TotalWatch $total)) { break }
                 $manifest.deviceLost = $false; Add-FfSpoolEvent -Type 'device_recovered'
             }
+            $activeDevId = $script:recorder.ActiveDeviceId
             $segWatch.Restart()
         }
 
-        $nowCount = [FfCoachMci.WinMmRecorder]::waveInGetNumDevs()
-        [uint32]$mciRc = 0
-        $mode = [FfCoachMci.WinMmRecorder]::Query("status $alias mode", [ref]$mciRc)
-        if ($nowCount -ne $devCount -or $mciRc -ne 0 -or $mode -ne 'recording') {
+        $nowCount = [FfCoachWasapi.WasapiRecorder]::GetCaptureDeviceCount()
+        $nowDefId = [FfCoachWasapi.WasapiRecorder]::GetDefaultCaptureDeviceId()
+        $devChanged = ($nowDefId -and $activeDevId -and $nowDefId -ne $activeDevId)
+        if ($nowCount -ne $devCount -or $devChanged -or $script:recorder.DeviceLost -or -not $script:recorder.IsRecording) {
             # Headset unplugged / BT dropped / default device switched: keep what we have, resume on the new default.
-            $detail = 'devices:' + $devCount + '->' + $nowCount + ';mode:' + $mode + ';rc:' + $mciRc
+            $detail = 'devices:' + $devCount + '->' + $nowCount + ';lost:' + $script:recorder.DeviceLost + ';hr:' + $script:recorder.LastError
             $devCount = $nowCount
             Save-FfSegment
             if ($nowCount -eq 0 -or (Open-FfRecorder) -ne 0) {
                 $manifest.deviceLost = $true; Add-FfSpoolEvent -Type 'device_lost' -Detail $detail
                 if (-not (Wait-FfDevice -TotalWatch $total)) { break }
-                $devCount = [FfCoachMci.WinMmRecorder]::waveInGetNumDevs()
+                $devCount = [FfCoachWasapi.WasapiRecorder]::GetCaptureDeviceCount()
                 $manifest.deviceLost = $false; Add-FfSpoolEvent -Type 'device_recovered'
             } else {
                 Add-FfSpoolEvent -Type 'device_changed' -Detail $detail
             }
+            $activeDevId = $script:recorder.ActiveDeviceId
             $segWatch.Restart()
             $silentSince = $null
         }
 
         if ($manifest.levelSupported) {
-            [uint32]$lvlRc = 0
-            $lvlText = [FfCoachMci.WinMmRecorder]::Query("status $alias level", [ref]$lvlRc)
-            $lvl = 0
-            if ($lvlRc -eq 0 -and [int]::TryParse($lvlText, [ref]$lvl)) {
-                $levelFailures = 0
-                $manifest.lastLevel = $lvl
-                if ($lvl -le $SilenceLevel) {
-                    if ($null -eq $silentSince) { $silentSince = $total.Elapsed.TotalSeconds }
-                    if (-not $manifest.silent -and ($total.Elapsed.TotalSeconds - $silentSince) -ge $SilenceSeconds) {
-                        $manifest.silent = $true; Add-FfSpoolEvent -Type 'silence_started' -Detail 'possible_mute'
-                    }
-                } else {
-                    $silentSince = $null
-                    if ($manifest.silent) { $manifest.silent = $false; Add-FfSpoolEvent -Type 'silence_ended' }
+            $lvl = [int]$script:recorder.LastLevel
+            $manifest.lastLevel = $lvl
+            if ($lvl -le $SilenceLevel) {
+                if ($null -eq $silentSince) { $silentSince = $total.Elapsed.TotalSeconds }
+                if (-not $manifest.silent -and ($total.Elapsed.TotalSeconds - $silentSince) -ge $SilenceSeconds) {
+                    $manifest.silent = $true; Add-FfSpoolEvent -Type 'silence_started' -Detail 'possible_mute'
                 }
-            } elseif (++$levelFailures -ge 10) {
-                $manifest.levelSupported = $false; Add-FfSpoolEvent -Type 'level_unsupported' -Detail ('rc:' + $lvlRc)
+            } else {
+                $silentSince = $null
+                if ($manifest.silent) { $manifest.silent = $false; Add-FfSpoolEvent -Type 'silence_ended' }
             }
         }
 
@@ -445,9 +777,10 @@ try {
         segments = $merged.segmentsUsed
         segmentsSkipped = @($merged.segmentsSkipped)
         events = $events
+        captureBackend = 'wasapi_shared'
     })
 } finally {
-    [void](Send-FfMci "close $alias")
+    if ($null -ne $script:recorder) { try { $script:recorder.Dispose() } catch {} }
     if (-not [string]::IsNullOrWhiteSpace($StopFlagPath) -and [IO.File]::Exists($StopFlagPath)) {
         try { [IO.File]::Delete($StopFlagPath) } catch {}
     }
