@@ -103,12 +103,48 @@ try {
         english = [pscustomobject]@{ summaryPl = 'OK'; findings = @(); asrGlitches = @() }
         performance = [pscustomobject]@{ averageScore = 4.5; rubric = [pscustomobject]@{ goalClarity = [pscustomobject]@{ score = 5; note = 'Jasny cel' } } }
         closing = [pscustomobject]@{ markdown = '### Domkniecie' }
+        projectReview = [pscustomobject]@{
+            summary = 'Podsumowanie Service Managera (6 pol).'
+            checklist = @(
+                [pscustomobject]@{ name = 'Cel i zakres'; evidence = 'Potwierdzono zakres etapu 1' },
+                [pscustomobject]@{ name = 'Ryzyka i blokery'; evidence = 'Opoznienie dostawcy sieciowego' },
+                [pscustomobject]@{ name = 'Wlasciciele zadan'; evidence = 'Marek odpowiada za API' },
+                [pscustomobject]@{ name = 'Terminy i kamienie'; evidence = '' },
+                [pscustomobject]@{ name = 'Kryteria odbioru'; evidence = 'SLA 99.9% i testy CI' },
+                [pscustomobject]@{ name = 'Kolejne kroki'; evidence = '' }
+            )
+        }
     }
     & $pw.UpdateAnalysis $mockPayload
     foreach ($tabName in @('PrTabCommitBtn', 'PrTabRiskBtn', 'PrTabFollowBtn', 'PrTabCoachBtn', 'PrTabClosingBtn')) {
         $btn = $pw.Window.FindName($tabName)
         if ($null -eq $btn) { throw ('Missing Productivity tab button: ' + $tabName) }
         $btn.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Button]::ClickEvent))
+    }
+    # FF-299: verify all 6 Service Manager checklist checkboxes render, respond to real WPF click, and persist across tab switches
+    $closingPanel = $pw.Window.FindName('PrContentPanel')
+    $smBoxes = @($closingPanel.Children | Where-Object { $_ -is [System.Windows.Controls.CheckBox] })
+    if ($smBoxes.Count -ne 6) {
+        throw ('FF-299 expected 6 Service Manager checkboxes in PrTabClosingBtn, got ' + $smBoxes.Count)
+    }
+    if ($smBoxes[0].IsChecked -ne $true -or $smBoxes[3].IsChecked -ne $false -or $smBoxes[5].IsChecked -ne $false) {
+        throw 'FF-299 initial evidence-based CheckBox states mismatch'
+    }
+    # Real WPF Toggle via CheckBoxAutomationPeer: uncheck item 0 (manual override true->false) and check item 3 (false->true)
+    $peer0 = [System.Windows.Automation.Peers.CheckBoxAutomationPeer]::new($smBoxes[0])
+    $peer0.GetPattern([System.Windows.Automation.Peers.PatternInterface]::Toggle).Toggle()
+    $peer3 = [System.Windows.Automation.Peers.CheckBoxAutomationPeer]::new($smBoxes[3])
+    $peer3.GetPattern([System.Windows.Automation.Peers.PatternInterface]::Toggle).Toggle()
+    if ($smBoxes[0].IsChecked -ne $false -or $smBoxes[3].IsChecked -ne $true) {
+        throw 'FF-299 manual CheckBox click toggle did not update IsChecked'
+    }
+    # Switch away across two other tabs and return to Closing -> manual overrides must survive
+    $pw.Window.FindName('PrTabCommitBtn').RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Button]::ClickEvent))
+    $pw.Window.FindName('PrTabFollowBtn').RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Button]::ClickEvent))
+    $pw.Window.FindName('PrTabClosingBtn').RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Button]::ClickEvent))
+    $smBoxesAfter = @($closingPanel.Children | Where-Object { $_ -is [System.Windows.Controls.CheckBox] })
+    if ($smBoxesAfter.Count -ne 6 -or $smBoxesAfter[0].IsChecked -ne $false -or $smBoxesAfter[1].IsChecked -ne $true -or $smBoxesAfter[3].IsChecked -ne $true -or $smBoxesAfter[5].IsChecked -ne $false) {
+        throw 'FF-299 manual Service Manager checklist corrections did not persist after tab switch'
     }
     $pw.Window.FindName('PrTabFollowBtn').RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Button]::ClickEvent))
     $followPanel = $pw.Window.FindName('PrContentPanel')

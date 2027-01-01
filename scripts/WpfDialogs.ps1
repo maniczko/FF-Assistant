@@ -2888,11 +2888,16 @@ function global:New-FfWpfProductivityWindow {
             if ($d.PSObject.Properties['projectReview']) {
                 & $addText 'Service Manager - potwierdzenia robocze' 14 '#14141C' $true
                 foreach ($entry in $d.projectReview.checklist) {
+                    $entryKey = [string]$entry.name
                     $box = New-Object System.Windows.Controls.CheckBox
-                    $box.Content = $entry.name + ' - ' + $(if ($entry.evidence) { $entry.evidence } else { 'brak danych' })
-                    $box.IsChecked = if ($prState.ReviewChecks.ContainsKey($entry.name)) { $prState.ReviewChecks[$entry.name] } else { [bool]$entry.evidence }
-                    $box.Tag = @{ checks = $prState.ReviewChecks; key = $entry.name }
-                    $box.Add_Click({ param($sender,$eventArgs) $sender.Tag.checks[$sender.Tag.key] = [bool]$sender.IsChecked })
+                    $box.Content = $entryKey + ' - ' + $(if ($entry.evidence) { $entry.evidence } else { 'brak danych' })
+                    $box.Foreground = New-FfWpfBrush '#14141C'
+                    $box.Margin = [System.Windows.Thickness]::new(0, 3, 0, 3)
+                    $box.IsChecked = if ($prState.ReviewChecks.ContainsKey($entryKey)) { [bool]$prState.ReviewChecks[$entryKey] } else { [bool]$entry.evidence }
+                    $box.Tag = @{ state = $prState; key = $entryKey }
+                    $box.Add_Checked({ param($s,$e); $null = $e; if ($null -ne $s.Tag -and $null -ne $s.Tag.state) { $s.Tag.state.ReviewChecks[$s.Tag.key] = $true } }.GetNewClosure())
+                    $box.Add_Unchecked({ param($s,$e); $null = $e; if ($null -ne $s.Tag -and $null -ne $s.Tag.state) { $s.Tag.state.ReviewChecks[$s.Tag.key] = $false } }.GetNewClosure())
+                    $box.Add_Click({ param($s,$e); $null = $e; if ($null -ne $s.Tag -and $null -ne $s.Tag.state) { $s.Tag.state.ReviewChecks[$s.Tag.key] = [bool]$s.IsChecked } }.GetNewClosure())
                     [void]$contentPanel.Children.Add($box)
                 }
                 [void]$linesOut.Add([string]$d.projectReview.summary)

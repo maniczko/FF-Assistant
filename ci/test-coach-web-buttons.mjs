@@ -389,6 +389,8 @@ try {
     result.anchors=panel.innerText.includes('Potwierdzony czas i mówca');
     button.click();
     result.training=await until(()=>document.querySelector('#viewBody').innerText.includes('Nagraj próbę A'));
+    const trainingLow = (document.querySelector('#viewBody').innerText || '').toLowerCase();
+    result.abCriteria = !!document.querySelector('.practice-scenario') && trainingLow.includes('kryteria zaliczenia a/b:') && trainingLow.includes('cel czasu:');
     document.querySelector('[data-view="voice_coach"]').click();
     result.coverage=await until(()=>document.querySelector('#viewBody').innerText.includes('API potwierdziło użycie audio'));
     result.cue=document.querySelector('#viewBody').innerText.includes('Zachowaj słyszalność ostatniej sylaby.');
@@ -399,8 +401,46 @@ try {
     result.cleared=await until(()=>!document.querySelector('#viewBody').innerText.includes('Proponuję 20 PLN') && document.querySelector('#viewBody').childElementCount>0);
     return result;
   })()`);
-  assert.deepEqual(lesson,{overflow:false,focus:true,noFile:true,reaction:true,keyboard:true,aligned:true,plan:true,anchors:true,training:true,coverage:true,cue:true,cleared:true});
+  assert.deepEqual(lesson,{overflow:false,focus:true,noFile:true,reaction:true,keyboard:true,aligned:true,plan:true,anchors:true,training:true,abCriteria:true,coverage:true,cue:true,cleared:true});
   console.log('PASS: lesson, source reaction, spoken version, no-file fallback, keyboard, A/B, coverage, cue and profile isolation at 520 px.');
+
+  // FF-257 UI gate: full report generated with NO API key (mock_offline) shows honest offline source label and zero invented scores
+  const noKeyReport = buildLocalCoachDraft({
+    profileId: 'alfavox',
+    meetingId: 'ff257-ui-nokey',
+    mode: 'audio_plus_transcript',
+    hasAudio: true,
+    userSpeaker: 'Alpha',
+    durationMs: 30000,
+    transcriptText: 'Alpha 00:02: Rekomenduję wdrożenie w poniedziałek.',
+    acousticMetrics: { qualityGrade: 'good', snrDb: 22, clippingRatioPct: 0, paceWpm: null, pitchMeanHz: null },
+    rawAiReport: null,
+    aiProvider: 'mock_offline'
+  });
+  noKeyReport.analysisProvider = 'mock_offline';
+  noKeyReport.analysisModelId = null;
+  vault.saveEncryptedRecord({ profileId: 'alfavox', recordId: 'ff257_nokey', payload: { report: noKeyReport, title: 'Próba bez klucza API' } });
+  const ff257Ui = await evalJs(`(async()=>{
+    const until=async fn=>{for(let i=0;i<80;i++){if(fn())return true;await new Promise(r=>setTimeout(r,75));}return false;};
+    const select=document.querySelector('#profileSelect');
+    select.value='alfavox';
+    select.dispatchEvent(new Event('change'));
+    document.querySelector('[data-view="dashboard"]').click();
+    await until(()=>document.querySelector('#viewBody').innerText.includes('Tryb podglądu offline'));
+    const dashTxt = document.querySelector('#viewBody').innerText;
+    document.querySelector('[data-view="voice_coach"]').click();
+    await until(()=>((document.querySelector('#viewBody').textContent||'').toLowerCase()).includes('tryb podglądu lokalnego'));
+    const voiceTxt = document.querySelector('#viewBody').textContent || '';
+    return {
+      simBanner: dashTxt.includes('Tryb podglądu offline (bez płatnego AI OpenAI)'),
+      noFakeExecScore: dashTxt.includes('n/a') && !dashTxt.includes('3 / 5'),
+      localVoiceTitle: voiceTxt.includes('Ocena emisji głosu - tryb podglądu lokalnego (bez oceny AI audio)'),
+      noFakeVoiceScores: voiceTxt.includes('Dykcja: brak pomiaru · Intonacja: brak pomiaru · Energia końcówek: brak pomiaru'),
+      noOpenAiSourceClaim: !voiceTxt.includes('OpenAI audio')
+    };
+  })()`);
+  assert.deepEqual(ff257Ui, { simBanner: true, noFakeExecScore: true, localVoiceTitle: true, noFakeVoiceScores: true, noOpenAiSourceClaim: true });
+  console.log('PASS FF-257 UI: no-key offline report displays honest local source label and zero invented scores.');
 
   await cdp('Page.navigate', { url: baseUrl.replace('/#', '/?embedded=1#') });
   const calDeadline = Date.now() + 8000;
