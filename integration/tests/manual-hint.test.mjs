@@ -279,3 +279,16 @@ test('A burst of 100 manual triggers can create only one generation', async()=>{
   assert.equal(requests,1);
   assert.ok(rest.every(x=>x.code==='busy'));
 });
+
+test('Long hints continue past 6000, preserving Unicode and the Windows frame limit',async()=>{
+ const {createDeltaEmitter}=await import('../live/manual-hint-service.mjs');
+ const frames=[];
+ const emitter=createDeltaEmitter({emit:f=>frames.push(f),intervalMs:0});
+ const text='a'.repeat(5999)+'🚀'+'b'.repeat(5999);
+ emitter.push({jobId:'long',delta:text});
+ assert.equal(frames.map(f=>f.delta).join(''),text);
+ assert.ok(frames.every(f=>f.delta.length<=2000&&!f.truncated&&!/[\uD800-\uDBFF]$/.test(f.delta)));
+ emitter.push({jobId:'long',delta:'more'});
+ assert.equal(frames.at(-1).truncated,true);
+ emitter.stop();
+});

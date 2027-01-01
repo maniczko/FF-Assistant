@@ -15,7 +15,7 @@ function setup(t,warmOnly=false){
     if(fixture.hang)return;
     const frame={ok:true,key:fixture.key,stable:fixture.stable};
     if(cmd==='poll')Object.assign(frame,{sourceId:'42.123',rows:[['Jan','0:05',fixture.text]]});
-    child.stdout.write(JSON.stringify(fixture.invalid?{ok:false}:frame)+'\n');
+    child.stdout.write(JSON.stringify(fixture.invalid?{ok:false,state:fixture.reason}:frame)+'\n');
   });
   const reader=createPassiveObserver({launch:()=>child,now:()=>fixture.time,status:s=>fixture.events.push(s)});
   if(warmOnly)reader.warmUp();else reader.start();
@@ -336,4 +336,60 @@ test('An idle crash rewarms the passive worker without touching the transcript',
   await new Promise(resolve=>setTimeout(resolve,1150));
   assert.equal(children.length,2);
   assert.deepEqual(commands,[]);
+});
+
+for(const reason of ['updating','unavailable','error']){
+  test('Transient '+reason+' drops the stale text and resumes only with fresh data',async t=>{
+    const {reader,fixture,child}=setup(t);
+    await reader.poll();
+    const old=await reader.take();
+    fixture.invalid=true;fixture.reason=reason;
+    await reader.poll();
+    assert.equal(await reader.take(),null);
+    assert.equal((await reader.verify(old)).ok,false);
+    assert.equal(child.killed,undefined);
+    fixture.invalid=false;fixture.text='Recovered words.';
+    await reader.poll();
+    assert.equal((await reader.take()).text,'Recovered words.');
+    assert.deepEqual(fixture.events,['ready','unavailable','ready']);
+  });
+}
+test('Temporary surface loss never joins two recordings',async t=>{
+  const {reader,fixture,child}=setup(t);
+  await reader.poll();
+  fixture.invalid=true;fixture.reason='unavailable';
+  await reader.poll();
+  fixture.invalid=false;fixture.key='other';
+  await reader.poll();
+  assert.equal(child.killed,true);
+  assert.equal(await reader.take(),null);
+});
+test('Repeated temporary failure recycles the observer and respects cancellation',async t=>{
+  const {reader,fixture,child}=setup(t);
+  await reader.poll();
+  fixture.invalid=true;fixture.reason='error';
+  for(let i=0;i<4;i++)await reader.poll();
+  assert.equal(child.killed,true);
+  assert.equal(fixture.events.at(-1),'recovering');
+  reader.stop();
+  assert.equal(await reader.take(),null);
+});
+
+test('The replacement worker cannot bridge different recordings after four misses',async t=>{
+  let time=100, launches=0, unavailable=false;
+  const reader=createPassiveObserver({now:()=>time,launch:()=>{
+    const child=Object.assign(new EventEmitter(),{stdin:new PassThrough(),stdout:new PassThrough(),stderr:new PassThrough(),kill(){}});
+    const key=(++launches)+'|2|3|dock';
+    child.stdin.on('data',()=>child.stdout.write(JSON.stringify(unavailable?{ok:false,state:'unavailable'}:{
+      ok:true,key,stable:true,sourceId:'42.123',rows:[['Jan','0:05','Synthetic sample.']]
+    })+'\n'));
+    return child;
+  }});
+  t.after(()=>reader.stop());
+  assert.ok(await reader.fresh());
+  unavailable=true;
+  for(let i=0;i<4;i++)await reader.poll();
+  unavailable=false;time+=1500;
+  assert.equal(await reader.fresh(),null);
+  assert.equal(launches,2);
 });

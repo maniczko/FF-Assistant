@@ -477,7 +477,7 @@ export class ManualHintService {
 }
 export function isKnownHintError(code) { return ERROR_CODES.has(code); }
 
-export function createDeltaEmitter({ emit, operationId = null, commandId, maxStreamChars = 6000, intervalMs = 32 } = {}) {
+export function createDeltaEmitter({ emit, operationId = null, commandId, maxStreamChars = 12000, intervalMs = 32 } = {}) {
   let seq = 0;
   let totalChars = 0;
   let truncatedNotified = false;

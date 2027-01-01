@@ -73,8 +73,11 @@ export function createDesktopRequests({incremental=false,monitor,reader, session
   let active = null;
   const progress=createProgress();
   const enabled=()=>incremental&&meetingMemory?.isEnabled?.()!==false;
-  function unchanged(operationId){
-    emit({type:'desktop.skipped',operationId,code:'no_new_context',manual:true,reusableContext:Boolean(lastCaptured)});
+  function unchanged(operationId,cmd,plan){
+    const hint={shortAnswer:plan.answer};
+    recordExchange({commandId:cmd.id,instruction:cmd.title,hint,meetingId:lastCaptured.meetingMeta.meetingId});
+    emit({type:'desktop.skipped',operationId,code:'no_new_context',manual:true,reusableContext:true,
+      commandId:cmd.id,previousAnswer:plan.answer});
   }
   let lastCaptured = null;
   let lastAutoContext = null;
@@ -402,7 +405,7 @@ export function createDesktopRequests({incremental=false,monitor,reader, session
   async function run(commandId, operationId, { forceFull=false, refresh = false, fast = false, adHocInstruction = null, automatic = false, roleOverride = null, useNotion = null, windowTitle = '', selectedChunkIds = null } = {}) {
     const job = tryAcquireOperation(operationId);
     if (!job) return;
-    const previousCapture = lastCaptured;
+    const previousCapture = automatic ? lastCaptured : null;
     lastCaptured = null; // A fresh capture supersedes the previous widget result, including on denial.
     const {signal} = job.controller;
     const started = performance.now();
@@ -607,9 +610,12 @@ export function createDesktopRequests({incremental=false,monitor,reader, session
       });
       let plan=track?progress.plan(cmd,idInfo,context,forceFull):null;
       if(plan?.unchanged){
-        if(previousCapture?.meetingMeta?.meetingId===idInfo.meetingId&&previousCapture.sourceId===captured.sourceId&&
-           selectTranscriptContext(previousCapture.text,maxContext)===context)lastCaptured=previousCapture;
-        return unchanged(operationId);
+        if(signal.aborted)return error('cancelled');
+        if(!demo&&(now()<capTimestamp||now()-capTimestamp>maxContextAgeMs))return error('stale_context');
+        // Renew the confirmed sample even if the previous reuse window elapsed in the tray.
+        lastCaptured={text:context,sourceKind:'fireflies',sourceId:identityInput.sourceId,
+          meetingMeta:idInfo,capturedAt:capTimestamp};
+        return unchanged(operationId,cmd,plan);
       }
       let contextToSend = plan?.payload??context;
       let approvalSliced = false;
@@ -824,7 +830,7 @@ export function createDesktopRequests({incremental=false,monitor,reader, session
       const context = rerunChunks.active ? rerunChunks.text : selectTranscriptContext(lastCaptured.text, cmd.maxContextChars ?? 3000);
       const rerunMeta = lastCaptured.meetingMeta;
       const plan=enabled()&&!isClipboardSource&&!rerunChunks.active?progress.plan(cmd,rerunMeta,context,forceFull):null;
-      if(plan?.unchanged)return unchanged(operationId);
+      if(plan?.unchanged)return unchanged(operationId,cmd,plan);
       if (!session.update(plan?.payload??context, { ...(rerunMeta ? { meetingId: rerunMeta.meetingId, epoch: rerunMeta.epoch } : {}), ...(rerunChunks.active ? { chunks: rerunChunks.chunks } : {}) })) return error('empty_context');
       const memoryContext = (plan || isClipboardSource || rerunChunks.active) ? null : buildMemoryForPrompt(context, cmd);
       const notionHints = buildNotionHints({ text: context, windowTitle });

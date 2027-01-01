@@ -9,7 +9,7 @@ export function createPassiveObserver({launch,status=()=>{},idle=()=>true,now=Da
   let processRef, pending, timer, expiry, snapshot, identity, digest, changedAt, lastPoll;
   const timeline=createTimeline();
   let repairTimer, lastPanel=null;
-  let recovery=null, manualWaiters=0, sourceRevision=0;
+  let retryFence=null, recovery=null, manualWaiters=0, sourceRevision=0;
   let surfaceKey, delay=interval, retryAfter=0, faults=0;
   let generation=0, serial=0, enabled=false, misses=0, state='idle', polling;
   const report=next=>{
@@ -29,7 +29,7 @@ export function createPassiveObserver({launch,status=()=>{},idle=()=>true,now=Da
   }
   function stop(){
     clearTimeout(repairTimer);
-    recovery=null;
+    recovery=retryFence=null;
     enabled=false;
     generation++;
     clearTimeout(timer);
@@ -41,16 +41,31 @@ export function createPassiveObserver({launch,status=()=>{},idle=()=>true,now=Da
     try{child?.kill()}catch{}
     report('idle');
   }
-  function fault(){
+  // Never reuse a sample while the panel is unavailable. Keep only the identity
+  // fence so a different recording cannot satisfy a waiting manual request.
+  function transientMiss(){
+    drop();
+    lastPanel=null;
+    timeline.reset();
+    digest=null;
+    report('unavailable');
+    if(++misses>=4){
+      if(faults>=3){stop();return}
+      fault(true);
+    }
+  }
+  function fault(afterMiss=false){
+    const fence=retryFence || (afterMiss===true ? identity : null);
     const resume=enabled;
     const warmOnly=!enabled && Boolean(processRef);
     const prior=identity&&snapshot?.meetingHint?{key:identity,until:now()+30000}:null;
     stop();
     recovery=prior;
+    retryFence=fence;
     retryAfter=now()+Math.min(60000,1000*2**Math.min(6,faults++));
     report('recovering');
     // Only resume a previously active observer. Never start a capture from warm-up.
-    if((resume||warmOnly) && faults<=3){
+    if(resume || (warmOnly && faults<=3)){
       const epoch=generation;
       const retry=()=>{
         if(epoch!==generation||enabled||processRef)return;
@@ -120,6 +135,10 @@ export function createPassiveObserver({launch,status=()=>{},idle=()=>true,now=Da
       ?validateDesktopCapture({ok:true,sourceId:raw.sourceId,...(raw.rows?{rows:raw.rows}:{tokens:raw.tokens})},{maxChars:12000,timed:true}):null;
     if(raw?.state==='hung'){fault();report('hung');return}
     if(!frame?.ok){
+      if(raw?.state==='changed'){sourceRevision++;stop();return}
+      if(raw?.ok===false && ['unavailable','updating','error'].includes(raw.state)){
+        transientMiss();return;
+      }
       if(identity && raw?.state!=='updating'){stop();return}
       if(raw?.state==='updating')drop();else invalidate();
       report('unavailable');
@@ -127,7 +146,8 @@ export function createPassiveObserver({launch,status=()=>{},idle=()=>true,now=Da
       return;
     }
     const key=raw.key+'|'+frame.sourceId+'|'+(raw.meetingHint||'');
-    if(identity && identity!==key){sourceRevision++;stop();return}
+    if((identity && identity!==key)||(retryFence && retryFence!==key)){sourceRevision++;stop();return}
+    retryFence=null;
     if(!identity){
       const same=recovery&&start<=recovery.until&&recovery.key===key;
       recovery=null;identity=key;surfaceKey=raw.key;
@@ -155,12 +175,13 @@ export function createPassiveObserver({launch,status=()=>{},idle=()=>true,now=Da
   }
   function poll(){
     if(!enabled)return;
+    if(now()<retryAfter){schedule(Math.min(60000,retryAfter-now()));return}
     if(polling)return polling;
     if(!idle()||pending){schedule(interval);return}
     const epoch=generation;
     const task=sample().catch(()=>{if(epoch===generation)stop()}).finally(()=>{
       if(polling===task)polling=null;
-      if(epoch===generation)schedule(misses?3000:delay);
+      if(epoch===generation)schedule(misses?Math.min(3000,500*2**(misses-1)):delay);
     });
     if(epoch===generation)polling=task;
     return task;
@@ -213,6 +234,11 @@ export function createPassiveObserver({launch,status=()=>{},idle=()=>true,now=Da
     if(epoch!==generation||signal?.aborted)return null;
     if(!result?.ok||result.key!==surfaceKey){
       const changed=result?.state==='changed'||(result?.ok&&result.key!==surfaceKey);
+      if(!changed&&result?.ok===false&&['unavailable','updating','error'].includes(result.state)){
+        transientMiss();
+        if(enabled)schedule(500);
+        return null;
+      }
       stop();
       return take&&changed?{ok:false,code:'source_changed'}:null;
     }

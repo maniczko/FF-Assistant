@@ -584,7 +584,10 @@ function Invoke-FfVerify {
         foreach ($delay in @(0,100,220)) {
             if ($delay) { Start-Sleep -Milliseconds $delay }
             $chk = Test-FfActiveRecording -ProcessIds $ids -ExpectedRecordingId $eid -AllowDockedV2:$allowV2 -WindowId $verifyWindow -ExpectedMeetingHint $hint
-            if ($chk.ok -or !$bound -or $chk.code -notin @('no_active_recording','target_gone')) { break }
+            # A hidden/restored panel may briefly lose its controls even without a dock binding.
+            # Retry only on the same window and recording. Never retry a changed source.
+            if ($chk.ok -or $chk.code -notin @('no_active_recording','target_gone')) { break }
+            if (!$bound -and (!$eid -or !$verifyWindow -or $chk.code -ne 'no_active_recording')) { break }
         }
         if (!$bound -and !$chk.ok -and $chk.code -eq 'target_gone' -and $script:FfLastVerifyWindowId) {
             $script:FfLastVerifyWindowId = ''

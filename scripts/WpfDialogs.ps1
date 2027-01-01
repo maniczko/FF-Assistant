@@ -102,13 +102,13 @@ function global:New-FfWpfFullResultWindow {
     </Border>
     <TextBlock x:Name="FullNote" Grid.Row="3" Text="" Foreground="#55556A" FontSize="11.5" Margin="0,10,0,10" TextWrapping="Wrap"/>
     <Grid Grid.Row="4">
-      <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
+      <WrapPanel Orientation="Horizontal" Margin="0,0,108,0">
         <Button x:Name="CopyPlainBtn" Style="{StaticResource FfFullBtn}" Foreground="#FFFFFF" Background="#6A3DE8" BorderBrush="#5830C7" Content="Kopiuj tekst"/>
         <Button x:Name="CopyMdBtn" Style="{StaticResource FfFullBtn}" Content="Kopiuj Markdown"/>
         <Button x:Name="EditToggleBtn" Style="{StaticResource FfFullBtn}" Content="Edytuj"/>
         <Button x:Name="SaveNotionBtn" Style="{StaticResource FfFullBtn}" Content="Zapisz do Notion" Visibility="Collapsed"/>
-      </StackPanel>
-      <Button x:Name="FullCloseBtn" Style="{StaticResource FfFullBtn}" HorizontalAlignment="Right" Margin="0" Content="Zamknij"/>
+      </WrapPanel>
+      <Button x:Name="FullCloseBtn" VerticalAlignment="Top" Style="{StaticResource FfFullBtn}" HorizontalAlignment="Right" Margin="0" Content="Zamknij"/>
     </Grid>
   </Grid>
 </Window>

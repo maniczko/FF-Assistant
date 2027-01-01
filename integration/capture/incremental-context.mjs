@@ -24,7 +24,7 @@ export function createProgress(){
       const key=JSON.stringify([meta.meetingId,meta.epoch,cmd.instruction,cmd.model,cmd.maxContextChars]);
       const old=entries.get(cmd.id);
       const same=!force&&old?.key===key;
-      if(same&&text===old.text)return {unchanged:true};
+      if(same&&text===old.text)return {unchanged:true,answer:old.answer};
       const n=same?overlap(old.text,text):0;
       const fresh=text.slice(n).trim();
       const translation=cmd.id==='translate-fr';
@@ -47,8 +47,8 @@ export function createProgress(){
         commit(hint){
           if(version!==revision||!hint||hint.stale)return;
           const answer=hint.fullResultMarkdown||(hint.shortAnswerIsComplete!==false?hint.shortAnswer:'');
-          if(!answer?.trim()||answer.trim()==='SKIP'||(!translation&&answer.length>4000))return;
-          entries.set(cmd.id,{key,text,answer:translation?'':answer});
+          if(!answer?.trim()||answer.trim()==='SKIP'||answer.length>12000)return;
+          entries.set(cmd.id,{key,text,answer});
         }};
     }
   };
