@@ -2017,7 +2017,7 @@ function global:New-FfWpfNotification {
           <Button x:Name="FullBtn" Style="{StaticResource FfActionBtn}" Padding="9.5,5" Margin="0,0,6,0" Content="Pelny widok"/>
           <Button x:Name="ViewModeBtn" DockPanel.Dock="Right" Style="{StaticResource FfPillBtn}" Content="Mini" ToolTip="Prze&#322;&#261;cz widok czytania" Padding="8,4"/>
           <Button AutomationProperties.Name="Rozmiar tekstu" x:Name="ZoomTextBtn" DockPanel.Dock="Right" Style="{StaticResource FfPillBtn}" Content="A+" ToolTip="Rozmiar tekstu: 100%, 115%, 130%" Padding="7,4" Margin="0,0,5,0"/>
-          <TextBlock x:Name="SourceText" Foreground="#BBB4D3" FontSize="10.5" Margin="5,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="Wrap" MaxHeight="32" Visibility="Collapsed"/>
+          <TextBlock x:Name="SourceText" Foreground="#BBB4D3" FontSize="10.5" Margin="5,0,0,0" VerticalAlignment="Center" TextWrapping="Wrap" MaxHeight="32" Visibility="Collapsed"/>
         </DockPanel>
       </Border>
       <!-- Formatted scrollable response body -->
