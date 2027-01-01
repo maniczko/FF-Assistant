@@ -269,6 +269,7 @@ if (modeDesktop && !technical) {
     token: runtimeNotionToken,
     configPath: process.env.FF_NOTION_CONFIG_FILE?.trim() || '',
     demo: modeDesktopDemo,
+    fastInitialPages: modeDesktopDemo ? 0 : 20,
     budgetGuard
   });
 }
@@ -659,6 +660,26 @@ if (modeDesktop && !modeDesktopDemo && desktop?.warmUp) {
   setImmediate(() => {
     if (!ended && !desktopReader?.busy) desktop.warmUp();
   });
+}
+if (!technical && modeDesktop && !modeDesktopDemo && notionService && runtimeNotionToken && process.env.FF_NOTION_AUTO_SYNC !== '0') {
+  setTimeout(() => {
+    if (ended) return;
+    const st0 = notionService.status();
+    if (!st0.hasToken || st0.sourcesCount === 0 || st0.noteCount > 0 || st0.syncInProgress) return;
+    void notionService.sync({ maxPagesPerSource: 20, maxBlockDepth: 1, maxBlocksPerPage: 80, maxRelationLookups: 20, fastWarmup: true })
+      .then(quickRes => {
+        if (ended) return;
+        emit({ type: 'notion.status', ...quickRes });
+        if (quickRes?.ok && quickRes.indexComplete === false) {
+          setTimeout(() => {
+            if (ended) return;
+            void notionService.sync().then(fullRes => {
+              if (!ended && fullRes) emit({ type: 'notion.status', ...fullRes });
+            }).catch(() => {});
+          }, 500).unref?.();
+        }
+      }).catch(() => {});
+  }, 400).unref?.();
 }
 let prewarmTimer = null;
 if (!technical && modeDesktop && !modeDesktopDemo && generate?.prewarm) {

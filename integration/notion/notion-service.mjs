@@ -19,6 +19,7 @@ export function createNotionService({
   fetchImpl = undefined,
   budgetGuard = null,
   embedFn = null,
+  fastInitialPages = 0,
   now = () => Date.now()
 } = {}) {
   const index = createNotionKnowledgeIndex({ now });
@@ -80,6 +81,7 @@ export function createNotionService({
   let lastErrorCode = '';
   let cachedPageUpdated = new Map();
   let cachedChildrenByParent = new Map();
+  let cachedRelationTitles = new Map();
   const sharedCooldown = { until: 0 };
   let initializedDemo = false;
   let indexComplete = null;
@@ -116,6 +118,7 @@ export function createNotionService({
         lastErrorCode = '';
         cachedPageUpdated.clear();
         cachedChildrenByParent.clear();
+        cachedRelationTitles.clear();
         index.invalidate('notion_token_required');
         indexComplete = null;
         lastSyncIncomplete = false;
@@ -132,6 +135,7 @@ export function createNotionService({
       if (effectiveConfig.accessScope === 'allowlist' && enabledIds.length === 0) {
         cachedPageUpdated.clear();
         cachedChildrenByParent.clear();
+        cachedRelationTitles.clear();
         index.clear();
       }
       if (effectiveToken && (oldToken !== effectiveToken || oldConfig !== JSON.stringify(effectiveConfig))) {
@@ -140,6 +144,7 @@ export function createNotionService({
         lastErrorCode = '';
         cachedPageUpdated.clear();
         cachedChildrenByParent.clear();
+        cachedRelationTitles.clear();
         index.invalidate('configuration_changed');
         indexComplete = null;
         lastSyncIncomplete = false;
@@ -178,6 +183,7 @@ export function createNotionService({
     lastErrorCode = '';
     cachedPageUpdated.clear();
     cachedChildrenByParent.clear();
+    cachedRelationTitles.clear();
     initializedDemo = false;
     indexComplete = null;
     lastSyncIncomplete = false;
@@ -303,7 +309,7 @@ export function createNotionService({
     return syncInFlight;
   }
 
-  async function performSync({ force = false, signal } = {}, startGeneration) {
+  async function performSync({ force = false, signal, maxPagesPerSource = 2000, maxBlockDepth = 3, maxBlocksPerPage = 250, maxRelationLookups = 120, fastWarmup = false } = {}, startGeneration) {
     const t0 = performance.now();
     if (demo) {
       initializedDemo = false;
@@ -325,10 +331,16 @@ export function createNotionService({
       const client = createNotionClient({ token: effectiveToken, fetchImpl, sharedCooldown });
       const updatedMap = force ? new Map() : cachedPageUpdated;
       const childRefsMap = force ? new Map() : cachedChildrenByParent;
+      if (force) cachedRelationTitles.clear();
       const synced = await client.syncAllowlistedNotes({
         config: effectiveConfig,
         existingUpdatedAt: updatedMap,
         existingChildRefs: childRefsMap,
+        existingRelationTitles: cachedRelationTitles,
+        maxPagesPerSource,
+        maxBlockDepth,
+        maxBlocksPerPage,
+        maxRelationLookups,
         signal
       });
       if (startGeneration !== generation || signal?.aborted) {
@@ -338,7 +350,7 @@ export function createNotionService({
         truncatedPages: Number(synced?.stats?.truncatedPages || 0),
         truncatedBlocks: Number(synced?.stats?.truncatedBlocks || 0)
       });
-      if (synced.complete === false && indexComplete === true) {
+      if (synced.complete === false && indexComplete === true && !fastWarmup) {
         lastSyncIncomplete = true;
         lastErrorCode = 'notion_sync_incomplete';
         return { ok: false, code: 'notion_sync_incomplete', ...status(), syncMs: Number((performance.now() - t0).toFixed(3)) };
@@ -360,6 +372,7 @@ export function createNotionService({
         unchangedPageIds: synced.unchangedPageIds,
         activeSourceIds: effectiveConfig.accessScope === 'workspace' ? [] : enabledSources.map(s => s.id)
       });
+      clearRetrievalCache();
       indexComplete = synced.complete !== false;
       lastSyncIncomplete = !indexComplete;
       lastErrorCode = '';
@@ -427,11 +440,16 @@ export function createNotionService({
         return { ok: false, code: 'notion_no_sources' };
       }
       // Lazily perform an initial sync only when Notion is explicitly enabled for this command.
+      // When fastInitialPages > 0, fetch the newest N pages quickly (~3-5s) and hydrate the rest in the background.
       const tSync0 = performance.now();
+      const useFastInitial = Number.isInteger(fastInitialPages) && fastInitialPages > 0;
+      const syncOpts = useFastInitial
+        ? { maxPagesPerSource: fastInitialPages, maxBlockDepth: 1, maxBlocksPerPage: 80, maxRelationLookups: 20, fastWarmup: true, signal }
+        : { signal };
       let onAbort = null;
       const syncRes = await (signal
         ? Promise.race([
-            sync({ signal }),
+            sync(syncOpts),
             new Promise(resolve => {
               onAbort = () => resolve({ ok: false, code: 'cancelled' });
               signal.addEventListener('abort', onAbort, { once: true });
@@ -439,7 +457,7 @@ export function createNotionService({
           ]).finally(() => {
             if (onAbort) signal.removeEventListener('abort', onAbort);
           })
-        : sync());
+        : sync(syncOpts));
       syncMs = Number((performance.now() - tSync0).toFixed(2));
       if (signal?.aborted) {
         telemetry.record({ mode: telemetryMode, outcome: 'cancelled', syncMs, totalMs: performance.now() - tTotalStart });
@@ -449,6 +467,14 @@ export function createNotionService({
         const errCode = syncRes.code || 'notion_unavailable';
         telemetry.record({ mode: telemetryMode, outcome: 'error', errorCode: errCode, syncMs, totalMs: performance.now() - tTotalStart });
         return { ok: false, code: errCode };
+      }
+      if (useFastInitial && syncRes.indexComplete === false) {
+        const bgGen = generation;
+        setTimeout(() => {
+          if (bgGen === generation && !syncInFlight && effectiveToken) {
+            void sync().catch(() => {});
+          }
+        }, 250).unref?.();
       }
     }
 

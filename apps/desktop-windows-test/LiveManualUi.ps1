@@ -177,6 +177,9 @@ function global:Register-FfLiveManualUi {
         DesktopRequest = ''
         ApprovalId = ''
         HasCapturedContext = $false
+        LastCapturedUtc = [DateTime]::MinValue
+        LastRequestWasRerun = $false
+        StaleRerunRetried = $false
         FastModeConsented = $defaultFastMode
         AutoBaselineToken = ''
         AutoToken = ''
@@ -2016,7 +2019,12 @@ public static class FfStdoutWakeup {
                     FollowUp = [bool]$FollowUp
                 }
             }
-            if ($isDesktop -and -not $Rerun -and -not $NotionOnly -and -not $FollowUp) { $state.HasCapturedContext = $false }
+            if ($isDesktop -and -not $Rerun -and -not $NotionOnly -and -not $FollowUp) {
+                $state.HasCapturedContext = $false
+                $state.LastCapturedUtc = [DateTime]::MinValue
+            }
+            $state.LastRequestWasRerun = [bool]($Rerun -and -not $NotionOnly -and -not $FollowUp)
+            if (-not $Rerun) { $state.StaleRerunRetried = $false }
             $state.LastAskUtc = $nowUtc
             $state.AcceptedTriggers++
             if (-not $AutomaticQuestions) {
@@ -2029,8 +2037,8 @@ public static class FfStdoutWakeup {
                 $poll.Interval = $ActivePollMs
                 $state.FastPollUntil = [DateTime]::UtcNow.AddSeconds(30)
             }
-            $busySource = if ($FollowUp) { 'Kontynuacja na karcie' } elseif ($isDesktop) { 'Fireflies Desktop' } else { 'OpenAI' }
-            $busyMsg = if ($FollowUp) { 'Dopytuję o poprzednią odpowiedź…' } elseif ($isDesktop -and -not $Rerun) { 'Pobieranie transkrypcji…' } elseif ($isDesktop) { 'Przeliczam na pobranym fragmencie…' } else { 'Przygotowuję odpowiedź…' }
+            $busySource = if ($FollowUp) { 'Kontynuacja na karcie' } elseif ($NotionOnly) { 'Notion' } elseif ($isDesktop) { 'Fireflies Desktop' } else { 'OpenAI' }
+            $busyMsg = if ($FollowUp) { 'Dopytuję o poprzednią odpowiedź…' } elseif ($NotionOnly) { 'Przeszukuję notatki Notion…' } elseif ($isDesktop -and -not $Rerun) { 'Pobieranie transkrypcji…' } elseif ($isDesktop) { 'Przeliczam na pobranym fragmencie…' } else { 'Przygotowuję odpowiedź…' }
             $state.LastBusyNoticeKey = ($cmdId + '|' + $busyMsg + '|' + $busySource)
             if (-not $AutomaticQuestions -or -not $state.LastAnswer) {
                 & $presentNotice $cmdTitle $busyMsg $busySource $false $false $true $cmdId $false
@@ -3270,7 +3278,7 @@ public static class FfStdoutWakeup {
             & $ask -ExplicitCommandId 'adhoc' -AdHocInstruction $cleanPrompt -NotionOnly
         } elseif ($FollowUp) {
             & $ask -AdHocInstruction $cleanPrompt -FollowUp -UseNotion:([bool]$UseNotion)
-        } elseif ($isDesktop -and $state.HasCapturedContext) {
+        } elseif ($isDesktop -and $state.HasCapturedContext -and ($state.LastCapturedUtc -eq [DateTime]::MinValue -or ([DateTime]::UtcNow - $state.LastCapturedUtc).TotalSeconds -le 140)) {
             & $ask -AdHocInstruction $cleanPrompt -Rerun -UseNotion:([bool]$UseNotion)
         } else {
             & $ask -AdHocInstruction $cleanPrompt -UseNotion:([bool]$UseNotion)
@@ -4398,7 +4406,26 @@ public static class FfStdoutWakeup {
                             } elseif ($code -eq 'source_unconfirmed' -and $diagTag -match 'empty_copy_disabled') {
                                 $message = 'Transkrypcja w Fireflies jest jeszcze pusta — poczekaj na pierwsze zdania rozmowy i ponów odczyt.'
                             }
-                            if ($state.LastAdHocUseNotion -and $state.LastAdHocInstruction -and $code -in @('fireflies_not_running','no_active_recording','transcript_closed','transcript_tab_required','capture_unavailable','capture_timeout','source_unconfirmed','panel_state_unknown','expand_failed','tab_switch_failed')) {
+                            if ($code -in @('stale_context','empty_context','source_unconfirmed','no_active_recording','fireflies_not_running')) {
+                                $state.HasCapturedContext = $false
+                                $state.LastCapturedUtc = [DateTime]::MinValue
+                            }
+                            if ($code -in @('stale_context','empty_context') -and $state.LastRequestWasRerun -and (-not $state.StaleRerunRetried) -and (-not $autoError) -and (-not $state.Stopping) -and $state.Connected -and $null -ne $state.LastPromptSpec) {
+                                $retrySpec = $state.LastPromptSpec
+                                $state.StaleRerunRetried = $true
+                                $state.LastRequestWasRerun = $false
+                                $state.LastAskUtc = [DateTime]::MinValue
+                                $state.LastBusyNoticeKey = ''
+                                $Status.Text = 'Poprzedni fragment wygasł — pobieram aktualną treść…'
+                                & $finishTrace $traceId 'error' $msg.latency $arrived $null
+                                if ($retrySpec.AdHocInstruction) {
+                                    & $ask -AdHocInstruction ([string]$retrySpec.AdHocInstruction) -AdHocRole ([string]$retrySpec.AdHocRole) -UseNotion:([bool]$retrySpec.UseNotion)
+                                } elseif ($retrySpec.CommandId) {
+                                    & $ask -ExplicitCommandId ([string]$retrySpec.CommandId)
+                                }
+                                continue
+                            }
+                            if ($state.LastAdHocUseNotion -and $state.LastAdHocInstruction -and $code -in @('stale_context','empty_context','fireflies_not_running','no_active_recording','transcript_closed','transcript_tab_required','capture_unavailable','capture_timeout','source_unconfirmed','panel_state_unknown','expand_failed','tab_switch_failed')) {
                                 $state.ActiveFixActionId = 'retry_adhoc_notion_only'
                                 $state.ActiveFixActionLabel = 'Zapytaj samo Notion'
                             }
@@ -4652,6 +4679,8 @@ public static class FfStdoutWakeup {
                                 $state.HasCapturedContext = ($null -ne $msg.PSObject.Properties['reusableContext'] -and $msg.reusableContext -eq $true)
                             } else {
                                 $state.HasCapturedContext = $true
+                                $state.LastCapturedUtc = [DateTime]::UtcNow
+                                $state.StaleRerunRetried = $false
                             }
                         }
                         $state.LastNotionCandidates = @()
