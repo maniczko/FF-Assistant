@@ -89,7 +89,7 @@ export function createDiagWriter(logPath) {
   };
 }
 
-export function createDesktopReader({env = process.env, spawnProcess = spawn, preserveUnrestored = false, onRetry=null, onPassiveStatus=null} = {}) {
+export function createDesktopReader({env = process.env, spawnProcess = spawn, preserveUnrestored = false, onRetry=null, onPassiveStatus=null, enablePassiveObserver=false} = {}) {
   const executable = join(env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const childEnv = workerEnvironment(env);
   const writeDiag = createDiagWriter(env.FF_CAPTURE_DIAG_LOG);
@@ -212,7 +212,7 @@ export function createDesktopReader({env = process.env, spawnProcess = spawn, pr
   }
 
   const methodStats=new Map();
-  const observer=useSingleWorkerOpen && typeof onPassiveStatus==='function' &&
+  const observer=(useSingleWorkerOpen || enablePassiveObserver) && typeof onPassiveStatus==='function' &&
     env.FF_CAPTURE_PASSIVE!=='0' && env.FF_P0_TECHNICAL!=='1' ? createPassiveObserver({
       launch:()=>launch(fileURLToPath(new URL('../../scripts/FirefliesPassive.ps1',import.meta.url))),
       idle:()=>!recoverable.busy,

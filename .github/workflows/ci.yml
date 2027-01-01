@@ -171,6 +171,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           powershell.exe -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File .\ci\test-embedded-calendar-offline.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell.exe -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File .\ci\test-local-p0-p1-gates.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Offline Windows QA smoke
         run: |
           node ci/windows-qa.mjs --smoke --output-dir=.ci-qa-smoke
