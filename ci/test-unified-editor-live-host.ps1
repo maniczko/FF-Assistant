@@ -35,7 +35,13 @@ try {
         $cfg = [string]$form.Tag.ConfigPath
         $stored = @(Read-FirefliesCommands $cfg)
         if ($stored[0].Name -cne 'Synthetic reloaded command') { throw ('Saved data missing from expected file: ' + $cfg + ' first=' + $stored[0].Name) }
-        $names = @($surface.Controls.CommandPills.Children | ForEach-Object { $_.Content.Children | Where-Object { $_ -is [Windows.Controls.TextBlock] } | ForEach-Object { $_.Text } })
+        $names = @($surface.Controls.CommandPills.Children | ForEach-Object {
+            [Windows.Automation.AutomationProperties]::GetName($_)
+            foreach ($ch in @($_.Content.Children)) {
+                if ($ch -is [Windows.Controls.TextBlock]) { $ch.Text }
+                elseif ($ch -is [Windows.Controls.Panel]) { foreach ($sub in @($ch.Children)) { if ($sub -is [Windows.Controls.TextBlock]) { $sub.Text } } }
+            }
+        })
         if (($names -join ' ') -notmatch 'Synthetic reloaded command') { throw ('Saved command did not refresh main surface: ' + ($names -join ', ') + ' / ' + $status.Text + ' / editor=' + $unified.State.Editor.Editor.StatusLabel.Text + ' / dirty=' + $unified.State.Editor.Editor.EditorState.Dirty) }
         $nav = $surface.Root.FindName('MainNavItems')
         if ($nav.Children[0] -isnot [Windows.Controls.Button]) { throw 'Assistant navigation is not a button.' }
