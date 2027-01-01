@@ -2,9 +2,10 @@
  * FF-172..FF-181 Coordinator: manages Notion REST client lifecycle, RAM index,
  * active client pinning/disambiguation, metered optional embeddings, and PrivacyGate metadata.
  */
+import { createHash } from 'node:crypto';
 import { loadNotionSourcesConfigFromFile, normalizeNotionSourcesConfig } from './notion-config.mjs';
 import { createNotionClient } from './notion-client.mjs';
-import { createNotionKnowledgeIndex } from './knowledge-index.mjs';
+import { createNotionKnowledgeIndex, classifyNotionQueryComplexity } from './knowledge-index.mjs';
 import { formatNotionSnippetsForPrompt, isSafeNotionUrl } from './notion-privacy.mjs';
 import { DEMO_NOTION_SOURCE_CONFIG, buildDemoNotionNotes } from './demo-fixtures.mjs';
 import { buildPreMeetingBrief } from './meeting-brief.mjs';
@@ -22,6 +23,54 @@ export function createNotionService({
 } = {}) {
   const index = createNotionKnowledgeIndex({ now });
   const telemetry = createNotionTelemetry({ now });
+  const retrievalCache = new Map(); // RAM-only LRU cache (max 32, TTL 5 min, zero disk writes)
+  const CACHE_MAX = 32;
+  const CACHE_TTL_MS = 5 * 60 * 1000;
+
+  function clearRetrievalCache() {
+    retrievalCache.clear();
+  }
+
+  function makeRetrievalCacheKey({ query, transcript, client, notionOnly, mode, limit, indexVer, pinRev, model = '' }) {
+    const enabledIds = effectiveConfig.accessScope === 'workspace'
+      ? ['workspace']
+      : effectiveConfig.sources.filter(s => s.enabled).map(s => s.id).sort();
+    const payload = JSON.stringify([
+      String(query || '').trim().toLowerCase(),
+      String(transcript || '').trim().toLowerCase().slice(-400),
+      String(client || '').trim().toLowerCase(),
+      effectiveConfig.accessScope,
+      enabledIds,
+      indexVer,
+      pinRev,
+      Boolean(notionOnly),
+      String(mode || 'auto'),
+      Number(limit || 0),
+      String(model || '')
+    ]);
+    return createHash('sha256').update(payload).digest('hex');
+  }
+
+  function getCachedRetrieval(key) {
+    const hit = retrievalCache.get(key);
+    if (!hit) return null;
+    if ((now() - hit.storedAt) > CACHE_TTL_MS) {
+      retrievalCache.delete(key);
+      return null;
+    }
+    // Refresh LRU order
+    retrievalCache.delete(key);
+    retrievalCache.set(key, hit);
+    return hit.value;
+  }
+
+  function putCachedRetrieval(key, value) {
+    if (retrievalCache.size >= CACHE_MAX) {
+      const oldest = retrievalCache.keys().next().value;
+      if (oldest) retrievalCache.delete(oldest);
+    }
+    retrievalCache.set(key, { storedAt: now(), value });
+  }
   let effectiveToken = demo ? '' : String(token || '').trim();
   let effectiveConfig = config
     ? normalizeNotionSourcesConfig(config)
@@ -108,7 +157,10 @@ export function createNotionService({
     } else {
       pinnedClient = clean.slice(0, 80);
     }
-    if (previous !== pinnedClient) pinRevision++;
+    if (previous !== pinnedClient) {
+      pinRevision++;
+      clearRetrievalCache();
+    }
     return status();
   }
 
@@ -130,6 +182,7 @@ export function createNotionService({
     indexComplete = null;
     lastSyncIncomplete = false;
     lastSyncStats = Object.freeze({ truncatedPages: 0, truncatedBlocks: 0 });
+    clearRetrievalCache();
     index.clear();
   }
 
@@ -400,6 +453,46 @@ export function createNotionService({
     }
 
     const explicitQuery = String(queryText || (command?.id === 'adhoc' ? command?.instruction : '') || '').trim();
+    const queryClass = classifyNotionQueryComplexity(explicitQuery || transcriptText);
+    const adaptiveLimit = Number.isInteger(command.notionLimit) && command.notionLimit > 0
+      ? (queryClass.kind === 'simple_fact' || queryClass.kind === 'date_lookup'
+        ? Math.min(command.notionLimit, queryClass.suggestedLimit)
+        : command.notionLimit)
+      : queryClass.suggestedLimit;
+    const effectiveMode = command.notionMode || 'auto';
+    const currentIndexVersion = index.status().indexVersion;
+    const cacheKey = makeRetrievalCacheKey({
+      query: explicitQuery,
+      transcript: transcriptText,
+      client: pinnedClient || meetingTitle || '',
+      notionOnly,
+      mode: effectiveMode,
+      limit: adaptiveLimit,
+      indexVer: currentIndexVersion,
+      pinRev: pinRevision,
+      model: command.model || ''
+    });
+    const cachedHit = getCachedRetrieval(cacheKey);
+    if (cachedHit) {
+      const cachedOut = {
+        ...cachedHit,
+        cacheHit: true,
+        syncMs: 0,
+        embedMs: 0,
+        retrievalMs: 0,
+        notionMeta: buildNotionMeta(cachedHit, { sourceOrigin: 'cache' })
+      };
+      telemetry.record({
+        mode: telemetryMode,
+        outcome: cachedOut.status === 'ready' ? 'ok' : (cachedOut.status === 'no_matches' ? 'no_matches' : 'needs_client_pick'),
+        cacheHit: true,
+        sourceCount: (cachedOut.snippets || []).length,
+        indexVersion: cachedOut.indexVersion,
+        totalMs: performance.now() - tTotalStart
+      });
+      return cachedOut;
+    }
+
     const embedInput = [explicitQuery, transcriptText].filter(Boolean).join('\n').slice(0, 1200);
 
     // Metered external embeddings if explicitly provided (FF-181 shares budgetGuard ledger).
@@ -508,8 +601,8 @@ export function createNotionService({
       query: explicitQuery || transcriptText,
       recentText: transcriptText,
       client: resolution.client,
-      mode: command.notionMode || 'auto',
-      limit: command.notionLimit || 5,
+      mode: effectiveMode,
+      limit: adaptiveLimit,
       requireClientWhenTagged: true
     });
 
@@ -535,6 +628,10 @@ export function createNotionService({
       pinRevision,
       needsClientPick: false,
       notionOnly: Boolean(notionOnly),
+      cacheHit: false,
+      queryComplexity: queryClass.kind,
+      chronologicalMode: Boolean(searchRes.chronologicalMode),
+      missingMeetingDateCount: Number(searchRes.missingMeetingDateCount || 0),
       indexVersion: searchRes.indexVersion,
       indexComplete,
       truncatedBlocks: lastSyncStats.truncatedBlocks,
@@ -545,12 +642,14 @@ export function createNotionService({
       syncMs,
       embedMs,
       retrievalMs: searchRes.retrievalMs,
-      promptContextText: formatNotionSnippetsForPrompt(sanitizedSnippets)
+      promptContextText: formatNotionSnippetsForPrompt(sanitizedSnippets, { maxChars: queryClass.maxCharsBudget })
     };
     ctxOut.notionMeta = buildNotionMeta(ctxOut, { sourceOrigin: 'current_retrieval' });
+    putCachedRetrieval(cacheKey, ctxOut);
     telemetry.record({
       mode: telemetryMode,
       outcome: outStatus === 'ready' ? 'ok' : 'no_matches',
+      cacheHit: false,
       syncMs,
       embedMs,
       retrievalMs: searchRes.retrievalMs,
@@ -728,6 +827,17 @@ export function createNotionService({
     });
   }
 
+  function buildDecisionTimeline({ client = '', topicQuery = '', limit = 6 } = {}) {
+    if (demo) ensureDemoLoaded();
+    const targetClient = String(client || pinnedClient || '').trim();
+    const res = index.buildDecisionTimeline({ client: targetClient, topicQuery, limit });
+    return Object.freeze({
+      ...res,
+      indexComplete,
+      incompleteWarning: indexComplete === false ? 'Indeks Notion jest niepełny — oś czasu może nie zawierać wszystkich ustaleń.' : null
+    });
+  }
+
   return {
     status,
     reloadConfig,
@@ -739,7 +849,9 @@ export function createNotionService({
     resolveContextForPrompt,
     searchManual,
     buildBrief,
+    buildDecisionTimeline,
     auditCoverage,
+    clearRetrievalCache,
     getTelemetrySummary: () => telemetry.summary(),
     getRecentTelemetry: (limit = 20) => telemetry.recent(limit),
     recordTelemetry: (sample) => telemetry.record(sample),
