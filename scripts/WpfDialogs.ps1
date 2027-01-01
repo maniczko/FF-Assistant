@@ -3524,7 +3524,7 @@ function global:Show-FfWpfNotionOutlineDialog {
         Title="Podglad dokumentu Notion"
         Width="740" Height="480" MinWidth="560" MinHeight="360"
         WindowStartupLocation="CenterScreen"
-        Background="#131420" Foreground="#F3F0FF" FontFamily="Segoe UI">
+        Background="#F7F8FB" Foreground="#1D2032" FontFamily="Segoe UI">
   <Grid Margin="14">
     <Grid.RowDefinitions>
       <RowDefinition Height="Auto"/>
@@ -3533,12 +3533,12 @@ function global:Show-FfWpfNotionOutlineDialog {
     </Grid.RowDefinitions>
     <DockPanel Grid.Row="0" Margin="0,0,0,10">
       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-        <Button x:Name="PinDocBtn" Content="Przypnij" Padding="10,4" Margin="0,0,6,0" Background="#25223B" Foreground="#DDD6FE" BorderBrush="#4C3F78" Cursor="Hand"/>
-        <Button x:Name="OpenNotionBtn" Content="Otworz w Notion" Padding="10,4" Background="#5B3DB8" Foreground="#FFFFFF" BorderBrush="#8B6EFF" Cursor="Hand"/>
+        <Button x:Name="PinDocBtn" Content="Przypnij" Padding="10,4" Margin="0,0,6,0" Background="#EFEBFC" Foreground="#5127BB" BorderBrush="#CFC3F7" Cursor="Hand"/>
+        <Button x:Name="OpenNotionBtn" Content="Otworz w Notion" Padding="10,4" Background="#6036D4" Foreground="#FFFFFF" BorderBrush="#5127BB" Cursor="Hand"/>
       </StackPanel>
       <StackPanel>
-        <TextBlock x:Name="DocTitleText" Text="" FontSize="15" FontWeight="SemiBold" Foreground="#FFFFFF" TextTrimming="CharacterEllipsis"/>
-        <TextBlock x:Name="DocMetaText" Text="" FontSize="11.5" Foreground="#A8A1C4" Margin="0,2,0,0"/>
+        <TextBlock x:Name="DocTitleText" Text="" FontSize="15" FontWeight="SemiBold" Foreground="#1D2032" TextTrimming="CharacterEllipsis"/>
+        <TextBlock x:Name="DocMetaText" Text="" FontSize="11.5" Foreground="#545970" Margin="0,2,0,0"/>
       </StackPanel>
     </DockPanel>
     <Grid Grid.Row="1">
@@ -3547,26 +3547,26 @@ function global:Show-FfWpfNotionOutlineDialog {
         <ColumnDefinition Width="10"/>
         <ColumnDefinition Width="*"/>
       </Grid.ColumnDefinitions>
-      <Border Grid.Column="0" Background="#1B192B" BorderBrush="#332E52" BorderThickness="1" CornerRadius="8" Padding="6">
-        <ListBox x:Name="OutlineList" Background="Transparent" BorderThickness="0" Foreground="#E5E1F5" FontSize="12"/>
+      <Border Grid.Column="0" Background="#FFFFFF" BorderBrush="#DCDDE9" BorderThickness="1" CornerRadius="8" Padding="6">
+        <ListBox x:Name="OutlineList" Background="Transparent" BorderThickness="0" Foreground="#1D2032" FontSize="12"/>
       </Border>
-      <Border Grid.Column="2" Background="#1B192B" BorderBrush="#332E52" BorderThickness="1" CornerRadius="8" Padding="10">
+      <Border Grid.Column="2" Background="#FFFFFF" BorderBrush="#DCDDE9" BorderThickness="1" CornerRadius="8" Padding="10">
         <ScrollViewer VerticalScrollBarVisibility="Auto">
-          <TextBox x:Name="SectionBodyBox" IsReadOnly="True" TextWrapping="Wrap" Background="Transparent" BorderThickness="0" Foreground="#F3F0FF" FontSize="12.5"/>
+          <TextBox x:Name="SectionBodyBox" IsReadOnly="True" TextWrapping="Wrap" Background="Transparent" BorderThickness="0" Foreground="#1D2032" FontSize="12.5"/>
         </ScrollViewer>
       </Border>
     </Grid>
     <DockPanel Grid.Row="2" Margin="0,10,0,0">
-      <Button x:Name="CloseBtn" DockPanel.Dock="Right" Content="Zamknij" Padding="12,5" Background="#25223B" Foreground="#E5E1F5" BorderBrush="#4C3F78" Cursor="Hand"/>
-      <Button x:Name="CopySecBtn" DockPanel.Dock="Left" Content="Kopiuj sekcje" Padding="12,5" Background="#6D4AD8" Foreground="#FFFFFF" BorderBrush="#9B7BFF" Cursor="Hand"/>
-      <TextBlock x:Name="StatusText" VerticalAlignment="Center" Margin="10,0,0,0" Foreground="#5EEAD4" FontSize="11.5"/>
+      <Button x:Name="CloseBtn" DockPanel.Dock="Right" Content="Zamknij" Padding="12,5" Background="#EFEFF4" Foreground="#32344C" BorderBrush="#DCDDE9" Cursor="Hand"/>
+      <Button x:Name="CopySecBtn" DockPanel.Dock="Left" Content="Kopiuj sekcje" Padding="12,5" Background="#6036D4" Foreground="#FFFFFF" BorderBrush="#5127BB" Cursor="Hand"/>
+      <TextBlock x:Name="StatusText" VerticalAlignment="Center" Margin="10,0,0,0" Foreground="#0F766E" FontSize="11.5"/>
     </DockPanel>
   </Grid>
 </Window>
 '@
     $reader = New-Object System.Xml.XmlNodeReader ([xml]$xaml)
     $win = [Windows.Markup.XamlReader]::Load($reader)
-    Set-FfWpfWindowDarkChrome -Window $win
+    Set-FfWpfWindowDarkChrome -Window $win -Light
     $docTitleText = $win.FindName('DocTitleText')
     $docMetaText = $win.FindName('DocMetaText')
     $outlineList = $win.FindName('OutlineList')
