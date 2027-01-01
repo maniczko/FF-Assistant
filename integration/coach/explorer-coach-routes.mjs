@@ -3,7 +3,7 @@ import {audioPlan} from './audio-review.mjs';
 import {practiceMetricsFor,compareTakes} from './lesson-practice.mjs';
 import {blindCards,scoreBlind} from './blind-assessment.mjs';
 import {randomUUID} from 'node:crypto';
-import { safeForDelivery } from './coach-evidence.mjs';
+import { safeForDelivery, timeline } from './coach-evidence.mjs';
 /**
  * FF-220 / FF-224: Coach UI Views Registry (11 views) & Stream Deck Command Handler (6 actions).
  * Mounted alongside Calendar Explorer /productivity & /brief endpoints without altering Live P0 UI.
@@ -47,7 +47,7 @@ import {
   recordWarmupSession,
   summarizeWarmupState
 } from './voice-warmup.mjs';
-import { buildLocalCoachDraft } from './coach-report-engine.mjs';
+import { buildLocalCoachDraft, extractSpeakerTurnSpans } from './coach-report-engine.mjs';
 import {
   VOICE_PROGRAM_KIND,
   PROGRAM_STAGES,
@@ -70,7 +70,8 @@ import {
   proposeScore,
   parseScore,
   findStressExceptions,
-  evaluateScoreReading
+  evaluateScoreReading,
+  synthesizeScoreGuideWav
 } from './prosody-score.mjs';
 import {
   startDriveOAuthLoopback,
@@ -698,7 +699,7 @@ export function createCoachApiHandler({
       return { ok: true, drillId: entry.drillId, before: pick(before), after: pick(after), costUsd: 0 };
     }
 
-    // FF-255 / REQ-VC30: reading score editor ("Edytor Partytury"), local and $0.00.
+    // FF-255 / FF-277 / REQ-VC30: reading score editor ("Edytor Partytury") + reference audio & A/B, local and $0.00.
     if (action === 'get_score_editor') {
       const takes = scoreTakes.get(profileId) || {};
       return {
@@ -707,7 +708,12 @@ export function createCoachApiHandler({
         intents: SCORE_INTENTS,
         wpmReference: WPM_REFERENCE,
         history: listScores(profileId),
-        takes: { before: Boolean(takes.before), after: Boolean(takes.after) },
+        takes: {
+          before: Boolean(takes.before),
+          after: Boolean(takes.after),
+          reference: Boolean(takes.reference),
+          referenceKind: takes.referenceKind || null
+        },
         costUsd: 0
       };
     }
@@ -760,16 +766,104 @@ export function createCoachApiHandler({
 
     if (action === 'save_score_take') {
       const take = String(args.take || '');
-      if (take !== 'before' && take !== 'after') return { ok: false, reason: 'invalid_score_take' };
+      if (take !== 'before' && take !== 'after' && take !== 'reference') return { ok: false, reason: 'invalid_score_take' };
       if (!lastTrainingWavPath || !fs.existsSync(lastTrainingWavPath)) return { ok: false, reason: 'no_training_recording' };
       const entry = { ...(scoreTakes.get(profileId) || {}) };
       entry[take] = lastTrainingWavPath;
+      if (take === 'reference') entry.referenceKind = 'recorded_take';
       scoreTakes.set(profileId, entry);
-      return { ok: true, take, before: Boolean(entry.before), after: Boolean(entry.after) };
+      return { ok: true, take, before: Boolean(entry.before), after: Boolean(entry.after), reference: Boolean(entry.reference), referenceKind: entry.referenceKind || null };
+    }
+
+    if (action === 'save_score_reference') {
+      const b64 = String(args.wavBase64 || '').trim();
+      if (!b64 || b64.length > 14_000_000) return { ok: false, reason: 'invalid_reference_audio' };
+      let buf;
+      try { buf = Buffer.from(b64, 'base64'); } catch { return { ok: false, reason: 'invalid_reference_audio' }; }
+      if (!buf || buf.length < 44 || buf.length > 10 * 1024 * 1024 ||
+          buf.subarray(0, 4).toString('ascii') !== 'RIFF' ||
+          buf.subarray(8, 12).toString('ascii') !== 'WAVE') {
+        return { ok: false, reason: 'invalid_reference_audio' };
+      }
+      const targetDir = recordingsDir || path.join(os.tmpdir(), 'ff-coach-score-refs');
+      fs.mkdirSync(targetDir, { recursive: true });
+      const refPath = path.join(targetDir, `score-reference-${profileId}.wav`);
+      fs.writeFileSync(refPath, buf);
+      const entry = { ...(scoreTakes.get(profileId) || {}), reference: refPath, referenceKind: 'uploaded_wav' };
+      scoreTakes.set(profileId, entry);
+      return { ok: true, take: 'reference', before: Boolean(entry.before), after: Boolean(entry.after), reference: true, referenceKind: 'uploaded_wav', sizeBytes: buf.length, costUsd: 0 };
+    }
+
+    if (action === 'generate_score_guide') {
+      const markup = String(args.markup || '').slice(0, 8000);
+      let synth;
+      try { synth = synthesizeScoreGuideWav(markup); } catch { return { ok: false, reason: 'score_empty' }; }
+      const targetDir = recordingsDir || path.join(os.tmpdir(), 'ff-coach-score-refs');
+      fs.mkdirSync(targetDir, { recursive: true });
+      const refPath = path.join(targetDir, `score-guide-${profileId}.wav`);
+      fs.writeFileSync(refPath, synth.wavBuffer);
+      const entry = { ...(scoreTakes.get(profileId) || {}), reference: refPath, referenceKind: 'cadence_guide' };
+      scoreTakes.set(profileId, entry);
+      return {
+        ok: true,
+        take: 'reference',
+        before: Boolean(entry.before),
+        after: Boolean(entry.after),
+        reference: true,
+        referenceKind: 'cadence_guide',
+        durationSec: synth.durationSec,
+        phraseCount: synth.phraseCount,
+        costUsd: 0
+      };
+    }
+
+    if (action === 'compare_score_takes') {
+      const takes = scoreTakes.get(profileId) || {};
+      const takeA = ['reference', 'before', 'after'].includes(String(args.takeA || '')) ? String(args.takeA) : (takes.reference ? 'reference' : 'before');
+      const takeB = ['reference', 'before', 'after'].includes(String(args.takeB || '')) ? String(args.takeB) : (takes.after ? 'after' : 'before');
+      if (takeA === takeB || !takes[takeA] || !takes[takeB] || !fs.existsSync(takes[takeA]) || !fs.existsSync(takes[takeB])) {
+        return { ok: false, reason: 'score_takes_incomplete' };
+      }
+      const pcmA = readWavPcm16FromFile(takes[takeA]);
+      const pcmB = readWavPcm16FromFile(takes[takeB]);
+      if (!pcmA || !pcmB) return { ok: false, reason: 'score_take_unreadable' };
+      const anA = computeVadAndAcoustics({ pcm16Samples: pcmA.samples, sampleRateHz: pcmA.sampleRateHz });
+      const anB = computeVadAndAcoustics({ pcm16Samples: pcmB.samples, sampleRateHz: pcmB.sampleRateHz });
+      const markup = String(args.markup || '').slice(0, 8000);
+      const readA = markup.trim() ? evaluateScoreReading({ markup, analysis: anA }) : null;
+      const readB = markup.trim() ? evaluateScoreReading({ markup, analysis: anB }) : null;
+      const pick = (an, rd) => ({
+        durationSec: Number(((an.durationMs || 0) / 1000).toFixed(1)),
+        overallWpm: rd?.overallWpm ?? null,
+        contourMatchPct: rd?.contourMatchPct ?? null,
+        longPauseOkPct: rd?.longPauseOkPct ?? null,
+        avgPauseMs: an.objectiveMetrics?.avgPauseMs ?? null,
+        endingFadeCount: an.objectiveMetrics?.endingFadeCount ?? 0,
+        rhetoricalCount: an.objectiveMetrics?.rhetoricalCount ?? 0,
+        qualityGrade: an.objectiveMetrics?.qualityGrade || null
+      });
+      const aSummary = pick(anA, readA);
+      const bSummary = pick(anB, readB);
+      return {
+        ok: true,
+        takeA,
+        takeB,
+        a: aSummary,
+        b: bSummary,
+        deltas: {
+          wpmDelta: aSummary.overallWpm != null && bSummary.overallWpm != null ? bSummary.overallWpm - aSummary.overallWpm : null,
+          contourMatchDelta: aSummary.contourMatchPct != null && bSummary.contourMatchPct != null ? bSummary.contourMatchPct - aSummary.contourMatchPct : null,
+          endingFadeDelta: bSummary.endingFadeCount - aSummary.endingFadeCount,
+          avgPauseMsDelta: aSummary.avgPauseMs != null && bSummary.avgPauseMs != null ? Math.round(bSummary.avgPauseMs - aSummary.avgPauseMs) : null
+        },
+        costUsd: 0
+      };
     }
 
     if (action === 'resolve_score_take') {
-      const p = (scoreTakes.get(profileId) || {})[String(args.take || '')];
+      const take = String(args.take || '');
+      if (!['before', 'after', 'reference'].includes(take)) return { ok: false, reason: 'invalid_score_take' };
+      const p = (scoreTakes.get(profileId) || {})[take];
       return p && fs.existsSync(p) ? { ok: true, path: p } : { ok: false, reason: 'no_score_take' };
     }
 
@@ -1203,25 +1297,112 @@ export function createCoachApiHandler({
       };
     }
 
+    // FF-261: shared speaker-isolation helper for local file, post-meeting queue & Stream Deck audio paths.
+    async function prepareIsolatedAudioForPipeline({ audioFilePath, transcriptText, userSpeaker, speakerConfirmed, mode }) {
+      const rawSpeaker = typeof userSpeaker === 'string' ? userSpeaker.trim() : '';
+      const effectiveMode = mode || (audioFilePath ? 'audio_plus_transcript' : 'text_only');
+      if (!audioFilePath || effectiveMode === 'text_only' || effectiveMode === 'pdf_only') {
+        return { ok: true, audioFilePath: audioFilePath || null, userSpeaker: rawSpeaker || null, spanMappings: null, sourceDurationMs: null, sourceIntervals: [], cleanupDir: null };
+      }
+      const turns = extractSpeakerTurnSpans(transcriptText || '');
+      const speakers = new Set(turns.map(t => String(t.speaker || '').trim().toLowerCase()).filter(Boolean));
+      if (speakers.size <= 1) {
+        const single = speakers.size === 1 ? (turns.find(t => t.speaker)?.speaker || rawSpeaker || null) : (rawSpeaker || null);
+        return { ok: true, audioFilePath, userSpeaker: single, spanMappings: null, sourceDurationMs: null, sourceIntervals: [], cleanupDir: null };
+      }
+      if (speakerConfirmed !== true || !rawSpeaker || rawSpeaker.toLowerCase() === 'unknown') {
+        return { ok: false, status: 'blocked_speaker_isolation', reason: 'speaker_selection_required' };
+      }
+      if (!speakers.has(rawSpeaker.toLowerCase())) {
+        return { ok: false, status: 'blocked_speaker_isolation', reason: 'speaker_selection_invalid' };
+      }
+      if (!fs.existsSync(audioFilePath)) {
+        return { ok: false, status: 'blocked_speaker_isolation', reason: 'speaker_specific_audio_required' };
+      }
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ff-coach-iso-'));
+      try {
+        let wavPath = audioFilePath;
+        const ext = path.extname(audioFilePath).toLowerCase();
+        if (ext !== '.wav') {
+          if (typeof mediaConvertFn !== 'function') {
+            return { ok: false, status: 'blocked_speaker_isolation', reason: 'speaker_specific_audio_required' };
+          }
+          wavPath = path.join(tmpDir, 'converted.wav');
+          await mediaConvertFn({ inputPath: audioFilePath, outputWavPath: wavPath });
+        }
+        const pcm = readWavPcm16FromFile(wavPath);
+        const totalDurationMs = pcm?.samples?.length ? Math.round((pcm.samples.length * 1000) / pcm.sampleRateHz) : null;
+        const aligned = timeline(turns, rawSpeaker, totalDurationMs);
+        const sentences = aligned
+          .filter(t => t.speaker && Number.isFinite(t.startMs) && Number.isFinite(t.endMs) && t.endMs > t.startMs)
+          .map(t => ({ speaker: t.speaker, start_time: t.startMs / 1000, end_time: t.endMs / 1000 }));
+        if (!sentences.length || !sentences.some(s => s.speaker.toLowerCase() === rawSpeaker.toLowerCase())) {
+          fs.rmSync(tmpDir, { recursive: true, force: true });
+          return { ok: false, status: 'blocked_speaker_isolation', reason: 'speaker_specific_audio_required' };
+        }
+        const spkWavPath = path.join(tmpDir, 'speaker-isolated.wav');
+        const sliced = sliceWavBySpeakerIntervals({
+          wavPath,
+          outWavPath: spkWavPath,
+          sentences,
+          userSpeaker: rawSpeaker
+        });
+        return {
+          ok: true,
+          audioFilePath: sliced.outWavPath,
+          userSpeaker: rawSpeaker,
+          spanMappings: sliced.spanMappings || null,
+          sourceDurationMs: sliced.sourceDurationMs || totalDurationMs,
+          sourceIntervals: sentences.map(s => ({ startMs: Math.round(s.start_time * 1000), endMs: Math.round(s.end_time * 1000), speaker: s.speaker })),
+          cleanupDir: tmpDir
+        };
+      } catch (err) {
+        try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+        const msg = String(err?.message || '');
+        const reason = ['speaker_overlap_requires_manual_review', 'speaker_specific_audio_required', 'speaker_selection_invalid'].includes(msg)
+          ? msg
+          : 'speaker_specific_audio_required';
+        return { ok: false, status: 'blocked_speaker_isolation', reason };
+      }
+    }
+
     if (action === 'analyze_local_file') {
       if (!orchestrator) throw Error('orchestrator_not_attached');
-      const result = await orchestrator.runPipeline({
-        // Derived from the content, so a retry of the same recording is the same meeting: it does not
-        // add a second report or pay for the analysis again.
-        meetingId: args.meetingId || localContentMeetingId(args.filePath, args.transcriptText),
-        title: args.title || (args.filePath ? String(args.filePath).split(/[\\/]/).pop() : 'Lokalne nagranie'),
-        explicitProfile: profileId,
-        recordingConsent: Boolean(args.recordingConsent),
-        cloudAiAuthorized: Boolean(args.cloudAiAuthorized),
+      const requestedMode = args.mode || (args.filePath ? 'audio_plus_transcript' : 'text_only');
+      const iso = await prepareIsolatedAudioForPipeline({
         audioFilePath: args.filePath ? String(args.filePath) : null,
-        deepReview:args.deepReview===true,wordTimes:args.wordTimes,azureConsent:args.azureConsent===true,
         transcriptText: String(args.transcriptText || ''),
-        userSpeaker: String(args.userSpeaker || 'Iwo'),
-        language: args.language === 'en' ? 'en' : 'pl',
-        mode: args.mode || (args.filePath ? 'audio_plus_transcript' : 'text_only'),
-        executionMode: args.executionMode === 'sync' ? 'sync' : 'batch'
+        userSpeaker: args.userSpeaker ? String(args.userSpeaker) : '',
+        speakerConfirmed: args.speakerConfirmed === true,
+        mode: requestedMode
       });
-      return { ok: true, result };
+      if (!iso.ok) {
+        return { ok: false, status: iso.status, reason: iso.reason, result: { status: iso.status, reason: iso.reason } };
+      }
+      try {
+        const result = await orchestrator.runPipeline({
+          // Derived from the content, so a retry of the same recording is the same meeting: it does not
+          // add a second report or pay for the analysis again.
+          meetingId: args.meetingId || localContentMeetingId(args.filePath, args.transcriptText),
+          title: args.title || (args.filePath ? String(args.filePath).split(/[\\/]/).pop() : 'Lokalne nagranie'),
+          explicitProfile: profileId,
+          recordingConsent: Boolean(args.recordingConsent),
+          cloudAiAuthorized: Boolean(args.cloudAiAuthorized),
+          audioFilePath: iso.audioFilePath,
+          spanMappings: iso.spanMappings,
+          sourceDurationMs: iso.sourceDurationMs,
+          sourceIntervals: iso.sourceIntervals,
+          deepReview:args.deepReview===true,wordTimes:args.wordTimes,azureConsent:args.azureConsent===true,
+          transcriptText: String(args.transcriptText || ''),
+          userSpeaker: iso.userSpeaker || (args.userSpeaker ? String(args.userSpeaker) : null),
+          language: args.language === 'en' ? 'en' : 'pl',
+          mode: requestedMode,
+          executionMode: args.executionMode === 'sync' ? 'sync' : 'batch'
+        });
+        return { ok: true, result };
+      } finally {
+        if (iso.cleanupDir) { try { fs.rmSync(iso.cleanupDir, { recursive: true, force: true }); } catch {} }
+      }
     }
 
     if (action === 'list_fireflies_and_drive') {
@@ -1569,17 +1750,36 @@ export function createCoachApiHandler({
           return { ok: false, streamDeckAction: sdAction, reason: 'orchestrator_not_attached' };
         }
         if (args.transcriptText || args.audioFilePath) {
-          const runRes = await orchestrator.runPipeline({
-            meetingId: args.meetingId || `sd-${Date.now()}`,
-            title: args.title || 'Ostatnie spotkanie (Stream Deck)',
-            explicitProfile: profileId,
-            recordingConsent: Boolean(args.recordingConsent),
-            cloudAiAuthorized: Boolean(args.cloudAiAuthorized),
+          const requestedMode = args.mode || (args.audioFilePath ? 'audio_plus_transcript' : 'text_only');
+          const iso = await prepareIsolatedAudioForPipeline({
             audioFilePath: args.audioFilePath || null,
             transcriptText: args.transcriptText || '',
-            mode: args.mode || (args.audioFilePath ? 'audio_plus_transcript' : 'text_only')
+            userSpeaker: args.userSpeaker ? String(args.userSpeaker) : '',
+            speakerConfirmed: args.speakerConfirmed === true,
+            mode: requestedMode
           });
-          return { ok: runRes.status === 'completed', streamDeckAction: sdAction, routedView: 'meeting_review', result: runRes };
+          if (!iso.ok) {
+            return { ok: false, streamDeckAction: sdAction, reason: iso.reason, routedView: 'audio_library', result: { status: iso.status, reason: iso.reason } };
+          }
+          try {
+            const runRes = await orchestrator.runPipeline({
+              meetingId: args.meetingId || `sd-${Date.now()}`,
+              title: args.title || 'Ostatnie spotkanie (Stream Deck)',
+              explicitProfile: profileId,
+              recordingConsent: Boolean(args.recordingConsent),
+              cloudAiAuthorized: Boolean(args.cloudAiAuthorized),
+              audioFilePath: iso.audioFilePath,
+              spanMappings: iso.spanMappings,
+              sourceDurationMs: iso.sourceDurationMs,
+              sourceIntervals: iso.sourceIntervals,
+              transcriptText: args.transcriptText || '',
+              userSpeaker: iso.userSpeaker,
+              mode: requestedMode
+            });
+            return { ok: runRes.status === 'completed', streamDeckAction: sdAction, routedView: 'meeting_review', result: runRes };
+          } finally {
+            if (iso.cleanupDir) { try { fs.rmSync(iso.cleanupDir, { recursive: true, force: true }); } catch {} }
+          }
         }
         const ffKey = String(args.firefliesApiKey || firefliesApiKey || '').trim();
         const ffRes = ffKey
@@ -1995,22 +2195,41 @@ export function createCoachApiHandler({
       }
       const targetProfile = args.profileId ? normalizeProfileId(args.profileId) : item.profileId;
       const hasAudioFile = Boolean(item.wavPath && fs.existsSync(item.wavPath));
-      const result = await orchestrator.runPipeline({
-        meetingId: item.id,
-        title: item.title,
-        explicitProfile: targetProfile,
-        recordingConsent,
-        cloudAiAuthorized,
+      const requestedMode = hasAudioFile ? 'audio_plus_transcript' : 'text_only';
+      const iso = await prepareIsolatedAudioForPipeline({
         audioFilePath: hasAudioFile ? item.wavPath : null,
         transcriptText: item.transcriptText || '',
-        language: args.language === 'en' ? 'en' : 'pl',
-        mode: hasAudioFile ? 'audio_plus_transcript' : 'text_only',
-        executionMode: args.executionMode === 'batch' ? 'batch' : 'sync',
-        modelId: args.modelId || undefined
+        userSpeaker: args.userSpeaker ? String(args.userSpeaker) : '',
+        speakerConfirmed: args.speakerConfirmed === true,
+        mode: requestedMode
       });
-      const accepted = result?.status === 'completed' || result?.status === 'queued_batch';
-      if (accepted) writePostQueue(readPostQueue().filter(q => q.id !== candidateId));
-      return { ...result, ok: accepted, candidateId, analyzedProfileId: targetProfile };
+      if (!iso.ok) {
+        return { ok: false, status: iso.status, reason: iso.reason, candidateId, analyzedProfileId: targetProfile };
+      }
+      try {
+        const result = await orchestrator.runPipeline({
+          meetingId: item.id,
+          title: item.title,
+          explicitProfile: targetProfile,
+          recordingConsent,
+          cloudAiAuthorized,
+          audioFilePath: iso.audioFilePath,
+          spanMappings: iso.spanMappings,
+          sourceDurationMs: iso.sourceDurationMs,
+          sourceIntervals: iso.sourceIntervals,
+          transcriptText: item.transcriptText || '',
+          userSpeaker: iso.userSpeaker,
+          language: args.language === 'en' ? 'en' : 'pl',
+          mode: requestedMode,
+          executionMode: args.executionMode === 'batch' ? 'batch' : 'sync',
+          modelId: args.modelId || undefined
+        });
+        const accepted = result?.status === 'completed' || result?.status === 'queued_batch';
+        if (accepted) writePostQueue(readPostQueue().filter(q => q.id !== candidateId));
+        return { ...result, ok: accepted, candidateId, analyzedProfileId: targetProfile };
+      } finally {
+        if (iso.cleanupDir) { try { fs.rmSync(iso.cleanupDir, { recursive: true, force: true }); } catch {} }
+      }
     }
 
     throw Error(`unknown_coach_action:${action}`);

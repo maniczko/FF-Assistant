@@ -497,6 +497,115 @@ function matchSentenceEndings(segments, sentenceEndsMs, toleranceMs = COACH_VOIC
   return matched;
 }
 
+const NON_SENTENCE_ABBREV_RE = /^(?:np|tzn|itd|itp|ok|dr|mgr|prof|ul|godz|al|pl|os|tel|art|ust|pkt|nr|str|vs|mr|ms|mrs|sr|jr|st|m\.in|e\.g|i\.e|r|w)\.$/i;
+
+/**
+ * FF-260: extract verified declarative sentence end timestamps (in local audio ms)
+ * from speaker-isolated windows. Questions ("?") and abbreviations are strictly excluded,
+ * and multi-sentence turns without word-level timings never guess intermediate endings.
+ */
+export function extractDeclarativeSentenceEndsMs(windows = []) {
+  if (!Array.isArray(windows) || !windows.length) return [];
+  const ends = [];
+  for (const w of windows) {
+    if (!w || typeof w !== 'object') continue;
+    if (w.timingSource === 'astra') continue;
+    const lo = Number(w.localStartMs);
+    const hi = Number(w.localEndMs);
+    const validBounds = Number.isFinite(lo) && Number.isFinite(hi) && hi > lo;
+    const wordList = Array.isArray(w.alignedWords) && w.alignedWords.length
+      ? w.alignedWords
+      : (Array.isArray(w.words) && w.words.length ? w.words : null);
+    if (wordList) {
+      for (const word of wordList) {
+        const token = String(word?.text || '').trim();
+        const endMs = Number(word?.endMs);
+        if (!token || !Number.isFinite(endMs) || endMs <= 0) continue;
+        if (/\?["'”»)\]]*$/.test(token)) continue;
+        if (!/[.!…]["'”»)\]]*$/.test(token)) continue;
+        const cleanTok = token.replace(/["'”»)\]]+$/g, '');
+        if (NON_SENTENCE_ABBREV_RE.test(cleanTok)) continue;
+        if (/^\d+(?:\.\d+)+$/.test(cleanTok)) continue;
+        const clamped = validBounds ? Math.max(lo, Math.min(hi, Math.round(endMs))) : Math.round(endMs);
+        ends.push(clamped);
+      }
+      continue;
+    }
+    if (!validBounds) continue;
+    const text = String(w.text || '').trim();
+    if (!text || text.includes('?')) continue;
+    if (!/[.!…]["'”»)\]]*$/.test(text)) continue;
+    // Fail-closed: only single-sentence declarative turns have a verified turn-end timestamp without word timings.
+    const internalBreaks = text.match(/[.!?…]["'”»)\]]*\s+[A-ZĄĆĘŁŃÓŚŹŻ]/g);
+    if (internalBreaks && internalBreaks.length > 0) continue;
+    const lastWord = text.split(/\s+/).pop()?.replace(/["'”»)\]]+$/g, '') || '';
+    if (NON_SENTENCE_ABBREV_RE.test(lastWord)) continue;
+    ends.push(Math.round(hi));
+  }
+  return [...new Set(ends)].sort((a, b) => a - b);
+}
+
+/**
+ * FF-277: synthesize an offline ($0.00) 16 kHz PCM16 WAV prosody & pause guide
+ * directly from a reading score ("partytura") so A/B reference listening works
+ * offline even before human lector reference clips (K1-K2) are attached.
+ */
+export function synthesizeScoreGuideWav(markup, { sampleRateHz = 16000, baseF0Hz = 155 } = {}) {
+  const parsed = parseScore(markup);
+  const phrases = parsed.sentences.flatMap(s => s.phrases);
+  if (!phrases.length) throw Error('score_empty');
+  const chunks = [];
+  for (const ph of phrases) {
+    const wordCount = Math.max(1, ph.words.length);
+    const durSec = Math.max(0.65, Math.min(6.0, wordCount * 0.4));
+    const n = Math.round(durSec * sampleRateHz);
+    const tail = Math.min(n, Math.round(0.45 * sampleRateHz));
+    const buf = new Int16Array(n);
+    let phase = 0;
+    const hasStress = ph.words.some(w => w.stressed);
+    const contour = ph.contour || (ph.endPause === 'long' ? 'fall' : 'rise');
+    for (let i = 0; i < n; i += 1) {
+      const t = i / sampleRateHz;
+      const k = i < n - tail ? 0 : (i - (n - tail)) / Math.max(1, tail);
+      const vib = 1 + 0.025 * Math.sin(2 * Math.PI * 5.2 * t);
+      const stressBump = hasStress && i > n * 0.25 && i < n * 0.55 ? 1.09 : 1.0;
+      const endSlope = contour === 'rise' ? 0.28 : (contour === 'fall' ? -0.24 : 0);
+      const f0 = baseF0Hz * vib * stressBump * (1 + endSlope * k);
+      phase += (2 * Math.PI * f0) / sampleRateHz;
+      const fadeIn = Math.min(1, i / (0.03 * sampleRateHz));
+      const fadeOut = Math.min(1, (n - 1 - i) / (0.03 * sampleRateHz));
+      const sylEnv = 0.62 + 0.38 * Math.abs(Math.sin(2 * Math.PI * 3.8 * t));
+      const sample = 7600 * fadeIn * fadeOut * sylEnv * (Math.sin(phase) + 0.25 * Math.sin(2 * phase));
+      buf[i] = Math.max(-32767, Math.min(32767, Math.round(sample)));
+    }
+    const pauseSec = ph.endPause === 'long' ? 0.72 : 0.34;
+    chunks.push(buf, new Int16Array(Math.round(pauseSec * sampleRateHz)));
+  }
+  const totalSamples = chunks.reduce((acc, c) => acc + c.length, 0);
+  const wav = Buffer.alloc(44 + totalSamples * 2);
+  wav.write('RIFF', 0, 'ascii');
+  wav.writeUInt32LE(36 + totalSamples * 2, 4);
+  wav.write('WAVE', 8, 'ascii');
+  wav.write('fmt ', 12, 'ascii');
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(sampleRateHz, 24);
+  wav.writeUInt32LE(sampleRateHz * 2, 28);
+  wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34);
+  wav.write('data', 36, 'ascii');
+  wav.writeUInt32LE(totalSamples * 2, 40);
+  let offset = 44;
+  for (const chunk of chunks) {
+    for (let i = 0; i < chunk.length; i += 1) {
+      wav.writeInt16LE(chunk[i], offset);
+      offset += 2;
+    }
+  }
+  return { wavBuffer: wav, durationSec: Number((totalSamples / sampleRateHz).toFixed(2)), phraseCount: phrases.length };
+}
+
 export function analyzeJournalistProsody({
   mode = 'audio_plus_transcript',
   hasAudio = false,
@@ -505,7 +614,8 @@ export function analyzeJournalistProsody({
   aiProsody = null,
   genre = 'meeting',
   segments = null,
-  sentenceEndsMs = null
+  sentenceEndsMs = null,
+  windows = null
 } = {}) {
   const audio = Boolean(hasAudio && acousticMetrics && mode !== 'text_only' && mode !== 'pdf_only');
   const transcriptLower = String(transcriptText || '').toLowerCase();
@@ -529,8 +639,11 @@ export function analyzeJournalistProsody({
   if (audio) {
     const m = acousticMetrics;
     const phrases = Number(m.phraseCount || 0);
-    const verifiedEnds = Array.isArray(segments) && Array.isArray(sentenceEndsMs)
-      ? matchSentenceEndings(segments, sentenceEndsMs)
+    const effectiveSentenceEndsMs = Array.isArray(sentenceEndsMs) && sentenceEndsMs.length
+      ? sentenceEndsMs
+      : (Array.isArray(windows) && windows.length ? extractDeclarativeSentenceEndsMs(windows) : null);
+    const verifiedEnds = Array.isArray(segments) && Array.isArray(effectiveSentenceEndsMs) && effectiveSentenceEndsMs.length
+      ? matchSentenceEndings(segments, effectiveSentenceEndsMs)
       : (Array.isArray(segments)
           ? segments.filter(s => s?.isSentenceEnd === true && s?.ending?.contour).map((s, idx) => ({ segIndex: idx, contour: s.ending.contour, endMs: s.endMs }))
           : []);
