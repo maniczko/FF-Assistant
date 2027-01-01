@@ -1812,6 +1812,7 @@ function global:New-FfWpfNotification {
         [scriptblock]$OnCalendar,
         [scriptblock]$OnCoach,
         [scriptblock]$OnAutoAction,
+        [scriptblock]$OnQuickSaveNotion,
         [switch]$Deferred
     )
     if ($Deferred) {
@@ -2015,6 +2016,7 @@ function global:New-FfWpfNotification {
         <DockPanel LastChildFill="True">
           <Button x:Name="CopyBtn" Style="{StaticResource FfActionBtn}" Padding="9.5,5" Margin="0,0,6,0" Background="#6D4AD8" BorderBrush="#9B7BFF" Content="Kopiuj" AutomationProperties.Name="Kopiuj wynik"/>
           <Button x:Name="FullBtn" Style="{StaticResource FfActionBtn}" Padding="9.5,5" Margin="0,0,6,0" Content="Pelny widok"/>
+          <Button x:Name="QuickSaveNotionBtn" Style="{StaticResource FfActionBtn}" Padding="8.5,5" Margin="0,0,6,0" Content="+ Zapisz" ToolTip="Zapisz ustalenie do Notion (z podgl&#261;dem diff)" AutomationProperties.Name="Zapisz do Notion" Visibility="Collapsed"/>
           <Button x:Name="ViewModeBtn" DockPanel.Dock="Right" Style="{StaticResource FfPillBtn}" Content="Mini" ToolTip="Prze&#322;&#261;cz widok czytania" Padding="8,4"/>
           <Button AutomationProperties.Name="Rozmiar tekstu" x:Name="ZoomTextBtn" DockPanel.Dock="Right" Style="{StaticResource FfPillBtn}" Content="A+" ToolTip="Rozmiar tekstu: 100%, 115%, 130%" Padding="7,4" Margin="0,0,5,0"/>
           <TextBlock x:Name="SourceText" Foreground="#BBB4D3" FontSize="10.5" Margin="5,0,0,0" VerticalAlignment="Center" TextWrapping="Wrap" MaxHeight="32" Visibility="Collapsed"/>
@@ -2043,11 +2045,13 @@ function global:New-FfWpfNotification {
       <ScrollViewer MaxHeight="72" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
       <WrapPanel x:Name="CommandPills" Margin="0,2,0,4" Visibility="Collapsed"/>
       </ScrollViewer>
+      <WrapPanel x:Name="NotionQuickPills" Margin="0,0,0,4" Visibility="Collapsed"/>
       <!-- Inline custom prompt bar (keeps layout cohesive, activates only on explicit click) -->
       <Border x:Name="AdHocPanel" Grid.Row="5" Background="#1B182C" BorderBrush="#3F3666" BorderThickness="1" CornerRadius="10" Padding="8,5" Margin="0,2,0,8" Visibility="Collapsed" Cursor="IBeam">
         <Grid>
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="Auto"/>
             <ColumnDefinition Width="Auto"/>
             <ColumnDefinition Width="Auto"/>
             <ColumnDefinition Width="Auto"/>
@@ -2072,8 +2076,9 @@ function global:New-FfWpfNotification {
                      MaxLength="2000"/>
           </Grid>
           <Button Grid.Column="1" x:Name="AdHocFollowUpToggle" Style="{StaticResource FfPillBtn}" Content="Dopytaj" ToolTip="Kolejne pytanie dotyczy poprzedniej odpowiedzi" Padding="8,3.5" Margin="6,0,0,0" VerticalAlignment="Center" Focusable="False" IsTabStop="False" Visibility="Collapsed"/>
-          <Button Grid.Column="2" x:Name="AdHocNotionToggle" Style="{StaticResource FfPillBtn}" Content="+ Notion" Padding="8,3.5" Margin="6,0,0,0" VerticalAlignment="Center" Focusable="False" IsTabStop="False"/>
-          <Button Grid.Column="3" x:Name="AdHocSendBtn" Style="{StaticResource FfActionBtn}" Background="#5B3DB8" BorderBrush="#8B6EFF" Padding="10,4" Margin="6,0,0,0" Content="Zapytaj" VerticalAlignment="Center"/>
+          <Button Grid.Column="2" x:Name="AdHocNotionToggle" Style="{StaticResource FfPillBtn}" Content="+ Notion" ToolTip="Dodaj kontekst z notatek klienta w Notion do spotkania" Padding="8,3.5" Margin="6,0,0,0" VerticalAlignment="Center" Focusable="False" IsTabStop="False"/>
+          <Button Grid.Column="3" x:Name="AdHocNotionOnlyToggle" Style="{StaticResource FfPillBtn}" Content="Tylko Notion" ToolTip="Zapytaj wy&#322;&#261;cznie baz&#281; Notion (bez Fireflies)" Padding="8,3.5" Margin="6,0,0,0" VerticalAlignment="Center" Focusable="False" IsTabStop="False"/>
+          <Button Grid.Column="4" x:Name="AdHocSendBtn" Style="{StaticResource FfActionBtn}" Background="#5B3DB8" BorderBrush="#8B6EFF" Padding="10,4" Margin="6,0,0,0" Content="Zapytaj" VerticalAlignment="Center"/>
         </Grid>
       </Border>
       </StackPanel>
@@ -2162,8 +2167,10 @@ function global:New-FfWpfNotification {
     $notionSourcesLabel = $win.FindName('NotionSourcesLabel')
     $notionSourcesPanel = $win.FindName('NotionSourcesPanel')
     $commandPills = $win.FindName('CommandPills')
+    $notionQuickPills = $win.FindName('NotionQuickPills')
     $copyBtn = $win.FindName('CopyBtn')
     $fullBtn = $win.FindName('FullBtn')
+    $quickSaveNotionBtn = $win.FindName('QuickSaveNotionBtn')
     $sourceText = $win.FindName('SourceText')
     $freshBtn = $win.FindName('FreshBtn')
     $previewBtn = $win.FindName('PreviewCaptureBtn')
@@ -2195,6 +2202,7 @@ function global:New-FfWpfNotification {
     $adHocInputBox = $win.FindName('AdHocInputBox')
     $adHocFollowUpToggle = $win.FindName('AdHocFollowUpToggle')
     $adHocNotionToggle = $win.FindName('AdHocNotionToggle')
+    $adHocNotionOnlyToggle = $win.FindName('AdHocNotionOnlyToggle')
     $adHocSendBtn = $win.FindName('AdHocSendBtn')
     $boundaryDecisionBar = $win.FindName('BoundaryDecisionBar')
     $boundaryDecisionLabel = $win.FindName('BoundaryDecisionLabel')
@@ -2306,6 +2314,7 @@ function global:New-FfWpfNotification {
         PendingBoundaryId = ''
         EditingAdHoc = $false
         UseNotionForAdHoc = $false
+        NotionOnlyForAdHoc = $false
         FollowUpForAdHoc = $false
         FollowUpAvailable = $false
         AdHocShortcutLabel = 'Ctrl+Alt+Q'
@@ -2325,6 +2334,7 @@ function global:New-FfWpfNotification {
             HistNextBtn = $histNextBtn
             CopyBtn = $copyBtn
             FullBtn = $fullBtn
+            QuickSaveNotionBtn = $quickSaveNotionBtn
             PinBtn = $pinBtn
             CloseBtn = $closeBtn
             SourceText = $sourceText
@@ -2336,7 +2346,9 @@ function global:New-FfWpfNotification {
             AdHocPlaceholder = $adHocPlaceholder
             AdHocFollowUpToggle = $adHocFollowUpToggle
             AdHocNotionToggle = $adHocNotionToggle
+            AdHocNotionOnlyToggle = $adHocNotionOnlyToggle
             AdHocSendBtn = $adHocSendBtn
+            NotionQuickPills = $notionQuickPills
             NotionAmbiguousBar = $notionAmbiguousBar
             NotionCandidatesPanel = $notionCandidatesPanel
             CommandPills = $commandPills
@@ -2578,6 +2590,10 @@ function global:New-FfWpfNotification {
         $scA = [string]$ctx.AdHocShortcutLabel
         $adHocPlaceholder.Text = if ($ctx.FollowUpForAdHoc) {
             'Dopytaj o bie' + [char]0x017C + [char]0x0105 + 'c' + [char]0x0105 + ' odpowied' + [char]0x017A + ' ' + [char]0x2014 + ' Enter wysy' + [char]0x0142 + 'a' + [char]0x2026
+        } elseif ($ctx.NotionOnlyForAdHoc) {
+            'Zapytaj tylko Notion (bez Fireflies)' + [char]0x2026
+        } elseif ($ctx.UseNotionForAdHoc) {
+            'Zapytaj spotkanie + Notion' + [char]0x2026
         } elseif ($scA) {
             'Zapytaj' + [char]0x2026 + ' (' + $scA + ')'
         } else {
@@ -2587,9 +2603,45 @@ function global:New-FfWpfNotification {
 
     $syncAdHocNotionUi = {
         & $setPillActiveVisual $adHocNotionToggle ([bool]$ctx.UseNotionForAdHoc)
+        & $setPillActiveVisual $adHocNotionOnlyToggle ([bool]$ctx.NotionOnlyForAdHoc)
         & $setPillActiveVisual $adHocFollowUpToggle ([bool]$ctx.FollowUpForAdHoc)
+        if ($null -ne $notionQuickPills) {
+            $showQuick = ([bool]$ctx.UseNotionForAdHoc -or [bool]$ctx.NotionOnlyForAdHoc)
+            $notionQuickPills.Visibility = if ($showQuick) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
+        }
         & $syncAdHocPlaceholder
     }.GetNewClosure()
+    if ($null -ne $notionQuickPills) {
+        $quickPillSpecs = @(
+            @{ Label = 'Ostatnie spotkanie'; Query = ('Co ustalono na ostatnim spotkaniu z klientem?') },
+            @{ Label = 'Otwarte zadania'; Query = ('Jakie s' + [char]0x0105 + ' otwarte zadania i ustalenia dla klienta?') },
+            @{ Label = 'Ceny i terminy'; Query = ('Jakie ceny, stawki i terminy zosta' + [char]0x0142 + 'y ustalone z klientem?') },
+            @{ Label = 'Ryzyka i blokery'; Query = ('Jakie ryzyka i blokery pojawi' + [char]0x0142 + 'y si' + [char]0x0119 + ' w notatkach klienta?') }
+        )
+        foreach ($qSpec in $quickPillSpecs) {
+            $qb = New-Object System.Windows.Controls.Button
+            $qb.Style = $pillStyle
+            $qb.Content = [string]$qSpec.Label
+            $qb.ToolTip = [string]$qSpec.Query
+            $qb.Tag = [string]$qSpec.Query
+            $qb.Focusable = $false
+            $qb.IsTabStop = $false
+            $qb.Margin = New-Object System.Windows.Thickness(0, 0, 5, 4)
+            $qb.Padding = New-Object System.Windows.Thickness(8, 3, 8, 3)
+            $qb.Add_Click({
+                param($sender, $e)
+                $null = $e
+                if ($ctx.IsBusy) { return }
+                $qText = [string]$sender.Tag
+                if (-not $qText) { return }
+                $ctx.LastSubmittedAdHoc = $qText
+                & $endAdHocFocus
+                & $restorePreviousForeground
+                if ($OnSubmitAdHoc) { & $OnSubmitAdHoc $qText $true $false ([bool]$ctx.NotionOnlyForAdHoc) }
+            }.GetNewClosure())
+            [void]$notionQuickPills.Children.Add($qb)
+        }
+    }
     & $syncAdHocNotionUi
 
     $setCardSource = {
@@ -2686,14 +2738,14 @@ function global:New-FfWpfNotification {
         $adHocInputBox.Text = ''
         & $endAdHocFocus
         & $restorePreviousForeground
-        if ($OnSubmitAdHoc) { & $OnSubmitAdHoc $cleaned ([bool]$ctx.UseNotionForAdHoc) ([bool]$ctx.FollowUpForAdHoc) }
+        if ($OnSubmitAdHoc) { & $OnSubmitAdHoc $cleaned ([bool]$ctx.UseNotionForAdHoc) ([bool]$ctx.FollowUpForAdHoc) ([bool]$ctx.NotionOnlyForAdHoc) }
     }.GetNewClosure()
 
     $adHocPanel.Add_PreviewMouseLeftButtonDown({
         param($sender, $e)
         $null = $sender
         $null = $e
-        if ($adHocSendBtn.IsMouseOver -or ($null -ne $adHocNotionToggle -and $adHocNotionToggle.IsMouseOver) -or ($null -ne $adHocFollowUpToggle -and $adHocFollowUpToggle.IsMouseOver)) { return }
+        if ($adHocSendBtn.IsMouseOver -or ($null -ne $adHocNotionToggle -and $adHocNotionToggle.IsMouseOver) -or ($null -ne $adHocNotionOnlyToggle -and $adHocNotionOnlyToggle.IsMouseOver) -or ($null -ne $adHocFollowUpToggle -and $adHocFollowUpToggle.IsMouseOver)) { return }
         if (-not $adHocInputBox.IsKeyboardFocusWithin) {
             & $activateAdHocFocus
         }
@@ -2703,6 +2755,7 @@ function global:New-FfWpfNotification {
         $adHocFollowUpToggle.Add_Click({
             if (-not $ctx.FollowUpAvailable) { return }
             $ctx.FollowUpForAdHoc = -not [bool]$ctx.FollowUpForAdHoc
+            if ($ctx.FollowUpForAdHoc) { $ctx.NotionOnlyForAdHoc = $false }
             & $syncAdHocNotionUi
         }.GetNewClosure())
     }
@@ -2710,6 +2763,18 @@ function global:New-FfWpfNotification {
     if ($null -ne $adHocNotionToggle) {
         $adHocNotionToggle.Add_Click({
             $ctx.UseNotionForAdHoc = -not [bool]$ctx.UseNotionForAdHoc
+            if (-not $ctx.UseNotionForAdHoc) { $ctx.NotionOnlyForAdHoc = $false }
+            & $syncAdHocNotionUi
+        }.GetNewClosure())
+    }
+
+    if ($null -ne $adHocNotionOnlyToggle) {
+        $adHocNotionOnlyToggle.Add_Click({
+            $ctx.NotionOnlyForAdHoc = -not [bool]$ctx.NotionOnlyForAdHoc
+            if ($ctx.NotionOnlyForAdHoc) {
+                $ctx.UseNotionForAdHoc = $true
+                $ctx.FollowUpForAdHoc = $false
+            }
             & $syncAdHocNotionUi
         }.GetNewClosure())
     }
@@ -2761,6 +2826,14 @@ function global:New-FfWpfNotification {
     $fullBtn.Add_Click({
         if ($OnFullResult) { & $OnFullResult }
     }.GetNewClosure())
+
+    if ($null -ne $quickSaveNotionBtn) {
+        $quickSaveNotionBtn.Add_Click({
+            if ($OnQuickSaveNotion -and -not $ctx.IsBusy) {
+                & $OnQuickSaveNotion ([string]$titleText.Text) ([string]$ctx.PlainText)
+            }
+        }.GetNewClosure())
+    }
 
     $autoControls = $win.FindName('AutoControls')
     $autoPauseBtn = $win.FindName('AutoPauseBtn')
@@ -3061,6 +3134,10 @@ function global:New-FfWpfNotification {
             & $setBoundaryPromptImpl ''
             $adHocSendBtn.ToolTip = if ($ctx.FollowUpForAdHoc) {
                 'Dopytaj o bie' + [char]0x017C + [char]0x0105 + 'c' + [char]0x0105 + ' odpowied' + [char]0x017A + ' z karty'
+            } elseif ($ctx.NotionOnlyForAdHoc) {
+                'Zapytaj wy' + [char]0x0142 + [char]0x0105 + 'cznie baz' + [char]0x0119 + ' Notion (bez Fireflies)'
+            } elseif ($ctx.UseNotionForAdHoc) {
+                'Zapytaj na podstawie spotkania oraz notatek Notion'
             } elseif ($AllowSwitch) {
                 'Zadaj pytanie na aktualnie pobranym fragmencie'
             } else {
@@ -3068,10 +3145,17 @@ function global:New-FfWpfNotification {
             }
             $copyBtn.IsEnabled = $CanCopy -and !$Busy -and ![string]::IsNullOrWhiteSpace($Body)
             $fullBtn.IsEnabled = ($CanCopy -or $CanFull)
+            if ($null -ne $quickSaveNotionBtn) {
+                $quickSaveNotionBtn.Visibility = if ($null -ne $OnQuickSaveNotion) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
+                $quickSaveNotionBtn.IsEnabled = $CanCopy -and !$Busy -and ![string]::IsNullOrWhiteSpace($Body)
+            }
             if (-not [string]::IsNullOrWhiteSpace($ErrorActionId) -and -not [string]::IsNullOrWhiteSpace($ErrorActionLabel)) {
                 $errorActionBtn.Content = $ErrorActionLabel
                 $errorActionBtn.Visibility = [System.Windows.Visibility]::Visible
                 $errorActionBtn.IsEnabled = -not $Busy
+                if ([string]::IsNullOrEmpty($adHocInputBox.Text) -and -not [string]::IsNullOrEmpty($ctx.LastSubmittedAdHoc)) {
+                    $adHocInputBox.Text = $ctx.LastSubmittedAdHoc
+                }
             } else {
                 $errorActionBtn.Content = ''
                 $errorActionBtn.Visibility = [System.Windows.Visibility]::Collapsed
@@ -3081,8 +3165,17 @@ function global:New-FfWpfNotification {
             $notionSourcesPanel.Children.Clear()
             $nsArr = @($NotionSources | Where-Object { $null -ne $_ })
             $ncArr = @($NotionConflicts | Where-Object { $null -ne $_ })
-            if ($nsArr.Count -gt 0 -or $ncArr.Count -gt 0) {
+            $partialIndexFlag = ($Source -match 'niepe')
+            if ($nsArr.Count -gt 0 -or $ncArr.Count -gt 0 -or $partialIndexFlag) {
                 $nOpenCb = $OnOpenNotionUrl
+                $kindMap = @{
+                    'decision' = 'Decyzja'
+                    'task' = 'Zadanie'
+                    'comment' = 'Komentarz'
+                    'property_metadata' = ('W' + [char]0x0142 + 'a' + [char]0x015B + 'ciwo' + [char]0x015B + [char]0x0107)
+                    'unconfirmed' = 'Niepotwierdzone'
+                    'note' = 'Notatka'
+                }
                 $srcIdx = 1
                 foreach ($ns in $nsArr) {
                     if ($srcIdx -gt 3) { break }
@@ -3092,7 +3185,21 @@ function global:New-FfWpfNotification {
                     if ($stitle.Length -gt 24) { $stitle = $stitle.Substring(0, 23) + [char]0x2026 }
                     Set-FfWpfNotionRefChipContent -Button $sb -TagText ('N' + $srcIdx) -TitleText $stitle -FontSize 10.5
                     $sb.Tag = [string]$ns.url
-                    $sb.ToolTip = ([string]$ns.title + ' (' + [string]$ns.meetingDate + ', ' + [string]$ns.evidenceKind + ')')
+                    $rawDate = if ($null -ne $ns.PSObject.Properties['meetingDate'] -and -not [string]::IsNullOrWhiteSpace([string]$ns.meetingDate)) { ([string]$ns.meetingDate).Trim() } else { 'brak daty' }
+                    $rawKind = if ($null -ne $ns.PSObject.Properties['evidenceKind']) { ([string]$ns.evidenceKind).Trim().ToLowerInvariant() } else { '' }
+                    $kindLabel = if ($kindMap.ContainsKey($rawKind)) { $kindMap[$rawKind] } else { 'Notatka' }
+                    $snipText = ''
+                    if ($null -ne $ns.PSObject.Properties['snippet'] -and -not [string]::IsNullOrWhiteSpace([string]$ns.snippet)) {
+                        $snipText = ([string]$ns.snippet).Trim()
+                    } elseif ($null -ne $ns.PSObject.Properties['excerpt'] -and -not [string]::IsNullOrWhiteSpace([string]$ns.excerpt)) {
+                        $snipText = ([string]$ns.excerpt).Trim()
+                    }
+                    $tipText = ([string]$ns.title + ' (' + $rawDate + ', ' + $kindLabel + ')')
+                    if ($snipText) {
+                        if ($snipText.Length -gt 140) { $snipText = $snipText.Substring(0, 139) + [char]0x2026 }
+                        $tipText = $tipText + [Environment]::NewLine + $snipText
+                    }
+                    $sb.ToolTip = $tipText
                     $sb.Add_Click({
                         param($sender, $e)
                         if ($nOpenCb -and $sender.Tag) { & $nOpenCb ([string]$sender.Tag) }
@@ -3114,6 +3221,22 @@ function global:New-FfWpfNotification {
                     $wt.FontSize = 10.5
                     $warnBd.Child = $wt
                     [void]$notionSourcesPanel.Children.Add($warnBd)
+                }
+                if ($partialIndexFlag) {
+                    $partBd = New-Object System.Windows.Controls.Border
+                    $partBd.Background = New-FfWpfBrush '#2E233A'
+                    $partBd.BorderBrush = New-FfWpfBrush '#A78BFA'
+                    $partBd.BorderThickness = New-Object System.Windows.Thickness(1)
+                    $partBd.CornerRadius = New-Object System.Windows.CornerRadius(5)
+                    $partBd.Padding = New-Object System.Windows.Thickness(7, 2, 7, 2)
+                    $partBd.Margin = New-Object System.Windows.Thickness(0, 0, 6, 4)
+                    $pt = New-Object System.Windows.Controls.TextBlock
+                    $pt.Text = ('Indeks niepe' + [char]0x0142 + 'ny')
+                    $pt.Foreground = New-FfWpfBrush '#DDD6FE'
+                    $pt.FontSize = 10.5
+                    $partBd.Child = $pt
+                    $partBd.ToolTip = ('Odpowied' + [char]0x017A + ' na podstawie niepe' + [char]0x0142 + 'nego indeksu Notion ' + [char]0x2014 + ' od' + [char]0x015B + 'wie' + [char]0x017C + ' w zak' + [char]0x0142 + 'adce Wiedza.')
+                    [void]$notionSourcesPanel.Children.Add($partBd)
                 }
                 $notionSourcesPanel.Visibility = [System.Windows.Visibility]::Visible
                 if ($null -ne $notionSourcesBar) { $notionSourcesBar.Visibility = [System.Windows.Visibility]::Visible }
@@ -3168,6 +3291,7 @@ function global:New-FfWpfNotification {
             $adHocInputBox.IsEnabled = $false
             $adHocSendBtn.IsEnabled = $false
             if ($null -ne $adHocNotionToggle) { $adHocNotionToggle.IsEnabled = $false }
+            if ($null -ne $adHocNotionOnlyToggle) { $adHocNotionOnlyToggle.IsEnabled = $false }
             $ctx.FollowUpAvailable = $false
             if ($null -ne $adHocFollowUpToggle) { $adHocFollowUpToggle.IsEnabled = $false }
             $adHocPanel.Opacity = 0.68
@@ -3179,6 +3303,7 @@ function global:New-FfWpfNotification {
             & $setCardSource $Source
             if ($copyBtn.IsEnabled) { $copyBtn.IsEnabled = $false }
             if ($fullBtn.IsEnabled) { $fullBtn.IsEnabled = $false }
+            if ($null -ne $quickSaveNotionBtn -and $quickSaveNotionBtn.IsEnabled) { $quickSaveNotionBtn.IsEnabled = $false }
             if ($copiedBadge.Visibility -ne [System.Windows.Visibility]::Collapsed) {
                 $copiedBadge.Visibility = [System.Windows.Visibility]::Collapsed
             }

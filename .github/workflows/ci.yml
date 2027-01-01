@@ -65,6 +65,9 @@ jobs:
       - name: Desktop P0 WinForms + WPF GUI, PrivacyGate & Emotion contracts
         shell: powershell
         run: .\ci\test-desktop-p0-gui.ps1
+      - name: Notion WPF widget modes, quick pills, enriched sources & quick-save preview
+        shell: powershell
+        run: powershell -STA -NoProfile -ExecutionPolicy Bypass -File .\ci\test-notion-widget-ui.ps1
       - name: Release-gate click smoke across all Desktop UI & Coach Web UI buttons
         shell: powershell
         run: |

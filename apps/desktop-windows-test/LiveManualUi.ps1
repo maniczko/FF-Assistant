@@ -1000,8 +1000,13 @@ public static class FfStdoutWakeup {
         param([string]$aid)
         if ($null -ne $state.InvokeFixFn -and $aid) { & $state.InvokeFixFn $aid }
     }.GetNewClosure()) -OnSubmitAdHoc ({
-        param([string]$promptText, [bool]$useNotion = $false, [bool]$followUp = $false)
-        if ($null -ne $state.SubmitCardAdHocFn) { & $state.SubmitCardAdHocFn $promptText $useNotion $followUp }
+        param([string]$promptText, [bool]$useNotion = $false, [bool]$followUp = $false, [bool]$notionOnly = $false)
+        if ($null -ne $state.SubmitCardAdHocFn) { & $state.SubmitCardAdHocFn $promptText $useNotion $followUp $notionOnly }
+    }.GetNewClosure()) -OnQuickSaveNotion ({
+        param([string]$cardTitle = '', [string]$cardBody = '')
+        $saveTitle = if ($state.LastCommandTitle) { [string]$state.LastCommandTitle } elseif ($cardTitle) { $cardTitle } else { 'Ustalenie ze spotkania' }
+        $saveMd = if ($state.LastMarkdown) { [string]$state.LastMarkdown } elseif ($state.LastAnswer) { [string]$state.LastAnswer } else { [string]$cardBody }
+        if ($saveMd) { & $openNotionWritePreview $saveTitle $saveMd ([string]$state.NotionClient) }
     }.GetNewClosure()) -OnHistoryStep ({
         param([int]$delta)
         if ($null -ne $state.OnHistoryBridge) { & $state.OnHistoryBridge $delta }
@@ -3255,13 +3260,15 @@ public static class FfStdoutWakeup {
         }
     }.GetNewClosure()
     $state.SubmitCardAdHocFn = {
-        param([string]$RawPrompt, [bool]$UseNotion = $false, [bool]$FollowUp = $false)
+        param([string]$RawPrompt, [bool]$UseNotion = $false, [bool]$FollowUp = $false, [bool]$NotionOnly = $false)
         $cleanPrompt = & $normalizeAdHocInstruction $RawPrompt
         if (-not $cleanPrompt) {
             $Status.Text = 'Wpisz niepustą treść własnego pytania.'
             return
         }
-        if ($FollowUp) {
+        if ($NotionOnly) {
+            & $ask -ExplicitCommandId 'adhoc' -AdHocInstruction $cleanPrompt -NotionOnly
+        } elseif ($FollowUp) {
             & $ask -AdHocInstruction $cleanPrompt -FollowUp -UseNotion:([bool]$UseNotion)
         } elseif ($isDesktop -and $state.HasCapturedContext) {
             & $ask -AdHocInstruction $cleanPrompt -Rerun -UseNotion:([bool]$UseNotion)
