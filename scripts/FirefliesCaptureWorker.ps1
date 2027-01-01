@@ -616,6 +616,16 @@ function Invoke-FfOpenLive {
         if (-not $ids.Count) {
             $frame.code = 'fireflies_not_running'
         } else {
+            try {
+                Initialize-FfCollapseWin32
+                $preFg = [FfUiaCollapseWin32]::GetForegroundWindow()
+                if ($preFg -ne [IntPtr]::Zero -and (Get-FfFocusPid $preFg) -notin $ids -and [FfUiaCollapseWin32]::IsWindow($preFg)) {
+                    $script:FfPreOpenForeground = $preFg
+                    $script:FfPreOpenAt = [DateTime]::UtcNow
+                } else {
+                    $script:FfPreOpenForeground = [IntPtr]::Zero
+                }
+            } catch { $script:FfPreOpenForeground = [IntPtr]::Zero }
             $useBg = ([string]$env:FF_CAPTURE_MINIMIZE_LEGACY -ne '1')
             $res = Invoke-FfOpenLiveSurface -ProcessIds $ids -TimeoutMs 4500 -Background:$useBg
             $script:FfAutoOpened = [bool]$res.ok
@@ -647,6 +657,26 @@ function Invoke-FfMinimizeLive {
                     $script:FfBoundPill=$pill
                 }
             } catch {$script:FfBoundPill=$null}
+        }
+        if ($script:FfPreOpenForeground -and $script:FfPreOpenForeground -ne [IntPtr]::Zero) {
+            $restoreFg = $script:FfPreOpenForeground
+            $restoreAt = $script:FfPreOpenAt
+            $script:FfPreOpenForeground = [IntPtr]::Zero
+            try {
+                if ($restoreAt -and (([DateTime]::UtcNow - $restoreAt).TotalSeconds -le 15) -and [FfUiaCollapseWin32]::IsWindow($restoreFg)) {
+                    Initialize-FfCollapseWin32
+                    $curFg = [FfUiaCollapseWin32]::GetForegroundWindow()
+                    $ffIds = @(Get-FfProcessIds)
+                    $curPid = Get-FfFocusPid $curFg
+                    if ($curFg -ne $restoreFg -and ($curFg -eq [IntPtr]::Zero -or $curPid -in $ffIds -or $curPid -eq 0)) {
+                        for ($fgTry = 0; $fgTry -lt 5; $fgTry++) {
+                            [void][FfUiaCollapseWin32]::RestoreFg($restoreFg)
+                            if ([FfUiaCollapseWin32]::GetForegroundWindow() -eq $restoreFg) { break }
+                            Start-Sleep -Milliseconds 20
+                        }
+                    }
+                }
+            } catch {}
         }
         $frame.ok = [bool]$res.ok
         $frame.code = $(if ($res.code) { [string]$res.code } else { $null })
