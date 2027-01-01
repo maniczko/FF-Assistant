@@ -481,7 +481,7 @@ function global:Get-DefaultFirefliesActionShortcuts {
     }
 }
 function global:Get-FirefliesAllowedMouseActions {
-    @('none', 'default_hint', 'adhoc_focus', 'notion_only_focus', 'refresh_capture', 'copy_answer', 'toggle_pin', 'open_full', 'clipboard_assist', 'stop_audio', 'pause_live', 'mute_audio')
+    @('none', 'default_hint', 'adhoc_focus', 'refresh_capture', 'copy_answer', 'toggle_pin', 'open_full', 'clipboard_assist', 'stop_audio', 'pause_live', 'mute_audio', 'notion_only_focus')
 }
 function global:Get-FirefliesActionShortcutsPath {
     param([string]$CommandsPath = '')
