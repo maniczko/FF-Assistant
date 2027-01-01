@@ -15,11 +15,11 @@
 }
 
 :root[data-theme=light] {
-  --surface-0: #f4f4f8;
+  --surface-0: #f7f8fb;
   --surface-1: #ffffff;
   --surface-2: #f8f7fc;
   --surface-inset: #efeff6;
-  --line-soft: #dedee8;
+  --line-soft: #e2e3ed;
   --line-strong: #c8c4dc;
   --ok: #15803d;
   --ok-bg: rgba(21, 128, 61, 0.1);

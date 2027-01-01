@@ -97,14 +97,14 @@ function global:New-FfWpfAudioSettingsCard {
     $stack = New-Object Windows.Controls.StackPanel
     $title = New-Object Windows.Controls.TextBlock
     $title.Text = ('Audio i podpowiedzi g' + [char]0x0142 + 'osowe (s' + [char]0x0142 + 'uchawki L3)')
-    $title.Foreground = & $makeBrush '#14141C'
+    $title.Foreground = & $makeBrush '#1D2032'
     $title.FontSize = 15
     $title.FontWeight = [Windows.FontWeights]::SemiBold
     $title.Margin = [Windows.Thickness]::new(0, 0, 0, 4)
 
     $sub = New-Object Windows.Controls.TextBlock
     $sub.Text = ('Domy' + [char]0x015B + 'lnie tryb automatyczny jest WY' + [char]0x0141 + [char]0x0104 + 'CZONY. Aplikacja nigdy nie otwiera mikrofonu ani nie prze' + [char]0x0142 + [char]0x0105 + 'cza si' + [char]0x0119 + ' samoczynnie na g' + [char]0x0142 + 'o' + [char]0x015B + 'niki.')
-    $sub.Foreground = & $makeBrush '#55556A'
+    $sub.Foreground = & $makeBrush '#545970'
     $sub.FontSize = 12
     $sub.TextWrapping = [Windows.TextWrapping]::Wrap
     $sub.Margin = [Windows.Thickness]::new(0, 0, 0, 10)
@@ -155,7 +155,7 @@ function global:New-FfWpfAudioSettingsCard {
     $volLabel = New-Object Windows.Controls.TextBlock
     $volLabel.Name = 'AudioVolumeLabel'
     $volLabel.Text = ('G' + [char]0x0142 + 'o' + [char]0x015B + 'no' + [char]0x015B + [char]0x0107 + ' podpowiedzi: 80%')
-    $volLabel.Foreground = & $makeBrush '#14141C'
+    $volLabel.Foreground = & $makeBrush '#1D2032'
     $volLabel.FontSize = 12.5
     $volLabel.Width = 195
     $volLabel.VerticalAlignment = [Windows.VerticalAlignment]::Center
@@ -176,7 +176,7 @@ function global:New-FfWpfAudioSettingsCard {
     $chkDuck = New-Object Windows.Controls.CheckBox
     $chkDuck.Name = 'AudioDuckCheckbox'
     $chkDuck.Content = ('Delikatne ' + [char]0x015B + 'ciszanie innych aplikacji podczas ods' + [char]0x0142 + 'uchu (opcjonalne, bez wyciszania Teams)')
-    $chkDuck.Foreground = & $makeBrush '#14141C'
+    $chkDuck.Foreground = & $makeBrush '#1D2032'
     $chkDuck.FontSize = 12
     $chkDuck.Margin = [Windows.Thickness]::new(0, 0, 0, 10)
 
@@ -197,7 +197,7 @@ function global:New-FfWpfAudioSettingsCard {
 
     $statusTb = New-Object Windows.Controls.TextBlock
     $statusTb.Name = 'AudioActionFeedback'
-    $statusTb.Foreground = & $makeBrush '#55556A'
+    $statusTb.Foreground = & $makeBrush '#545970'
     $statusTb.FontSize = 12
     $statusTb.VerticalAlignment = [Windows.VerticalAlignment]::Center
 
@@ -245,7 +245,7 @@ function global:New-FfWpfAudioSettingsCard {
             } else {
                 $routeBadge.Background = & $makeBrush '#F4F4FA'
                 $routeBadge.BorderBrush = & $makeBrush '#DCDCE6'
-                $routeText.Foreground = & $makeBrush '#3C3C4C'
+                $routeText.Foreground = & $makeBrush '#32344C'
                 $routeText.Text = ('Wybierz s' + [char]0x0142 + 'uchawki z listy, aby w' + [char]0x0142 + [char]0x0105 + 'czy' + [char]0x0107 + ' ods' + [char]0x0142 + 'uch L3.')
                 $state.LastErrorCode = 'output_not_selected'
             }

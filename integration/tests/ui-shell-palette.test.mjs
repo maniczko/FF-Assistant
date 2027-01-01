@@ -7,10 +7,10 @@ import {resolve} from 'node:path';
 // Productivity) and the dialogs follow the light main window; only the hint card stays a dark
 // overlay. These colours are the shell palette (WpfNotification.ps1 main surface).
 const shellPalette = new Set([
-  '#F7F7FA', '#FFFFFF', '#F4F1FF', '#EFE9FF', '#EFEFF4', // surfaces, tint, pressed
-  '#E4E4EC', '#D2D2DD', '#CFC3F7', '#B4B1CA',            // lines, accent line, scroll thumb
-  '#6A3DE8', '#5830C7', '#47289E',                       // accent, accent text, focus
-  '#14141C', '#3C3C4C', '#55556A', '#6B6B80',            // text
+  '#F7F8FB', '#FFFFFF', '#EFEBFC', '#EFE9FF', '#EFEFF4', // surfaces, tint, pressed
+  '#E2E3ED', '#DCDDE9', '#CFC3F7', '#B4B1CA',            // lines, accent line, scroll thumb
+  '#6036D4', '#5127BB', '#47289E',                       // accent, accent text, focus
+  '#1D2032', '#32344C', '#545970', '#61677B',            // text
   '#B4232A', '#FDEEEE', '#F4C4C4',                       // danger
   '#8A5000', '#FFF7E6', '#F2D19B',                       // warning
   '#15803D', '#EEF8F1', '#B7E0C4',                       // success

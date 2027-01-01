@@ -53,7 +53,13 @@ function global:New-FfUnifiedEditorView {
         foreach ($key in $entries.Keys) {
             $button = $entries[$key]
             if ($button -isnot [Windows.Controls.Button]) { continue }
-            $button.Background = if ($key -eq $active) { New-FfWpfBrush '#F0EBFF' } else { [Windows.Media.Brushes]::Transparent }
+            if ($key -eq $active) {
+                $button.SetResourceReference([Windows.Controls.Control]::BackgroundProperty, 'FfMainTint')
+                $button.SetResourceReference([Windows.Controls.Control]::ForegroundProperty, 'MainViolet')
+            } else {
+                $button.Background = [Windows.Media.Brushes]::Transparent
+                $button.SetResourceReference([Windows.Controls.Control]::ForegroundProperty, 'MainText')
+            }
             $button.FontWeight = if ($key -eq $active) { [Windows.FontWeights]::SemiBold } else { [Windows.FontWeights]::Normal }
             [Windows.Automation.AutomationProperties]::SetHelpText($button, $(if ($key -eq $active) { 'Biezacy widok' } else { '' }))
         }
@@ -202,13 +208,13 @@ function global:New-FfUnifiedEditorView {
             $panel.Margin = [Windows.Thickness]::new(24)
             $title = New-Object Windows.Controls.TextBlock
             $title.Text = 'Analiza tonu wypowiedzi'
-            $title.Foreground = New-FfWpfBrush '#14141C'
+            $title.Foreground = New-FfWpfBrush '#1D2032'
             $title.FontSize = 24
             $title.FontWeight = [Windows.FontWeights]::SemiBold
             $title.Margin = [Windows.Thickness]::new(0,0,0,12)
             $description = New-Object Windows.Controls.TextBlock
             $description.Text = 'Analiza ocenia obserwowalne cechy wypowiedzi. Uruchomienie wymaga aktywnej sesji i osobnej zgody.'
-            $description.Foreground = New-FfWpfBrush '#55556A'
+            $description.Foreground = New-FfWpfBrush '#545970'
             $description.FontSize = 13
             $description.TextWrapping = [Windows.TextWrapping]::Wrap
             $description.Margin = [Windows.Thickness]::new(0,0,0,16)
@@ -327,13 +333,13 @@ function global:New-FfUnifiedEditorView {
                 $panel.Margin = [Windows.Thickness]::new(18, 14, 18, 22)
                 $heading = New-Object Windows.Controls.TextBlock
                 $heading.Text = 'Ustawienia i diagnostyka'
-                $heading.Foreground = New-FfWpfBrush '#14141C'
+                $heading.Foreground = New-FfWpfBrush '#1D2032'
                 $heading.FontSize = 22
                 $heading.FontWeight = [Windows.FontWeights]::SemiBold
                 $heading.Margin = [Windows.Thickness]::new(0, 0, 0, 4)
                 $sub = New-Object Windows.Controls.TextBlock
                 $sub.Text = ('Sterowanie sesj' + [char]0x0105 + ', pami' + [char]0x0119 + [char]0x0107 + ' spotkania, klucze API i diagnostyka po' + [char]0x0142 + [char]0x0105 + 'cze' + [char]0x0144 + '.')
-                $sub.Foreground = New-FfWpfBrush '#55556A'
+                $sub.Foreground = New-FfWpfBrush '#545970'
                 $sub.FontSize = 12.5
                 $sub.Margin = [Windows.Thickness]::new(0, 0, 0, 12)
                 [void]$panel.Children.Add($heading)
@@ -346,7 +352,7 @@ function global:New-FfUnifiedEditorView {
                 $keysStack = New-Object Windows.Controls.StackPanel
                 $keysTitle = New-Object Windows.Controls.TextBlock
                 $keysTitle.Text = ('Klucze API i bud' + [char]0x017C + 'et')
-                $keysTitle.Foreground = New-FfWpfBrush '#14141C'
+                $keysTitle.Foreground = New-FfWpfBrush '#1D2032'
                 $keysTitle.FontSize = 15
                 $keysTitle.FontWeight = [Windows.FontWeights]::SemiBold
                 $keysTitle.Margin = [Windows.Thickness]::new(0, 0, 0, 8)
@@ -408,7 +414,7 @@ function global:New-FfUnifiedEditorView {
                 $aboutStack = New-Object Windows.Controls.StackPanel
                 $aboutTitle = New-Object Windows.Controls.TextBlock
                 $aboutTitle.Text = 'O aplikacji FF Assistant i skr' + [char]0x00F3 + 'ty'
-                $aboutTitle.Foreground = New-FfWpfBrush '#14141C'
+                $aboutTitle.Foreground = New-FfWpfBrush '#1D2032'
                 $aboutTitle.FontSize = 15
                 $aboutTitle.FontWeight = [Windows.FontWeights]::SemiBold
                 $aboutTitle.Margin = [Windows.Thickness]::new(0, 0, 0, 6)
@@ -424,13 +430,13 @@ function global:New-FfUnifiedEditorView {
                 } catch {}
                 $aboutBody = New-Object Windows.Controls.TextBlock
                 $aboutBody.Text = ('Wersja: ' + $appVer + $buildSha + '  |  Ochrona danych: szyfrowanie DPAPI / AES-256-GCM oraz jawnokosztowy portfel OpenAI.')
-                $aboutBody.Foreground = New-FfWpfBrush '#55556A'
+                $aboutBody.Foreground = New-FfWpfBrush '#545970'
                 $aboutBody.FontSize = 12
                 $aboutBody.TextWrapping = [Windows.TextWrapping]::Wrap
                 $aboutBody.Margin = [Windows.Thickness]::new(0, 0, 0, 6)
                 $helpBody = New-Object Windows.Controls.TextBlock
                 $helpBody.Text = ('Skr' + [char]0x00F3 + 'ty: Ctrl+Alt+1..7 (polecenia), Ctrl+Alt+R (od' + [char]0x015B + 'wie' + [char]0x017C + ' transkrypcj' + [char]0x0119 + '), Ctrl+Alt+Q (zapytaj AI), Ctrl+Alt+K (kopiuj wynik), Ctrl+Alt+Shift+S/P/M (Stop audio / Pauza Live / Wycisz).')
-                $helpBody.Foreground = New-FfWpfBrush '#55556A'
+                $helpBody.Foreground = New-FfWpfBrush '#545970'
                 $helpBody.FontSize = 12
                 $helpBody.TextWrapping = [Windows.TextWrapping]::Wrap
                 [void]$aboutStack.Children.Add($aboutTitle)
@@ -457,6 +463,7 @@ function global:New-FfUnifiedEditorView {
             $previous.Child = $null
             $assistantBtn = New-Object Windows.Controls.Button
             $assistantBtn.Content = $caption
+            Set-FfWpfBtnIconText -Button $assistantBtn -IconName 'wave' -Text 'Asystent' -UseButtonForeground -IconSize 14
             $assistantBtn.Style = $Surface.Root.TryFindResource('FfMainNavBtn')
             [Windows.Automation.AutomationProperties]::SetName($assistantBtn, 'Asystent')
             $assistantBtn.ToolTip = 'Powrot do glownego widoku Asystent (Esc)'

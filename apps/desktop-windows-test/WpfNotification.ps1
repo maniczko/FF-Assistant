@@ -993,7 +993,7 @@ function global:Get-FfWpfLightControlStylesXaml {
                         <Border x:Name="thumbBd" Background="#B4B1CA" CornerRadius="4"/>
                         <ControlTemplate.Triggers>
                           <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="thumbBd" Property="Background" Value="#6A3DE8"/>
+                            <Setter TargetName="thumbBd" Property="Background" Value="#6036D4"/>
                           </Trigger>
                         </ControlTemplate.Triggers>
                       </ControlTemplate>
@@ -1007,7 +1007,7 @@ function global:Get-FfWpfLightControlStylesXaml {
       </Setter>
     </Style>
     <Style TargetType="ComboBoxItem">
-      <Setter Property="Foreground" Value="#3C3C4C"/>
+      <Setter Property="Foreground" Value="#32344C"/>
       <Setter Property="Background" Value="Transparent"/>
       <Setter Property="Padding" Value="9,6"/>
       <Setter Property="FontSize" Value="12"/>
@@ -1020,12 +1020,12 @@ function global:Get-FfWpfLightControlStylesXaml {
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsHighlighted" Value="True">
-                <Setter TargetName="itemBd" Property="Background" Value="#F4F1FF"/>
-                <Setter Property="Foreground" Value="#14141C"/>
+                <Setter TargetName="itemBd" Property="Background" Value="#EFEBFC"/>
+                <Setter Property="Foreground" Value="#1D2032"/>
               </Trigger>
               <Trigger Property="IsSelected" Value="True">
                 <Setter TargetName="itemBd" Property="Background" Value="#EFE9FF"/>
-                <Setter Property="Foreground" Value="#14141C"/>
+                <Setter Property="Foreground" Value="#1D2032"/>
                 <Setter Property="FontWeight" Value="SemiBold"/>
               </Trigger>
             </ControlTemplate.Triggers>
@@ -1034,9 +1034,9 @@ function global:Get-FfWpfLightControlStylesXaml {
       </Setter>
     </Style>
     <Style TargetType="ComboBox">
-      <Setter Property="Foreground" Value="#14141C"/>
+      <Setter Property="Foreground" Value="#1D2032"/>
       <Setter Property="Background" Value="#FFFFFF"/>
-      <Setter Property="BorderBrush" Value="#D2D2DD"/>
+      <Setter Property="BorderBrush" Value="#DCDDE9"/>
       <Setter Property="BorderThickness" Value="1"/>
       <Setter Property="Padding" Value="10,5"/>
       <Setter Property="MinHeight" Value="30"/>
@@ -1049,18 +1049,18 @@ function global:Get-FfWpfLightControlStylesXaml {
             <Grid>
               <Border x:Name="comboBd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8"/>
               <ContentPresenter x:Name="ContentSite" IsHitTestVisible="False" Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}" Margin="10,0,28,0" VerticalAlignment="Center" HorizontalAlignment="Left"/>
-              <TextBox x:Name="PART_EditableTextBox" Visibility="Hidden" Background="Transparent" Foreground="#14141C" CaretBrush="#5830C7" SelectionBrush="#6A3DE8" BorderThickness="0" Padding="6,2,0,2" Margin="4,0,28,0" VerticalAlignment="Center" Focusable="True" IsReadOnly="{TemplateBinding IsReadOnly}"/>
+              <TextBox x:Name="PART_EditableTextBox" Visibility="Hidden" Background="Transparent" Foreground="#1D2032" CaretBrush="#5127BB" SelectionBrush="#6036D4" BorderThickness="0" Padding="6,2,0,2" Margin="4,0,28,0" VerticalAlignment="Center" Focusable="True" IsReadOnly="{TemplateBinding IsReadOnly}"/>
               <ToggleButton x:Name="ToggleBtn" Focusable="False" ClickMode="Press" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
                 <ToggleButton.Template>
                   <ControlTemplate TargetType="ToggleButton">
                     <Grid Background="Transparent">
-                      <Path Data="M 0 0 L 4.5 4.5 L 9 0" Stroke="#5830C7" StrokeThickness="1.65" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,11,0"/>
+                      <Path Data="M 0 0 L 4.5 4.5 L 9 0" Stroke="#5127BB" StrokeThickness="1.65" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,11,0"/>
                     </Grid>
                   </ControlTemplate>
                 </ToggleButton.Template>
               </ToggleButton>
               <Popup x:Name="Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}" AllowsTransparency="True" Focusable="False" PopupAnimation="Slide">
-                <Border x:Name="DropDownBorder" MinWidth="{TemplateBinding ActualWidth}" MaxHeight="{TemplateBinding MaxDropDownHeight}" Background="#FFFFFF" BorderBrush="#D2D2DD" BorderThickness="1" CornerRadius="10" Margin="0,4,0,0" Padding="4">
+                <Border x:Name="DropDownBorder" MinWidth="{TemplateBinding ActualWidth}" MaxHeight="{TemplateBinding MaxDropDownHeight}" Background="#FFFFFF" BorderBrush="#DCDDE9" BorderThickness="1" CornerRadius="10" Margin="0,4,0,0" Padding="4">
                   <ScrollViewer SnapsToDevicePixels="True" VerticalScrollBarVisibility="Auto">
                     <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Contained"/>
                   </ScrollViewer>
@@ -1076,10 +1076,10 @@ function global:Get-FfWpfLightControlStylesXaml {
               </Trigger>
               <Trigger Property="IsMouseOver" Value="True">
                 <Setter TargetName="comboBd" Property="Background" Value="#FFFFFF"/>
-                <Setter TargetName="comboBd" Property="BorderBrush" Value="#5830C7"/>
+                <Setter TargetName="comboBd" Property="BorderBrush" Value="#5127BB"/>
               </Trigger>
               <Trigger Property="IsDropDownOpen" Value="True">
-                <Setter TargetName="comboBd" Property="BorderBrush" Value="#5830C7"/>
+                <Setter TargetName="comboBd" Property="BorderBrush" Value="#5127BB"/>
               </Trigger>
               <Trigger Property="IsEnabled" Value="False">
                 <Setter TargetName="comboBd" Property="Opacity" Value="0.55"/>
@@ -1839,9 +1839,9 @@ function global:New-FfWpfNotification {
         FontFamily="Segoe UI">
   <Window.Resources>
     <Style x:Key="FfPillBtn" TargetType="Button">
-      <Setter Property="Foreground" Value="#D8D3E8"/>
-      <Setter Property="Background" Value="#252336"/>
-      <Setter Property="BorderBrush" Value="#3D3856"/>
+      <Setter Property="Foreground" Value="#F2EFFC"/>
+      <Setter Property="Background" Value="#323146"/>
+      <Setter Property="BorderBrush" Value="#595870"/>
       <Setter Property="BorderThickness" Value="1"/>
       <Setter Property="Padding" Value="10,4"/>
       <Setter Property="Margin" Value="0,0,6,6"/>
@@ -1888,7 +1888,7 @@ function global:New-FfWpfNotification {
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
                 <Setter TargetName="bd" Property="Background" Value="#43386B"/>
-                <Setter TargetName="bd" Property="BorderBrush" Value="#9B7BFF"/>
+                <Setter TargetName="bd" Property="BorderBrush" Value="#71638D"/>
               </Trigger>
               <Trigger Property="IsEnabled" Value="False">
                 <Setter Property="Opacity" Value="0.4"/>
@@ -1957,18 +1957,18 @@ function global:New-FfWpfNotification {
         <DropShadowEffect BlurRadius="22" ShadowDepth="6" Opacity="0.58" Color="#000000"/>
       </Border.Effect>
     </Border>
-    <Border x:Name="CardRoot" CornerRadius="16" BorderThickness="1" BorderBrush="#489373FF" TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType">
+    <Border x:Name="CardRoot" CornerRadius="16" BorderThickness="1" BorderBrush="#6653526B" TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType">
       <Border.Background>
         <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-          <GradientStop Color="#F6191726" Offset="0"/>
-          <GradientStop Color="#F212111C" Offset="1"/>
+          <GradientStop Color="#FD28243D" Offset="0"/>
+          <GradientStop Color="#FD191928" Offset="1"/>
         </LinearGradientBrush>
       </Border.Background>
       <Grid Margin="16,13,16,13">
       <Grid.RowDefinitions>
         <RowDefinition Height="Auto"/>
-        <RowDefinition Height="Auto"/>
         <RowDefinition Height="*"/>
+        <RowDefinition Height="Auto"/>
         <RowDefinition Height="Auto"/>
         <RowDefinition Height="Auto"/>
         <RowDefinition Height="Auto"/>
@@ -2012,25 +2012,25 @@ function global:New-FfWpfNotification {
         </StackPanel>
       </Grid>
       <!-- Subtle divider -->
-      <Border Grid.Row="1" BorderThickness="0,1,0,1" BorderBrush="#24FFFFFF" Padding="0,5" Margin="0,0,0,6">
+      <Border Grid.Row="3" BorderThickness="0,1,0,1" BorderBrush="#24FFFFFF" Padding="0,5" Margin="0,0,0,6">
         <DockPanel LastChildFill="True">
-          <Button x:Name="CopyBtn" Style="{StaticResource FfActionBtn}" Padding="9.5,5" Margin="0,0,6,0" Background="#6D4AD8" BorderBrush="#9B7BFF" Content="Kopiuj" AutomationProperties.Name="Kopiuj wynik"/>
+          <Button x:Name="CopyBtn" Style="{StaticResource FfActionBtn}" Padding="9.5,5" Margin="0,0,6,0" Background="#40375C" BorderBrush="#71638D" Content="Kopiuj" AutomationProperties.Name="Kopiuj wynik"/>
           <Button x:Name="FullBtn" Style="{StaticResource FfActionBtn}" Padding="9.5,5" Margin="0,0,6,0" Content="Pelny widok"/>
           <Button x:Name="QuickSaveNotionBtn" Style="{StaticResource FfActionBtn}" Padding="8.5,5" Margin="0,0,6,0" Content="+ Zapisz" ToolTip="Zapisz ustalenie do Notion (z podgl&#261;dem diff)" AutomationProperties.Name="Zapisz do Notion" Visibility="Collapsed"/>
           <Button x:Name="ViewModeBtn" DockPanel.Dock="Right" Style="{StaticResource FfPillBtn}" Content="Mini" ToolTip="Prze&#322;&#261;cz widok czytania" Padding="8,4"/>
           <Button AutomationProperties.Name="Rozmiar tekstu" x:Name="ZoomTextBtn" DockPanel.Dock="Right" Style="{StaticResource FfPillBtn}" Content="A+" ToolTip="Rozmiar tekstu: 100%, 115%, 130%" Padding="7,4" Margin="0,0,5,0"/>
-          <TextBlock x:Name="SourceText" Foreground="#BBB4D3" FontSize="10.5" Margin="5,0,0,0" VerticalAlignment="Center" TextWrapping="Wrap" MaxHeight="32" Visibility="Collapsed"/>
+          <TextBlock x:Name="SourceText" Foreground="#D1CFE0" FontSize="10.5" Margin="5,0,0,0" VerticalAlignment="Center" TextWrapping="Wrap" MaxHeight="32" Visibility="Collapsed"/>
         </DockPanel>
       </Border>
       <!-- Formatted scrollable response body -->
-      <ScrollViewer x:Name="BodyScroll" Grid.Row="2" MaxHeight="520" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,4,0" Margin="0,0,0,8">
+      <ScrollViewer x:Name="BodyScroll" Grid.Row="1" MaxHeight="520" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,4,0" Margin="0,0,0,8">
         <StackPanel x:Name="BodyPanel" Margin="0,0,4,0"/>
       </ScrollViewer>
-      <ScrollViewer Grid.Row="2" x:Name="HistorySheet" Visibility="Collapsed" Background="#171625" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+      <ScrollViewer Grid.Row="1" x:Name="HistorySheet" Visibility="Collapsed" Background="#171625" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
         <StackPanel x:Name="HistoryRows"/>
       </ScrollViewer>
       <!-- Notion Source Attribution Strip -->
-      <Border x:Name="NotionSourcesBar" Grid.Row="3" Visibility="Collapsed" Margin="0,2,0,6" Padding="0,6,0,2" BorderBrush="#232138" BorderThickness="0,1,0,0">
+      <Border x:Name="NotionSourcesBar" Grid.Row="2" Visibility="Collapsed" Margin="0,2,0,6" Padding="0,6,0,2" BorderBrush="#232138" BorderThickness="0,1,0,0">
         <Grid>
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width="Auto"/>
@@ -2047,7 +2047,7 @@ function global:New-FfWpfNotification {
       </ScrollViewer>
       <WrapPanel x:Name="NotionQuickPills" Margin="0,0,0,4" Visibility="Collapsed"/>
       <!-- Inline custom prompt bar (keeps layout cohesive, activates only on explicit click) -->
-      <Border x:Name="AdHocPanel" Grid.Row="5" Background="#1B182C" BorderBrush="#3F3666" BorderThickness="1" CornerRadius="10" Padding="8,5" Margin="0,2,0,8" Visibility="Collapsed" Cursor="IBeam">
+      <Border x:Name="AdHocPanel" Grid.Row="5" Background="#242338" BorderBrush="#77738E" BorderThickness="1" CornerRadius="10" Padding="8,5" Margin="0,2,0,8" Visibility="Collapsed" Cursor="IBeam">
         <Grid>
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width="*"/>
@@ -2064,7 +2064,7 @@ function global:New-FfWpfNotification {
                      Background="Transparent"
                      Foreground="#F3F0FF"
                      CaretBrush="#A88BFF"
-                     SelectionBrush="#6D4AD8"
+                     SelectionBrush="#40375C"
                      BorderThickness="0"
                      FontSize="11.5"
                      Padding="2,1"
@@ -3558,14 +3558,14 @@ function global:New-FfWpfMainSurface {
     $xaml = @'
 <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-      Background="#F7F7FA" TextElement.FontFamily="Segoe UI" TextElement.Foreground="#14141C"
+      Background="#F7F8FB" TextElement.FontFamily="Segoe UI" TextElement.Foreground="#1D2032"
       SnapsToDevicePixels="True" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
   <Grid.Resources>
     __MAIN_COMBO__
-    <SolidColorBrush x:Key="FfMainInk" Color="#14141C"/>
-    <SolidColorBrush x:Key="FfMainMuted" Color="#55556A"/>
-    <SolidColorBrush x:Key="FfMainAccent" Color="#6A3DE8"/>
-    <SolidColorBrush x:Key="FfMainTint" Color="#F4F1FF"/>
+    <SolidColorBrush x:Key="FfMainInk" Color="#1D2032"/>
+    <SolidColorBrush x:Key="FfMainMuted" Color="#545970"/>
+    <SolidColorBrush x:Key="FfMainAccent" Color="#6036D4"/>
+    <SolidColorBrush x:Key="FfMainTint" Color="#EFEBFC"/>
     <SolidColorBrush x:Key="FfMainFocus" Color="#47289E"/>
     <!-- Thin scroll bar matching the card (was the grey native one). The main surface only scrolls vertically. -->
     <Style TargetType="ScrollBar">
@@ -3584,10 +3584,10 @@ function global:New-FfWpfMainSurface {
                         <Border x:Name="thumbBd" Background="#B4B1CA" CornerRadius="4"/>
                         <ControlTemplate.Triggers>
                           <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="thumbBd" Property="Background" Value="#6A3DE8"/>
+                            <Setter TargetName="thumbBd" Property="Background" Value="#6036D4"/>
                           </Trigger>
                           <Trigger Property="IsDragging" Value="True">
-                            <Setter TargetName="thumbBd" Property="Background" Value="#5830C7"/>
+                            <Setter TargetName="thumbBd" Property="Background" Value="#5127BB"/>
                           </Trigger>
                         </ControlTemplate.Triggers>
                       </ControlTemplate>
@@ -3600,30 +3600,30 @@ function global:New-FfWpfMainSurface {
         </Setter.Value>
       </Setter>
     </Style>
-    <SolidColorBrush x:Key="FfMainLine" Color="#E4E4EC"/>
+    <SolidColorBrush x:Key="FfMainLine" Color="#E2E3ED"/>
 
     <Style x:Key="FfMainCard" TargetType="Border">
       <Setter Property="Background" Value="White"/>
       <Setter Property="BorderBrush" Value="{DynamicResource FfMainLine}"/>
       <Setter Property="BorderThickness" Value="1"/>
-      <Setter Property="CornerRadius" Value="12"/>
+      <Setter Property="CornerRadius" Value="16"/>
       <Setter Property="Padding" Value="14"/>
     </Style>
     <Style x:Key="FfMainHeading" TargetType="TextBlock">
       <Setter Property="Foreground" Value="{DynamicResource FfMainInk}"/>
-      <Setter Property="FontSize" Value="15"/>
+      <Setter Property="FontSize" Value="16"/>
       <Setter Property="FontWeight" Value="SemiBold"/>
       <Setter Property="TextWrapping" Value="Wrap"/>
     </Style>
     <Style x:Key="FfMainBody" TargetType="TextBlock">
       <Setter Property="Foreground" Value="{DynamicResource FfMainMuted}"/>
-      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="FontSize" Value="13"/>
       <Setter Property="TextWrapping" Value="Wrap"/>
     </Style>
     <Style x:Key="FfSecondaryBtn" TargetType="Button">
-      <Setter Property="Foreground" Value="#3C3C4C"/>
+      <Setter Property="Foreground" Value="#32344C"/>
       <Setter Property="Background" Value="White"/>
-      <Setter Property="BorderBrush" Value="#D2D2DD"/>
+      <Setter Property="BorderBrush" Value="#DCDDE9"/>
       <Setter Property="BorderThickness" Value="1"/>
       <Setter Property="Padding" Value="10,6"/>
       <Setter Property="MinHeight" Value="32"/>
@@ -3652,7 +3652,7 @@ function global:New-FfWpfMainSurface {
               <Trigger Property="IsEnabled" Value="False">
                 <Setter TargetName="bd" Property="Background" Value="#EFEFF4"/>
                 <Setter TargetName="bd" Property="BorderBrush" Value="{DynamicResource FfMainLine}"/>
-                <Setter Property="Foreground" Value="#55556A"/>
+                <Setter Property="Foreground" Value="#545970"/>
                 <Setter Property="Cursor" Value="Arrow"/>
               </Trigger>
             </ControlTemplate.Triggers>
@@ -3686,7 +3686,7 @@ function global:New-FfWpfMainSurface {
       <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
       <Setter Property="MinHeight" Value="28"/>
       <Setter Property="Padding" Value="8,4"/>
-      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="FontSize" Value="13"/>
     </Style>
     <Style x:Key="FfAutoQBtn" TargetType="Button" BasedOn="{StaticResource FfSecondaryBtn}">
       <Setter Property="ContentTemplate">
@@ -3712,9 +3712,9 @@ function global:New-FfWpfMainSurface {
           <ControlTemplate TargetType="CheckBox">
             <Grid Background="Transparent">
               <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-              <Border x:Name="track" Width="36" Height="20" CornerRadius="10" Background="#EFEFF4" BorderBrush="#6B6B80"
+              <Border x:Name="track" Width="36" Height="20" CornerRadius="10" Background="#EFEFF4" BorderBrush="#61677B"
                       BorderThickness="1" Margin="0,0,8,0" VerticalAlignment="Center">
-                <Ellipse x:Name="knob" Width="14" Height="14" Fill="#55556A" HorizontalAlignment="Left" Margin="2,0"/>
+                <Ellipse x:Name="knob" Width="14" Height="14" Fill="#545970" HorizontalAlignment="Left" Margin="2,0"/>
               </Border>
               <TextBlock Grid.Column="1" Text="{Binding Content, RelativeSource={RelativeSource TemplatedParent}}" TextWrapping="Wrap" VerticalAlignment="Center"/>
             </Grid>
@@ -3777,7 +3777,7 @@ function global:New-FfWpfMainSurface {
               <Border CornerRadius="8" Background="{DynamicResource FfMainTint}" Padding="10,8" Margin="0,0,0,3" AutomationProperties.Name="Asystent, bie&#x017C;&#x0105;cy widok">
                 <StackPanel Orientation="Horizontal">
                   <Path Data="M7.5 1L9 5L13 6.5L9 8L7.5 12L6 8L2 6.5L6 5Z" Fill="{StaticResource FfMainAccent}" Width="14" Height="14" Stretch="Uniform" Margin="0,0,7,0"/>
-                  <TextBlock Text="Asystent" Foreground="#5830C7" FontWeight="SemiBold" FontSize="12.5"/>
+                  <TextBlock Text="Asystent" Foreground="#5127BB" FontWeight="SemiBold" FontSize="12.5"/>
                 </StackPanel>
               </Border>
               <Button x:Name="BtnCommands" Style="{StaticResource FfMainNavBtn}" Content="Polecenia" AutomationProperties.Name="Polecenia"/>
@@ -3804,15 +3804,15 @@ function global:New-FfWpfMainSurface {
               <TextBlock x:Name="HeaderSubtitle" Style="{StaticResource FfMainHeading}" Text="Asystent spotka&#x0144;" FontSize="24"/>
               <WrapPanel Margin="0,6,0,0">
                 <Border x:Name="ModeBadge" Background="{DynamicResource FfMainTint}" CornerRadius="8" Padding="8,3" Margin="0,0,6,3">
-                  <TextBlock x:Name="ModeBadgeText" Text="Desktop Live" Foreground="#5830C7" FontSize="11.5" FontWeight="SemiBold"/>
+                  <TextBlock x:Name="ModeBadgeText" Text="Desktop Live" Foreground="#5127BB" FontSize="11.5" FontWeight="SemiBold"/>
                 </Border>
                 <Border x:Name="PrivateBadge" Visibility="Collapsed" CornerRadius="8" Padding="8,3" Background="#DCFCE7" Margin="0,0,6,3" ToolTip="Tryb prywatny Windows. Przed spotkaniem sprawd&#378; ekran odbiorcy.">
                   <TextBlock Text="Tryb prywatny" FontSize="11.5" Foreground="#166534" FontWeight="SemiBold"/>
                 </Border>
                 <Border x:Name="ConnBadge" Background="#EFEFF4" BorderBrush="{DynamicResource FfMainLine}" BorderThickness="1" CornerRadius="8" Padding="8,2" Margin="0,0,0,3">
                   <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <Ellipse x:Name="ConnDot" Width="7" Height="7" Fill="#6B6B80" Margin="0,0,6,0" VerticalAlignment="Center"/>
-                    <TextBlock x:Name="ConnText" Text="Sesja nieaktywna" Foreground="#55556A" FontSize="11.5" FontWeight="SemiBold"/>
+                    <Ellipse x:Name="ConnDot" Width="7" Height="7" Fill="#61677B" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="ConnText" Text="Sesja nieaktywna" Foreground="#545970" FontSize="11.5" FontWeight="SemiBold"/>
                   </StackPanel>
                 </Border>
               </WrapPanel>
@@ -3824,7 +3824,7 @@ function global:New-FfWpfMainSurface {
             <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="0"/><ColumnDefinition Width="0"/></Grid.ColumnDefinitions>
             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
             <StackPanel>
-              <Border x:Name="ManualModeCard" Style="{StaticResource FfMainCard}" Background="{DynamicResource FfMainTint}" BorderBrush="#D9CCFF" Padding="10,6" Margin="0,0,0,8">
+              <Border x:Name="ManualModeCard" Style="{StaticResource FfMainCard}" Background="{DynamicResource FfMainTint}" BorderBrush="#DCD4F6" Padding="10,6" Margin="0,0,0,8">
                 <StackPanel>
                   <CheckBox x:Name="ToggleFastMode" AutomationProperties.HelpText="Tryb dotyczy r&#x0119;cznych podpowiedzi. Tryb szybki pomija podgl&#x0105;d przed wys&#x0142;aniem do OpenAI." Style="{StaticResource FfToggleSwitch}" Content="Tryb szybki"/>
                   <TextBlock x:Name="PrivacyModeText" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" Style="{StaticResource FfMainBody}" TextWrapping="Wrap" Margin="0,3,0,2"/>
@@ -3834,8 +3834,8 @@ function global:New-FfWpfMainSurface {
               <Border Style="{StaticResource FfMainCard}" Margin="0,0,0,12" Padding="14,12,6,6">
                 <StackPanel>
                   <DockPanel Margin="0,0,8,0">
-                    <TextBlock x:Name="CmdSectionLabel" Style="{StaticResource FfMainHeading}" Text="Szybkie polecenia" VerticalAlignment="Center"/>
-                    <WrapPanel HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <TextBlock DockPanel.Dock="Top" Margin="0,0,0,8" x:Name="CmdSectionLabel" Style="{StaticResource FfMainHeading}" Text="Szybkie polecenia" VerticalAlignment="Center"/>
+                    <WrapPanel HorizontalAlignment="Left" VerticalAlignment="Center">
                       <ComboBox x:Name="CmbWorkProfile" MinWidth="112" MinHeight="28" FontSize="11.5" Margin="0,0,4,2" AutomationProperties.Name="Aktywny profil pracy" ToolTip="Filtruj polecenia wed&#x0142;ug profilu pracy"/>
                       <ComboBox x:Name="CmbCategoryFilter" MinWidth="96" MinHeight="28" FontSize="11.5" Margin="0,0,4,2" AutomationProperties.Name="Filtr kategorii polece&#x0144;" ToolTip="Filtruj polecenia wed&#x0142;ug kategorii"/>
                       <Button x:Name="BtnFavFilter" Style="{StaticResource FfSecondaryBtn}" Content="&#x2605; Ulubione" MinHeight="28" Padding="8,3" Margin="0,0,4,2" AutomationProperties.Name="Tylko ulubione polecenia"/>
@@ -3847,9 +3847,11 @@ function global:New-FfWpfMainSurface {
                 </StackPanel>
               </Border>
 
-              <Border Style="{StaticResource FfMainCard}" Margin="0,0,0,12" Padding="14,12,6,8">
+              </StackPanel>
+            <StackPanel x:Name="StudioAssistant" Grid.Row="1">
+              <Border BorderBrush="{DynamicResource MainRim}" Background="{DynamicResource StudioPanel}" Style="{StaticResource FfMainCard}" Margin="0,0,0,12" Padding="14,12,6,8">
                 <StackPanel>
-                  <TextBlock Style="{StaticResource FfMainHeading}" Text="Akcje na &#x017C;ywo" Margin="0,0,8,8"/>
+                  <TextBlock Style="{StaticResource FfMainHeading}" Text="Asystent AI" Margin="0,0,8,8"/>
                   <WrapPanel>
                     <Button x:Name="BtnHint" Style="{StaticResource FfSecondaryBtn}" Content="Podpowiedz" AutomationProperties.Name="Podpowied&#x017A;" Margin="0,0,8,6" IsEnabled="False"/>
                     <Button x:Name="BtnAdHoc" Style="{StaticResource FfSecondaryBtn}" Content="Wlasne polecenie" AutomationProperties.Name="W&#x0142;asne polecenie" Margin="0,0,8,6" IsEnabled="False"/>
@@ -3860,9 +3862,7 @@ function global:New-FfWpfMainSurface {
                   </WrapPanel>
                 </StackPanel>
               </Border>
-            </StackPanel>
-
-            <Grid Grid.Row="1">
+              <Grid>
               <Border x:Name="ReadyCard" Style="{StaticResource FfMainCard}" Margin="0,0,0,12">
                 <StackPanel>
                   <TextBlock x:Name="ReadyHeadline" Style="{StaticResource FfMainHeading}" Text="Gotowy do pracy w tle"/>
@@ -3875,14 +3875,14 @@ function global:New-FfWpfMainSurface {
                   <WrapPanel Margin="0,0,0,4">
                     <TextBlock x:Name="PreviewHeader" Style="{StaticResource FfMainHeading}" Text="Podglad pobranej transkrypcji" Margin="0,0,8,3"/>
                     <Border Background="{DynamicResource FfMainTint}" CornerRadius="6" Padding="8,2" Margin="0,0,0,3">
-                      <TextBlock x:Name="PreviewCharCount" Text="0 zn." Foreground="#5830C7" FontSize="11" FontWeight="SemiBold"/>
+                      <TextBlock x:Name="PreviewCharCount" Text="0 zn." Foreground="#5127BB" FontSize="11" FontWeight="SemiBold"/>
                     </Border>
                   </WrapPanel>
                   <TextBlock x:Name="PreviewTip" Style="{StaticResource FfMainBody}" Text="Zaznacz tekst, aby przyciac zakres" Margin="0,0,0,8"/>
                   <TextBox x:Name="PreviewTextBox" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" Height="160"
                            VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                           Foreground="{DynamicResource FfMainInk}" Background="#F7F7FA" BorderBrush="{DynamicResource FfMainLine}"
-                           SelectionBrush="#6A3DE8" Padding="8" FontSize="13.5"/>
+                           Foreground="{DynamicResource FfMainInk}" Background="#F7F8FB" BorderBrush="{DynamicResource FfMainLine}"
+                           SelectionBrush="#6036D4" Padding="8" FontSize="13.5"/>
                   <WrapPanel Margin="0,10,-6,-6">
                     <Button x:Name="BtnSlice" Style="{StaticResource FfSecondaryBtn}" Content="Wyslij zaznaczenie" Margin="0,0,6,6" IsEnabled="False"/>
                     <Button x:Name="BtnComparePreview" Style="{StaticResource FfSecondaryBtn}" Content="Porownaj fragment" Margin="0,0,6,6" IsEnabled="False"/>
@@ -3891,7 +3891,8 @@ function global:New-FfWpfMainSurface {
                   </WrapPanel>
                 </StackPanel>
               </Border>
-            </Grid>
+              </Grid>
+            </StackPanel>
 
             <StackPanel x:Name="SessionRail" Grid.Row="2" VerticalAlignment="Top" Visibility="Collapsed">
               <Border Style="{StaticResource FfMainCard}" Margin="0,0,0,12">
@@ -3939,19 +3940,19 @@ function global:New-FfWpfMainSurface {
                   <TextBlock Style="{StaticResource FfMainHeading}" Text="Diagnostyka" Margin="0,0,0,8"/>
                   <Button x:Name="BtnDiagFireflies" Style="{StaticResource FfDiagPillBtn}" Margin="0,0,0,5">
                     <DockPanel>
-                      <Ellipse x:Name="DiagFirefliesDot" Width="7" Height="7" Fill="#6B6B80" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                      <Ellipse x:Name="DiagFirefliesDot" Width="7" Height="7" Fill="#61677B" Margin="0,0,6,0" VerticalAlignment="Center"/>
                       <TextBlock x:Name="DiagFirefliesText" Text="Fireflies UIA: ..." TextWrapping="Wrap" VerticalAlignment="Center"/>
                     </DockPanel>
                   </Button>
                   <Button x:Name="BtnDiagOpenAi" Style="{StaticResource FfDiagPillBtn}" Margin="0,0,0,5">
                     <DockPanel>
-                      <Ellipse x:Name="DiagOpenAiDot" Width="7" Height="7" Fill="#6B6B80" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                      <Ellipse x:Name="DiagOpenAiDot" Width="7" Height="7" Fill="#61677B" Margin="0,0,6,0" VerticalAlignment="Center"/>
                       <TextBlock x:Name="DiagOpenAiText" Text="OpenAI: ..." TextWrapping="Wrap" VerticalAlignment="Center"/>
                     </DockPanel>
                   </Button>
                   <Button x:Name="BtnDiagBudgetNotion" Style="{StaticResource FfDiagPillBtn}">
                     <DockPanel>
-                      <Ellipse x:Name="DiagBudgetDot" Width="7" Height="7" Fill="#6B6B80" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                      <Ellipse x:Name="DiagBudgetDot" Width="7" Height="7" Fill="#61677B" Margin="0,0,6,0" VerticalAlignment="Center"/>
                       <TextBlock x:Name="DiagBudgetText" Text="Budzet/Notion: ..." TextWrapping="Wrap" VerticalAlignment="Center"/>
                     </DockPanel>
                   </Button>
@@ -3970,8 +3971,8 @@ function global:New-FfWpfMainSurface {
           <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
           <Grid Grid.Column="0" VerticalAlignment="Center">
             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-            <Ellipse x:Name="FooterDot" Grid.Column="0" Width="8" Height="8" Fill="#6A3DE8" Margin="0,0,8,0" VerticalAlignment="Center"/>
-            <TextBlock x:Name="FooterStatusText" AutomationProperties.LiveSetting="Polite" Grid.Column="1" Text="Gotowy." Foreground="#3C3C4C" FontSize="12.5" TextWrapping="Wrap" VerticalAlignment="Center" ToolTip="Gotowy."/>
+            <Ellipse x:Name="FooterDot" Grid.Column="0" Width="8" Height="8" Fill="#6036D4" Margin="0,0,8,0" VerticalAlignment="Center"/>
+            <TextBlock x:Name="FooterStatusText" AutomationProperties.LiveSetting="Polite" Grid.Column="1" Text="Gotowy." Foreground="#32344C" FontSize="12.5" TextWrapping="Wrap" VerticalAlignment="Center" ToolTip="Gotowy."/>
           </Grid>
           <Button Grid.Column="1" x:Name="BtnFooterFix" Style="{StaticResource FfDangerBtn}" Content="" Padding="8,3" Margin="8,0,0,0" Visibility="Collapsed" VerticalAlignment="Center"/>
         </Grid>
@@ -3990,12 +3991,12 @@ function global:New-FfWpfMainSurface {
     $combo = Get-FfWpfLightControlStylesXaml
     $xaml = $xaml.Replace('__MAIN_COMBO__',$combo.Substring($combo.IndexOf('<Style TargetType="ComboBoxItem">')))
     $palette = @{
-        FfMainInk=@('#14141C','#F6F5FF'); FfMainMuted=@('#55556A','#C6C4D8')
-        FfMainTint=@('#F4F1FF','#332856'); FfMainLine=@('#E4E4EC','#38374D')
-        MainCanvas=@('#F7F7FA','#13131E'); MainSurface=@('#FFFFFF','#1F1E2F')
-        MainText=@('#3C3C4C','#E7E5F8'); MainEdge=@('#D2D2DD','#514F69')
-        MainViolet=@('#5830C7','#CEBBFF'); MainSoft=@('#EFEFF4','#343348')
-        MainRim=@('#D9CCFF','#53467D'); MainSubtle=@('#6B6B80','#C2C0D4')
+        FfMainInk=@('#1D2032','#F6F5FF'); FfMainMuted=@('#545970','#C6C4D8')
+        FfMainTint=@('#EFEBFC','#332856'); FfMainLine=@('#E2E3ED','#38374D')
+        MainCanvas=@('#F7F8FB','#13131E'); MainSurface=@('#FFFFFF','#1F1E2F')
+        MainText=@('#32344C','#E7E5F8'); MainEdge=@('#DCDDE9','#514F69')
+        MainViolet=@('#5127BB','#CEBBFF'); MainSoft=@('#EFEFF4','#343348')
+        MainRim=@('#DCD4F6','#53467D'); MainSubtle=@('#61677B','#C2C0D4')
     }
     $xaml = $xaml.Replace('Background="White"','Background="#FFFFFF"').Replace('Property="Background" Value="White"','Property="Background" Value="#FFFFFF"')
     foreach ($key in $palette.Keys) {
@@ -4033,6 +4034,11 @@ function global:New-FfWpfMainSurface {
             $dark = [Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize','AppsUseLightTheme',1) -eq 0
         }
         foreach ($key in $palette.Keys) { $root.Resources[$key] = New-FfWpfBrush $palette[$key][[int]$dark] }
+        $panelBrush = [Windows.Media.LinearGradientBrush]::new()
+        $panelBrush.GradientStops.Add([Windows.Media.GradientStop]::new($root.Resources['FfMainTint'].Color,0))
+        $panelBrush.GradientStops.Add([Windows.Media.GradientStop]::new($root.Resources['MainSurface'].Color,0.65))
+        $panelBrush.Freeze()
+        $root.Resources['StudioPanel'] = $panelBrush
         $themeBtn.Content = @{light='Jasny';dark='Ciemny';system='System'}[$prefs.Theme]
     }.GetNewClosure()
     & $applyPalette
@@ -4240,6 +4246,7 @@ function global:New-FfWpfMainSurface {
     $workspace = $root.FindName('MainWorkspace')
     $workspaceLayout = $root.FindName('WorkspaceLayout')
     $sessionRail = $root.FindName('SessionRail')
+    $studioAssistant = $root.FindName('StudioAssistant')
     $mainScrollView = $root.FindName('MainScroll')
     # Side navigation stays in view and fills the window height: it lives inside MainScroll, so it is
     # shifted by the scroll offset (render transform, no layout pass) and stretched to the viewport.
@@ -4265,15 +4272,20 @@ function global:New-FfWpfMainSurface {
         [Windows.Controls.Grid]::SetColumn($navigation, $(if ($hasSidebar) { 0 } else { 1 }))
         [Windows.Controls.Grid]::SetRow($workspace, $(if ($hasSidebar) { 0 } else { 1 }))
         if ($null -ne $mainScrollView) { & $pinNavigation }
-        $railWidth = 0
-        $railGap = 0
-        $workspaceLayout.ColumnDefinitions[1].Width = [Windows.GridLength]::new(0)
-        $workspaceLayout.ColumnDefinitions[2].Width = [Windows.GridLength]::new(0)
+        # Keep the protected answer in its own window. Reflow only the existing actions and preview.
+        $split = ($width - $navWidth) -ge 860
+        $railWidth = if ($split) { [Math]::Floor(($width - $navWidth - 64) * 0.42) } else { 0 }
+        $railGap = if ($split) { 16 } else { 0 }
+        [Windows.Controls.Grid]::SetRow($studioAssistant, [int](!$split))
+        [Windows.Controls.Grid]::SetColumn($studioAssistant, $(if ($split) { 2 } else { 0 }))
+
+        $workspaceLayout.ColumnDefinitions[1].Width = [Windows.GridLength]::new($railGap)
+        $workspaceLayout.ColumnDefinitions[2].Width = [Windows.GridLength]::new($railWidth)
         [Windows.Controls.Grid]::SetColumn($sessionRail, $(if ($hasRail) { 2 } else { 0 }))
         [Windows.Controls.Grid]::SetRow($sessionRail, $(if ($hasRail) { 0 } else { 2 }))
         [Windows.Controls.Grid]::SetRowSpan($sessionRail, $(if ($hasRail) { 2 } else { 1 }))
         $tilesWidth = $width - $navWidth - $railGap - $railWidth - 82
-        $pillsPanel.Columns = if ($tilesWidth -ge 540) { 3 } elseif ($tilesWidth -ge 320) { 2 } else { 1 }
+        $pillsPanel.Columns = if ($tilesWidth -ge 460 -and ($split -or $tilesWidth -ge 540)) { 3 } elseif ($tilesWidth -ge 320) { 2 } else { 1 }
     }.GetNewClosure()
     $root.Add_SizeChanged({
         param($sender,$eventArgs)
@@ -4320,7 +4332,7 @@ function global:New-FfWpfMainSurface {
 
     Set-FfBrandBadge -Badge $mainBrandBadge
     if ($null -ne $btnApiKeyInner) {
-        $keyIco = New-FfWpfIconPath -Name 'key' -Size 12 -BrushHex '#5830C7'
+        $keyIco = New-FfWpfIconPath -Name 'key' -Size 12 -BrushHex '#5127BB'
         if ($null -ne $keyIco) {
             $keyIco.Margin = New-Object System.Windows.Thickness(0, 0, 6, 0)
             [void]$btnApiKeyInner.Children.Insert(1, $keyIco)
@@ -4338,16 +4350,16 @@ function global:New-FfWpfMainSurface {
     $cmdSectionLabel.Text = 'Szybkie polecenia'
     $toggleFast.Content = 'Tryb szybki'
     if (-not $IsDesktop) { $root.FindName('ManualModeCard').Visibility = [Windows.Visibility]::Collapsed }
-    Set-FfWpfBtnIconText -Button $btnCommands -IconName 'sliders' -Text 'Polecenia' -UseButtonForeground -IconSize 11
-    Set-FfWpfBtnIconText -Button $btnEmotion -IconName 'wave' -Text 'Ton' -UseButtonForeground -IconSize 11
-    Set-FfWpfBtnIconText -Button $btnKnowledge -IconName 'book' -Text 'Wiedza' -UseButtonForeground -IconSize 11
+    Set-FfWpfBtnIconText -Button $btnCommands -IconName 'sliders' -Text 'Polecenia' -UseButtonForeground -IconSize 14
+    Set-FfWpfBtnIconText -Button $btnEmotion -IconName 'wave' -Text 'Ton' -UseButtonForeground -IconSize 14
+    Set-FfWpfBtnIconText -Button $btnKnowledge -IconName 'book' -Text 'Wiedza' -UseButtonForeground -IconSize 14
     if ($null -ne $btnSettings) {
-        Set-FfWpfBtnIconText -Button $btnSettings -IconName 'gear' -Text 'Ustawienia' -UseButtonForeground -IconSize 11
+        Set-FfWpfBtnIconText -Button $btnSettings -IconName 'gear' -Text 'Ustawienia' -UseButtonForeground -IconSize 14
         [Windows.Automation.AutomationProperties]::SetName($btnSettings, 'Ustawienia')
         $btnSettings.ToolTip = 'Sterowanie sesja, klucze API i diagnostyka polaczen'
     }
     if ($null -ne $btnProductivity) {
-        Set-FfWpfBtnIconText -Button $btnProductivity -IconName 'check' -Text ('Produktywno' + [char]0x015B + [char]0x0107) -UseButtonForeground -IconSize 11
+        Set-FfWpfBtnIconText -Button $btnProductivity -IconName 'check' -Text ('Produktywno' + [char]0x015B + [char]0x0107) -UseButtonForeground -IconSize 14
         [Windows.Automation.AutomationProperties]::SetName($btnProductivity, ('Produktywno' + [char]0x015B + [char]0x0107))
         $btnProductivity.ToolTip = ('Zobowi' + [char]0x0105 + 'zania, ryzyka, follow-up, EN Coach, ocena spotkania i domykanie')
     }
@@ -4355,13 +4367,13 @@ function global:New-FfWpfMainSurface {
         Set-FfWpfBtnIconText -Button $suggest -IconName 'sparkles' -Text 'Sugestie' -UseButtonForeground -IconSize 11.5
         $suggest.ToolTip = ('Automatyczne sugestie na ' + [char]0x017C + 'ywo oraz alarm domykania spotkania')
     }
-    Set-FfWpfBtnIconText -Button $calendarButton -IconName 'calendar' -Text 'Kalendarz' -UseButtonForeground -IconSize 11
+    Set-FfWpfBtnIconText -Button $calendarButton -IconName 'calendar' -Text 'Kalendarz' -UseButtonForeground -IconSize 14
     if ($null -ne $btnCoach) {
-        Set-FfWpfBtnIconText -Button $btnCoach -IconName 'sparkles' -Text 'Coach' -UseButtonForeground -IconSize 11
+        Set-FfWpfBtnIconText -Button $btnCoach -IconName 'sparkles' -Text 'Coach' -UseButtonForeground -IconSize 14
         [Windows.Automation.AutomationProperties]::SetName($btnCoach, 'Coach')
         $btnCoach.ToolTip = ('Otw' + [char]0x00F3 + 'rz Executive Communication Coach (analiza audio, dykcja, EN i trening)')
     }
-    Set-FfWpfBtnIconText -Button $btnMinimizeTray -IconName 'tray' -Text 'Do zasobnika' -UseButtonForeground -IconSize 11
+    Set-FfWpfBtnIconText -Button $btnMinimizeTray -IconName 'tray' -Text 'Do zasobnika' -UseButtonForeground -IconSize 14
     [Windows.Automation.AutomationProperties]::SetName($btnMinimizeTray, 'Do zasobnika')
     [Windows.Automation.AutomationProperties]::SetName($calendarButton, 'Kalendarz')
     $btnEmotion.ToolTip = 'Analiza tonu wypowiedzi (opt-in)'
@@ -4381,7 +4393,7 @@ function global:New-FfWpfMainSurface {
     }
     if ($null -ne $btnClipboardPick) {
         $btnClipboardPick.Visibility = if ($IsDesktop) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
-        Set-FfWpfBtnIconText -Button $btnClipboardPick -IconName 'sliders' -Text 'Akcja...' -UseButtonForeground -IconSize 11
+        Set-FfWpfBtnIconText -Button $btnClipboardPick -IconName 'sliders' -Text 'Akcja...' -UseButtonForeground -IconSize 14
         $btnClipboardPick.ToolTip = ('Wybierz konkretn' + [char]0x0105 + ' akcj' + [char]0x0119 + ' lub wpisz pytanie dla tekstu ze schowka')
     }
     if ($null -ne $btnWrapUp) {
@@ -4400,10 +4412,10 @@ function global:New-FfWpfMainSurface {
         $toggleAutoMemory.ToolTip = ('Co 2 min lokalnie pobiera now' + [char]0x0105 + ' tre' + [char]0x015B + [char]0x0107 + ' z Fireflies wy' + [char]0x0142 + [char]0x0105 + 'cznie do pami' + [char]0x0119 + 'ci RAM (bez OpenAI). Mo' + [char]0x017C + 'e na chwil' + [char]0x0119 + ' rozwin' + [char]0x0105 + [char]0x0107 + ' panel Fireflies.')
     }
     if ($null -ne $btnViewMemory) {
-        Set-FfWpfBtnIconText -Button $btnViewMemory -IconName 'book' -Text ('Podgl' + [char]0x0105 + 'd osi czasu') -UseButtonForeground -IconSize 11
+        Set-FfWpfBtnIconText -Button $btnViewMemory -IconName 'book' -Text ('Podgl' + [char]0x0105 + 'd osi czasu') -UseButtonForeground -IconSize 14
     }
     if ($null -ne $btnResetMemory) {
-        Set-FfWpfBtnIconText -Button $btnResetMemory -IconName 'undo' -Text ('Resetuj pami' + [char]0x0119 + [char]0x0107) -UseButtonForeground -IconSize 11
+        Set-FfWpfBtnIconText -Button $btnResetMemory -IconName 'undo' -Text ('Resetuj pami' + [char]0x0119 + [char]0x0107) -UseButtonForeground -IconSize 14
     }
     Set-FfWpfBtnIconText -Button $btnCancel -IconName 'close' -Text 'Anuluj' -UseButtonForeground -IconSize 11.5
     Set-FfWpfBtnIconText -Button $btnSession -IconName 'play' -Text $StartLabel -UseButtonForeground -IconSize 11.5
@@ -4484,10 +4496,10 @@ function global:New-FfWpfMainSurface {
                 $Btn.Foreground = New-FfWpfBrush '#B4232A'
             }
             default {
-                $Dot.Fill = New-FfWpfBrush '#6B6B80'
+                $Dot.Fill = New-FfWpfBrush '#61677B'
                 $Btn.Background = New-FfWpfBrush '#FFFFFF'
-                $Btn.BorderBrush = New-FfWpfBrush '#D2D2DD'
-                $Btn.Foreground = New-FfWpfBrush '#55556A'
+                $Btn.BorderBrush = New-FfWpfBrush '#DCDDE9'
+                $Btn.Foreground = New-FfWpfBrush '#545970'
             }
         }
         return $act
@@ -4640,11 +4652,13 @@ function global:New-FfWpfMainSurface {
                 '*action*' { 'check' }
                 default { 'sparkles' }
             }
-            $symbol.Child = New-FfWpfIconPath -Name $iconName -Size 12 -BrushHex '#5830C7'
+            $symbol.Child = New-FfWpfIconPath -Name $iconName -Size 12 -BrushHex '#5127BB'
             [void]$tile.Children.Add($symbol)
 
             $lbl = New-Object Windows.Controls.TextBlock
             $lbl.Text = $cname
+            $lbl.TextWrapping = [Windows.TextWrapping]::Wrap
+            $lbl.MaxHeight = 38
             $lbl.TextTrimming = [Windows.TextTrimming]::CharacterEllipsis
             $lbl.Margin = [Windows.Thickness]::new(0)
             [void]$tileText.Children.Add($lbl)
@@ -4720,9 +4734,9 @@ function global:New-FfWpfMainSurface {
         $btnFavFilter.Add_Click({
             $ctx.FavoritesOnly = -not [bool]$ctx.FavoritesOnly
             if ($ctx.FavoritesOnly) {
-                $btnFavFilter.Background = New-FfWpfBrush '#F4F1FF'
+                $btnFavFilter.Background = New-FfWpfBrush '#EFEBFC'
                 $btnFavFilter.BorderBrush = New-FfWpfBrush '#6A3DE8'
-                $btnFavFilter.Foreground = New-FfWpfBrush '#5830C7'
+                $btnFavFilter.Foreground = New-FfWpfBrush '#5127BB'
             } else {
                 $btnFavFilter.ClearValue([Windows.Controls.Control]::BackgroundProperty)
                 $btnFavFilter.ClearValue([Windows.Controls.Control]::BorderBrushProperty)
@@ -4783,17 +4797,17 @@ function global:New-FfWpfMainSurface {
             $connText.Text = 'Wstrzymano'
             $connText.Foreground = New-FfWpfBrush '#8A4A06'
         } elseif ($ctx.AwaitingApproval) {
-            $connBadge.Background = New-FfWpfBrush '#F4F1FF'
+            $connBadge.Background = New-FfWpfBrush '#EFEBFC'
             $connBadge.BorderBrush = New-FfWpfBrush '#B9A1FF'
             $connDot.Fill = New-FfWpfBrush '#6A3DE8'
             $connText.Text = 'Czeka na zatwierdzenie'
-            $connText.Foreground = New-FfWpfBrush '#5830C7'
+            $connText.Foreground = New-FfWpfBrush '#5127BB'
         } elseif ($ctx.Busy) {
-            $connBadge.Background = New-FfWpfBrush '#F4F1FF'
+            $connBadge.Background = New-FfWpfBrush '#EFEBFC'
             $connBadge.BorderBrush = New-FfWpfBrush '#B9A1FF'
             $connDot.Fill = New-FfWpfBrush '#6A3DE8'
             $connText.Text = 'Przetwarzam' + [char]0x2026
-            $connText.Foreground = New-FfWpfBrush '#5830C7'
+            $connText.Foreground = New-FfWpfBrush '#5127BB'
         } else {
             $connBadge.Background = New-FfWpfBrush '#EAF7EF'
             $connBadge.BorderBrush = New-FfWpfBrush '#BFE6CD'
@@ -4875,8 +4889,8 @@ function global:New-FfWpfMainSurface {
                     [Windows.Automation.AutomationProperties]::SetName($btnSession, $ctx.StartLabel)
                     $btnSession.Style = $primaryBtnStyle
                     $connBadge.SetResourceReference([Windows.Controls.Border]::BackgroundProperty,'MainSoft')
-                    $connBadge.BorderBrush = New-FfWpfBrush '#E4E4EC'
-                    $connDot.Fill = New-FfWpfBrush '#6B6B80'
+                    $connBadge.BorderBrush = New-FfWpfBrush '#E2E3ED'
+                    $connDot.Fill = New-FfWpfBrush '#61677B'
                     $connText.Text = 'Sesja nieaktywna'
                     $connText.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty,'FfMainMuted')
                 }

@@ -3,14 +3,14 @@
 }
 :root {
   color-scheme:light;
-  --bg:#f4f4f8;
+  --bg:#f7f8fb;
   --card:#fff;
-  --line:#dedee8;
-  --ink:#232335;
-  --muted:#606276;
-  --tint:#f0edff;
-  --accent:#6042b3;
-  --hover:#f1f0f7;
+  --line:#e2e3ed;
+  --ink:#1d2032;
+  --muted:#545970;
+  --tint:#efebfc;
+  --accent:#6036d4;
+  --hover:#f1eefb;
   --shadow:0 6px 26px #28244809
 }
 :root[data-theme=dark] {
