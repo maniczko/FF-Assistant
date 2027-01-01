@@ -43,9 +43,12 @@ function global:Read-FfNotionSourcesFile {
                 if ($null -eq $s) { continue }
                 $cid = ConvertTo-FfCanonicalNotionId ([string]$s.id)
                 if (-not $cid) { continue }
+                $rawRole = if ($null -ne $s.PSObject.Properties['role']) { ([string]$s.role).Trim().ToLowerInvariant() } else { 'client_notes' }
+                $effRole = if ($rawRole -in @('client_notes','knowledge_base')) { $rawRole } else { 'client_notes' }
                 $list += [pscustomobject]@{
                     id = $cid
                     kind = $(if ([string]$s.kind -in @('page','database','data_source')) { [string]$s.kind } else { 'page' })
+                    role = $effRole
                     label = [string]$s.label
                     clientHint = [string]$s.clientHint
                     projectHint = [string]$s.projectHint
@@ -73,12 +76,20 @@ function global:Read-FfNotionSourcesFile {
                 }
             }
         }
+        $pinnedList = @()
+        if ($null -ne $parsed -and $null -ne $parsed.PSObject.Properties['pinnedDocs'] -and $null -ne $parsed.pinnedDocs) {
+            foreach ($pd in @($parsed.pinnedDocs)) {
+                $pStr = ([string]$pd).Trim()
+                if ($pStr -and $pinnedList.Count -lt 10) { $pinnedList += $pStr }
+            }
+        }
         return [pscustomobject]@{
             schemaVersion = 1
             readOnly = $true
             strictIsolation = $(if ($null -ne $parsed.PSObject.Properties['strictIsolation']) { [bool]$parsed.strictIsolation } else { $true })
             accessScope = $effScope
             sources = @($list)
+            pinnedDocs = @($pinnedList)
             mapping = $mapObj
             writeTarget = $wtObj
         }
@@ -93,18 +104,30 @@ function global:Save-FfNotionSourcesFile {
         [AllowEmptyCollection()][object[]]$Sources = @(),
         [string]$AccessScope = '',
         [object]$Mapping = $null,
-        [object]$WriteTarget = $null
+        [object]$WriteTarget = $null,
+        [AllowEmptyCollection()][string[]]$PinnedDocs = $null
     )
     $dir = [IO.Path]::GetDirectoryName($Path)
     if (-not [IO.Directory]::Exists($dir)) { [void][IO.Directory]::CreateDirectory($dir) }
+    $existingPinned = @()
+    if ($null -eq $PinnedDocs -and [IO.File]::Exists($Path)) {
+        try {
+            $prevCfg = Read-FfNotionSourcesFile -Path $Path
+            if ($null -ne $prevCfg -and $null -ne $prevCfg.PSObject.Properties['pinnedDocs']) { $existingPinned = @($prevCfg.pinnedDocs) }
+        } catch {}
+    } elseif ($null -ne $PinnedDocs) {
+        $existingPinned = @($PinnedDocs | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ } | Select-Object -First 10)
+    }
     $clean = @()
     foreach ($s in $Sources) {
         if ($null -eq $s) { continue }
         $cid = ConvertTo-FfCanonicalNotionId ([string]$s.id)
         if (-not $cid) { continue }
+        $rVal = if ($null -ne $s.PSObject.Properties['role'] -and [string]$s.role -in @('client_notes','knowledge_base')) { [string]$s.role } else { 'client_notes' }
         $clean += [pscustomobject]@{
             id = $cid
             kind = $(if ([string]$s.kind -in @('page','database','data_source')) { [string]$s.kind } else { 'page' })
+            role = $rVal
             label = ([string]$s.label).Trim()
             clientHint = ([string]$s.clientHint).Trim()
             projectHint = ([string]$s.projectHint).Trim()
@@ -114,6 +137,7 @@ function global:Save-FfNotionSourcesFile {
     $rawScope = ([string]$AccessScope).Trim().ToLowerInvariant()
     $effScope = if ($rawScope -in @('workspace','allowlist')) { $rawScope } else { 'allowlist' }
     $objHt = [ordered]@{ schemaVersion = 1; readOnly = $true; strictIsolation = $true; accessScope = $effScope; sources = @($clean) }
+    if ($existingPinned.Count -gt 0) { $objHt['pinnedDocs'] = @($existingPinned) }
     if ($null -ne $Mapping) {
         $mapOut = [ordered]@{}
         foreach ($k in @('client','project','date')) {
@@ -815,8 +839,9 @@ function global:New-FfWpfKnowledgeWindow {
     $refreshSourcesList = {
         $sourcesList.Items.Clear()
         foreach ($s in $ctx.Sources) {
+            $rLbl = if ($null -ne $s.PSObject.Properties['role'] -and [string]$s.role -eq 'knowledge_base') { ' [Baza wiedzy]' } else { '' }
             $cLbl = if ($s.clientHint) { ' | klient: ' + [string]$s.clientHint } else { '' }
-            [void]$sourcesList.Items.Add('[' + [string]$s.kind + '] ' + [string]$s.label + ' (' + [string]$s.id + ')' + $cLbl)
+            [void]$sourcesList.Items.Add('[' + [string]$s.kind + ']' + $rLbl + ' ' + [string]$s.label + ' (' + [string]$s.id + ')' + $cLbl)
         }
         & $refreshSourcesEmptyOverlay
         & $refreshBrowseEmptyState

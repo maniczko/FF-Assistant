@@ -20,6 +20,7 @@ export function createNotionService({
   budgetGuard = null,
   embedFn = null,
   fastInitialPages = 0,
+  cacheStore = null,
   now = () => Date.now()
 } = {}) {
   const index = createNotionKnowledgeIndex({ now });
@@ -77,6 +78,7 @@ export function createNotionService({
     ? normalizeNotionSourcesConfig(config)
     : (demo ? DEMO_NOTION_SOURCE_CONFIG : loadNotionSourcesConfigFromFile(configPath));
   let pinnedClient = '';
+  let pinnedDocs = [...(effectiveConfig.pinnedDocs || [])];
   let pinRevision = 0;
   let lastErrorCode = '';
   let cachedPageUpdated = new Map();
@@ -119,6 +121,7 @@ export function createNotionService({
         cachedPageUpdated.clear();
         cachedChildrenByParent.clear();
         cachedRelationTitles.clear();
+        cacheStore?.clear?.();
         index.invalidate('notion_token_required');
         indexComplete = null;
         lastSyncIncomplete = false;
@@ -145,6 +148,7 @@ export function createNotionService({
         cachedPageUpdated.clear();
         cachedChildrenByParent.clear();
         cachedRelationTitles.clear();
+        cacheStore?.clear?.();
         index.invalidate('configuration_changed');
         indexComplete = null;
         lastSyncIncomplete = false;
@@ -184,6 +188,7 @@ export function createNotionService({
     cachedPageUpdated.clear();
     cachedChildrenByParent.clear();
     cachedRelationTitles.clear();
+    cacheStore?.clear?.();
     initializedDemo = false;
     indexComplete = null;
     lastSyncIncomplete = false;
@@ -202,6 +207,7 @@ export function createNotionService({
       hasToken: Boolean(effectiveToken),
       sourcesCount: effectiveConfig.accessScope === 'workspace' ? 1 : effectiveConfig.sources.filter(s => s.enabled).length,
       pinnedClient: pinnedClient || null,
+      pinnedDocs: Object.freeze([...pinnedDocs]),
       indexComplete,
       lastSyncIncomplete,
       syncInProgress: syncInFlight !== null,
@@ -376,6 +382,15 @@ export function createNotionService({
       indexComplete = synced.complete !== false;
       lastSyncIncomplete = !indexComplete;
       lastErrorCode = '';
+      if (cacheStore && typeof cacheStore.save === 'function' && effectiveToken) {
+        const snap = {
+          ...index.exportSnapshot(),
+          cachedPageUpdated: [...cachedPageUpdated.entries()],
+          cachedRelationTitles: [...cachedRelationTitles.entries()],
+          indexComplete
+        };
+        void cacheStore.save(snap, { token: effectiveToken, config: effectiveConfig }).catch(() => {});
+      }
       return { ok: true, ...status(), syncMs: Number((performance.now() - t0).toFixed(3)) };
     } catch (err) {
       const code = err?.message || 'notion_unavailable';
@@ -387,6 +402,8 @@ export function createNotionService({
       if (code === 'notion_unauthorized') {
         cachedPageUpdated.clear();
         cachedChildrenByParent.clear();
+        cachedRelationTitles.clear();
+        cacheStore?.clear?.();
         setPinnedClient();
         index.invalidate('notion_unauthorized');
         indexComplete = null;
@@ -550,6 +567,132 @@ export function createNotionService({
       return { ok: false, code: 'stale_notion_index' };
     }
 
+    // N-DOC-01 / N-DOC-04 / N-DOC-10: Direct document lookup (@Doc / "w dokumencie XYZ") and @DocA vs @DocB comparison
+    if (explicitQuery) {
+      const directDoc = index.resolveDirectDocument({ query: explicitQuery });
+      if (directDoc.status === 'ambiguous') {
+        const ctxOut = {
+          ok: true,
+          status: 'ambiguous',
+          pinRevision,
+          needsClientPick: true,
+          directDocumentAmbiguous: true,
+          notionOnly: Boolean(notionOnly),
+          indexVersion: index.status().indexVersion,
+          indexComplete,
+          truncatedBlocks: lastSyncStats.truncatedBlocks,
+          resolvedClient: null,
+          candidates: directDoc.candidates,
+          snippets: [],
+          conflicts: [],
+          syncMs,
+          embedMs,
+          retrievalMs: 0,
+          promptContextText: ''
+        };
+        ctxOut.notionMeta = buildNotionMeta(ctxOut, { sourceOrigin: 'current_retrieval' });
+        return ctxOut;
+      }
+      if (directDoc.status === 'compare' && Array.isArray(directDoc.notes) && directDoc.notes.length === 2) {
+        const [noteA, noteB] = directDoc.notes;
+        const srA = index.search({ query: directDoc.remainingQuery || explicitQuery, pageIds: [noteA.pageId], limit: 3, requireClientWhenTagged: false });
+        const srB = index.search({ query: directDoc.remainingQuery || explicitQuery, pageIds: [noteB.pageId], limit: 3, requireClientWhenTagged: false });
+        const combinedItems = [...srA.items, ...srB.items]
+          .filter(it => !it.url || isSafeNotionUrl(it.url))
+          .map(it => Object.freeze({
+            pageId: it.pageId,
+            title: it.title,
+            url: it.url,
+            meetingDate: it.meetingDate,
+            updatedAt: it.updatedAt || '',
+            client: it.client,
+            project: it.project,
+            heading: it.headingPath || it.heading,
+            evidenceKind: it.evidenceKind,
+            excerpt: it.excerpt,
+            score: it.score
+          }));
+        const ctxOut = {
+          ok: true,
+          status: combinedItems.length > 0 ? 'ready' : 'no_matches',
+          comparisonMode: true,
+          comparedDocuments: [noteA.title, noteB.title],
+          pinRevision,
+          needsClientPick: false,
+          notionOnly: Boolean(notionOnly),
+          cacheHit: false,
+          queryComplexity: 'synthesis',
+          chronologicalMode: false,
+          missingMeetingDateCount: 0,
+          indexVersion: index.status().indexVersion,
+          indexComplete,
+          truncatedBlocks: lastSyncStats.truncatedBlocks,
+          resolvedClient: noteA.client || noteB.client || null,
+          candidates: [noteA.title, noteB.title],
+          snippets: Object.freeze(combinedItems),
+          conflicts: Object.freeze([]),
+          syncMs,
+          embedMs,
+          retrievalMs: Number(((srA.retrievalMs || 0) + (srB.retrievalMs || 0)).toFixed(3)),
+          promptContextText: `Porównanie dokumentów: "${noteA.title}" vs "${noteB.title}".\n` + formatNotionSnippetsForPrompt(combinedItems, { maxChars: Math.max(2400, queryClass.maxCharsBudget) })
+        };
+        ctxOut.notionMeta = buildNotionMeta(ctxOut, { sourceOrigin: 'current_retrieval' });
+        putCachedRetrieval(cacheKey, ctxOut);
+        return ctxOut;
+      }
+      if (directDoc.status === 'matched' && directDoc.note) {
+        const srDoc = index.search({
+          query: directDoc.remainingQuery || explicitQuery,
+          pageIds: [directDoc.note.pageId],
+          sectionQuery: directDoc.sectionQuery || '',
+          limit: Math.max(4, adaptiveLimit),
+          requireClientWhenTagged: false
+        });
+        const docSnippets = srDoc.items
+          .filter(it => !it.url || isSafeNotionUrl(it.url))
+          .map(it => Object.freeze({
+            pageId: it.pageId,
+            title: it.title,
+            url: it.url,
+            meetingDate: it.meetingDate,
+            updatedAt: it.updatedAt || '',
+            client: it.client,
+            project: it.project,
+            heading: it.headingPath || it.heading,
+            evidenceKind: it.evidenceKind,
+            excerpt: it.excerpt,
+            score: it.score
+          }));
+        const ctxOut = {
+          ok: true,
+          status: docSnippets.length > 0 ? 'ready' : 'no_matches',
+          directDocumentMode: true,
+          directDocumentTitle: directDoc.note.title,
+          pinRevision,
+          needsClientPick: false,
+          notionOnly: Boolean(notionOnly),
+          cacheHit: false,
+          queryComplexity: queryClass.kind,
+          chronologicalMode: false,
+          missingMeetingDateCount: directDoc.note.meetingDate ? 0 : 1,
+          indexVersion: srDoc.indexVersion,
+          indexComplete,
+          truncatedBlocks: lastSyncStats.truncatedBlocks,
+          resolvedClient: directDoc.note.client || null,
+          candidates: [directDoc.note.title],
+          snippets: Object.freeze(docSnippets),
+          conflicts: Object.freeze(srDoc.conflicts || []),
+          syncMs,
+          embedMs,
+          retrievalMs: srDoc.retrievalMs,
+          promptContextText: formatNotionSnippetsForPrompt(docSnippets, { maxChars: Math.max(2200, queryClass.maxCharsBudget) })
+        };
+        ctxOut.notionMeta = buildNotionMeta(ctxOut, { sourceOrigin: 'current_retrieval' });
+        putCachedRetrieval(cacheKey, ctxOut);
+        return ctxOut;
+      }
+    }
+
     // Wave 1 P0: fail-closed when pinnedClient conflicts with an unambiguously detected client in the active meeting/query.
     if (pinnedClient && (meetingTitle || transcriptText || explicitQuery)) {
       const autoDetected = index.resolveMeetingContext({
@@ -598,6 +741,61 @@ export function createNotionService({
     });
 
     if (resolution.status === 'ambiguous' || resolution.status === 'unmatched' || !resolution.client) {
+      // N-DOC-07: If client wasn't matched (unmatched / allowlist_untagged) and knowledge_base docs exist,
+      // search strictly inside knowledge_base without leaking any client_notes.
+      if (resolution.status !== 'ambiguous' && index.hasKnowledgeBaseNotes()) {
+        const kbSearch = index.search({
+          query: explicitQuery || transcriptText,
+          recentText: transcriptText,
+          mode: effectiveMode,
+          limit: adaptiveLimit,
+          onlyKnowledgeBase: true,
+          requireClientWhenTagged: false
+        });
+        if (kbSearch.items.length > 0) {
+          const kbSnippets = kbSearch.items
+            .filter(it => !it.url || isSafeNotionUrl(it.url))
+            .map(it => Object.freeze({
+              pageId: it.pageId,
+              title: it.title,
+              url: it.url,
+              meetingDate: it.meetingDate,
+              updatedAt: it.updatedAt || '',
+              client: it.client,
+              project: it.project,
+              heading: it.headingPath || it.heading,
+              evidenceKind: it.evidenceKind,
+              excerpt: it.excerpt,
+              score: it.score
+            }));
+          const ctxOut = {
+            ok: true,
+            status: 'ready',
+            knowledgeBaseMode: true,
+            pinRevision,
+            needsClientPick: false,
+            notionOnly: Boolean(notionOnly),
+            cacheHit: false,
+            queryComplexity: queryClass.kind,
+            chronologicalMode: false,
+            missingMeetingDateCount: Number(kbSearch.missingMeetingDateCount || 0),
+            indexVersion: kbSearch.indexVersion,
+            indexComplete,
+            truncatedBlocks: lastSyncStats.truncatedBlocks,
+            resolvedClient: null,
+            candidates: [],
+            snippets: Object.freeze(kbSnippets),
+            conflicts: Object.freeze(kbSearch.conflicts || []),
+            syncMs,
+            embedMs,
+            retrievalMs: kbSearch.retrievalMs,
+            promptContextText: formatNotionSnippetsForPrompt(kbSnippets, { maxChars: queryClass.maxCharsBudget })
+          };
+          ctxOut.notionMeta = buildNotionMeta(ctxOut, { sourceOrigin: 'current_retrieval' });
+          putCachedRetrieval(cacheKey, ctxOut);
+          return ctxOut;
+        }
+      }
       const needsPick = resolution.status === 'ambiguous' ||
         (resolution.status === 'unmatched' && Array.isArray(resolution.candidates) && resolution.candidates.length > 0);
       const ctxOut = {
@@ -635,13 +833,14 @@ export function createNotionService({
     const sanitizedSnippets = searchRes.items
       .filter(it => !it.url || isSafeNotionUrl(it.url))
       .map(it => Object.freeze({
+        pageId: it.pageId,
         title: it.title,
         url: it.url,
         meetingDate: it.meetingDate,
         updatedAt: it.updatedAt || '',
         client: it.client,
         project: it.project,
-        heading: it.heading,
+        heading: it.headingPath || it.heading,
         evidenceKind: it.evidenceKind,
         excerpt: it.excerpt,
         score: it.score
@@ -864,6 +1063,84 @@ export function createNotionService({
     });
   }
 
+  function listTitles({ query = '', limit = 12 } = {}) {
+    if (demo) ensureDemoLoaded();
+    const st = index.status();
+    if (lastErrorCode === 'notion_unauthorized' || st.errorCode === 'notion_unauthorized') {
+      return Object.freeze({ ok: false, code: 'notion_unauthorized', items: Object.freeze([]) });
+    }
+    return Object.freeze({
+      ok: true,
+      indexVersion: st.indexVersion,
+      items: Object.freeze(index.listDocumentTitles({ query, limit, pinnedDocs }))
+    });
+  }
+
+  function instantLookup({ queryText = '', client = '' } = {}) {
+    if (demo) ensureDemoLoaded();
+    const st = index.status();
+    if (lastErrorCode === 'notion_unauthorized' || st.errorCode === 'notion_unauthorized') {
+      return Object.freeze({ ok: false, code: 'notion_unauthorized' });
+    }
+    if (st.state === 'invalidated') {
+      return Object.freeze({ ok: false, code: st.errorCode || 'configuration_changed' });
+    }
+    return index.instantSectionLookup({ query: queryText, client, pinnedClient });
+  }
+
+  function getDocumentOutline({ pageId = '', title = '' } = {}) {
+    if (demo) ensureDemoLoaded();
+    const st = index.status();
+    if (lastErrorCode === 'notion_unauthorized' || st.errorCode === 'notion_unauthorized') {
+      return Object.freeze({ ok: false, code: 'notion_unauthorized', sections: Object.freeze([]) });
+    }
+    return index.getDocumentOutline({ pageId, title });
+  }
+
+  function getPinnedDocs() {
+    return Object.freeze([...pinnedDocs]);
+  }
+
+  function setPinnedDocs(nextDocs = []) {
+    const clean = [];
+    const seen = new Set();
+    for (const d of (Array.isArray(nextDocs) ? nextDocs : [])) {
+      if (clean.length >= 10) break;
+      const s = String(d || '').replace(/[\x00-\x1F\x7F]/g, '').trim().slice(0, 120);
+      const k = s.toLowerCase();
+      if (s && !seen.has(k)) {
+        seen.add(k);
+        clean.push(s);
+      }
+    }
+    pinnedDocs = clean;
+    return status();
+  }
+
+  async function hydrateFromCache() {
+    if (demo || !effectiveToken || !cacheStore || typeof cacheStore.load !== 'function') {
+      return Object.freeze({ ok: false, hydrated: false, noteCount: index.status().noteCount });
+    }
+    const snap = await cacheStore.load({ token: effectiveToken, config: effectiveConfig });
+    if (!snap || !Array.isArray(snap.notes) || snap.notes.length === 0) {
+      return Object.freeze({ ok: false, hydrated: false, noteCount: index.status().noteCount });
+    }
+    const loaded = index.importSnapshot(snap);
+    if (!loaded) {
+      return Object.freeze({ ok: false, hydrated: false, noteCount: index.status().noteCount });
+    }
+    if (Array.isArray(snap.cachedPageUpdated)) {
+      cachedPageUpdated = new Map(snap.cachedPageUpdated.filter(e => Array.isArray(e) && e.length === 2));
+    }
+    if (Array.isArray(snap.cachedRelationTitles)) {
+      cachedRelationTitles = new Map(snap.cachedRelationTitles.filter(e => Array.isArray(e) && e.length === 2));
+    }
+    indexComplete = snap.indexComplete === true;
+    lastSyncIncomplete = !indexComplete;
+    lastErrorCode = '';
+    return Object.freeze({ ok: true, hydrated: true, ...status() });
+  }
+
   return {
     status,
     reloadConfig,
@@ -872,8 +1149,14 @@ export function createNotionService({
     discoverSources,
     testConnection,
     sync,
+    hydrateFromCache,
     resolveContextForPrompt,
     searchManual,
+    listTitles,
+    instantLookup,
+    getDocumentOutline,
+    getPinnedDocs,
+    setPinnedDocs,
     buildBrief,
     buildDecisionTimeline,
     auditCoverage,

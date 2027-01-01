@@ -1813,6 +1813,9 @@ function global:New-FfWpfNotification {
         [scriptblock]$OnCoach,
         [scriptblock]$OnAutoAction,
         [scriptblock]$OnQuickSaveNotion,
+        [scriptblock]$OnInstantLookup,
+        [scriptblock]$OnRequestTitles,
+        [scriptblock]$OnOpenNotionOutline,
         [switch]$Deferred
     )
     if ($Deferred) {
@@ -2046,11 +2049,16 @@ function global:New-FfWpfNotification {
       <WrapPanel x:Name="CommandPills" Margin="0,2,0,4" Visibility="Collapsed"/>
       </ScrollViewer>
       <WrapPanel x:Name="NotionQuickPills" Margin="0,0,0,4" Visibility="Collapsed"/>
+      <WrapPanel x:Name="NotionPinnedPills" Margin="0,0,0,4" Visibility="Collapsed"/>
+      <Border x:Name="NotionAutoCompleteBar" Background="#1D1933" BorderBrush="#6D4AD8" BorderThickness="1" CornerRadius="8" Padding="4" Margin="0,0,0,4" Visibility="Collapsed">
+        <ListBox x:Name="NotionAutoCompleteList" Background="Transparent" BorderThickness="0" Foreground="#F3F0FF" FontSize="11.5" MaxHeight="116" Focusable="False" IsTabStop="False"/>
+      </Border>
       <!-- Inline custom prompt bar (keeps layout cohesive, activates only on explicit click) -->
       <Border x:Name="AdHocPanel" Grid.Row="5" Background="#242338" BorderBrush="#77738E" BorderThickness="1" CornerRadius="10" Padding="8,5" Margin="0,2,0,8" Visibility="Collapsed" Cursor="IBeam">
         <Grid>
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="Auto"/>
             <ColumnDefinition Width="Auto"/>
             <ColumnDefinition Width="Auto"/>
             <ColumnDefinition Width="Auto"/>
@@ -2078,7 +2086,8 @@ function global:New-FfWpfNotification {
           <Button Grid.Column="1" x:Name="AdHocFollowUpToggle" Style="{StaticResource FfPillBtn}" Content="Dopytaj" ToolTip="Kolejne pytanie dotyczy poprzedniej odpowiedzi" Padding="8,3.5" Margin="6,0,0,0" VerticalAlignment="Center" Focusable="False" IsTabStop="False" Visibility="Collapsed"/>
           <Button Grid.Column="2" x:Name="AdHocNotionToggle" Style="{StaticResource FfPillBtn}" Content="+ Notion" ToolTip="Dodaj kontekst z notatek klienta w Notion do spotkania" Padding="8,3.5" Margin="6,0,0,0" VerticalAlignment="Center" Focusable="False" IsTabStop="False"/>
           <Button Grid.Column="3" x:Name="AdHocNotionOnlyToggle" Style="{StaticResource FfPillBtn}" Content="Tylko Notion" ToolTip="Zapytaj wy&#322;&#261;cznie baz&#281; Notion (bez Fireflies)" Padding="8,3.5" Margin="6,0,0,0" VerticalAlignment="Center" Focusable="False" IsTabStop="False"/>
-          <Button Grid.Column="4" x:Name="AdHocSendBtn" Style="{StaticResource FfActionBtn}" Background="#5B3DB8" BorderBrush="#8B6EFF" Padding="10,4" Margin="6,0,0,0" Content="Zapytaj" VerticalAlignment="Center"/>
+          <Button Grid.Column="4" x:Name="AdHocInstantBtn" Style="{StaticResource FfPillBtn}" Content="Szybko" ToolTip="Natychmiastowy podgl&#261;d sekcji bez AI (Shift+Enter, 0 USD)" Padding="7,3.5" Margin="5,0,0,0" VerticalAlignment="Center" Focusable="False" IsTabStop="False" Visibility="Collapsed"/>
+          <Button Grid.Column="5" x:Name="AdHocSendBtn" Style="{StaticResource FfActionBtn}" Background="#5B3DB8" BorderBrush="#8B6EFF" Padding="10,4" Margin="6,0,0,0" Content="Zapytaj" VerticalAlignment="Center"/>
         </Grid>
       </Border>
       </StackPanel>
@@ -2168,6 +2177,9 @@ function global:New-FfWpfNotification {
     $notionSourcesPanel = $win.FindName('NotionSourcesPanel')
     $commandPills = $win.FindName('CommandPills')
     $notionQuickPills = $win.FindName('NotionQuickPills')
+    $notionPinnedPills = $win.FindName('NotionPinnedPills')
+    $notionAutoCompleteBar = $win.FindName('NotionAutoCompleteBar')
+    $notionAutoCompleteList = $win.FindName('NotionAutoCompleteList')
     $copyBtn = $win.FindName('CopyBtn')
     $fullBtn = $win.FindName('FullBtn')
     $quickSaveNotionBtn = $win.FindName('QuickSaveNotionBtn')
@@ -2203,6 +2215,7 @@ function global:New-FfWpfNotification {
     $adHocFollowUpToggle = $win.FindName('AdHocFollowUpToggle')
     $adHocNotionToggle = $win.FindName('AdHocNotionToggle')
     $adHocNotionOnlyToggle = $win.FindName('AdHocNotionOnlyToggle')
+    $adHocInstantBtn = $win.FindName('AdHocInstantBtn')
     $adHocSendBtn = $win.FindName('AdHocSendBtn')
     $boundaryDecisionBar = $win.FindName('BoundaryDecisionBar')
     $boundaryDecisionLabel = $win.FindName('BoundaryDecisionLabel')
@@ -2347,8 +2360,12 @@ function global:New-FfWpfNotification {
             AdHocFollowUpToggle = $adHocFollowUpToggle
             AdHocNotionToggle = $adHocNotionToggle
             AdHocNotionOnlyToggle = $adHocNotionOnlyToggle
+            AdHocInstantBtn = $adHocInstantBtn
             AdHocSendBtn = $adHocSendBtn
             NotionQuickPills = $notionQuickPills
+            NotionPinnedPills = $notionPinnedPills
+            NotionAutoCompleteBar = $notionAutoCompleteBar
+            NotionAutoCompleteList = $notionAutoCompleteList
             NotionAmbiguousBar = $notionAmbiguousBar
             NotionCandidatesPanel = $notionCandidatesPanel
             CommandPills = $commandPills
@@ -2605,9 +2622,15 @@ function global:New-FfWpfNotification {
         & $setPillActiveVisual $adHocNotionToggle ([bool]$ctx.UseNotionForAdHoc)
         & $setPillActiveVisual $adHocNotionOnlyToggle ([bool]$ctx.NotionOnlyForAdHoc)
         & $setPillActiveVisual $adHocFollowUpToggle ([bool]$ctx.FollowUpForAdHoc)
+        $showQuick = ([bool]$ctx.UseNotionForAdHoc -or [bool]$ctx.NotionOnlyForAdHoc)
         if ($null -ne $notionQuickPills) {
-            $showQuick = ([bool]$ctx.UseNotionForAdHoc -or [bool]$ctx.NotionOnlyForAdHoc)
             $notionQuickPills.Visibility = if ($showQuick) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
+        }
+        if ($null -ne $notionPinnedPills) {
+            $notionPinnedPills.Visibility = if ($showQuick -and $notionPinnedPills.Children.Count -gt 0) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
+        }
+        if ($null -ne $adHocInstantBtn) {
+            $adHocInstantBtn.Visibility = if ($showQuick -and $null -ne $OnInstantLookup) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
         }
         & $syncAdHocPlaceholder
     }.GetNewClosure()
@@ -2741,11 +2764,117 @@ function global:New-FfWpfNotification {
         if ($OnSubmitAdHoc) { & $OnSubmitAdHoc $cleaned ([bool]$ctx.UseNotionForAdHoc) ([bool]$ctx.FollowUpForAdHoc) ([bool]$ctx.NotionOnlyForAdHoc) }
     }.GetNewClosure()
 
+    $hideAutoComplete = {
+        if ($null -ne $notionAutoCompleteBar) { $notionAutoCompleteBar.Visibility = [System.Windows.Visibility]::Collapsed }
+        if ($null -ne $notionAutoCompleteList) { $notionAutoCompleteList.Items.Clear() }
+    }.GetNewClosure()
+
+    $acceptAutoCompleteSelection = {
+        if ($null -eq $notionAutoCompleteList -or $notionAutoCompleteList.SelectedIndex -lt 0) { return $false }
+        $selItem = $notionAutoCompleteList.SelectedItem
+        if ($null -eq $selItem -or $null -eq $selItem.Tag) { return $false }
+        $docTitle = [string]$selItem.Tag
+        if (-not $docTitle) { return $false }
+        $cur = [string]$adHocInputBox.Text
+        $replacement = '@"' + $docTitle + '" '
+        if ($cur -match '(^|\s)@[^\s@"]{0,40}$') {
+            $adHocInputBox.Text = [regex]::Replace($cur, '(^|\s)@[^\s@"]{0,40}$', ('$1' + $replacement))
+        } else {
+            $adHocInputBox.Text = ($cur.TrimEnd() + ' ' + $replacement).TrimStart()
+        }
+        $adHocInputBox.CaretIndex = $adHocInputBox.Text.Length
+        & $hideAutoComplete
+        return $true
+    }.GetNewClosure()
+
+    $setNotionTitleSuggestionsImpl = {
+        param([object[]]$Items = @())
+        if ($null -eq $notionAutoCompleteBar -or $null -eq $notionAutoCompleteList) { return }
+        $notionAutoCompleteList.Items.Clear()
+        $cleanItems = @($Items | Where-Object { $null -ne $_ -and -not [string]::IsNullOrWhiteSpace([string]$_.title) } | Select-Object -First 8)
+        if ($cleanItems.Count -eq 0) {
+            $notionAutoCompleteBar.Visibility = [System.Windows.Visibility]::Collapsed
+            return
+        }
+        foreach ($it in $cleanItems) {
+            $li = New-Object System.Windows.Controls.ListBoxItem
+            $t = [string]$it.title
+            $meta = @()
+            if ($null -ne $it.PSObject.Properties['pinned'] -and $it.pinned -eq $true) { $meta += '[*]' }
+            if ($null -ne $it.PSObject.Properties['meetingDate'] -and $it.meetingDate) { $meta += [string]$it.meetingDate }
+            if ($null -ne $it.PSObject.Properties['sourceRole'] -and [string]$it.sourceRole -eq 'knowledge_base') { $meta += 'Baza wiedzy' }
+            elseif ($null -ne $it.PSObject.Properties['client'] -and $it.client) { $meta += [string]$it.client }
+            $li.Content = if ($meta.Count -gt 0) { $t + '  (' + ($meta -join ' | ') + ')' } else { $t }
+            $li.Tag = $t
+            $li.Padding = New-Object System.Windows.Thickness(6, 3, 6, 3)
+            [void]$notionAutoCompleteList.Items.Add($li)
+        }
+        $notionAutoCompleteList.SelectedIndex = 0
+        $notionAutoCompleteBar.Visibility = [System.Windows.Visibility]::Visible
+    }.GetNewClosure()
+
+    $setNotionPinnedDocsImpl = {
+        param([string[]]$Docs = @())
+        if ($null -eq $notionPinnedPills) { return }
+        $notionPinnedPills.Children.Clear()
+        $cleanDocs = @($Docs | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ } | Select-Object -First 6)
+        foreach ($dTitle in $cleanDocs) {
+            $pb = New-Object System.Windows.Controls.Button
+            $pb.Style = $pillStyle
+            $short = if ($dTitle.Length -gt 22) { $dTitle.Substring(0, 21) + [char]0x2026 } else { $dTitle }
+            $pb.Content = ('@' + $short)
+            $pb.ToolTip = ('Wstaw dokument: ' + $dTitle)
+            $pb.Tag = @{ Title = $dTitle; Ctx = $ctx; SyncUi = $syncAdHocNotionUi; Input = $adHocInputBox; Focus = $activateAdHocFocus }
+            $pb.Focusable = $false
+            $pb.IsTabStop = $false
+            $pb.Margin = New-Object System.Windows.Thickness(0, 0, 5, 4)
+            $pb.Padding = New-Object System.Windows.Thickness(7, 2.5, 7, 2.5)
+            $pb.Add_Click({
+                param($sender, $e)
+                $null = $e
+                $meta = $sender.Tag
+                if ($null -eq $meta -or -not $meta.Title) { return }
+                $meta.Ctx.UseNotionForAdHoc = $true
+                $meta.Ctx.NotionOnlyForAdHoc = $true
+                & $meta.SyncUi
+                $meta.Input.Text = ('@"' + [string]$meta.Title + '" ')
+                & $meta.Focus
+                $meta.Input.CaretIndex = $meta.Input.Text.Length
+            }.GetNewClosure())
+            [void]$notionPinnedPills.Children.Add($pb)
+        }
+        & $syncAdHocNotionUi
+    }.GetNewClosure()
+
+    if ($null -ne $notionAutoCompleteList) {
+        $notionAutoCompleteList.Add_PreviewMouseLeftButtonUp({
+            [void](& $acceptAutoCompleteSelection)
+        }.GetNewClosure())
+    }
+
+    $submitInstantLookup = {
+        if ($ctx.IsBusy -or $null -eq $OnInstantLookup) { return }
+        $cleaned = [regex]::Replace([string]$adHocInputBox.Text, '[\x00-\x1F\x7F\s]+', ' ').Trim()
+        if (-not $cleaned) {
+            & $activateAdHocFocus
+            return
+        }
+        & $hideAutoComplete
+        $ctx.LastSubmittedAdHoc = $cleaned
+        & $endAdHocFocus
+        & $restorePreviousForeground
+        & $OnInstantLookup $cleaned
+    }.GetNewClosure()
+
+    if ($null -ne $adHocInstantBtn) {
+        $adHocInstantBtn.Add_Click({ & $submitInstantLookup }.GetNewClosure())
+    }
+
     $adHocPanel.Add_PreviewMouseLeftButtonDown({
         param($sender, $e)
         $null = $sender
         $null = $e
-        if ($adHocSendBtn.IsMouseOver -or ($null -ne $adHocNotionToggle -and $adHocNotionToggle.IsMouseOver) -or ($null -ne $adHocNotionOnlyToggle -and $adHocNotionOnlyToggle.IsMouseOver) -or ($null -ne $adHocFollowUpToggle -and $adHocFollowUpToggle.IsMouseOver)) { return }
+        if ($adHocSendBtn.IsMouseOver -or ($null -ne $adHocInstantBtn -and $adHocInstantBtn.IsMouseOver) -or ($null -ne $adHocNotionToggle -and $adHocNotionToggle.IsMouseOver) -or ($null -ne $adHocNotionOnlyToggle -and $adHocNotionOnlyToggle.IsMouseOver) -or ($null -ne $adHocFollowUpToggle -and $adHocFollowUpToggle.IsMouseOver)) { return }
         if (-not $adHocInputBox.IsKeyboardFocusWithin) {
             & $activateAdHocFocus
         }
@@ -2797,12 +2926,46 @@ function global:New-FfWpfNotification {
         } else {
             [System.Windows.Visibility]::Collapsed
         }
+        if ($null -ne $OnRequestTitles) {
+            $rawT = [string]$adHocInputBox.Text
+            if ($rawT -match '(?:^|\s)@([^\s@"]{0,40})$') {
+                $prefix = [string]$Matches[1]
+                & $OnRequestTitles $prefix
+            } else {
+                & $hideAutoComplete
+            }
+        }
     }.GetNewClosure())
 
     $adHocInputBox.Add_PreviewKeyDown({
+        $acOpen = ($null -ne $notionAutoCompleteBar -and $notionAutoCompleteBar.Visibility -eq [System.Windows.Visibility]::Visible -and $notionAutoCompleteList.Items.Count -gt 0)
+        if ($acOpen) {
+            if ($_.Key -eq [System.Windows.Input.Key]::Down) {
+                $notionAutoCompleteList.SelectedIndex = [Math]::Min($notionAutoCompleteList.Items.Count - 1, $notionAutoCompleteList.SelectedIndex + 1)
+                $_.Handled = $true
+                return
+            } elseif ($_.Key -eq [System.Windows.Input.Key]::Up) {
+                $notionAutoCompleteList.SelectedIndex = [Math]::Max(0, $notionAutoCompleteList.SelectedIndex - 1)
+                $_.Handled = $true
+                return
+            } elseif ($_.Key -eq [System.Windows.Input.Key]::Tab -or $_.Key -eq [System.Windows.Input.Key]::Return) {
+                if (& $acceptAutoCompleteSelection) {
+                    $_.Handled = $true
+                    return
+                }
+            } elseif ($_.Key -eq [System.Windows.Input.Key]::Escape) {
+                & $hideAutoComplete
+                $_.Handled = $true
+                return
+            }
+        }
         if ($_.Key -eq [System.Windows.Input.Key]::Return) {
             $_.Handled = $true
-            & $submitAdHocPrompt
+            if (([System.Windows.Input.Keyboard]::Modifiers -band [System.Windows.Input.ModifierKeys]::Shift) -ne 0 -and $null -ne $OnInstantLookup) {
+                & $submitInstantLookup
+            } else {
+                & $submitAdHocPrompt
+            }
         } elseif ($_.Key -eq [System.Windows.Input.Key]::Up -and [string]::IsNullOrEmpty($adHocInputBox.Text) -and -not [string]::IsNullOrEmpty($ctx.LastSubmittedAdHoc)) {
             $adHocInputBox.Text = $ctx.LastSubmittedAdHoc
             $adHocInputBox.CaretIndex = $adHocInputBox.Text.Length
@@ -3184,7 +3347,11 @@ function global:New-FfWpfNotification {
                     $stitle = [string]$ns.title
                     if ($stitle.Length -gt 24) { $stitle = $stitle.Substring(0, 23) + [char]0x2026 }
                     Set-FfWpfNotionRefChipContent -Button $sb -TagText ('N' + $srcIdx) -TitleText $stitle -FontSize 10.5
-                    $sb.Tag = [string]$ns.url
+                    $sb.Tag = [pscustomobject]@{
+                        Url = [string]$ns.url
+                        PageId = $(if ($null -ne $ns.PSObject.Properties['pageId']) { [string]$ns.pageId } else { '' })
+                        Title = [string]$ns.title
+                    }
                     $rawDate = if ($null -ne $ns.PSObject.Properties['meetingDate'] -and -not [string]::IsNullOrWhiteSpace([string]$ns.meetingDate)) { ([string]$ns.meetingDate).Trim() } else { 'brak daty' }
                     $rawKind = if ($null -ne $ns.PSObject.Properties['evidenceKind']) { ([string]$ns.evidenceKind).Trim().ToLowerInvariant() } else { '' }
                     $kindLabel = if ($kindMap.ContainsKey($rawKind)) { $kindMap[$rawKind] } else { 'Notatka' }
@@ -3200,9 +3367,16 @@ function global:New-FfWpfNotification {
                         $tipText = $tipText + [Environment]::NewLine + $snipText
                     }
                     $sb.ToolTip = $tipText
+                    $nOutlineCb = $OnOpenNotionOutline
                     $sb.Add_Click({
                         param($sender, $e)
-                        if ($nOpenCb -and $sender.Tag) { & $nOpenCb ([string]$sender.Tag) }
+                        $meta = $sender.Tag
+                        if ($null -eq $meta) { return }
+                        if ($nOutlineCb -and $meta.PageId) {
+                            & $nOutlineCb ([string]$meta.PageId) ([string]$meta.Title) ([string]$meta.Url)
+                        } elseif ($nOpenCb -and $meta.Url) {
+                            & $nOpenCb ([string]$meta.Url)
+                        }
                     }.GetNewClosure())
                     [void]$notionSourcesPanel.Children.Add($sb)
                     $srcIdx++
@@ -3367,8 +3541,20 @@ function global:New-FfWpfNotification {
         SetAdHocNotion = {
             param([bool]$Enabled = $false)
             $ctx.UseNotionForAdHoc = [bool]$Enabled
+            if (-not $Enabled) { $ctx.NotionOnlyForAdHoc = $false }
             & $syncAdHocNotionUi
         }.GetNewClosure()
+        SetAdHocNotionOnly = {
+            param([bool]$Enabled = $true)
+            $ctx.NotionOnlyForAdHoc = [bool]$Enabled
+            if ($Enabled) {
+                $ctx.UseNotionForAdHoc = $true
+                $ctx.FollowUpForAdHoc = $false
+            }
+            & $syncAdHocNotionUi
+        }.GetNewClosure()
+        SetNotionTitleSuggestions = $setNotionTitleSuggestionsImpl
+        SetNotionPinnedDocs = $setNotionPinnedDocsImpl
         SetNotionCandidates = $setNotionCandidatesImpl
         SetBoundaryPrompt = $setBoundaryPromptImpl
         SetActionShortcuts = $applyActionShortcuts

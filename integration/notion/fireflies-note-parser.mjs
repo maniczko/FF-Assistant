@@ -340,19 +340,30 @@ export function normalizeNotionPageToNote({
   );
 
   const chunks = [];
+  let h1Heading = '';
+  let h2Heading = '';
+  let h3Heading = '';
   let currentSection = 'Overview';
   let currentSubSection = '';
+  let currentHeadingLevel = 0;
   let bodyBuffer = [];
   let keywords = [];
 
+  const buildHeadingPath = () => {
+    const parts = [h1Heading, h2Heading, h3Heading].filter(Boolean);
+    if (parts.length > 0) return parts.join(' > ');
+    return currentSubSection ? `${currentSection} / ${currentSubSection}` : currentSection;
+  };
+
   const flushBuffer = () => {
-    const reviewLines=bodyBuffer.map(x=>cleanText(x)).join('\n').slice(0,1200);
+    const reviewLines = bodyBuffer.map(x => cleanText(x)).join('\n').slice(0, 1800);
     const joined = cleanText(bodyBuffer.join(' '));
     bodyBuffer = [];
     if (!joined || joined.length < 4) return;
     const heading = currentSubSection ? `${currentSection} / ${currentSubSection}` : currentSection;
+    const headingPath = buildHeadingPath();
     const kind = classifyEvidenceKind(joined, heading, false);
-    chunks.push({ heading, reviewLines, text: joined.slice(0, 1200), evidenceKind: kind });
+    chunks.push({ heading, headingPath, headingLevel: currentHeadingLevel, reviewLines, text: joined.slice(0, 1800), evidenceKind: kind });
   };
 
   for (const line of lines) {
@@ -366,10 +377,19 @@ export function normalizeNotionPageToNote({
     if (/^(?:Date|Meeting Link|Duration):/i.test(line.text) || /^\[\d{1,2}:\d{2}(?:\s*-\s*\d{1,2}:\d{2})?\]$/.test(line.text)) {
       continue;
     }
-    if (line.headingLevel >= 2 && line.headingLevel <= 3) {
+    if (line.headingLevel >= 1 && line.headingLevel <= 3) {
       flushBuffer();
-      currentSection = line.text.replace(/^#+\s*/, '');
+      const hText = line.text.replace(/^#+\s*/, '');
+      if (line.headingLevel === 1) {
+        h1Heading = hText; h2Heading = ''; h3Heading = '';
+      } else if (line.headingLevel === 2) {
+        h2Heading = hText; h3Heading = '';
+      } else {
+        h3Heading = hText;
+      }
+      currentSection = hText;
       currentSubSection = '';
+      currentHeadingLevel = line.headingLevel;
       continue;
     }
     if (line.type === 'to_do') {
@@ -378,6 +398,8 @@ export function normalizeNotionPageToNote({
       const statusTag = line.checked ? '[x]' : '[ ]';
       chunks.push({
         heading: currentSection || 'Action Items',
+        headingPath: buildHeadingPath(),
+        headingLevel: currentHeadingLevel,
         text: `${prefix}${statusTag} ${line.text}`.slice(0, 600),
         evidenceKind: 'task'
       });
@@ -422,10 +444,12 @@ export function normalizeNotionPageToNote({
     ? page.url
     : `https://www.notion.so/${pageId.replace(/-/g, '')}`;
 
+  const resolvedSourceRole = sourceConfig.role === 'knowledge_base' ? 'knowledge_base' : 'client_notes';
   const indexedChunks = chunks.map((c, idx) => Object.freeze({
     chunkId: `${pageId}#c${idx + 1}`,
     pageId,
     sourceId: sourceConfig.id || '',
+    sourceRole: resolvedSourceRole,
     title,
     url: canonicalUrl,
     meetingDate: meetingDate || updatedAt.slice(0, 10),
@@ -435,6 +459,8 @@ export function normalizeNotionPageToNote({
     attendees: Object.freeze([...attendeesSet]),
     keywords: Object.freeze(keywords.slice(0, 12)),
     heading: c.heading,
+    headingPath: c.headingPath || c.heading,
+    headingLevel: Number.isInteger(c.headingLevel) ? c.headingLevel : 0,
     evidenceKind: c.evidenceKind,
     reviewLines:c.reviewLines||c.text,
     text: c.text
@@ -444,6 +470,7 @@ export function normalizeNotionPageToNote({
     pageId,
     sourceId: sourceConfig.id || '',
     sourceLabel: sourceConfig.label || '',
+    sourceRole: resolvedSourceRole,
     title,
     url: canonicalUrl,
     startAt: typeof propDate==='string' && propDate.includes('T') ? propDate : '',

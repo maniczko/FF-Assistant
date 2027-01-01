@@ -1,7 +1,9 @@
 #requires -Version 5.1
 $ErrorActionPreference = 'Stop'
 $root = Join-Path $PSScriptRoot '..\apps\desktop-windows-test'
+. (Join-Path $root 'Commands.ps1')
 . (Join-Path $root 'WpfNotification.ps1')
+. (Join-Path $PSScriptRoot '..\scripts\WpfDialogs.ps1')
 
 function Invoke-Click($b) {
     $b.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Button]::ClickEvent))
@@ -12,6 +14,9 @@ $env:LOCALAPPDATA = Join-Path ([IO.Path]::GetTempPath()) ('ff-notion-widget-test
 
 $submitted = [Collections.Generic.List[object]]::new()
 $saved = [Collections.Generic.List[object]]::new()
+$instantCalls = [Collections.Generic.List[string]]::new()
+$titleQueries = [Collections.Generic.List[string]]::new()
+$outlineCalls = [Collections.Generic.List[object]]::new()
 
 $card = New-FfWpfNotification -Desktop `
     -OnSubmitAdHoc ({
@@ -21,6 +26,18 @@ $card = New-FfWpfNotification -Desktop `
     -OnQuickSaveNotion ({
         param([string]$t, [string]$b)
         $saved.Add([pscustomobject]@{ Title = $t; Body = $b })
+    }.GetNewClosure()) `
+    -OnInstantLookup ({
+        param([string]$q)
+        $instantCalls.Add($q)
+    }.GetNewClosure()) `
+    -OnRequestTitles ({
+        param([string]$prefix)
+        $titleQueries.Add($prefix)
+    }.GetNewClosure()) `
+    -OnOpenNotionOutline ({
+        param([string]$pid, [string]$t, [string]$u)
+        $outlineCalls.Add([pscustomobject]@{ PageId = $pid; Title = $t; Url = $u })
     }.GetNewClosure())
 
 try {
@@ -116,7 +133,66 @@ try {
         throw 'Turning off + Notion should hide quick pills'
     }
 
-    'PASS: notion modes, 4 quick pills, input preservation, enriched sources, quick save preview'
+    # 7. N-DOC-06: Ctrl+Alt+N default shortcut + SetAdHocNotionOnly
+    $defSc = Get-DefaultFirefliesActionShortcuts
+    if ([string]$defSc.notionOnlyFocus -cne 'Ctrl+Alt+N') {
+        throw ('Expected default notionOnlyFocus Ctrl+Alt+N, got ' + $defSc.notionOnlyFocus)
+    }
+    & $card.SetAdHocNotionOnly $true
+    $instantBtn = $win.FindName('AdHocInstantBtn')
+    if ($instantBtn.Visibility -ne [Windows.Visibility]::Visible) {
+        throw 'AdHocInstantBtn should be visible in Tylko Notion mode'
+    }
+
+    # 8. N-DOC-02: @autocomplete triggers OnRequestTitles and shows NotionAutoCompleteBar
+    $acBar = $win.FindName('NotionAutoCompleteBar')
+    $acList = $win.FindName('NotionAutoCompleteList')
+    $inputBox.Text = '@spec'
+    if ($titleQueries.Count -lt 1 -or $titleQueries[$titleQueries.Count - 1] -ne 'spec') {
+        throw 'Typing @spec did not trigger OnRequestTitles'
+    }
+    & $card.SetNotionTitleSuggestions @(
+        [pscustomobject]@{ title = 'Specyfikacja SLA'; meetingDate = '2026-12-18'; sourceRole = 'knowledge_base'; pinned = $true }
+    )
+    if ($acBar.Visibility -ne [Windows.Visibility]::Visible -or $acList.Items.Count -ne 1) {
+        throw 'NotionAutoCompleteBar did not display suggestions'
+    }
+
+    # 9. N-DOC-03: Szybko button invokes OnInstantLookup ($0, no LLM)
+    $inputBox.Text = '@"Specyfikacja SLA" #SLA'
+    Invoke-Click $instantBtn
+    if ($instantCalls.Count -ne 1 -or $instantCalls[0] -notmatch 'Specyfikacja SLA') {
+        throw 'Szybko button did not invoke OnInstantLookup'
+    }
+
+    # 10. N-DOC-08: Pinned docs render pills and insert @"Title"
+    & $card.SetNotionPinnedDocs @('Specyfikacja SLA')
+    $pinnedPanel = $win.FindName('NotionPinnedPills')
+    if ($pinnedPanel.Visibility -ne [Windows.Visibility]::Visible -or $pinnedPanel.Children.Count -ne 1) {
+        throw 'NotionPinnedPills did not render pinned doc pill'
+    }
+    Invoke-Click $pinnedPanel.Children[0]
+    if ($inputBox.Text -notmatch 'Specyfikacja SLA') {
+        throw 'Clicking pinned doc pill did not insert @"Specyfikacja SLA"'
+    }
+
+    # 11. N-DOC-09: Source chip with pageId triggers OnOpenNotionOutline + Outline dialog renders sections
+    & $card.SetState 'Odpowiedz' 'Tresci SLA.' 'Notion' $true $false $false 'adhoc' $true $true @(
+        [pscustomobject]@{ pageId = '22222222-2222-4222-8222-222222222201'; title = 'Specyfikacja SLA'; url = 'https://www.notion.so/kb1'; meetingDate = '2026-12-18'; evidenceKind = 'note' }
+    ) @()
+    Invoke-Click $sourcesPanel.Children[0]
+    if ($outlineCalls.Count -ne 1 -or $outlineCalls[0].PageId -ne '22222222-2222-4222-8222-222222222201') {
+        throw 'Clicking N1 chip with pageId did not invoke OnOpenNotionOutline'
+    }
+    $dlg = Show-FfWpfNotionOutlineDialog -Title 'Specyfikacja SLA' -Url 'https://www.notion.so/kb1' -MeetingDate '2026-12-18' -Sections @(
+        [pscustomobject]@{ headingPath = 'Wsparcie > Czasy reakcji'; text = 'P1: 15 minut' }
+    ) -PassThru
+    if ($dlg.OutlineList.Items.Count -ne 1 -or $dlg.SectionBodyBox.Text -notmatch '15 minut') {
+        throw 'Outline dialog failed to render section list and body'
+    }
+    $dlg.Window.Close()
+
+    'PASS: notion modes, 4 quick pills, input preservation, enriched sources, quick save, @autocomplete, instant lookup, Ctrl+Alt+N, pinned docs, outline'
 } finally {
     $env:LOCALAPPDATA = $local
     & $card.Close
