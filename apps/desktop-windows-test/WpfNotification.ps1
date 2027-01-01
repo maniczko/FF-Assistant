@@ -1998,13 +1998,19 @@ function global:New-FfWpfNotification {
           <Button x:Name="CloseBtn" Style="{StaticResource FfIconBtn}" Content="X" FontWeight="Bold"/>
         </StackPanel>
       </Grid>
-      <!-- Subtle divider -->
-      <Border Grid.Row="1" BorderThickness="0,1,0,1" BorderBrush="#24FFFFFF" Padding="0,8" Margin="0,0,0,10">
-        <DockPanel LastChildFill="True">
-          <Button x:Name="CopyBtn" Style="{StaticResource FfActionBtn}" Padding="9.5,5" Margin="0,0,6,0" Background="#6D4AD8" BorderBrush="#9B7BFF" Content="Kopiuj" AutomationProperties.Name="Kopiuj wynik"/>
-          <Button x:Name="FullBtn" Style="{StaticResource FfActionBtn}" Padding="9.5,5" Margin="0,0,6,0" Content="Pelny widok"/>
-          <TextBlock x:Name="SourceText" Foreground="#BBB4D3" FontSize="10.5" Margin="5,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="Wrap" MaxHeight="32" Visibility="Collapsed"/>
-        </DockPanel>
+      <!-- Subtle divider & persistent top copy bar -->
+      <Border Grid.Row="1" BorderThickness="0,1,0,1" BorderBrush="#24FFFFFF" Padding="0,7" Margin="0,0,0,8">
+        <Grid>
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+          </Grid.RowDefinitions>
+          <StackPanel Grid.Row="0" Orientation="Horizontal">
+            <Button x:Name="CopyBtn" Style="{StaticResource FfActionBtn}" Padding="9.5,5" Margin="0,0,6,0" Background="#6D4AD8" BorderBrush="#9B7BFF" Content="Kopiuj" AutomationProperties.Name="Kopiuj wynik"/>
+            <Button x:Name="FullBtn" Style="{StaticResource FfActionBtn}" Padding="9.5,5" Margin="0,0,6,0" Content="Pelny widok"/>
+          </StackPanel>
+          <TextBlock x:Name="SourceText" Grid.Row="1" Text="" Foreground="#BBB4D3" FontSize="10.5" Margin="0,4,0,0" HorizontalAlignment="Left" TextWrapping="Wrap" Visibility="Collapsed"/>
+        </Grid>
       </Border>
       <!-- Formatted scrollable response body -->
       <ScrollViewer x:Name="BodyScroll" Grid.Row="2" MaxHeight="340" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,4,0" Margin="0,0,0,8">
