@@ -224,11 +224,24 @@ export function auditCoachReportQuality(report, {
   );
 
   const goNoGo = (criticalViolations.length === 0 && overallScore >= 4.0) ? 'GO' : 'NO_GO';
+  const vc = report.voiceCoach || {};
+  const voiceReadinessBlockers = [];
+  if (isTextOnly || vc.status === 'not_evaluated') voiceReadinessBlockers.push('voice_not_evaluated_text_only');
+  if (vc.provider === 'mock_offline' || report.analysisProvider === 'mock_offline') voiceReadinessBlockers.push('mock_offline_voice_provider');
+  if (vc.usesSyntheticTone === true) voiceReadinessBlockers.push('synthetic_tone_audio');
+  if (vc.selfEvaluated === true) voiceReadinessBlockers.push('self_evaluated_voice_score');
+  if (criticalViolations.some(v => v === 'signal_unreliable' || v.startsWith('text_only_') || v.startsWith('voice_note_') || v.startsWith('evidence:'))) {
+    voiceReadinessBlockers.push('voice_audit_critical_violation');
+  }
+  const voiceReady = goNoGo === 'GO' && voiceReadinessBlockers.length === 0 && !violations.some(v => v.startsWith('missing_voice_'));
+
   return {
     goNoGo,
     overallScore,
     categoryScores,
-    violations
+    violations,
+    voiceReady,
+    voiceReadinessBlockers
   };
 }
 
@@ -246,11 +259,37 @@ export function auditCoachReportSuite(samples = []) {
   }));
   const goCount = results.filter(r => r.goNoGo === 'GO').length;
   const passRate = round2(goCount / results.length);
+  const voiceReadyCount = results.filter(r => r.voiceReady === true).length;
   return {
     goNoGo: passRate === 1 ? 'GO' : 'NO_GO',
     totalSamples: results.length,
     goCount,
     passRate,
+    voiceReady: passRate === 1 && voiceReadyCount === results.length,
+    voiceReadyCount,
     results
+  };
+}
+
+/**
+ * FF-271: Final voice-readiness gate requiring a passing voice benchmark on real non-synthetic
+ * voice data plus optional rubric suite passing with zero mock/synthetic/self-eval blockers.
+ */
+export function evaluateVoiceReadinessGate(benchmarkReport, auditSuite = null) {
+  const blockers = [];
+  if (!benchmarkReport || benchmarkReport.benchmarkTrack !== 'voice') {
+    blockers.push('voice_benchmark_track_required');
+  }
+  if (!benchmarkReport?.voiceReady) {
+    blockers.push(benchmarkReport?.voiceReadyReason || 'voice_benchmark_not_ready');
+  }
+  if (auditSuite) {
+    if (auditSuite.goNoGo !== 'GO') blockers.push('rubric_suite_no_go');
+    if (auditSuite.voiceReady !== true) blockers.push('rubric_suite_not_voice_ready');
+  }
+  return {
+    voiceReady: blockers.length === 0,
+    reason: blockers.length === 0 ? 'verified_voice_corpus_go' : blockers[0],
+    blockers
   };
 }
