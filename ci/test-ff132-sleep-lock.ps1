@@ -30,4 +30,52 @@ if (-not $suspendBlock.Contains('& $handleSessionLock')) {
     throw 'FF-132 violation: power suspend must run lock-wipe + pause handler.'
 }
 
+# Execute only the production event handlers with isolated test state.
+$state=@{SessionLocked=$false; PowerSuspended=$false; Locks=0; Unlocks=0}
+$Status=@{Text=''}
+$handleSessionLock={ $state.Locks++ }
+$handleSessionUnlock={ $state.Unlocks++; $state.PowerSuspended=$false }
+$end=$liveText.IndexOf('$powerModeHandler =', $suspendEnd)
+. ([scriptblock]::Create($liveText.Substring($suspendStart,$end-$suspendStart)))
+foreach($locked in @($true,$false)){
+    $state.SessionLocked=$locked
+    & $handlePowerSuspend
+    if(!$state.PowerSuspended){throw 'Suspend failed'}
+    & $handlePowerResume
+    if($state.PowerSuspended -or ($locked -and $state.Unlocks)){throw 'Invalid wake state'}
+}
+if($state.Locks -ne 2 -or $state.Unlocks -ne 1){throw 'Unexpected session events'}
+
+$start=$liveText.IndexOf('if (-not $Rerun -and ($nowUtc - $state.LastAskUtc)')
+$end=$liveText.IndexOf('$hadExplicitAdHoc =',$start)
+$trigger=[scriptblock]::Create($liveText.Substring($start,$end-$start)+'$state.Accepted++;$state.LastAskUtc=$nowUtc')
+$state.Accepted=0
+$state.DebounceMs=300
+$state.SuppressedTriggers=0
+$state.LastAskUtc=[datetime]::MinValue
+$Rerun=$false
+$nowUtc=[datetime]::UtcNow
+for($i=0;$i -lt 100;$i++){
+    & $trigger
+    & $trigger
+    $nowUtc=$nowUtc.AddMilliseconds(350)
+}
+if($state.Accepted -ne 100 -or $state.SuppressedTriggers -ne 100){throw 'Shortcut debounce regression'}
+
+$start=$liveText.IndexOf('$recordStreamUpdate = {')
+$end=$liveText.IndexOf('$presentStreamNotice =',$start)
+$wpfNotice=@{IsShown={ $state.Shown }}
+$traces=@{sample=@{Elapsed=@{TotalMilliseconds=200.0}}}
+$traceMeta=@{sample=@{}}
+. ([scriptblock]::Create($liveText.Substring($start,$end-$start)))
+$state.Shown=$false
+& $recordStreamUpdate 'sample'
+if($traceMeta.sample.Count){throw 'Hidden widget counted as visible'}
+$state.Shown=$true
+foreach($time in @(320.0,480.0,520.0)){
+    $traces.sample.Elapsed.TotalMilliseconds=$time
+    & $recordStreamUpdate 'sample'
+}
+if($traceMeta.sample.first_visible_ms -ne 320 -or $traceMeta.sample.max_update_gap_ms -ne 160){ throw 'Stream timing regression' }
+Write-Output 'PASS: 100 repeated shortcuts, hidden card and stream timing, locked and unlocked wake'
 Write-Output 'PASS: FF-132 sleep/resume and lockscreen explicit-resume contract verified.'

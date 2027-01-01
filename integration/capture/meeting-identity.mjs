@@ -19,11 +19,6 @@ function normalizeSentenceLines(text) {
     .filter(line => line.length >= 6);
 }
 
-function normalizeSentenceFingerprints(text) {
-  // Compare whole lines. A shared prefix is not evidence of continuity.
-  return normalizeSentenceLines(text).map(line => sha256Hex(line));
-}
-
 function isSameChromiumAxTree(a, b) {
   // Chromium WebContentsView AX RuntimeId: "42.<hwnd>.<tag>.<tree>.<sub>.<node>" (>=5 integer segments).
   // Fireflies 2.1.2 reparents live_window on blur/reopen, keeping the tree prefix and incrementing only the node ID.
@@ -54,17 +49,10 @@ export function createMeetingIdentityResolver({ maxGapSameSourceMs = 30 * 60 * 1
   let lastSourceId = '';
   let lastExternalId = '';
   let lastCapturedAt = 0;
-  let lastPairs = new Set();
-  // Exact adjacent utterances only. Never accept a common prefix or a time gap alone.
-  function pairs(lines) {
-    const result = new Set();
-    for (let i=1;i<lines.length;i++) {
-      const a=lines[i-1], b=lines[i];
-      if (a !== b && a.length >= 30 && b.length >= 30)
-        result.add(sha256Hex(a+' '+b));
-    }
-    return result;
-  }
+  // A replaced client label overrides generic overlap. Retain only fingerprints.
+  const clientLabels = lines => new Set(lines.filter(line => /^(?:client|klient) /u.test(line)).map(sha256Hex));
+  let lastClients = new Set();
+  let lastTranscriptHash = "";
   let lastLineHashes = new Set();
   let lastFirstLineHash = '';
   let lastFirstLineLen = 0;
@@ -72,7 +60,8 @@ export function createMeetingIdentityResolver({ maxGapSameSourceMs = 30 * 60 * 1
   function rememberLines(lines, hashes) {
     // Keep a bounded tail of irreversible SHA-256 line hashes so live ASR finishing or
     // correcting the very last utterance does not trigger a false meeting boundary.
-    lastPairs = pairs(lines.slice(-12));
+    lastClients = clientLabels(lines);
+    lastTranscriptHash = sha256Hex(lines.join(' '));
     lastLineHashes = new Set(hashes.slice(-12));
     lastFirstLineHash = hashes[0] || '';
     lastFirstLineLen = lines[0]?.length || 0;
@@ -92,11 +81,13 @@ export function createMeetingIdentityResolver({ maxGapSameSourceMs = 30 * 60 * 1
     if (lastLineHashes.size === 0) return 'empty_history';
     const sourceChanged = (source !== lastSourceId);
     const sameAxTree = sourceChanged && isSameChromiumAxTree(source, lastSourceId);
-    const currentHashes = normalizeSentenceFingerprints(text);
+    const lines = normalizeSentenceLines(text);
+    const clients = clientLabels(lines);
+    if (clients.size && lastClients.size && ![...clients].some(h => lastClients.has(h))) return "client_changed";
+    const currentHashes = lines.map(sha256Hex);
     // Reopening the same panel can merge or split two complete long lines.
     if ((!sourceChanged || sameAxTree) && nowMs-lastCapturedAt <= maxGapAxRemountSingleLineMs) {
-      if (currentHashes.some(h=>lastPairs.has(h))) return '';
-      for (const h of pairs(normalizeSentenceLines(text))) if (lastLineHashes.has(h)) return '';
+      if (lines.join(' ').length >= 61 && sha256Hex(lines.join(' ')) === lastTranscriptHash) return '';
     }
     if (sameAxTree && lastLineHashes.size === 1) {
       if (nowMs - lastCapturedAt > maxGapAxRemountSingleLineMs) return 'remount_timeout';
@@ -105,6 +96,7 @@ export function createMeetingIdentityResolver({ maxGapSameSourceMs = 30 * 60 * 1
       if (currentHashes.length === 1 || lastFirstLineLen >= 30) return '';
       return 'short_greeting';
     }
+    if (lastLineHashes.size === 1 && currentHashes.length > 1 && /^(dzien dobry|dzie\u0144 dobry|good morning|bonjour|hello everyone)$/u.test(lines[0])) return 'short_greeting';
     let matches = 0;
     const seen = new Set();
     const required = (sourceChanged && !sameAxTree) ? 3 : (lastLineHashes.size >= 2 ? 2 : 1);
@@ -222,7 +214,8 @@ export function createMeetingIdentityResolver({ maxGapSameSourceMs = 30 * 60 * 1
     lastSourceId = '';
     lastExternalId = '';
     lastCapturedAt = 0;
-    lastPairs.clear();
+    lastClients.clear();
+    lastTranscriptHash = "";
     lastLineHashes = new Set();
     lastFirstLineHash = '';
     lastFirstLineLen = 0;

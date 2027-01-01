@@ -150,6 +150,7 @@ function global:Register-FfLiveManualUi {
         FullForm = $null
         LastAnswer = ''
         LastMarkdown = ''
+        IncrementalCard = $false
         LastSourceLabel = ''
         LastClipboardSeq = [uint32]0
         FullCapturedPreview = ''
@@ -1030,6 +1031,18 @@ public static class FfStdoutWakeup {
         $state.StreamTruncated = $false
     }.GetNewClosure()
 
+    # Record successful visible widget updates separately from token arrival.
+    $recordStreamUpdate = {
+        param([string]$id)
+        if (!$id -or !$traces.ContainsKey($id) -or !$traceMeta.ContainsKey($id) -or !(& $wpfNotice.IsShown)) { return }
+        $entry=$traceMeta[$id]
+        $at=$traces[$id].Elapsed.TotalMilliseconds
+        if ($null -eq $entry.first_visible_ms) { $entry.first_visible_ms=$at }
+        if ($null -ne $entry.previous_update_ms) {
+            $entry.max_update_gap_ms=[Math]::Max([double]$entry.max_update_gap_ms,($at-$entry.previous_update_ms))
+        }
+        $entry.previous_update_ms=$at
+    }.GetNewClosure()
     $presentStreamNotice = {
         param(
             [string]$Title = 'FF Assistant',
@@ -1320,6 +1333,7 @@ public static class FfStdoutWakeup {
                 clipboard_ms = $null; present_ms = $null; card_paint_ms = $null; full_paint_ms = $null
                 capture_age_ms = $null; transcript_age_ms = $null
                 click_to_first_token_ms = $null; click_to_widget_ms = $null
+                click_to_first_visible_ms = $null; max_widget_gap_ms = $null
                 click_to_terminal_ms = [Math]::Round($watch.Elapsed.TotalMilliseconds, 3)
                 app_cpu_ms = $null; app_working_set_mb = $null; worker_working_set_mb = $null
                 max_chunk_gap_ms = $null; max_text_gap_ms = $null; max_loop_lag_ms = $null
@@ -1367,6 +1381,8 @@ public static class FfStdoutWakeup {
                 if ($null -ne $meta.card_paint_ms) { $row.card_paint_ms = [Math]::Round([double]$meta.card_paint_ms, 3) }
                 if ($null -ne $meta.full_paint_ms) { $row.full_paint_ms = [Math]::Round([double]$meta.full_paint_ms, 3) }
                 if ($null -ne $meta.capture_age_ms) { $row.capture_age_ms = [Math]::Round([double]$meta.capture_age_ms, 3) }
+                if ($null -ne $meta.first_visible_ms) { $row.click_to_first_visible_ms = [Math]::Round($meta.first_visible_ms,3) }
+                if ($null -ne $meta.max_update_gap_ms) { $row.max_widget_gap_ms = [Math]::Round($meta.max_update_gap_ms,3) }
                 if ($null -ne $meta.first_token_ms) { $row.click_to_first_token_ms = [Math]::Round([double]$meta.first_token_ms, 3) }
             }
             try {
@@ -1834,7 +1850,7 @@ public static class FfStdoutWakeup {
     }.GetNewClosure()
 
     $ask = {
-        param([string]$ExplicitCommandId = '', [switch]$Rerun, [string]$AdHocInstruction = '', [string]$AdHocRole = '', [switch]$AutomaticQuestions, [switch]$UseNotion, [switch]$NotionOnly, [switch]$FollowUp)
+        param([string]$ExplicitCommandId = '', [switch]$Rerun, [switch]$RefreshFragment, [string]$AdHocInstruction = '', [string]$AdHocRole = '', [switch]$AutomaticQuestions, [switch]$UseNotion, [switch]$NotionOnly, [switch]$FollowUp)
         if (-not $state.Connected -or $state.Stopping) { return }
         if ($technical -and ($AutomaticQuestions -or $UseNotion -or $NotionOnly -or $FollowUp)) {
             $Status.Text = 'Profil P0 obsługuje podgląd bieżącej rozmowy bez Notion i automatyki.'
@@ -1911,7 +1927,9 @@ public static class FfStdoutWakeup {
             $id = [Guid]::NewGuid().ToString('N')
             if ($measure) { $traces[$id] = [Diagnostics.Stopwatch]::StartNew() }
             $command += ' ' + $id
-            if ($useFast) { $command += ' fast' }
+            if ($RefreshFragment -and $isDesktop) {
+                if ($useFast) { $command += ' refresh-fast' } else { $command += ' refresh' }
+            } elseif ($useFast) { $command += ' fast' }
         }
         if ($AdHocInstruction) {
             $encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($AdHocInstruction))
@@ -1923,6 +1941,7 @@ public static class FfStdoutWakeup {
                 else { ' b64:' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($normAdHocRole)) }
             } else { '' }
             $adhocMode = if ($NotionOnly) { 'notion' } elseif ($FollowUp) { 'followup' } elseif ($isDesktop -and $Rerun) { 'rerun' } elseif ($useFast) { 'fast' } else { 'preview' }
+            if ($RefreshFragment -and $isDesktop) { $adhocMode = if ($useFast) { 'refresh-fast' } else { 'refresh' } }
             $notionTok = if (-not $NotionOnly -and $UseNotion) { ' +notion' } else { '' }
             $command = 'adhoc ' + $id + ' ' + $adhocMode + $notionTok + $rolePart + ' ' + $encoded
         }
@@ -1932,6 +1951,9 @@ public static class FfStdoutWakeup {
             } else { 'pm-sm' }
             $autoRolePart = if ($autoRole -match '^[a-zA-Z0-9_-]{2,32}$') { ' ' + $autoRole } else { '' }
             $command = 'hint suggest-questions ' + $id + ' auto' + $autoRolePart
+        }
+        if ($isDesktop -and !$AutomaticQuestions -and !$AdHocInstruction -and $cmdId -in @('summarize','translate-fr','assess-risk') -and $wpfNotice.Context.Controls.FullRange.IsChecked) {
+            $command += ' full-range'
         }
         $focusCheckMs = $null
         if ($isDesktop -and -not $AutomaticQuestions) {
@@ -1990,6 +2012,7 @@ public static class FfStdoutWakeup {
                     focus_check_ms = $focusCheckMs
                     clipboard_ms = $null
                     first_token_ms = $null
+                    first_visible_ms = $null; previous_update_ms = $null; max_update_gap_ms = $null
                     card_paint_ms = $null
                     full_paint_ms = $null
                     capture_age_ms = $null
@@ -2377,7 +2400,7 @@ public static class FfStdoutWakeup {
         param([bool]$Auto = $false, [string]$OverrideText = '')
         $payload = if ($OverrideText) {
             $OverrideText
-        } elseif ($state.LastMarkdown -and ($state.LastMarkdown -cne $state.LastAnswer) -and (Get-Command ConvertTo-FfPlainText -CommandType Function -ErrorAction SilentlyContinue)) {
+        } elseif ($state.LastMarkdown -and (Get-Command ConvertTo-FfPlainText -CommandType Function -ErrorAction SilentlyContinue)) {
             ConvertTo-FfPlainText -Markdown $state.LastMarkdown
         } else {
             $state.LastAnswer
@@ -3182,18 +3205,20 @@ public static class FfStdoutWakeup {
         return $state.EmotionForm
     }.GetNewClosure()
 
-    $state.OnCopyBridge = { [void](& $copyAnswerToClipboard $false) }.GetNewClosure()
+    $state.OnCopyBridge = { return (& $copyAnswerToClipboard $false) }.GetNewClosure()
     $state.OnFullBridge = { & $openFullView }.GetNewClosure()
     $state.OnRefreshBridge = {
         if ($state.LastCommandId -ceq 'adhoc' -and $state.LastAdHocInstruction) {
-            & $ask -AdHocInstruction $state.LastAdHocInstruction -AdHocRole $state.LastAdHocRole -UseNotion:([bool]$state.LastAdHocUseNotion)
+            & $ask -RefreshFragment -AdHocInstruction $state.LastAdHocInstruction -AdHocRole $state.LastAdHocRole -UseNotion:([bool]$state.LastAdHocUseNotion)
         } else {
-            & $ask -ExplicitCommandId $state.LastCommandId
+            & $ask -RefreshFragment -ExplicitCommandId $state.LastCommandId
         }
     }.GetNewClosure()
     $state.OnSwitchBridge = {
         param([string]$cid)
-        if ($isDesktop -and $state.HasCapturedContext) {
+        if ($isDesktop -and $state.IncrementalCard -and $cid -ceq $state.LastCommandId -and $cid -in @('summarize','translate-fr','assess-risk')) {
+            & $ask -RefreshFragment -ExplicitCommandId $cid
+        } elseif ($isDesktop -and $state.HasCapturedContext) {
             & $ask -ExplicitCommandId $cid -Rerun
         } elseif (-not $isDesktop) {
             & $ask -ExplicitCommandId $cid
@@ -3275,9 +3300,8 @@ public static class FfStdoutWakeup {
             $Status.Text = 'Brak gotowej podpowiedzi do skopiowania.'
             return
         }
-        if (& $copyAnswerToClipboard $false) {
-            & $wpfNotice.MarkCopied
-        }
+        $ok = & $copyAnswerToClipboard $false
+        & $wpfNotice.MarkCopied ([bool]$ok)
     }.GetNewClosure()
     $triggerRefreshShortcut = {
         if (-not $state.Connected -or $state.Stopping) { return }
@@ -3959,6 +3983,20 @@ public static class FfStdoutWakeup {
                         $state.LastHeartbeatCount = $msg.count
                         $state.LastHeartbeatUtc = [DateTime]::UtcNow
                     }
+                } elseif ($isDesktop -and $msg.type -eq 'desktop.localFragment') {
+                    if ($state.DesktopRequest -and $msg.operationId -ceq $state.DesktopRequest -and
+                        !$state.CancelRequested -and !$state.Stopping -and $state.Connected -and
+                        $msg.context -is [string] -and $msg.context.Length -gt 0 -and $msg.context.Length -le 12000) {
+                        if ($measure -and $traces.ContainsKey([string]$msg.operationId)) { & $finishTrace ([string]$msg.operationId) 'no_result' $null $null $null }
+                        $state.DesktopRequest = ''
+                        $state.ActiveHint = $false
+                        $state.HasCapturedContext = $false
+                        $state.LastAnswer = ''; $state.LastMarkdown = ''
+                        $btnHint.Enabled = $true
+                        $btnCancel.Enabled = $false
+                        $Status.Text = 'Fragment lokalny. Nie potwierdzono ciągłości spotkania.'
+                        & $presentNotice 'Aktualny fragment' ([string]$msg.context) 'Tylko podgląd • Bez wysyłki do AI' $false $false $false
+                    }
                 } elseif ($isDesktop -and $msg.type -eq 'desktop.skipped') {
                     if ($state.DesktopRequest -and $msg.operationId -ceq $state.DesktopRequest -and $msg.code -eq 'no_new_context') {
                         if ($measure -and $traces.ContainsKey([string]$msg.operationId)) { & $finishTrace ([string]$msg.operationId) 'no_new_context' $null $null $null }
@@ -3968,7 +4006,11 @@ public static class FfStdoutWakeup {
                         $btnHint.Enabled = $state.Connected -and !$state.Stopping
                         $btnCancel.Enabled = $false
                         $Status.Text = 'Brak nowego fragmentu do sugestii pytań.'
-                        if (-not $state.LastAnswer) { & $wpfNotice.Dismiss }
+                        if ($msg.PSObject.Properties['manual'] -and $msg.manual -and !$state.CancelRequested -and !$state.Stopping) {
+                            $state.ActiveHint = $false
+                            $Status.Text = 'Brak nowych wypowiedzi. Bez wysyłki do AI.'
+                            & $presentNotice 'Bez zmian' $Status.Text 'Zaznacz „Pełny fragment”, aby powtórzyć.' $false $false $false '' $state.HasCapturedContext
+                        } elseif (-not $state.LastAnswer) { & $wpfNotice.Dismiss }
                     }
                 } elseif ($isDesktop -and $msg.type -eq 'desktop.rating') {
                     $Status.Text = if ($msg.ok) { 'Zapisano ocenę w tej sesji.' } else { 'Brak nowej sugestii do oceny.' }
@@ -4106,6 +4148,7 @@ public static class FfStdoutWakeup {
                     if ($state.WpfMainSurface -and $null -ne $state.WpfMainSurface.SetMemoryStats) { & $state.WpfMainSurface.SetMemoryStats $null }
                     & $wpfNotice.SetAdHocNotion $false
                     & $wpfNotice.SetNotionCandidates @()
+                    $state.IncrementalCard = $false
                     $state.LastAdHocInstruction = ''; $state.LastAdHocUseNotion = $false
                     if (-not $defaultFastMode) {
                         $state.FastModeConsented = $false; $chkFastMode.Checked = $false
@@ -4400,8 +4443,10 @@ public static class FfStdoutWakeup {
                         if (-not $preserveAutoAnswer) {
                             if ($msg.seq -eq 1) {
                                 & $presentStreamNotice $state.StreamTitle $shownBody $state.StreamSource ([string]$msg.commandId)
+                                if ($measure -and $state.StreamText.Trim()) { & $recordStreamUpdate $deltaTraceId }
                             } else {
                                 $pendingStreamPaint = $msg
+                                $pendingPaintTraceId = $deltaTraceId
                             }
                         }
                         if ($msg.PSObject.Properties['sentMs'] -and !$preserveAutoAnswer) {
@@ -4533,6 +4578,12 @@ public static class FfStdoutWakeup {
                         $state.ActiveFixActionId = ''
                         $state.ActiveFixActionLabel = ''
                         $state.CachedBudgetDiagUtc = [DateTime]::MinValue
+                        $state.IncrementalCard = [bool]$msg.PSObject.Properties['range']
+                        if ($msg.PSObject.Properties['range'] -and $msg.range) {
+                            $kind = if ($msg.range.delta) { 'Aktualizacja' } else { 'Pełny fragment' }
+                            $srcText += " · $kind · $($msg.range.chars) zn."
+                            if ($msg.range.estimatedTokensSaved -gt 0) { $srcText += " · oszcz. ok. $($msg.range.estimatedTokensSaved) tok." }
+                        }
                         $cardDisplayBody = if ($hasFullMd) { $state.LastMarkdown } else { $state.LastAnswer }
                         $cardCanCopy = ($isShortComplete -or $hasFullMd)
                         & $recordAnswerHistory $readyTitle $state.LastAnswer $cardDisplayBody $srcText ([string]$msg.commandId) ($isDesktop -and $state.HasCapturedContext) $cardCanCopy $true $state.NotionSources $state.NotionConflicts ([string]$state.NotionClient)
@@ -4551,6 +4602,7 @@ public static class FfStdoutWakeup {
                         if ($null -ne $arrived -and $traceId -and $traces.ContainsKey($traceId)) {
                             $presented = $traces[$traceId].Elapsed.TotalMilliseconds
                             if ($traceMeta.ContainsKey($traceId)) {
+                                & $recordStreamUpdate $traceId
                                 if ($null -eq $traceMeta[$traceId].first_token_ms) {
                                     $traceMeta[$traceId].first_token_ms = $presented
                                 }
@@ -4959,6 +5011,7 @@ public static class FfStdoutWakeup {
             $state.StreamSeq -eq $pendingStreamPaint.seq -and $state.PendingJobId -ceq [string]$pendingStreamPaint.jobId -and
             (!$isDesktop -or ($state.DesktopRequest -and $state.DesktopRequest -ceq [string]$pendingStreamPaint.operationId))) {
             & $presentStreamNotice $state.StreamTitle $shownBody $state.StreamSource ([string]$pendingStreamPaint.commandId)
+            if ($measure -and $state.StreamText.Trim()) { & $recordStreamUpdate $pendingPaintTraceId }
         }
         if ($i -ge 8 -and $null -ne $state.Process -and $null -ne $state.PendingLine -and $state.PendingLine.IsCompleted -and
             $Form.IsHandleCreated -and -not $Form.IsDisposed -and $null -ne $state.StdoutWakeupHandler) {

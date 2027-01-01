@@ -9,6 +9,7 @@ import {EventEmitter} from 'node:events';
 import {PassThrough} from 'node:stream';
 import {createDesktopReader} from '../capture/desktop-reader.mjs';
 import {createDesktopRequests} from '../capture/desktop-requests.mjs';
+import {createMeetingIdentityResolver} from '../capture/meeting-identity.mjs';
 import {DesktopSession} from '../live/desktop-session.mjs';
 import {ManualHintService} from '../live/manual-hint-service.mjs';
 
@@ -179,21 +180,25 @@ test('FF-158: fast mode sends only after capture and restoration succeed', async
     cooldownMs: 0,
     generate: async () => { generationCalls++; return 'unexpected'; }
   });
+  const identity=createMeetingIdentityResolver();
+  const saved=identity.resolve({sourceId:'rec-prev',text:'Previous meeting',externalMeetingId:'clientAlpha'});
   const readerFail = {
     capture: async ({ onCaptured }) => {
-      onCaptured?.({ ok: true, sourceId: 'rec-fail', capturedAt: Date.now(), text: 'Tekst przed błędem restore', notices: [] });
+      onCaptured?.({ ok: true, sourceId: 'rec-fail', meetingHint:'clientBeta', capturedAt: Date.now(), text: 'Tekst przed błędem restore', notices: [] });
       await new Promise(r => setTimeout(r, 40));
       return { ok: false, code: 'restore_unconfirmed', diag: 'restore:failed' };
     },
     stop() {}
   };
   const desktopFail = createDesktopRequests({
-    reader: readerFail,
+    reader: readerFail,meetingIdentity:identity,
     session: sessionFail,
     service: serviceFail,
     emit: m => eventsFail.push(m)
   });
   await desktopFail.run('answer-short', '2'.repeat(32), { fast: true });
+  assert.equal(identity.current().meetingId,saved.meetingId);
+  assert.equal(identity.current().epoch,saved.epoch);
   assert.equal(generationCalls, 0, 'restore failure must prevent the OpenAI request');
   assert.equal(serviceFail.stats.active, false);
   assert.equal(eventsFail.some(e => e.type === 'hint.ready'), false);

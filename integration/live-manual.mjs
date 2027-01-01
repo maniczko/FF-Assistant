@@ -390,7 +390,7 @@ const autoDemoReader = {
 const meetingIdentity = createMeetingIdentityResolver();
 let desktopReader = null;
 const service=new ManualHintService({session,generate,enabled:true,maxRequests:modeDemoOpenAI?1:(modeDesktop?180:20),cooldownMs:modeDesktop?1200:8000,rerunCooldownMs:modeDesktop?250:undefined,origin:modeDemo||modeDesktopDemo?'synthetic-fixture-only':'openai-manual',budgetGuard,commandRegistry,notionService});
-const desktop = modeDesktop ? createDesktopRequests({monitor,session,service,emit,meetingIdentity,demo:modeDesktopDemo,confirmBoundaries:!modeDesktopDemo,commandRegistry,notionService,meetingMemory,
+const desktop = modeDesktop ? createDesktopRequests({incremental:!technical&&!modeDesktopDemo,monitor,session,service,emit,meetingIdentity,demo:modeDesktopDemo,confirmBoundaries:!modeDesktopDemo,commandRegistry,notionService,meetingMemory,
   prewarmAi: !technical && modeDesktop && !modeDesktopDemo ? (() => generate?.prewarm?.()) : null,
   reader:modeDesktopDemo ? {
     capture:async()=>({ok:true,sourceId:'desktop-demo',...(process.env.FF_TEST_DEMO_MEETING === '1' ? {meetingHint:'test-meeting-123'} : {}),text:'Testowe wdrożenie jest gotowe.\nJakie są następne kroki?'}),
@@ -436,7 +436,7 @@ async function generateSuggestion({ category, context, meetingId, epoch, notion,
   if (signal.aborted) return { ok: false, code: 'cancelled' };
   if(ctx){
     const archived=historyAnswer(context,ctx.snippets);
-    if(archived&&replyLanguage(archived.text)===language&&ctx.snippets.every(s=>s.client===ctx.resolvedClient)){
+    if(archived&&faithful(context,archived.text,archived.sources.map(s=>({excerpt:s.excerpt+' '+s.meetingDate})))&&replyLanguage(archived.text)===language&&ctx.snippets.every(s=>s.client===ctx.resolvedClient)){
       return {ok:true,...archived,attempted:false,isCurrent:()=>ctx.indexVersion===notionService.getIndexVersion()&&ctx.resolvedClient===notionService.status().pinnedClient};
     }
   }
@@ -1073,6 +1073,7 @@ rl.on('line',async line=>{
       if (nAct === 'notion-client' && nArg1 && !nArg2) {
         let clientName = '';
         try { clientName = Buffer.from(nArg1, 'base64').toString('utf8'); } catch { return; }
+        desktop?.clearProgress?.();
         const st = notionService.setPinnedClient(clientName);
         emit({ type: 'notion.status', ...st });
         return;
@@ -1341,7 +1342,7 @@ rl.on('line',async line=>{
       return;
     }
     if (line.startsWith('adhoc ')) {
-      const match = /^adhoc ([a-f0-9]{32}) (preview|fast|rerun|notion|followup)(?: (\+notion))?(?: (chunks[:=][A-Za-z0-9_,.-]{0,300}))?(?: ([a-zA-Z0-9_-]{2,32}|b64:[A-Za-z0-9+/=]{4,400}))?(?: (chunks[:=][A-Za-z0-9_,.-]{0,300}))? ([A-Za-z0-9+/=]{4,11000})$/.exec(line);
+      const match = /^adhoc ([a-f0-9]{32}) (preview|fast|rerun|notion|followup|refresh|refresh-fast)(?: (\+notion))?(?: (chunks[:=][A-Za-z0-9_,.-]{0,300}))?(?: ([a-zA-Z0-9_-]{2,32}|b64:[A-Za-z0-9+/=]{4,400}))?(?: (chunks[:=][A-Za-z0-9_,.-]{0,300}))? ([A-Za-z0-9+/=]{4,11000})$/.exec(line);
       if (!match) {
         const opMatch = /^adhoc ([a-f0-9]{32})\b/.exec(line.trim());
         if (opMatch) emit({ type: 'desktop.error', operationId: opMatch[1], code: 'invalid_command' });
@@ -1363,7 +1364,7 @@ rl.on('line',async line=>{
       if (match[2] === 'notion') await manualPriority.run(match[1], () => desktop.runNotionOnly('adhoc', match[1], { adHocInstruction: instruction, roleOverride }));
       else if (match[2] === 'followup') await manualPriority.run(match[1], () => desktop.followup(match[1], { adHocInstruction: instruction, roleOverride, useNotion }));
       else if (match[2] === 'rerun') await manualPriority.run(match[1], () => desktop.rerun('adhoc', match[1], { adHocInstruction: instruction, roleOverride, useNotion, ...(selectedChunkIds ? { selectedChunkIds } : {}) }));
-      else await manualPriority.run(match[1], () => desktop.run('adhoc', match[1], {fast:match[2] === 'fast', adHocInstruction:instruction, roleOverride, useNotion, ...(selectedChunkIds ? { selectedChunkIds } : {}) }));
+      else await manualPriority.run(match[1], () => desktop.run('adhoc', match[1], {refresh:match[2].startsWith('refresh'),fast:match[2] === 'fast'||match[2] === 'refresh-fast', adHocInstruction:instruction, roleOverride, useNotion, ...(selectedChunkIds ? { selectedChunkIds } : {}) }));
       return;
     }
     if (line.startsWith('openai-set-key ') && line.length <= 1024) {
@@ -1380,6 +1381,8 @@ rl.on('line',async line=>{
     }
     if (line.length > 520) return;
     const desktopTokens = line.trim().split(/\s+/);
+    const forceFull=['hint','rerun'].includes(desktopTokens[0])&&desktopTokens.at(-1)==='full-range';
+    if(forceFull)desktopTokens.pop();
     let desktopChunkIds = null;
     if ((desktopTokens[0] === 'hint' || desktopTokens[0] === 'rerun') && desktopTokens.length > 3 && /^chunks[:=][A-Za-z0-9_,.-]{0,300}$/.test(desktopTokens.at(-1))) {
       desktopChunkIds = desktopTokens.pop().slice(7).split(',').map(x => x.trim());
@@ -1400,7 +1403,7 @@ rl.on('line',async line=>{
       if (desktop) await desktop.refreshMemorySilently();
     } else if (action === 'memory-toggle' && (first === 'on' || first === 'off') && !second) {
       desktop.setMemoryEnabled(first === 'on');
-    } else if (action === 'hint' && (!third || third === 'fast' || (third === 'auto' && first === 'suggest-questions')) &&
+    } else if (action === 'hint' && (!third || third === 'refresh' || third === 'refresh-fast' || third === 'fast' || (third === 'auto' && first === 'suggest-questions')) &&
         (!fourth || (third === 'auto' && first === 'suggest-questions' && (/^[a-zA-Z0-9_-]{2,32}$/.test(fourth) || /^b64:[A-Za-z0-9+/=]{4,400}$/.test(fourth))))) {
       let roleOverride = null;
       if (fourth) {
@@ -1410,9 +1413,9 @@ rl.on('line',async line=>{
           roleOverride = fourth;
         }
       }
-      await manualPriority.run(second, () => desktop.run(first, second, {fast:third === 'fast' || third === 'auto', automatic:third === 'auto', roleOverride, ...(technical ? {useNotion:false} : {}), ...(desktopChunkIds ? { selectedChunkIds: desktopChunkIds } : {})}));
+      await manualPriority.run(second, () => desktop.run(first, second, {forceFull,refresh:third==='refresh'||third==='refresh-fast',fast:third==='refresh-fast'||third === 'fast' || third === 'auto', automatic:third === 'auto', roleOverride, ...(technical ? {useNotion:false} : {}), ...(desktopChunkIds ? { selectedChunkIds: desktopChunkIds } : {})}));
     }
-    else if (action === 'rerun' && !third) await manualPriority.run(second, () => desktop.rerun(first, second, ...(desktopChunkIds ? [{ selectedChunkIds: desktopChunkIds }] : [])));
+    else if (action === 'rerun' && !third) await manualPriority.run(second, () => desktop.rerun(first, second, {forceFull,...(desktopChunkIds ? {selectedChunkIds:desktopChunkIds}:{})}));
     else if (action === 'emotion' && !third) await manualPriority.run(second || 'emotion', () => runEmotionAnalysis({ optIn: first === 'optin', operationId: second || null }));
     else if (action === 'reload-commands' && !first) {
       commandRegistry = loadCommandsFromFile(process.env.FF_COMMANDS_FILE);

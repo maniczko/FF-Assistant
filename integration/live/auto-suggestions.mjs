@@ -8,18 +8,19 @@ import {classifyEnding} from './turn-detector.mjs';
 import {normalizeSuggestionProfile,enabledCategories} from './suggestion-profile.mjs';
 import {isPermanentAiFailure} from './api-availability.mjs';
 
+const questionStart=/^(?:(?:who|what|when|where|why|how|which|whose|czy|kto|kiedy|dlaczego|jak|co|ile|gdzie|który|jaki|jaka|jakie|qui|quand|comment|pourquoi|combien|quel|quelle|où|est-ce que|qu'est-ce que)\s|(?:can|could|will|would|do|does|should|are|is)\s+(?:you|we|they|he|she|it|this|the)\s|(?:pouvez|peux|avez|est)-(?:vous|tu|il|elle)\s)/iu;
 const rules = [
   ['conflict', /sprzeczn|poprzedni termin|wcze[sś]niej ustal|previously agreed|contradict|contrairement|accord pr[ée]c[ée]dent/iu, 'Sprawdź datę i źródło poprzedniego ustalenia przed potwierdzeniem zmiany.'],
   ['reply', /(?:iwo|project manager)[, :]+(?:czy|jak|co|can|could|what|peux|pourrais|est-ce)/iu, 'Odpowiedz na pytanie skierowane do Ciebie i wskaż ustalenie wymagające potwierdzenia.'],
   ['language', /po francusku|po angielsku|en fran[cç]ais|in (?:english|french)|how (?:do|would|can) (?:i|you|we) say|comment (?:dit|dire|formuler)|jak (?:to )?(?:powiedzie[cć]|przetłumaczy[cć])/iu, 'Zaproponuj krótką wersję wypowiedzi w języku wskazanym przez rozmówcę.'],
   ['risk', /ryzyk|zablok|zagro[zż]|utkn|op[oó]źni|blocked|risk|blocker|delayed|delay|risque|bloqu[ée]|retard/iu, 'Dopytaj, co odblokuje ten temat i kto może podjąć decyzję.'],
   ['action', /wdro[zż]|termin|właściciel|odpowiada|decyzj[aeę]|deadline|rollout|deploy|go.live|responsable|[ée]ch[ée]ance|d[ée]ploiement|d[ée]cision/iu, 'Potwierdź właściciela działania i termin jego odbioru.'],
-  ['question', /\?\s*$|^(who|what|how|when|why|qui|comment|quand|pourquoi|czy|kto|jak|kiedy|dlaczego)\s/iu, 'Doprecyzuj, jakiej informacji lub decyzji potrzebuje rozmówca.']
+  ['question', new RegExp(questionStart.source+'|[?？]\\s*$','iu'), 'Doprecyzuj, jakiej informacji lub decyzji potrzebuje rozmówca.']
 ];
 // An older question may remain in the transcript after a new one is asked.
 function newerQuestion(lines, target) {
   const pos=lines.lastIndexOf(target);
-  return pos>=0 && lines.slice(pos+1).some(text=>/[?？][”"']?$/u.test(text));
+  return pos>=0 && lines.slice(pos+1).some(text=>questionStart.test(text)||/[?？][”"']?$/u.test(text));
 }
 export function classify(line, enabled, {selfNames=[]}={}) {
   if (/^(thanks|merci|dzięki|how are you|jak się masz|comment ça va)/iu.test(line)) return null;
@@ -242,6 +243,7 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
     }
     const meta=identity.resolve(input);
     if(r.meeting&&(r.meeting!==meta.meetingId||r.source!==frame.sourceId)){stop('meeting_changed');return;}
+    r.external=external;r.epoch=meta.epoch;r.lastCapture=frame.capturedAt;
     const current=frame.text.trim().split(/\r?\n/).map(x=>x.trim()).filter(Boolean).slice(-120);
     if(!current.length)return;
     const signatures=current.map(hash);
@@ -332,6 +334,8 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
       const checked=await reader.verify({signal,sourceId:r.source});
       if(!valid())return;
       if(!checked.ok){stop('source_changed');return;}
+      const before=await verifyInFlightTranscript(r,signal,line,null,{preferCaptureOnly:true});
+      if(!valid()||!before.ok)return;
       r.lastAutoAt=at;r.autoCount++;   // counted before the request: the limit bounds cost even when it fails
       result=await generate({context:line.slice(-3000),meetingId:r.meeting,epoch:meta.epoch,category,notion:r.notion,signal,...r.styleOf(category)});
       if(!valid())return;
@@ -362,7 +366,7 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
     if(final&&!final.ok){stop('source_changed');return {ok:false,reason:'source_changed'};}
     if(final&&typeof final.text==='string'){
       const lines=extractLines(final.text);
-      return lines.includes(targetLine)&&!newerQuestion(lines,targetLine)?{ok:true}:rejectStale('source_corrected');
+      if(!lines.includes(targetLine)||newerQuestion(lines,targetLine))return rejectStale('source_corrected');
     }
     if(!canRead()||typeof (r.interval===2000?reader.readPassive:reader.capture)!=='function'){
       return rejectStale('source_unconfirmed');
@@ -375,6 +379,17 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
       stop('source_or_restore');return {ok:false,reason:'source_or_restore'};
     }
     const freshLines=extractLines(freshFrame.text);
+    const session=identity.current();
+    const at=freshFrame.capturedAt;
+    if(!Number.isFinite(at)||at<r.lastCapture||at>now()||now()-at>120000)return rejectStale("source_unconfirmed");
+    if(!session||session.sourceId!==r.source||session.epoch!==r.epoch||session.meetingId!==r.meeting||freshFrame.sourceId!==r.source||
+       extractExternalMeetingId(freshFrame.meetingHint)!==r.external){
+      stop("meeting_changed");return {ok:false,reason:"meeting_changed"};
+    }
+    if(!r.external&&identity.needsConfirmation({sourceId:r.source,text:freshFrame.text,nowMs:at})){
+      const rejected=rejectStale("source_corrected");
+      stop("meeting_changed");return rejected;
+    }
     const ownLines=new Set((Array.isArray(freshFrame.speakers)?freshFrame.speakers:[])
       .filter(pair=>Array.isArray(pair)&&isOwnLabel(pair[0],r)).map(pair=>String(pair[1]).trim()));
     if(newerQuestion(freshLines,targetLine))return rejectStale('source_corrected');
@@ -397,10 +412,9 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
         return;
       }
     }
-    if(r.interval===2000){
-      const current=await verifyInFlightTranscript(r,signal,offer.line,offer.offerId,{preferCaptureOnly:true});
-      if(!valid()||!current.ok)return;
-    }
+    const current=await verifyInFlightTranscript(r,signal,offer.line,offer.offerId,{preferCaptureOnly:true});
+    if(!valid()||!current.ok)return;
+    if(now()>=offer.expiresAt||offer.epoch!==r.epoch){emit({type:"auto.offer.rejected",token:r.token,offerId:offer.offerId,reason:"expired"});return;}
     const result=await generate({context:offer.line.slice(-3000),meetingId:r.meeting,epoch:offer.epoch,category:offer.category,notion:r.notion,signal,...r.styleOf(offer.category)});
     if(!valid())return;
     if(result.attempted)r.requests++;

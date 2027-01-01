@@ -95,9 +95,10 @@ export function dueBrief(events,now,shown){
 
 export function replyLanguage(line,explicit){
  if(['pl','en','fr'].includes(explicit))return explicit;
+ if(/(?<!\p{L})(?:termin|realizacji|pi[aą]tku|płatności|kwota|faktura|faktury|proszę|ile|możemy)(?!\p{L})/iu.test(line))return 'pl';
  if(/\b(czy|kiedy|jaki|kto|ile|dlaczego|proszę|potwierdzisz|terminu|płatności)\b/iu.test(line))return 'pl';
  if(/\b(quelle?|qui|est|comment|nous|pouvez|quand|pourquoi|prix|sera|vous|pas|merci|confirmer|peux|pourrais|combien|facture|paiement)\b|échéance|délai/i.test(line))return 'fr';
- if(/\b(what|how|who|where|why|when|please|can|will|the|not|is|do|could|confirm|should|don't)\b/i.test(line))return 'en';
+ if(/\b(what|how|who|where|why|when|please|can|will|the|not|is|do (?=we|you|they|i)|could|confirm|should|don't)\b/i.test(line))return 'en';
  return 'pl';
 }
 // A day number alone cannot distinguish "12 maja" from "12 czerwca".
@@ -115,15 +116,53 @@ function dateKeys(text){
  return Array.from(String(text).matchAll(writtenDate),m=>
   Number(m[1]||m[4])+'-'+monthIds.get((m[2]||m[3]).toLowerCase()));
 }
+// Bind each amount to its adjacent unit and accounting role in a single source.
+function moneyKeys(value){
+ const t=String(value).toLowerCase().replace(/\[n\d+\]/g,'').replace(/(?<=\d)[ \u00a0](?=\d{3}\b)/g,'');
+ const unit='(?:pln|eur|usd|gbp|zł|€|\\$|£|%)';
+ const number='[+-]?\\d+(?:[.,]\\d+)*';
+ const pair=new RegExp('('+unit+')\\s*('+number+')|('+number+')\\s*('+unit+')','giu');
+ const label=/(?:^|\s)(netto|brutto|net|gross|ht|ttc|vat|tva)\s*[:=]?\s*$/iu;
+ const keys=[];
+ // Also bind labels when the speaker omits the unit or states it only once.
+ for(const m of t.matchAll(/\b(netto|brutto|net|gross|ht|ttc|vat|tva)\s*[:=]?\s*([+-]?\d+(?:[.,]\d+)*)/giu)){
+   const kind=({netto:'net',ht:'net',brutto:'gross',ttc:'gross',tva:'vat'})[m[1]]??m[1];
+   keys.push([kind,m[2],''].join('|'));
+ }
+ for(const m of t.matchAll(pair)){
+   const before=t.slice(0,m.index),after=t.slice(m.index+m[0].length);
+   const role=before.match(label)?.[1]??after.match(/^\s+(netto|brutto|net|gross|ht|ttc|vat|tva)\b(?!\s*[:=]?\s*\d)/iu)?.[1]??'';
+   const kind=({netto:'net',ht:'net',brutto:'gross',ttc:'gross',tva:'vat'})[role]??role;
+   if(kind)keys.push([kind,m[2]??m[3],''].join('|'));
+   keys.push([kind,m[2]??m[3],m[1]??m[4]].join('|'));
+ }
+ return keys;
+}
 export function faithful(question,answer,sources=[]){
  const facts=t=>String(t).replace(/\[N\d+\]/g,'').match(/[+-]?\d+(?:[.,:/-]\d+)*%?|\b(?:PLN|EUR|USD|GBP)\b|zł|€|\$/gi)||[];
  const context=[question,...sources.map(s=>s.excerpt)];
+ const money=moneyKeys(answer);
+ if(money.length&&!context.some(t=>{
+   const known=new Set(moneyKeys(t));
+   return money.every(key=>known.has(key)||key.startsWith('|')&&[...known].some(k=>k.endsWith(key)));
+ }))return false;
  const dates=new Set(context.flatMap(dateKeys));
  if(dateKeys(answer).some(d=>!dates.has(d)))return false;
  const allowed=new Set(context.flatMap(facts));
  if(facts(answer).some(f=>!allowed.has(f)))return false;
  const negative=t=>/\b(nie|not|no|never|pas|aucun|sans|nigdy)\b|\bn['’]|n['’]t/i.test(t);
- return negative(question)===negative(answer);
+ if(negative(question)!==negative(answer))return false;
+ if(negative(question)){
+   // Mixed decisions must preserve the negated clause, not just one "not".
+   const clauses=t=>String(t).toLowerCase().split(/[;!?\n]|[.,](?!\d)|\s+(?:ale|but|mais|oraz|and|et)\s+/iu)
+     .map(c=>c.trim().replace(/\s+/g,' ')).filter(Boolean);
+   const original=clauses(question),reply=clauses(answer);
+   if(original.length>1||reply.length>1){
+     const known=new Set(original.filter(negative));
+     if(reply.filter(negative).some(c=>!known.has(c))||reply.some(c=>!negative(c)&&!original.includes(c)))return false;
+   }
+ }
+ return true;
 }
 export function historyAnswer(question,snippets){
  const field=fields.find(([,re])=>re.test(question));

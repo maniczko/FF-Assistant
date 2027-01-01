@@ -285,3 +285,14 @@ test('Panel remount: exact long utterances survive joining and splitting, with b
   r.reset();
   assert.equal(r.current(),null);
 });
+
+test("P0: common introduction cannot bridge 100 client changes",()=>{
+  const r=createMeetingIdentityResolver();
+  const intro=["Good morning everyone welcome to our weekly review","Today we will review the outstanding support tickets"];
+  let id;
+  for(let i=0;i<=100;i++){
+    const input={sourceId:"42.123",text:intro.join(i%3?" ":"\n")+"\nClient "+i+" invoice data",nowMs:i*60000};
+    if(i)assert.equal(r.needsConfirmation(input),true);
+    const next=r.resolve(input);assert.notEqual(next.meetingId,id);id=next.meetingId;
+  }
+});

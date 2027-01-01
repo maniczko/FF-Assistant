@@ -181,6 +181,29 @@ try {
             $result.focusChanged=($focus -ne [FfChanges]::GetForegroundWindow())
             $result.clipboardChanged=($seq -ne [FfChanges]::GetClipboardSequenceNumber())
             $result.rss=[Diagnostics.Process]::GetCurrentProcess().WorkingSet64
+            if ($env:FF_SOAK_UI_PID) {
+                try {
+                    # Query numeric process data only. Do not collect command lines or titles.
+                    $rootId=[int]$env:FF_SOAK_UI_PID
+                    $ui=Get-Process -Id $rootId -ErrorAction Stop
+                    if ($ui.ProcessName -notin @('powershell','pwsh')) { throw 'invalid desktop process' }
+                    $started=$ui.StartTime.Ticks
+                    if ($script:soakStarted -and $script:soakStarted -ne $started) { throw 'desktop restarted' }
+                    $script:soakStarted=$started
+                    $items=Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,WorkingSetSize -OperationTimeoutSec 4 -ErrorAction Stop
+                    $tree=@{$rootId=$true}
+                    do {
+                        $count=$tree.Count
+                        foreach($item in $items){
+                            if ($tree.ContainsKey([int]$item.ParentProcessId)) { $tree[[int]$item.ProcessId]=$true }
+                        }
+                    } while ($tree.Count -gt $count)
+                    $members=@($items | Where-Object { $tree.ContainsKey([int]$_.ProcessId) })
+                    if ($members.Count -lt 2 -or $members.Count -ne $tree.Count) { throw 'missing worker' }
+                    $result.appBytes=[long](($members | Measure-Object WorkingSetSize -Sum).Sum)
+                    $result.appProcesses=$members.Count
+                } catch { $result.appBytes=0 }
+            }
         }
         if ($line -eq 'poll') { Set-FfPanelDelta $result }
         if (!$result.ok) {$script:panelBase=$null;$script:bound=$null;[FfChanges]::Detach()}

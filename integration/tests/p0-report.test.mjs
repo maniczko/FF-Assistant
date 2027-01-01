@@ -8,7 +8,7 @@ const frame={ok:true,key:'private-id',sourceId:'42.123',rows:[['Jan','0:05','sec
 function simulate(change,delay=0){
   let time=0,count=0;
   return run({rss:()=>900,now:()=>time,sleep:ms=>{time+=ms+(count===2?delay:0)},
-    poll:()=>{time+=50;return {...frame,...change(++count)}}});
+    poll:()=>{time+=50;return {...frame,rows:[["Jan","0:05","secret text "+count]],...change(++count)}}});
 }
 
 test('A-30/A-47: 999 successful reads, 12 hourly buckets, no identifiers or words',async()=>{
@@ -19,7 +19,7 @@ test('A-30/A-47: 999 successful reads, 12 hourly buckets, no identifiers or word
   assert.equal(r.hourly.reduce((n,h)=>n+h.attempts,0),1000);
   assert.equal(r.hourly[0].errors,1);
   assert.ok(r.hourly.every(h=>h.medianBytes===1000&&h.p95Ms===50));
-  assert.deepEqual(r.checks,{readTarget:true,readerContinuity:true,ramBelowLimit:true});
+  assert.deepEqual(r.checks,{transcriptProgress:true,readTarget:true,readerContinuity:true,ramBelowLimit:true});
   assert.doesNotMatch(JSON.stringify(r),/private-id|42\.123|secret text|Jan/);
 });
 
@@ -80,4 +80,15 @@ test('Distinguish Polish do from English do, and handle French dates',()=>{
   assert.equal(replyLanguage('Peux-tu valider la facture ?'),'fr');
   assert.equal(faithful('Le 12 août ?', 'Le 12 juin.'),false);
   assert.equal(faithful("John's offer is 500 EUR.",'The offer is 500 EUR.'),true);
+});
+
+test("P0: frozen or alternating text cannot pass on changing timestamps",async()=>{
+  const r=await simulate(i=>({rows:[["Jan","0:"+String(i%60).padStart(2,"0"),"secret text "+(i%2)]]}));
+  assert.equal(r.success,1000);assert.equal(r.state,"review");assert.equal(r.checks.transcriptProgress,false);
+});
+
+test("P0: long silence requires review even after recovery",async()=>{
+  const r=await simulate(i=>i>100&&i<111?{rows:[["Jan","0:05","silent interval"]]}:{});
+  assert.equal(r.state,"review");assert.ok(r.maxStaticMs>=300000);
+  assert.equal(r.checks.transcriptProgress,false);
 });

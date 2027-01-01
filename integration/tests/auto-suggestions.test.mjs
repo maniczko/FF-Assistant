@@ -128,11 +128,11 @@ for(const line of ['Jak to przetłumaczyć?', 'Can we say this in French?', 'Com
 }
 test('auto stop preserves desktop meeting identity for manual budget accounting',async()=>{
   let resets=0;
-  const meetingIdentity={resolve:()=>({meetingId:'same-budget',epoch:1}),reset:()=>resets++};
+  const meetingIdentity={current:()=>({meetingId:"ff-meeting012",sourceId:"source1",epoch:1}),resolve:()=>({meetingId:"ff-meeting012",epoch:1}),reset:()=>resets++};
   let chargedMeeting;
   const f=fixture({meetingIdentity,generate:async({meetingId})=>{chargedMeeting=meetingId;return {ok:true,text:'OK'};}});
   f.start(true);await f.tick();await f.tick('Deadline Friday.');f.auto.stop();
-  assert.equal(chargedMeeting,'same-budget');assert.equal(resets,0);
+  assert.equal(chargedMeeting,'ff-meeting012');assert.equal(resets,0);
 });
 test('budget refusal pauses, subsequent cycles cannot start new requests',async()=>{
   let calls=0;const f=fixture({generate:async()=>{calls++;return {ok:false,code:'budget_cost_limit'};}});
@@ -486,3 +486,30 @@ test('Offer acceptance with a newer verified question never starts a paid genera
   assert.equal(f.charged,0);
   assert.equal(f.rejected().at(-1).reason,'source_corrected');
 });
+
+for(const change of ["changed","lost","old","question"]){
+  test("P0: discard in-flight reply on "+change,async()=>{
+    let calls=0;
+    const f=fixture({generate:async()=>{
+      calls++;
+      if(change==="changed")f.frame.meetingHint="meeting345";
+      if(change==="lost")delete f.frame.meetingHint;
+      if(change==="question")f.frame.text+="\nWho owns the new issue";
+      if(change==="old")clock-=121000;
+      return {ok:true,text:"previous client"};
+    },now:()=>clock});
+    let clock=70000;f.start(true);await f.tick();clock+=60000;await f.tick("Iwo, can you confirm?");
+    assert.equal(calls,1);assert.equal(f.cards().length,0);
+  });
+}
+
+for(const seconds of [30,60,180])for(const change of ["question","meeting"]){
+  test("P0: source-only verification "+seconds+" must not charge after "+change,async()=>{
+    const f=offerFixture({start:{seconds}});await f.tick();await f.tick("Iwo, can you confirm?");
+    const [offer]=f.offers();assert.ok(offer);
+    if(change==="question")f.frame.text+="\nWho owns the new issue";
+    else f.frame.meetingHint="meeting345";
+    await f.auto.accept(offer.offerId);
+    assert.equal(f.charged,0);assert.equal(f.cards().length,0);
+  });
+}

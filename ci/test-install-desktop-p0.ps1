@@ -189,12 +189,20 @@ try {
     if ($bp.ExitCode -ne 0) { throw ('Startup benchmark failed exitCode=' + $bp.ExitCode) }
     if (-not (Test-Path -LiteralPath $benchTelPath)) { throw 'Missing startup-telemetry.json' }
     $tel = [IO.File]::ReadAllText($benchTelPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
+    # A single hosted runner sample is a smoke test. Strict p95 is checked by benchmark-p1-start -Enforce.
+    $targets=@{time_to_ui_ms=1000;time_to_controls_ms=1200;time_to_worker_ms=2000}
+    foreach($metric in $targets.Keys){
+        if(!([double]$tel.$metric -gt 0)){throw "Missing startup timing $metric"}
+        if([double]$tel.$metric -ge $targets[$metric]){
+            Write-Warning "Performance target missed $metric=$($tel.$metric) ms, target <$($targets[$metric]) ms"
+        }
+    }
     if ([double]$tel.time_to_ui_ms -gt 5000) { throw ('time_to_ui_ms exceeded 5000ms SLA: ' + $tel.time_to_ui_ms) }
     if ([double]$tel.time_to_worker_ms -gt 7000) { throw ('time_to_worker_ms exceeded 7000ms SLA: ' + $tel.time_to_worker_ms) }
 
     $null = $out1, $out2, $out3, $out4, $verOut
     $global:LASTEXITCODE = 0
-    Write-Output ('PASS: FF-136 Installer (0.8.3-p0.12), Live/TTS files, SHA-256 checksums/-Verify, v4 & user config preservation, fail-closed rollback, autostart, single-instance lock & cold-start SLA verified (time_to_ui_ms=' + $tel.time_to_ui_ms + ', time_to_worker_ms=' + $tel.time_to_worker_ms + ')')
+    Write-Output ('PASS: FF-136 Installer (0.8.3-p0.12), Live/TTS files, SHA-256 checksums/-Verify, v4 & user config preservation, fail-closed rollback, autostart, single-instance lock & startup smoke verified (time_to_ui_ms=' + $tel.time_to_ui_ms + ', time_to_worker_ms=' + $tel.time_to_worker_ms + ')')
 } finally {
     if (Test-Path -LiteralPath $tmpBase) { Remove-Item -LiteralPath $tmpBase -Recurse -Force -ErrorAction SilentlyContinue }
 }
