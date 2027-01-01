@@ -41,7 +41,7 @@ import {createLiveControls, LIVE_CONTROL_ACTIONS} from './live/live-controls.mjs
 import {createFileAudioOutputStorage} from './live/audio-output-store.mjs';
 import {createAudioOutputSelector} from './live/audio-output-selection.mjs';
 import {createOpenAiTtsClient} from './live/openai-tts-client.mjs';
-import {createAudioTtsService, createWindowsAudioPlayerBridge} from './live/audio-tts-service.mjs';
+import {createAudioTtsService, createStreamingTtsCoordinator, createWindowsAudioPlayerBridge} from './live/audio-tts-service.mjs';
 
 const argv = new Set(process.argv.slice(2));
 const valid = new Set(['--demo', '--demo-openai', '--live', '--desktop', '--desktop-demo', '--consent', '--send-to-openai']);
@@ -100,25 +100,8 @@ function emit(message) {
   const sent=health.observe(message);
   if(sent!==undefined)message={...message,sentMs:sent};
   process.stdout.write(JSON.stringify(message)+'\n');
-  if (message?.type === 'hint.ready' && typeof message.shortAnswer === 'string' && message.shortAnswer.trim() && audioTtsService) {
-    try {
-      const st = audioTtsService.status?.();
-      if (st?.automatic && typeof liveControls !== 'undefined' && liveControls?.canPlayAudio?.()) {
-        const cmdObj = getCommand(message.commandId, commandRegistry);
-        if (cmdObj?.autoAudio === true) {
-          void audioTtsService.speak({
-            sessionId: AUDIO_SESSION_ID,
-            mode: 'automatic',
-            replaceActive: true,
-            text: message.shortAnswer,
-            preStages: {
-              source_capture_ms: message.latency?.capture_ms,
-              ai_first_token_ms: message.latency?.ttft_ms
-            }
-          }).catch(() => {});
-        }
-      }
-    } catch {}
+  if (ttsStreamCoordinator) {
+    try { ttsStreamCoordinator.observe(message); } catch {}
   }
 }
 let session;
@@ -128,6 +111,7 @@ let budgetGuard=null;
 let budgetStartupError=null;
 let ledgerPathResolved=null;
 let audioTtsService=null;
+let ttsStreamCoordinator=null;
 let audioPlayerBridge=null;
 let openAiTtsClient=null;
 const AUDIO_SESSION_ID = 'desktop-live-l3';
@@ -526,8 +510,23 @@ if (modeDesktop && !technical) {
       emit
     });
     audioTtsService.startSession(AUDIO_SESSION_ID);
+    ttsStreamCoordinator = createStreamingTtsCoordinator({
+      audioTtsService,
+      sessionId: AUDIO_SESSION_ID,
+      isEligible: cmdId => {
+        try {
+          const st = audioTtsService?.status?.();
+          if (!st?.automatic || typeof liveControls === 'undefined' || !liveControls?.canPlayAudio?.()) return false;
+          const cmdObj = getCommand(cmdId, commandRegistry);
+          return cmdObj?.autoAudio === true;
+        } catch {
+          return false;
+        }
+      }
+    });
   } catch {
     audioTtsService = null;
+    ttsStreamCoordinator = null;
   }
 }
 const liveControls = (typeof wiredLiveControls !== 'undefined' && wiredLiveControls) ? wiredLiveControls : createLiveControls({ emit, auto: automatic });
@@ -846,6 +845,7 @@ async function stop(){
     streamDeckServer = null;
     streamDeckInfo = null;
   }
+  ttsStreamCoordinator?.abort?.();
   audioTtsService?.endSession?.();
   audioPlayerBridge?.close?.();
   openAiTtsClient?.close?.();
@@ -896,10 +896,10 @@ rl.on('line',async line=>{
     const trimmed = line.trim();
     if (!trimmed) return;
     if (LIVE_CONTROL_ACTIONS.includes(trimmed)) {
-      if (trimmed === 'live-pause') { desktopReader?.resetPassive?.(); liveControls.pause(); }
+      if (trimmed === 'live-pause') { ttsStreamCoordinator?.abort?.(); desktopReader?.resetPassive?.(); liveControls.pause(); }
       else if (trimmed === 'live-resume') liveControls.resume();
-      else if (trimmed === 'audio-stop') liveControls.stopAudio();
-      else if (trimmed === 'audio-mute') { liveControls.mute(); syncAudioProbe(); }
+      else if (trimmed === 'audio-stop') { ttsStreamCoordinator?.abort?.(); liveControls.stopAudio(); }
+      else if (trimmed === 'audio-mute') { ttsStreamCoordinator?.abort?.(); liveControls.mute(); syncAudioProbe(); }
       else if (trimmed === 'audio-unmute') { liveControls.unmute(); syncAudioProbe(); }
       else liveControls.report('status');
       return;
@@ -916,7 +916,7 @@ rl.on('line',async line=>{
       const [action, first, second, third, fourth, ...rest] = trimmed.split(/\s+/);
       if (!rest.length) {
         if (action === 'stop' && !first) { await stop(); return; }
-        if (action === 'cancel' && !first) { manualPriority.cancel(); desktop?.cancel?.(); return; }
+        if (action === 'cancel' && !first) { ttsStreamCoordinator?.abort?.(); manualPriority.cancel(); desktop?.cancel?.(); return; }
         if (action === 'auto-stop' && !first) { automatic?.stop(); return; }
         if (action === 'auto-pause' && !first) { automatic?.pause(); return; }
         if (action === 'auto-resume' && !first) { automatic?.resume(); return; }
@@ -979,6 +979,7 @@ rl.on('line',async line=>{
         if (action === 'memory-refresh' && !first) { void desktop?.refreshMemorySilently?.().catch(() => {}); return; }
         if (action === 'audio-optin' && (first === 'on' || first === 'off') && !second) {
           const enabled = first === 'on';
+          if (!enabled) ttsStreamCoordinator?.abort?.();
           const res = audioTtsService ? audioTtsService.setAutomatic(AUDIO_SESSION_ID, enabled) : { ok: false, code: 'audio_unavailable' };
           syncAudioProbe();
           emit({ type: 'session.action', action: 'audio-optin', accepted: Boolean(res?.ok), automatic: Boolean(res?.automatic) });

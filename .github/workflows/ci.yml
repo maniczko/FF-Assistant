@@ -26,7 +26,7 @@ jobs:
       - name: Live Copilot existing tests
         run: npm --prefix modules/live-copilot test
       - name: Node integration & feature tests (P0, FF-011, FF-060, FF-070, V1.1 Notion)
-        run: node --test integration/tests/*.test.mjs
+        run: node --test --test-concurrency=4 integration/tests/*.test.mjs
 
   windows-powershell-ci:
     name: Windows PowerShell 5.1 full CI, UI contracts & QA smoke

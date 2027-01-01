@@ -314,31 +314,38 @@ public static class FfWpfMotionXml {
     $missing = @($sources.Keys | Where-Object { -not ($_ -as [type]) })
     if ($missing.Count -eq 0) { return }
     $usings = "using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Xml;`n"
-    $fullBundle = $usings + (@($sources.Values) -join "`n")
+    $missingBundle = $usings + (@($missing | ForEach-Object { $sources[$_] }) -join "`n")
+    $verifyType = $missing[$missing.Count - 1]
     $loadedFromCache = $false
-    if ($missing.Count -eq $sources.Count -and -not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+    if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
         try {
             $cacheDir = Join-Path (Join-Path $env:LOCALAPPDATA 'FfAssistant-P0') 'cache'
             $sha = [System.Security.Cryptography.SHA256]::Create()
             try {
-                $hashBytes = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($fullBundle))
+                $hashBytes = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($missingBundle))
             } finally { $sha.Dispose() }
             $hashHex = ([BitConverter]::ToString($hashBytes)).Replace('-', '').ToLowerInvariant().Substring(0, 16)
             $dllPath = Join-Path $cacheDir ('ff-wpf-interop-' + $hashHex + '.dll')
             if ([IO.File]::Exists($dllPath)) {
-                [void][System.Reflection.Assembly]::LoadFrom($dllPath)
-                $loadedFromCache = ($null -ne ('FfWpfMotionXml' -as [type]))
+                $fi = New-Object IO.FileInfo($dllPath)
+                if (($fi.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0) {
+                    [void][System.Reflection.Assembly]::LoadFrom($dllPath)
+                    $loadedFromCache = ($null -ne ($verifyType -as [type]))
+                }
             } else {
                 if (-not [IO.Directory]::Exists($cacheDir)) { [void][IO.Directory]::CreateDirectory($cacheDir) }
                 $tmpDll = $dllPath + '.' + $PID + '.tmp.dll'
                 try {
-                    Add-Type -TypeDefinition $fullBundle -ReferencedAssemblies @('System.Xml') -OutputAssembly $tmpDll -OutputType Library -ErrorAction Stop
+                    Add-Type -TypeDefinition $missingBundle -ReferencedAssemblies @('System.Xml') -OutputAssembly $tmpDll -OutputType Library -ErrorAction Stop
                     if (-not [IO.File]::Exists($dllPath)) {
                         try { [IO.File]::Move($tmpDll, $dllPath) } catch {}
                     }
                     if ([IO.File]::Exists($dllPath)) {
-                        [void][System.Reflection.Assembly]::LoadFrom($dllPath)
-                        $loadedFromCache = ($null -ne ('FfWpfMotionXml' -as [type]))
+                        $fi2 = New-Object IO.FileInfo($dllPath)
+                        if (($fi2.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0) {
+                            [void][System.Reflection.Assembly]::LoadFrom($dllPath)
+                            $loadedFromCache = ($null -ne ($verifyType -as [type]))
+                        }
                     }
                 } finally {
                     if ([IO.File]::Exists($tmpDll)) { try { [IO.File]::Delete($tmpDll) } catch {} }
