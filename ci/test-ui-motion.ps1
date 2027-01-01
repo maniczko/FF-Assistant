@@ -199,7 +199,7 @@ try {
         $script:maxLift = 0.0
         Assert-Fades {
             param($n)
-            if ($n -gt 1) { $card.Window.Hide(); Wait-Ms 100; & $card.Present }
+            if ($n -gt 1) { & $card.Dismiss; Wait-Ms 100; & $card.Present }
         } { $script:maxLift = [Math]::Max($script:maxLift, $shift.Y); $cardRoot.Opacity } 'Card fade-in'
         if ($script:maxLift -lt 0.5) { throw "Card did not lift into place (max offset $($script:maxLift))." }
         if ([Math]::Abs($shift.Y) -gt 0.01) { throw 'Card did not settle after appearing.' }

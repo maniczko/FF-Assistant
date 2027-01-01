@@ -2838,6 +2838,9 @@ function global:New-FfWpfNotification {
                 $ctx.Initialized = $true
             }
             if (-not $wasShown) { Invoke-FfWpfAppear -Element $cardRoot -Ms 200 -Offset 8 }
+            if ($win.Visibility -ne [System.Windows.Visibility]::Visible) {
+                $win.Visibility = [System.Windows.Visibility]::Visible
+            }
             if ($ctx.Handle -ne [IntPtr]::Zero) {
                 [void][FfWpfPopupWin32]::ShowWindow($ctx.Handle, [FfWpfPopupWin32]::SW_SHOWNA)
             } else {
