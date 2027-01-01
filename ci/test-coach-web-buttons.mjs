@@ -19,6 +19,8 @@ if (!edgePath) {
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ff-coach-web-smoke-'));
 const userDataDir = path.join(tmpDir, 'edge-profile');
 fs.mkdirSync(userDataDir, { recursive: true });
+const preCreatedRecDir = path.join(tmpDir, 'localappdata', 'FfAssistant-P0', 'Coach', 'Recordings');
+fs.mkdirSync(preCreatedRecDir, { recursive: true });
 
 let serverProc = null;
 let edgeProc = null;
@@ -441,6 +443,123 @@ try {
   })()`);
   assert.deepEqual(ff257Ui, { simBanner: true, noFakeExecScore: true, localVoiceTitle: true, noFakeVoiceScores: true, noOpenAiSourceClaim: true });
   console.log('PASS FF-257 UI: no-key offline report displays honest local source label and zero invented scores.');
+
+  // FF-247 UI gate: custom dark audio player (.ff-audio-player, zero native <audio controls>, dark palette #131420/#212336/#c6a9ff)
+  // + real click on [00:08] timestamp badge seeks real WAV playback within +/- 1.0 s tolerance.
+  const recDir = path.join(rootDir, 'Recordings');
+  fs.mkdirSync(recDir, { recursive: true });
+  const wavSr = 8000;
+  const wavSec = 16;
+  const wavSamples = wavSr * wavSec;
+  const wavBuf = Buffer.alloc(44 + wavSamples * 2);
+  wavBuf.write('RIFF', 0, 'ascii');
+  wavBuf.writeUInt32LE(36 + wavSamples * 2, 4);
+  wavBuf.write('WAVE', 8, 'ascii');
+  wavBuf.write('fmt ', 12, 'ascii');
+  wavBuf.writeUInt32LE(16, 16);
+  wavBuf.writeUInt16LE(1, 20);
+  wavBuf.writeUInt16LE(1, 22);
+  wavBuf.writeUInt32LE(wavSr, 24);
+  wavBuf.writeUInt32LE(wavSr * 2, 28);
+  wavBuf.writeUInt16LE(2, 32);
+  wavBuf.writeUInt16LE(16, 34);
+  wavBuf.write('data', 36, 'ascii');
+  wavBuf.writeUInt32LE(wavSamples * 2, 40);
+  for (let i = 0; i < wavSamples; i += 1) {
+    wavBuf.writeInt16LE(Math.round(6000 * Math.sin((2 * Math.PI * 220 * i) / wavSr)), 44 + i * 2);
+  }
+  fs.writeFileSync(path.join(recDir, 'ff247-player-audio.wav'), wavBuf);
+
+  const ff247Report = buildLocalCoachDraft({
+    profileId: 'onedynamics',
+    meetingId: 'ff247-player-audio',
+    mode: 'audio_plus_transcript',
+    hasAudio: true,
+    userSpeaker: 'Alpha',
+    durationMs: wavSec * 1000,
+    transcriptText: 'Alpha 00:02: Zaczynamy spotkanie od podsumowania.\nAlpha 00:08: Rekomenduję wdrożenie w poniedziałek za 20000 PLN.',
+    acousticMetrics: { qualityGrade: 'good', snrDb: 28, clippingRatioPct: 0, paceWpm: 144, pitchMeanHz: 145 },
+    rawAiReport: {
+      voiceCoach: {
+        subjectiveObservations: {
+          dictionScore: 4,
+          intonationScore: 4,
+          sentenceEndingsQualityScore: 4,
+          timbreSummary: 'Stabilny głos.',
+          notes: ['00:08-00:11 Wyraźne tempo przy rekomendacji kwoty.']
+        }
+      }
+    }
+  });
+  ff247Report.audioCoverage = {
+    complete: true,
+    confirmed: true,
+    minutes: 0.27,
+    parts: [{ kind: 'overview', startMs: 0, endMs: wavSec * 1000, state: 'tokens', modelId: 'fixture', audioTokens: 120 }]
+  };
+  ff247Report.voiceCoach.status = 'evaluated';
+  ff247Report.voiceCoach.subjectiveObservations.notes = ['00:08-00:11 Wyraźne tempo przy rekomendacji kwoty.'];
+  vault.saveEncryptedRecord({ profileId: 'onedynamics', recordId: 'ff247_audio_seek', payload: { report: ff247Report, title: 'ff247-player-audio' } });
+
+  const ff247Ui = await evalJs(`(async()=>{
+    const until=async fn=>{for(let i=0;i<80;i++){if(fn())return true;await new Promise(r=>setTimeout(r,75));}return false;};
+    if (document.documentElement.dataset.theme === 'light') {
+      document.querySelector('#themeToggle')?.click();
+      await new Promise(r=>setTimeout(r,100));
+    }
+    const select=document.querySelector('#profileSelect');
+    select.value='onedynamics';
+    select.dispatchEvent(new Event('change'));
+    const hasPlayer = await until(()=>!!document.querySelector('.ff-audio-player') && [...document.querySelectorAll('#viewBody button')].some(b=>b.textContent.includes('00:08')));
+    const recSel = document.querySelector('#viewBody select');
+    if (recSel) {
+      const opt = [...recSel.options].find(o => o.value === 'ff247_audio_seek' || o.textContent.includes('ff247-player-audio'));
+      if (opt && recSel.value !== opt.value) {
+        recSel.value = opt.value;
+        recSel.dispatchEvent(new Event('change'));
+        await until(()=>!!document.querySelector('.ff-audio-player') && [...document.querySelectorAll('#viewBody button')].some(b=>b.textContent.includes('00:08')));
+      }
+    }
+    const player = document.querySelector('.ff-audio-player');
+    const audio = player?.querySelector('audio');
+    const seekBtn = [...document.querySelectorAll('#viewBody button')].find(b => b.textContent.includes('00:08'));
+    if (!player || !audio || !seekBtn) {
+      return {
+        hasPlayer,
+        hasAudio: !!audio,
+        hasSeekBtn: !!seekBtn,
+        profileVal: select?.value,
+        activeView: document.querySelector('#nav .nav-item.active')?.dataset?.view || null,
+        btns: [...document.querySelectorAll('#viewBody button')].map(b => b.textContent.trim()).slice(0, 12),
+        bodyHead: (document.querySelector('#viewBody')?.innerText || '').slice(0, 300)
+      };
+    }
+    const rootStyle = getComputedStyle(document.documentElement);
+    const surfaceInset = rootStyle.getPropertyValue('--surface-inset').trim().toLowerCase();
+    const surface2 = rootStyle.getPropertyValue('--surface-2').trim().toLowerCase();
+    const accent = rootStyle.getPropertyValue('--accent').trim().toLowerCase();
+    seekBtn.click();
+    const seeked = await until(() => audio.readyState >= 1 && Math.abs(audio.currentTime - 8) <= 1.0);
+    const currentTime = Number(audio.currentTime.toFixed(3));
+    const duration = Number((audio.duration || 0).toFixed(2));
+    try { audio.pause(); } catch {}
+    return {
+      hasPlayer: true,
+      noNativeControls: document.querySelectorAll('audio[controls]').length === 0 && audio.controls === false,
+      paletteMatch: surfaceInset === '#131420' && surface2 === '#212336' && (accent.includes('c6a9ff') || rootStyle.getPropertyValue('--line-strong').includes('198, 169, 255')),
+      seeked,
+      withinOneSecond: Math.abs(currentTime - 8) <= 1.0,
+      durationValid: duration >= 15.5,
+      currentTime
+    };
+  })()`);
+  assert.equal(ff247Ui.hasPlayer, true, `FF-247 player missing: ${JSON.stringify(ff247Ui)}`);
+  assert.equal(ff247Ui.noNativeControls, true, 'FF-247 must not render native <audio controls>');
+  assert.equal(ff247Ui.paletteMatch, true, `FF-247 dark palette mismatch: ${JSON.stringify(ff247Ui)}`);
+  assert.equal(ff247Ui.seeked, true, `FF-247 click on [00:08] did not seek audio: ${JSON.stringify(ff247Ui)}`);
+  assert.equal(ff247Ui.withinOneSecond, true, `FF-247 seek outside +/-1s tolerance: ${JSON.stringify(ff247Ui)}`);
+  assert.equal(ff247Ui.durationValid, true, `FF-247 WAV duration invalid: ${JSON.stringify(ff247Ui)}`);
+  console.log(`PASS FF-247 UI: dark .ff-audio-player (0 native <audio controls>) seeked [00:08] to ${ff247Ui.currentTime}s (<=1.0s tol).`);
 
   await cdp('Page.navigate', { url: baseUrl.replace('/#', '/?embedded=1#') });
   const calDeadline = Date.now() + 8000;
