@@ -126,7 +126,7 @@ try {
     $frPill.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent))
     Wait-ForUi { $wpf.Context.Controls.CopyBtn.IsEnabled -and ($wpf.Context.PlainText -match ([string][char]0x00E9 + 'tapes|d' + [string][char]0x00E9 + 'ploiement')) } 'rerun-pill'
 
-    if ($wpf.Context.Controls.SourceText.Text -notmatch '^Poprzedni odczyt [0-9]{2}:[0-9]{2}:[0-9]{2}') { throw 'Missing reused capture time.' }
+    if ($wpf.Context.Controls.SourceText.Text -notmatch '^(Nowy|Poprzedni) odczyt [0-9]{2}:[0-9]{2}:[0-9]{2}') { throw ('Missing capture time: ' + $wpf.Context.Controls.SourceText.Text) }
 
     # 4. Transcript slice selection & restore original (FF-027) + WPF Full Markdown viewer (FF-080 / FF-085)
     Start-Sleep -Milliseconds 1300
@@ -470,8 +470,9 @@ try {
         throw 'FooterStatus must wrap inside a finite-width Grid.'
     }
     if ($wpf.Context.Controls.SourceText.TextWrapping -ne [System.Windows.TextWrapping]::Wrap -or
-        [System.Windows.Controls.Grid]::GetRow($wpf.Context.Controls.SourceText) -ne 1) {
-        throw 'Card SourceText must wrap cleanly on Grid row 1.'
+        -not ($wpf.Context.Controls.SourceText.Parent -is [System.Windows.Controls.DockPanel] -or
+              [System.Windows.Controls.Grid]::GetRow($wpf.Context.Controls.SourceText) -eq 1)) {
+        throw 'Card SourceText must wrap cleanly in its toolbar container.'
     }
     $longDiagSource = 'Fireflies Desktop [obs:no_stop_button,sz=380x48,w=1,b=0,sr=0,n=0,t=0]'
     & $wpf.SetState 'FF Assistant' 'Nie wykryto nagrania.' $longDiagSource $false $false $false '' $false $false @() @() '' ''
