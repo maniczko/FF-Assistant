@@ -69,6 +69,11 @@ try {
         Assert-Layout ([Math]::Abs($root.ActualWidth - $layout.width) -le 1) "Unexpected client width $($root.ActualWidth) for $($layout.width) DIP."
         Assert-Layout ([Windows.Controls.Grid]::GetColumn($nav) -eq $layout.nav) 'Navigation breakpoint did not apply.'
         Assert-Layout ([Windows.Controls.Grid]::GetColumn($rail) -eq $layout.rail) 'Session rail breakpoint did not apply.'
+        $assistant = $root.FindName('StudioAssistant')
+        $split = $layout.width -eq 1120
+        Assert-Layout ([Windows.Controls.Grid]::GetColumn($assistant) -eq $(if ($split) { 2 } else { 0 })) 'Assistant column did not adapt.'
+        Assert-Layout ([Windows.Controls.Grid]::GetRow($assistant) -eq [int](!$split)) 'Assistant overlaps commands.'
+        Assert-Layout ($assistant.ActualWidth -gt 300) 'Assistant column too narrow.'
         Assert-Layout ($tiles.Columns -eq $layout.cols) "Command tile columns $($tiles.Columns), expected $($layout.cols) at $($root.ActualWidth) DIP."
         Assert-Layout ([object]::ReferenceEquals($tiles.Children[0], $firstTile)) 'Resize must not replace command controls.'
         Assert-Layout ($scroll.ScrollableWidth -le 1) 'Main shell overflowed horizontally.'

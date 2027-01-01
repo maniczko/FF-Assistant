@@ -119,12 +119,12 @@ function global:New-FfEmbeddedCalendar {
     $errTitle.Text = ('Widok osadzony nie za' + [char]0x0142 + 'adowa' + [char]0x0142 + ' si' + [char]0x0119 + ' poprawnie.')
     $errTitle.FontSize = 15
     $errTitle.FontWeight = [Windows.FontWeights]::SemiBold
-    $errTitle.Foreground = [Windows.Media.BrushConverter]::new().ConvertFromString('#14141C')
+    $errTitle.Foreground = [Windows.Media.BrushConverter]::new().ConvertFromString('#1D2032')
     $errTitle.Margin = [Windows.Thickness]::new(0, 0, 0, 6)
     $errMsgTb = New-Object Windows.Controls.TextBlock
     $errMsgTb.Text = ''
     $errMsgTb.FontSize = 12.5
-    $errMsgTb.Foreground = [Windows.Media.BrushConverter]::new().ConvertFromString('#55556A')
+    $errMsgTb.Foreground = [Windows.Media.BrushConverter]::new().ConvertFromString('#545970')
     $errMsgTb.TextWrapping = [Windows.TextWrapping]::Wrap
     $errMsgTb.Margin = [Windows.Thickness]::new(0, 0, 0, 12)
     $errBtns = New-Object Windows.Controls.WrapPanel
