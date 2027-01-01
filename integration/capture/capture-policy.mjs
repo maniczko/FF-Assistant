@@ -39,6 +39,23 @@ export function createCaptureStats(){
       samples.push({method,ok:ok===true,ms:Math.round(elapsed)});
       if(samples.length>100)samples.shift();
     },
+    reset(){samples.length=0},
+    trend(){
+      // Compare equal windows, separately for each capture path.
+      for(const method of ['standard','panel','dock']){
+        const rows=samples.filter(x=>x.method===method).slice(-20);
+        if(rows.length<20)continue;
+        const before=rows.slice(0,10),after=rows.slice(10);
+        const good=a=>a.filter(x=>x.ok).map(x=>x.ms).sort((a,b)=>a-b);
+        const a=good(before),b=good(after);
+        if(b.length<=7 && a.length-b.length>=2)return {method,reason:'failures'};
+        if(a.length>=8&&b.length>=8){
+          const old=a[Math.floor(a.length/2)],recent=b[Math.floor(b.length/2)];
+          if(recent>=old*1.6 && recent-old>=150)return {method,reason:'slower',old,recent};
+        }
+      }
+      return null;
+    },
     summary(){
       const good=samples.filter(x=>x.ok).map(x=>x.ms).sort((a,b)=>a-b);
       const pct=q=>good[Math.ceil(good.length*q)-1]??null;

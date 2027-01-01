@@ -65,6 +65,10 @@ test('A-50 fail closed for absent evidence and synthetic runs',()=>{
  const e={regression:true,simulatedFailures:31,commands:100,duplicates:0,focusVerified:true,clipboardVerified:true,freezes:0,restarts:0,crossMeeting:0,staleSends:0,faults:100,recovered:99,recoveryP95Ms:2500,hangDetectedMs:4200,kvm:true,sleep:true,lock:true,usb:true};
  assert.equal(gate(r,e).decision,'FAIL');
  r.origin='fireflies-desktop';
+ assert.equal(gate(r,e).decision,'FAIL');
+ r.checks={transcriptProgress:true};r.progressEvents=999;
+ assert.equal(gate(r,e).decision,'FAIL');
+ r.memoryScope='desktop-tree';r.maxAppProcesses=3;
  assert.equal(gate(r,e).decision,'PASS');
  for(const k in e){const partial={...e};delete partial[k];assert.equal(gate(r,partial).decision,'FAIL',k)}
 });

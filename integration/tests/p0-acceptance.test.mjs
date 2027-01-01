@@ -28,7 +28,7 @@ const simulate=(change={})=>{
 };
 test('FF-304 fake clock only: twelve hours, 1000 samples and metadata only',async()=>{
   const r=await simulate();
-  assert.equal(r.state,'completed');assert.equal(r.success,1000);
+  assert.equal(r.state,'review');assert.equal(r.success,1000);assert.equal(r.checks.transcriptProgress,false);
   assert.equal(r.readP95Ms,50);assert.equal(r.readP50Ms,50);
   assert.ok(!JSON.stringify(r).includes('private'));
 });

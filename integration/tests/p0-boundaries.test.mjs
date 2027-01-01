@@ -71,6 +71,19 @@ function exercise() {
   return {mem,events,inputs,pins,buckets,run,desktop,decisions};
 }
 
+for(const fast of [true,false])test('FF-196 refresh previews ambiguous text locally, fast='+fast,async()=>{
+  const {run,events,inputs,pins,buckets}=exercise();
+  await run('source0',a);
+  const count=events.length;
+  await run('source1',b,{refresh:true,fast});
+  const result=events.slice(count);
+  assert.equal(result.some(e=>e.type==='desktop.boundary'||e.type==='desktop.preview'),false);
+  assert.equal(result.find(e=>e.type==='desktop.localFragment')?.context,b);
+  assert.equal(inputs.length,1);assert.equal(pins.length,0);assert.equal(buckets.length,1);
+  await run('source1',b,{fast});
+  assert.ok(events.some(e=>e.type==='desktop.boundary'));
+  assert.equal(inputs.length,2);
+});
 test('FF-196: 20 synthetic A/B transitions, no foreign RAM, prepared model data, prior card or budget bucket',async()=>{
   const {run,events,inputs,mem,buckets,pins}=exercise();
   await run('source0',a);

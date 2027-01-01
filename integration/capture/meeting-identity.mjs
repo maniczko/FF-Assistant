@@ -19,11 +19,6 @@ function normalizeSentenceLines(text) {
     .filter(line => line.length >= 6);
 }
 
-function normalizeSentenceFingerprints(text) {
-  // Compare whole lines. A shared prefix is not evidence of continuity.
-  return normalizeSentenceLines(text).map(line => sha256Hex(line));
-}
-
 function isSameChromiumAxTree(a, b) {
   // Chromium WebContentsView AX RuntimeId: "42.<hwnd>.<tag>.<tree>.<sub>.<node>" (>=5 integer segments).
   // Fireflies 2.1.2 reparents live_window on blur/reopen, keeping the tree prefix and incrementing only the node ID.
@@ -54,6 +49,10 @@ export function createMeetingIdentityResolver({ maxGapSameSourceMs = 30 * 60 * 1
   let lastSourceId = '';
   let lastExternalId = '';
   let lastCapturedAt = 0;
+  // A replaced client label overrides generic overlap. Retain only fingerprints.
+  const clientLabels = lines => new Set(lines.filter(line => /^(?:client|klient) /u.test(line)).map(sha256Hex));
+  let lastClients = new Set();
+  let lastTranscriptHash = "";
   let lastLineHashes = new Set();
   let lastFirstLineHash = '';
   let lastFirstLineLen = 0;
@@ -61,6 +60,8 @@ export function createMeetingIdentityResolver({ maxGapSameSourceMs = 30 * 60 * 1
   function rememberLines(lines, hashes) {
     // Keep a bounded tail of irreversible SHA-256 line hashes so live ASR finishing or
     // correcting the very last utterance does not trigger a false meeting boundary.
+    lastClients = clientLabels(lines);
+    lastTranscriptHash = sha256Hex(lines.join(' '));
     lastLineHashes = new Set(hashes.slice(-12));
     lastFirstLineHash = hashes[0] || '';
     lastFirstLineLen = lines[0]?.length || 0;
@@ -70,35 +71,47 @@ export function createMeetingIdentityResolver({ maxGapSameSourceMs = 30 * 60 * 1
   // before bridging an unrelated RuntimeId automatically; for same-WebContentsView AX node churn
   // (Fireflies 2.1.2 live_window blur/reopen), require >=2 matching lines (or a strict short-gap
   // verbatim first-line match when only 1 line has been spoken so far). Otherwise ask the operator.
-  function needsConfirmation({sourceId, text, externalMeetingId, nowMs = Date.now()}) {
-    if (!currentMeetingId || extractExternalMeetingId(externalMeetingId)) return false;
+  function boundaryReason({sourceId, text, externalMeetingId, nowMs = Date.now()}) {
+    if (!currentMeetingId || extractExternalMeetingId(externalMeetingId)) return '';
     const source = typeof sourceId === 'string' ? sourceId.trim() : '';
-    if (lastExternalId || !source ||
-        !Number.isFinite(nowMs) || nowMs < lastCapturedAt || nowMs - lastCapturedAt > maxGapSameSourceMs) return true;
-    if (lastLineHashes.size === 0) return true;
+    if (lastExternalId) return 'lost_external_id';
+    if (!source) return 'missing_source';
+    if (
+        !Number.isFinite(nowMs) || nowMs < lastCapturedAt || nowMs - lastCapturedAt > maxGapSameSourceMs) return 'time_gap';
+    if (lastLineHashes.size === 0) return 'empty_history';
     const sourceChanged = (source !== lastSourceId);
     const sameAxTree = sourceChanged && isSameChromiumAxTree(source, lastSourceId);
-    const currentHashes = normalizeSentenceFingerprints(text);
-    if (sameAxTree && lastLineHashes.size === 1) {
-      if (nowMs - lastCapturedAt > maxGapAxRemountSingleLineMs) return true;
-      if (!lastFirstLineHash || currentHashes.length === 0 || currentHashes[0] !== lastFirstLineHash) return true;
-      // Allow repeating the exact same 1-line transcript, or growing from a substantive non-greeting utterance (>=30 chars).
-      if (currentHashes.length === 1 || lastFirstLineLen >= 30) return false;
-      return true;
+    const lines = normalizeSentenceLines(text);
+    const clients = clientLabels(lines);
+    if (clients.size && lastClients.size && ![...clients].some(h => lastClients.has(h))) return "client_changed";
+    const currentHashes = lines.map(sha256Hex);
+    // Reopening the same panel can merge or split two complete long lines.
+    if ((!sourceChanged || sameAxTree) && nowMs-lastCapturedAt <= maxGapAxRemountSingleLineMs) {
+      if (lines.join(' ').length >= 61 && sha256Hex(lines.join(' ')) === lastTranscriptHash) return '';
     }
+    if (sameAxTree && lastLineHashes.size === 1) {
+      if (nowMs - lastCapturedAt > maxGapAxRemountSingleLineMs) return 'remount_timeout';
+      if (!lastFirstLineHash || currentHashes.length === 0 || currentHashes[0] !== lastFirstLineHash) return 'remount_changed';
+      // Allow repeating the exact same 1-line transcript, or growing from a substantive non-greeting utterance (>=30 chars).
+      if (currentHashes.length === 1 || lastFirstLineLen >= 30) return '';
+      return 'short_greeting';
+    }
+    if (lastLineHashes.size === 1 && currentHashes.length > 1 && /^(dzien dobry|dzie\u0144 dobry|good morning|bonjour|hello everyone)$/u.test(lines[0])) return 'short_greeting';
     let matches = 0;
     const seen = new Set();
     const required = (sourceChanged && !sameAxTree) ? 3 : (lastLineHashes.size >= 2 ? 2 : 1);
-    if (sourceChanged && !sameAxTree && lastLineHashes.size < required) return true;
+    if (sourceChanged && !sameAxTree && lastLineHashes.size < required) return 'new_source_short_history';
     for (const h of currentHashes) {
       if (lastLineHashes.has(h) && !seen.has(h)) {
         seen.add(h);
         matches++;
-        if (matches >= required) return false;
+        if (matches >= required) return '';
       }
     }
-    return true;
+    return sourceChanged && !sameAxTree ? 'new_source_overlap' : 'insufficient_overlap';
   }
+
+  function needsConfirmation(input) { return Boolean(boundaryReason(input)); }
 
   function resolve({
     confirmedContinuation = false,
@@ -201,10 +214,12 @@ export function createMeetingIdentityResolver({ maxGapSameSourceMs = 30 * 60 * 1
     lastSourceId = '';
     lastExternalId = '';
     lastCapturedAt = 0;
+    lastClients.clear();
+    lastTranscriptHash = "";
     lastLineHashes = new Set();
     lastFirstLineHash = '';
     lastFirstLineLen = 0;
   }
 
-  return { resolve, current, reset, needsConfirmation };
+  return { resolve, current, reset, needsConfirmation, boundaryReason };
 }

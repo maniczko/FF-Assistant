@@ -81,7 +81,6 @@ test('FF-118: auto-suggestions immediately withdraws active offer when its sourc
     now: () => clockMs,
     setTimer: fn => { scheduled = fn; return 1; },
     clearTimer: () => { scheduled = null; },
-    meetingIdentity: { current: () => null, resolve: () => ({ meetingId: 'ff-m1', epoch: 1 }) }
   });
   assert.equal(auto.start({ token: '0123456789abcdef0123456789abcdef', seconds: 30, paid: true, confirm: true }), true);
   for (let i = 0; i < 3; i++) {
@@ -123,7 +122,6 @@ test('FF-118: withholds auto.suggestion in full-auto when transcript is correcte
     now: () => clockMs,
     setTimer: fn => { scheduled = fn; return 1; },
     clearTimer: () => { scheduled = null; },
-    meetingIdentity: { current: () => null, resolve: () => ({ meetingId: 'ff-m1', epoch: 1 }) }
   });
   assert.equal(auto.start({ token: '0123456789abcdef0123456789abcdef', seconds: 30, paid: true, confirm: false }), true);
   const runNext = async () => { const fn = scheduled; scheduled = null; clockMs += 30000; if (fn) await fn(); };
@@ -163,7 +161,6 @@ test('FF-118: rejects acceptOffer without emitting auto.suggestion when transcri
     now: () => clockMs,
     setTimer: fn => { scheduled = fn; return 1; },
     clearTimer: () => { scheduled = null; },
-    meetingIdentity: { current: () => null, resolve: () => ({ meetingId: 'ff-m1', epoch: 1 }) }
   });
   assert.equal(auto.start({ token: '0123456789abcdef0123456789abcdef', seconds: 30, paid: true, confirm: true }), true);
   const runNext = async () => { const fn = scheduled; scheduled = null; clockMs += 30000; if (fn) await fn(); };

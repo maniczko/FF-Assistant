@@ -253,3 +253,29 @@ test('A-48: 100 consecutive synthetic hints with cancellations and changing comm
    assert.equal(calls,i+1);
  }
 });
+
+test('Delta emitter never mixes a late chunk from a different job into the active card', async()=>{
+  const {createDeltaEmitter}=await import('../live/manual-hint-service.mjs');
+  const events=[];
+  const e=createDeltaEmitter({emit:x=>events.push(x),commandId:'translate-fr',intervalMs:0});
+  e.push({jobId:'current',delta:'A'});
+  e.push({jobId:'prior',delta:'hidden'});
+  e.push({jobId:'current',delta:'B'});
+  e.stop();
+  assert.deepEqual(events.map(x=>[x.jobId,x.delta]),[['current','A'],['current','B']]);
+});
+
+test('A burst of 100 manual triggers can create only one generation', async()=>{
+  const pending=deferred();
+  let requests=0;
+  const service=new ManualHintService({session:makeSession(),enabled:true,generate:async()=>{
+    requests++;
+    return pending.promise;
+  }});
+  const first=service.request();
+  const rest=await Promise.all(Array.from({length:99},()=>service.request()));
+  pending.resolve('One answer.');
+  assert.equal((await first).ok,true);
+  assert.equal(requests,1);
+  assert.ok(rest.every(x=>x.code==='busy'));
+});

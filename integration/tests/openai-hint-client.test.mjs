@@ -244,6 +244,7 @@ test('FF-165 SSE streams split UTF-8 deltas, sets stream=true store=false, ttft_
   assert.deepEqual(deltas, ['Za\u017C\u00F3\u0142\u0107 ', 'g\u0119\u015Bl\u0105']);
   assert.equal(res.text, 'Za\u017C\u00F3\u0142\u0107 g\u0119\u015Bl\u0105');
   assert.deepEqual(res.usage, { input_tokens: 12, output_tokens: 4, total_tokens: 16 });
+  assert.ok(Number.isFinite(timings.max_chunk_gap_ms) && timings.max_chunk_gap_ms >= 0);
   assert.equal(typeof timings.ttft_ms, 'number');
   assert.equal(timings.ttft_ms >= 0, true);
 });

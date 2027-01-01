@@ -8,15 +8,21 @@ import {classifyEnding} from './turn-detector.mjs';
 import {normalizeSuggestionProfile,enabledCategories} from './suggestion-profile.mjs';
 import {isPermanentAiFailure} from './api-availability.mjs';
 
+const questionStart=/^(?:(?:who|what|when|where|why|how|which|whose|czy|kto|kiedy|dlaczego|jak|co|ile|gdzie|który|jaki|jaka|jakie|qui|quand|comment|pourquoi|combien|quel|quelle|où|est-ce que|qu'est-ce que)\s|(?:can|could|will|would|do|does|should|are|is)\s+(?:you|we|they|he|she|it|this|the)\s|(?:pouvez|peux|avez|est)-(?:vous|tu|il|elle)\s)/iu;
 const rules = [
   ['conflict', /sprzeczn|poprzedni termin|wcze[sś]niej ustal|previously agreed|contradict|contrairement|accord pr[ée]c[ée]dent/iu, 'Sprawdź datę i źródło poprzedniego ustalenia przed potwierdzeniem zmiany.'],
   ['reply', /(?:iwo|project manager)[, :]+(?:czy|jak|co|can|could|what|peux|pourrais|est-ce)/iu, 'Odpowiedz na pytanie skierowane do Ciebie i wskaż ustalenie wymagające potwierdzenia.'],
   ['language', /po francusku|po angielsku|en fran[cç]ais|in (?:english|french)|how (?:do|would|can) (?:i|you|we) say|comment (?:dit|dire|formuler)|jak (?:to )?(?:powiedzie[cć]|przetłumaczy[cć])/iu, 'Zaproponuj krótką wersję wypowiedzi w języku wskazanym przez rozmówcę.'],
   ['risk', /ryzyk|zablok|zagro[zż]|utkn|op[oó]źni|blocked|risk|blocker|delayed|delay|risque|bloqu[ée]|retard/iu, 'Dopytaj, co odblokuje ten temat i kto może podjąć decyzję.'],
   ['action', /wdro[zż]|termin|właściciel|odpowiada|decyzj[aeę]|deadline|rollout|deploy|go.live|responsable|[ée]ch[ée]ance|d[ée]ploiement|d[ée]cision/iu, 'Potwierdź właściciela działania i termin jego odbioru.'],
-  ['question', /\?\s*$|^(who|what|how|when|why|qui|comment|quand|pourquoi|czy|kto|jak|kiedy|dlaczego)\s/iu, 'Doprecyzuj, jakiej informacji lub decyzji potrzebuje rozmówca.']
+  ['question', new RegExp(questionStart.source+'|[?？]\\s*$','iu'), 'Doprecyzuj, jakiej informacji lub decyzji potrzebuje rozmówca.']
 ];
-export function classify(line, enabled) {
+// An older question may remain in the transcript after a new one is asked.
+function newerQuestion(lines, target) {
+  const pos=lines.lastIndexOf(target);
+  return pos>=0 && lines.slice(pos+1).some(text=>questionStart.test(text)||/[?？][”"']?$/u.test(text));
+}
+export function classify(line, enabled, {selfNames=[]}={}) {
   if (/^(thanks|merci|dzięki|how are you|jak się masz|comment ça va)/iu.test(line)) return null;
   if (enabled.includes('negotiation')) {
     const neg = evaluateNegotiationUtterance({ utterance: line });
@@ -25,7 +31,18 @@ export function classify(line, enabled) {
       return ['negotiation', null, hint || neg.uncertaintyNote];
     }
   }
-  const baseHit = rules.find(([category,pattern])=>enabled.includes(category) && pattern.test(line));
+  if(enabled.includes('conflict') && /(?:zamiast|instead of|au lieu de)\s+.{1,55}?(?:\d|pi\u0105tku|friday|vendredi)/iu.test(line) &&
+     /(?:termin|deadline|date|bud\u017cet|budget|kwot|amount|montant|ustal|agreed|convenu)/iu.test(line)){
+    return ['conflict',null,'Porównaj poprzednie ustalenie z propozycją. Kto potwierdzi zmianę i od kiedy obowiązuje?'];
+  }
+  if(enabled.includes('risk') && /(?:eskalacj|eskaluj|escalat|escalade|comité de pilotage|steering committee|naruszenie sla|sla breach|dépassement du sla)/iu.test(line) &&
+      !/(?:bez eskalacji|nie eskaluj|no escalation|sans escalade)/iu.test(line)){
+    return ['risk',null,'Ustal wpływ na klienta, osobę odpowiedzialną i godzinę kolejnej aktualizacji.'];
+  }
+  if(enabled.includes('action') && /^(?:zobowiązuję się|prześlę|dostarczę|i will (?:send|deliver|prepare)|je (?:vais envoyer|livrerai|préparerai))/iu.test(line)){
+    return ['action',null,'Potwierdź, kto dostarczy wynik, w jakim terminie i kto go odbierze.'];
+  }
+  const baseHit = rules.find(([category,pattern])=>enabled.includes(category) && (category!=='reply'||!selfNames.length) && pattern.test(line));
   if (baseHit) return baseHit;
   if (enabled.includes('english')) {
     const engTip = suggestLiveEnglishPhrasing(line, { enabled: true });
@@ -55,10 +72,14 @@ export function isOwnLabel(label,{selfNames=[],selfLabels=[]}={}){
 export function classifyWithSpeaker(line,enabled,{speaker=null,selfNames=[],selfLabels=[],participants=[],previousSpeakerIsSelf=false,thresholdOf=()=>'balanced'}={}){
   const isSelf=isOwnLabel(speaker,{selfNames,selfLabels});
   if(isSelf)return null;                       // own speech never triggers (FF-115), whatever the threshold
-  const raw=classify(line,enabled);
-  if(raw&&thresholdOf(raw[0])==='sensitive')return raw;
+  const raw=classify(line,enabled,{selfNames});
   const cls=classifyTurn({text:line,speakerLabel:speaker,speakerKnown:Boolean(speaker),isSelf:false,endsAs:'complete',closedBy:'silence'},
     {selfNames,participants,previousSpeakerIsSelf,rosterDeclared:false});
+  if(cls.addressee==='other' && cls.reasons.includes('named_other'))return null;
+  if(selfNames.length && enabled.includes('reply') && cls.addressee==='user' && cls.reasons.includes('named_user') &&
+     cls.trigger!=='none' && /(?:^|[, :]+)(?:czy|jak|co|can|could|what|peux|pourrais|est-ce)\b/iu.test(line) &&
+     !['risk','conflict','language','negotiation'].includes(raw?.[0]))return rules.find(r=>r[0]==='reply');
+  if(raw&&thresholdOf(raw[0])==='sensitive')return raw;
   // A question the classifier recognised as rhetorical, self-answered or small talk is no topic event either
   // ('Who doesn't love a good deadline?' must not fire the deadline rule).
   if(cls.trigger==='none'&&/\?/.test(line)&&cls.reasons.some(x=>NOT_A_REAL_QUESTION.has(x)))return null;
@@ -209,6 +230,8 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
     r.misses=0;
     if(!frame.ok||!frame.sourceId||!Number.isFinite(frame.capturedAt)||!['restored','not_needed'].includes(frame.restore?.panel)||
        frame.effects?.clipboard!=='untouched'||frame.notices?.length){stop('source_or_restore');return;}
+    const age=now()-frame.capturedAt;
+    if(age<0||age>120000){pause('read_error');return;}
     const input={sourceId:frame.sourceId,text:frame.text,externalMeetingId:frame.meetingHint,nowMs:frame.capturedAt};
     // Only the foreground path can clear history, invalidate pins and switch budgets.
     // Do not advance its shared resolver before it can observe a boundary.
@@ -220,6 +243,7 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
     }
     const meta=identity.resolve(input);
     if(r.meeting&&(r.meeting!==meta.meetingId||r.source!==frame.sourceId)){stop('meeting_changed');return;}
+    r.external=external;r.epoch=meta.epoch;r.lastCapture=frame.capturedAt;
     const current=frame.text.trim().split(/\r?\n/).map(x=>x.trim()).filter(Boolean).slice(-120);
     if(!current.length)return;
     const signatures=current.map(hash);
@@ -259,8 +283,8 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
     const participants=[...new Set(speakerOf.values())];
     const self={selfNames:r.selfNames,selfLabels:r.selfLabels};
     const answered=line=>current.slice(current.lastIndexOf(line)+1).some(x=>isOwnLabel(speakerOf.get(x),self));
-    if(r.offer&&answered(r.offer.line))withdrawOffer(r,'source_corrected');
-    if(r.visible&&(!current.includes(r.visible)||answered(r.visible))){
+    if(r.offer&&(answered(r.offer.line)||newerQuestion(current,r.offer.line)))withdrawOffer(r,'source_corrected');
+    if(r.visible&&(!current.includes(r.visible)||answered(r.visible)||newerQuestion(current,r.visible))){
       r.visible=null;r.ratable=false;
       emit({type:'auto.suggestion.withdrawn',token:r.token,reason:'superseded'});
     }
@@ -269,6 +293,7 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
     for(let i=fresh.length-1;i>=0;i--){
       const line=fresh[i];
       if(isOwnLabel(speakerOf.get(line),self))break;
+      if(i<fresh.length-1 && newerQuestion(fresh,line))break;
       const rule=classifyWithSpeaker(line,r.enabled,{speaker:speakerOf.get(line)??null,...self,participants,thresholdOf:r.thresholdOf});
       if(!rule || r.muted.has(rule[0]))continue;
       const topic=describeTopic(line,rule[0]);
@@ -292,7 +317,7 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
       else if(r.autoCount>=r.maxAuto)downgrade='auto_limit';
       if(downgrade)automaticNow=false;
     }
-    const valid=()=>!signal.aborted&&run===r&&now()-frame.capturedAt<=120000;
+    const valid=()=>!signal.aborted&&run===r&&!r.paused&&now()>=frame.capturedAt&&now()-frame.capturedAt<=120000;
     if(!valid())return;
     let result={text:localText,sources:[]};
     if(r.paid&&!automaticNow){
@@ -309,6 +334,8 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
       const checked=await reader.verify({signal,sourceId:r.source});
       if(!valid())return;
       if(!checked.ok){stop('source_changed');return;}
+      const before=await verifyInFlightTranscript(r,signal,line,null,{preferCaptureOnly:true});
+      if(!valid()||!before.ok)return;
       r.lastAutoAt=at;r.autoCount++;   // counted before the request: the limit bounds cost even when it fails
       result=await generate({context:line.slice(-3000),meetingId:r.meeting,epoch:meta.epoch,category,notion:r.notion,signal,...r.styleOf(category)});
       if(!valid())return;
@@ -338,7 +365,8 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
     if(!activeNow())return {ok:false,reason:'aborted'};
     if(final&&!final.ok){stop('source_changed');return {ok:false,reason:'source_changed'};}
     if(final&&typeof final.text==='string'){
-      return extractLines(final.text).includes(targetLine)?{ok:true}:rejectStale('source_corrected');
+      const lines=extractLines(final.text);
+      if(!lines.includes(targetLine)||newerQuestion(lines,targetLine))return rejectStale('source_corrected');
     }
     if(!canRead()||typeof (r.interval===2000?reader.readPassive:reader.capture)!=='function'){
       return rejectStale('source_unconfirmed');
@@ -351,8 +379,20 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
       stop('source_or_restore');return {ok:false,reason:'source_or_restore'};
     }
     const freshLines=extractLines(freshFrame.text);
+    const session=identity.current();
+    const at=freshFrame.capturedAt;
+    if(!Number.isFinite(at)||at<r.lastCapture||at>now()||now()-at>120000)return rejectStale("source_unconfirmed");
+    if(!session||session.sourceId!==r.source||session.epoch!==r.epoch||session.meetingId!==r.meeting||freshFrame.sourceId!==r.source||
+       extractExternalMeetingId(freshFrame.meetingHint)!==r.external){
+      stop("meeting_changed");return {ok:false,reason:"meeting_changed"};
+    }
+    if(!r.external&&identity.needsConfirmation({sourceId:r.source,text:freshFrame.text,nowMs:at})){
+      const rejected=rejectStale("source_corrected");
+      stop("meeting_changed");return rejected;
+    }
     const ownLines=new Set((Array.isArray(freshFrame.speakers)?freshFrame.speakers:[])
       .filter(pair=>Array.isArray(pair)&&isOwnLabel(pair[0],r)).map(pair=>String(pair[1]).trim()));
+    if(newerQuestion(freshLines,targetLine))return rejectStale('source_corrected');
     if(!freshLines.includes(targetLine)||freshLines.slice(freshLines.lastIndexOf(targetLine)+1).some(line=>ownLines.has(line))){
       r.previous=freshLines.map(hash);
       return rejectStale('source_corrected');
@@ -365,10 +405,16 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
     const checked=await reader.verify({signal,sourceId:r.source});
     if(!valid())return;
     if(!checked.ok){stop('source_changed');return;}
-    if(r.interval===2000){
-      const current=await verifyInFlightTranscript(r,signal,offer.line,offer.offerId,{preferCaptureOnly:true});
-      if(!valid()||!current.ok)return;
+    if(typeof checked.text==='string'){
+      const lines=checked.text.split(/\r?\n/).map(x=>x.trim()).filter(Boolean).slice(-120);
+      if(!lines.includes(offer.line)||newerQuestion(lines,offer.line)){
+        emit({type:'auto.offer.rejected',token:r.token,offerId:offer.offerId,reason:'source_corrected'});
+        return;
+      }
     }
+    const current=await verifyInFlightTranscript(r,signal,offer.line,offer.offerId,{preferCaptureOnly:true});
+    if(!valid()||!current.ok)return;
+    if(now()>=offer.expiresAt||offer.epoch!==r.epoch){emit({type:"auto.offer.rejected",token:r.token,offerId:offer.offerId,reason:"expired"});return;}
     const result=await generate({context:offer.line.slice(-3000),meetingId:r.meeting,epoch:offer.epoch,category:offer.category,notion:r.notion,signal,...r.styleOf(offer.category)});
     if(!valid())return;
     if(result.attempted)r.requests++;
@@ -422,7 +468,7 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
       if(r.paused)return reject('paused');
       const offer=r.offer;
       if(!offer||offer.offerId!==offerId)return reject('withdrawn');
-      if(now()>=offer.expiresAt){withdrawOffer(r,'expired');return reject('expired');}
+      if(now()<offer.capturedAt||now()>=offer.expiresAt){withdrawOffer(r,'expired');return reject('expired');}
       r.offer=null;
       while(pending)await pending;                 // never two reads or requests at once
       if(run!==r||r.paused)return reject(run!==r?'stopped':'paused');
@@ -441,5 +487,22 @@ export function createAutoSuggestions({reader,generate,emit,canRead,meetingIdent
       withdrawOffer(run,'dismissed');return true;
     },
     async yieldToManual(){if(pending){pause('manual_priority');await pending;}}
+  };
+}
+
+const guidance = new Map([
+  ['risk', 'State the concrete blocker and ask for the next update. Mention SLA impact only when supported.'],
+  ['action', 'Identify the deliverable. Ask for the missing owner or deadline. Do not promise work on behalf of the user.'],
+  ['conflict', 'Distinguish a proposal from an agreed change. Compare dates or amounts only if both are evidenced. Ask which version applies.'],
+  ['reply', 'Answer the question addressed to the user directly. If a necessary fact is absent, ask for it instead of guessing.']
+]);
+
+export function suggestionCommand(base, category, detail, language) {
+  const hint = guidance.get(category);
+  return {
+    ...base,
+    ...(detail ? {length:detail} : {}),
+    ...(language ? {language} : {}),
+    ...(hint ? {instruction:base.instruction + ' ' + hint} : {})
   };
 }

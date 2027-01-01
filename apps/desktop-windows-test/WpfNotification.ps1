@@ -1955,7 +1955,7 @@ function global:New-FfWpfNotification {
       <Grid.RowDefinitions>
         <RowDefinition Height="Auto"/>
         <RowDefinition Height="Auto"/>
-        <RowDefinition Height="Auto"/>
+        <RowDefinition Height="*"/>
         <RowDefinition Height="Auto"/>
         <RowDefinition Height="Auto"/>
         <RowDefinition Height="Auto"/>
@@ -1998,8 +1998,20 @@ function global:New-FfWpfNotification {
           <Button x:Name="CloseBtn" Style="{StaticResource FfIconBtn}" Content="X" FontWeight="Bold"/>
         </StackPanel>
       </Grid>
-      <!-- Subtle divider -->
-      <Border Grid.Row="1" Height="1" Background="#24FFFFFF" Margin="0,0,0,10"/>
+      <!-- Subtle divider & persistent top copy bar -->
+      <Border Grid.Row="1" BorderThickness="0,1,0,1" BorderBrush="#24FFFFFF" Padding="0,7" Margin="0,0,0,8">
+        <Grid>
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+          </Grid.RowDefinitions>
+          <StackPanel Grid.Row="0" Orientation="Horizontal">
+            <Button x:Name="CopyBtn" Style="{StaticResource FfActionBtn}" Padding="9.5,5" Margin="0,0,6,0" Background="#6D4AD8" BorderBrush="#9B7BFF" Content="Kopiuj" AutomationProperties.Name="Kopiuj wynik"/>
+            <Button x:Name="FullBtn" Style="{StaticResource FfActionBtn}" Padding="9.5,5" Margin="0,0,6,0" Content="Pelny widok"/>
+          </StackPanel>
+          <TextBlock x:Name="SourceText" Grid.Row="1" Text="" Foreground="#BBB4D3" FontSize="10.5" Margin="0,4,0,0" HorizontalAlignment="Left" TextWrapping="Wrap" Visibility="Collapsed"/>
+        </Grid>
+      </Border>
       <!-- Formatted scrollable response body -->
       <ScrollViewer x:Name="BodyScroll" Grid.Row="2" MaxHeight="340" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,4,0" Margin="0,0,0,8">
         <StackPanel x:Name="BodyPanel" Margin="0,0,4,0"/>
@@ -2070,23 +2082,13 @@ function global:New-FfWpfNotification {
         </Border>
         <WrapPanel Orientation="Horizontal">
           <Button x:Name="FreshBtn" Style="{StaticResource FfActionBtn}" Content="Pobierz aktualny fragment" Margin="0,0,8,6" Visibility="Collapsed"/>
+          <CheckBox x:Name="FullRange" Content="Pe&#322;ny fragment" Foreground="#DDD6FE" VerticalAlignment="Center" Margin="6,0,10,6" Visibility="Collapsed" ToolTip="Podsumowanie, francuski i ryzyka. Zaznacz, aby ponownie przetworzy&#263; ca&#322;y dost&#281;pny fragment."/>
           <Button x:Name="ErrorActionBtn" Style="{StaticResource FfActionBtn}" Background="#4A2736" BorderBrush="#F87171" Foreground="#FFE4E6" Content="" Margin="0,0,8,6" Visibility="Collapsed"/>
         </WrapPanel>
-        <Grid Margin="0,4,0,0">
-          <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
-          </Grid.RowDefinitions>
-          <StackPanel Grid.Row="0" Orientation="Horizontal">
-            <Button x:Name="CopyBtn" Style="{StaticResource FfActionBtn}" Padding="9.5,5" Margin="0,0,6,0" Background="#6D4AD8" BorderBrush="#9B7BFF" Content="Kopiuj"/>
-            <Button x:Name="FullBtn" Style="{StaticResource FfActionBtn}" Padding="9.5,5" Margin="0,0,6,0" Content="Pelny widok"/>
-            <StackPanel x:Name="AutoControls" Orientation="Horizontal" Visibility="Collapsed">
+        <StackPanel x:Name="AutoControls" Orientation="Horizontal" Visibility="Collapsed">
               <Button x:Name="AutoPauseBtn" Style="{StaticResource FfActionBtn}" Padding="9.5,5" Margin="0,0,6,0" Content="Pauza"/>
               <Button x:Name="AutoStopBtn" Style="{StaticResource FfActionBtn}" Padding="9.5,5" Margin="0" Content="Stop"/>
             </StackPanel>
-          </StackPanel>
-          <TextBlock x:Name="SourceText" Grid.Row="1" Text="" Foreground="#9E97B5" FontSize="10.5" Margin="0,5,0,0" HorizontalAlignment="Left" TextWrapping="Wrap" Visibility="Collapsed"/>
-        </Grid>
       </StackPanel>
     </Grid>
     </Border>
@@ -2159,6 +2161,7 @@ function global:New-FfWpfNotification {
     }
     if ($Desktop -and $OnFreshCapture) {
         $freshBtn.Visibility = [System.Windows.Visibility]::Visible
+        $win.FindName('FullRange').Visibility = [System.Windows.Visibility]::Visible
         $freshBtn.Add_Click({ & $OnFreshCapture }.GetNewClosure())
     }
     if ($Desktop -and $OnSubmitAdHoc) {
@@ -2249,6 +2252,7 @@ function global:New-FfWpfNotification {
             CloseBtn = $closeBtn
             SourceText = $sourceText
             FreshBtn = $freshBtn
+            FullRange = $win.FindName('FullRange')
             ErrorActionBtn = $errorActionBtn
             AdHocPanel = $adHocPanel
             AdHocInput = $adHocInputBox
@@ -2285,7 +2289,7 @@ function global:New-FfWpfNotification {
         } else {
             'Zapytaj' + [char]0x2026
         }
-        Set-FfWpfBtnIconText -Button $copyBtn -IconName 'copy' -Text 'Kopiuj' -IconHex '#FFFFFF' -IconSize 12 -ShortcutTag $scCopy -ShortcutBg '#3E2578' -ShortcutFg '#F5F3FF'
+        Set-FfWpfBtnIconText -Button $copyBtn -IconName 'copy' -Text 'Kopiuj wynik' -IconHex '#FFFFFF' -IconSize 12 -ShortcutTag $scCopy -ShortcutBg '#3E2578' -ShortcutFg '#F5F3FF'
         $copyBtn.ToolTip = 'Kopiuj odpowied' + [char]0x017A + ' do schowka' + $(if ($scCopy) { ' (' + $scCopy + ')' } else { '' })
         Set-FfWpfBtnIconText -Button $freshBtn -IconName 'refresh' -Text 'Pobierz aktualny fragment' -IconHex '#C4B5FD' -IconSize 12 -ShortcutTag $scRefresh -ShortcutBg '#2A2546' -ShortcutFg '#C4B5FD'
         $freshBtn.ToolTip = 'Od' + [char]0x015B + 'wie' + [char]0x017C + ': pobierz aktualny fragment z Fireflies' + $(if ($scRefresh) { ' (' + $scRefresh + ')' } else { '' })
@@ -2424,6 +2428,18 @@ function global:New-FfWpfNotification {
         }
     }.GetNewClosure())
 
+    $showCopyStatus = {
+        param([bool]$Success = $true)
+        $copiedBadgeText.Text = if ($Success) { $txtCopied } else { "B" + [char]0x0142 + [char]0x0105 + "d kopiowania" }
+        $copiedBadgeText.Foreground = if ($Success) { [Windows.Media.Brushes]::LightGreen } else { [Windows.Media.Brushes]::Salmon }
+        $copiedBadge.Visibility = [System.Windows.Visibility]::Visible
+    }.GetNewClosure()
+    $copyCurrent = {
+        if (!$copyBtn.IsEnabled -or !$OnCopy -or $ctx.IsBusy) { return }
+        try { $success = (& $OnCopy) -eq $true } catch { $success = $false }
+        & $showCopyStatus ([bool]$success)
+    }.GetNewClosure()
+
     $win.Add_PreviewKeyDown({
         if ($_.Key -eq [System.Windows.Input.Key]::Escape) {
             if ($ctx.EditingAdHoc) {
@@ -2444,8 +2460,7 @@ function global:New-FfWpfNotification {
                 & $presentCardAdHocFocus
                 $_.Handled = $true
             } elseif ($_.Key -eq [System.Windows.Input.Key]::K -and $copyBtn.IsEnabled -and $OnCopy) {
-                & $OnCopy
-                $copiedBadge.Visibility = [System.Windows.Visibility]::Visible
+                & $copyCurrent
                 $_.Handled = $true
             } elseif ($_.Key -eq [System.Windows.Input.Key]::R -and -not $ctx.IsBusy -and $freshBtn.IsEnabled -and $OnFreshCapture) {
                 & $endAdHocFocus
@@ -2663,12 +2678,7 @@ function global:New-FfWpfNotification {
         }
     }.GetNewClosure())
 
-    $copyBtn.Add_Click({
-        if ($OnCopy) {
-            & $OnCopy
-            $copiedBadge.Visibility = [System.Windows.Visibility]::Visible
-        }
-    }.GetNewClosure())
+    $copyBtn.Add_Click({ & $copyCurrent }.GetNewClosure())
 
     $fullBtn.Add_Click({
         if ($OnFullResult) { & $OnFullResult }
@@ -2828,6 +2838,9 @@ function global:New-FfWpfNotification {
                 $ctx.Initialized = $true
             }
             if (-not $wasShown) { Invoke-FfWpfAppear -Element $cardRoot -Ms 200 -Offset 8 }
+            if ($win.Visibility -ne [System.Windows.Visibility]::Visible) {
+                $win.Visibility = [System.Windows.Visibility]::Visible
+            }
             if ($ctx.Handle -ne [IntPtr]::Zero) {
                 [void][FfWpfPopupWin32]::ShowWindow($ctx.Handle, [FfWpfPopupWin32]::SW_SHOWNA)
             } else {
@@ -2945,7 +2958,7 @@ function global:New-FfWpfNotification {
             } else {
                 'Pobierze aktualny fragment i odpowie na pytanie'
             }
-            $copyBtn.IsEnabled = $CanCopy
+            $copyBtn.IsEnabled = $CanCopy -and !$Busy -and ![string]::IsNullOrWhiteSpace($Body)
             $fullBtn.IsEnabled = ($CanCopy -or $CanFull)
             if (-not [string]::IsNullOrWhiteSpace($ErrorActionId) -and -not [string]::IsNullOrWhiteSpace($ErrorActionLabel)) {
                 $errorActionBtn.Content = $ErrorActionLabel
@@ -2955,7 +2968,7 @@ function global:New-FfWpfNotification {
                 $errorActionBtn.Content = ''
                 $errorActionBtn.Visibility = [System.Windows.Visibility]::Collapsed
             }
-            $copiedBadge.Visibility = if ($Copied) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
+            if ($Copied) { & $showCopyStatus $true } else { $copiedBadge.Visibility = [System.Windows.Visibility]::Collapsed }
             Set-FfWpfFormattedBody -Panel $bodyPanel -Text $Body
             $notionSourcesPanel.Children.Clear()
             $nsArr = @($NotionSources | Where-Object { $null -ne $_ })
@@ -3085,7 +3098,7 @@ function global:New-FfWpfNotification {
         SubmitAdHoc = $submitAdHocPrompt
         FocusAdHoc = $presentCardAdHocFocus
         EndAdHocFocus = $endAdHocFocus
-        MarkCopied = { $copiedBadge.Visibility = [System.Windows.Visibility]::Visible }.GetNewClosure()
+        MarkCopied = $showCopyStatus
     }
     return $api
 }

@@ -1,3 +1,4 @@
+import {createProgress,canIncrement} from './incremental-context.mjs';
 import {createCaptureStats,readTranscript} from './capture-policy.mjs';
 import {createHash,randomUUID} from 'node:crypto';
 import {createPrivacyGate} from './privacy-gate.mjs';
@@ -68,8 +69,13 @@ function resolveDesktopCommand(commandId, commandRegistry, { adHocInstruction = 
   return baseCmd;
 }
 
-export function createDesktopRequests({monitor,reader, session, service, emit, demo=false, confirmBoundaries=false, approvalMs=60000, maxContextAgeMs=90000, now=() => Date.now(), commandRegistry=null, prewarmAi=null, notionService=null, meetingMemory=null, meetingIdentity=createMeetingIdentityResolver()}) {
+export function createDesktopRequests({incremental=false,monitor,reader, session, service, emit, demo=false, confirmBoundaries=false, approvalMs=60000, maxContextAgeMs=90000, now=() => Date.now(), commandRegistry=null, prewarmAi=null, notionService=null, meetingMemory=null, meetingIdentity=createMeetingIdentityResolver()}) {
   let active = null;
+  const progress=createProgress();
+  const enabled=()=>incremental&&meetingMemory?.isEnabled?.()!==false;
+  function unchanged(operationId){
+    emit({type:'desktop.skipped',operationId,code:'no_new_context',manual:true,reusableContext:Boolean(lastCaptured)});
+  }
   let lastCaptured = null;
   let lastAutoContext = null;
   let lastExchange = null;
@@ -79,6 +85,7 @@ export function createDesktopRequests({monitor,reader, session, service, emit, d
   const usedIds = new Set();
 
   function invalidateConversation() {
+    progress.clear();
     lastCaptured = lastAutoContext = lastExchange = null;
     activeWindowTitle = '';
     meetingMemory?.reset?.();
@@ -124,12 +131,18 @@ export function createDesktopRequests({monitor,reader, session, service, emit, d
       return;
     }
     if (callerSignal.aborted) return;
-    await Promise.race([
-      current.promise.catch(() => {}),
-      new Promise(resolve => {
-        callerSignal.addEventListener('abort', resolve, { once: true });
-      })
-    ]);
+    let cancelled;
+    try {
+      await Promise.race([
+        current.promise.catch(() => {}),
+        new Promise(resolve => {
+          cancelled = resolve;
+          callerSignal.addEventListener('abort', cancelled, { once: true });
+        })
+      ]);
+    } finally {
+      callerSignal.removeEventListener('abort', cancelled);
+    }
   }
 
   async function captureWithAutoOpen({
@@ -386,10 +399,10 @@ export function createDesktopRequests({monitor,reader, session, service, emit, d
     return gate({ context: String(previewText ?? '').replaceAll('\r\n', '\n'), commandId, signal });
   }
 
-  async function run(commandId, operationId, { fast = false, adHocInstruction = null, automatic = false, roleOverride = null, useNotion = null, windowTitle = '', selectedChunkIds = null } = {}) {
+  async function run(commandId, operationId, { forceFull=false, refresh = false, fast = false, adHocInstruction = null, automatic = false, roleOverride = null, useNotion = null, windowTitle = '', selectedChunkIds = null } = {}) {
     const job = tryAcquireOperation(operationId);
     if (!job) return;
-    const previousCapture = automatic ? lastCaptured : null;
+    const previousCapture = lastCaptured;
     lastCaptured = null; // A fresh capture supersedes the previous widget result, including on denial.
     const {signal} = job.controller;
     const started = performance.now();
@@ -407,6 +420,7 @@ export function createDesktopRequests({monitor,reader, session, service, emit, d
 
     try {
       const cmd = resolveDesktopCommand(commandId, commandRegistry, { adHocInstruction, roleOverride, useNotion });
+      const track=enabled()&&!automatic&&!hasSelectedChunks&&canIncrement(cmd);
       const maxContext = cmd.maxContextChars ?? 3000;
       const fullContextCap = Math.max(12000, maxContext);
       const rawChars = Math.min(400000, Math.max(36000, fullContextCap * 3));
@@ -417,7 +431,7 @@ export function createDesktopRequests({monitor,reader, session, service, emit, d
 
       let early = null;
       let previewPromise = null;
-      let fastNotionPromise = null;
+      let earlyNotionPromise = null;
 
       const onCaptured = frame => {
         if (!frame?.ok || early || signal.aborted) return;
@@ -430,16 +444,19 @@ export function createDesktopRequests({monitor,reader, session, service, emit, d
         const context = earlyChunks.active ? earlyChunks.text : selectTranscriptContext(fullContext, maxContext);
         latency.context_ms = performance.now() - contextStart;
         const capAt = Number.isFinite(frame.capturedAt) ? frame.capturedAt : now();
-        // Wait for verified restoration only when boundary identity is ambiguous and needs user confirmation.
-        if (confirmBoundaries && meetingIdentity.needsConfirmation?.({
+        // A provisional frame must never invalidate a previous client's memory.
+        const previous=meetingIdentity.current?.();
+        const external=extractExternalMeetingId(frame.meetingHint);
+        if(previous && external && previous.meetingId!=='ff-'+external)return;
+        if ((previous||confirmBoundaries) && meetingIdentity.needsConfirmation?.({
           sourceId: frame.sourceId ?? '',
-          text: fullContext,
+          text: earlyChunks.active && frame.text ? selectTranscriptContext(frame.text, fullContextCap) : fullContext,
           externalMeetingId: frame.meetingHint ?? '',
           nowMs: capAt
         })) return;
         const idInfo = identify({
           sourceId: frame.sourceId ?? '',
-          text: fullContext,
+          text: earlyChunks.active && frame.text ? selectTranscriptContext(frame.text, fullContextCap) : fullContext,
           externalMeetingId: frame.meetingHint ?? '',
           nowMs: capAt
         });
@@ -453,15 +470,17 @@ export function createDesktopRequests({monitor,reader, session, service, emit, d
           meetingMeta: idInfo,
           capturedAt: capAt
         };
-        if (!fast && (!cmd.useNotion || !notionService)) {
+        if (!fast && !(track&&progress.has(commandId)) && (!cmd.useNotion || !notionService)) {
           previewPromise = openPreviewGate(context, frame.notices);
-        } else if (fast && cmd.useNotion && notionService && !demo) {
+        } else if (cmd.useNotion && notionService && !demo) {
           const earlyHints = buildNotionHints({
             text: fullContext || context,
             windowTitle,
             frameMeetingTitle: early.meetingTitle
           });
-          fastNotionPromise = resolvePrecomputedNotion({
+          // Local lookup only. Do not expose results until restore and identity checks pass.
+          early.notionHints = earlyHints;
+          earlyNotionPromise = resolvePrecomputedNotion({
             operationId,
             transcriptText: context,
             queryText: cmd.id === 'adhoc' ? cmd.instruction : '',
@@ -490,7 +509,14 @@ export function createDesktopRequests({monitor,reader, session, service, emit, d
         automatic
       },{mode:prefer?'prefer':'standard',commandId,standard:captureWithAutoOpen});
       if(signal.aborted)return error('cancelled');
-      stats.add(captured?.passiveMethod??'standard',captured?.ok,performance.now()-captureStart);
+      const elapsed=performance.now()-captureStart;
+      stats.add(captured?.passiveMethod??'standard',captured?.ok,elapsed);
+      if(!captured?.ok){
+        const code=String(captured?.code??'');
+        const reason=/^(fireflies_not_running|no_active_recording|source_changed|source_unconfirmed|transcript_closed|transcript_tab_required|multiple_windows|empty_context)$/.test(code)
+          ? 'source' : /timeout|hung/.test(code) ? 'timeout' : /restore/.test(code) ? 'restore' : 'reader';
+        try{reader.writeDiag?.({kind:'capture_failure',ok:false,code:reason,timing:{elapsed_ms:Math.round(elapsed)}})}catch{}
+      }
       if (!early) latency.capture_ms = performance.now() - started;
       mergeTiming(latency, captured?.timing);
 
@@ -531,13 +557,22 @@ export function createDesktopRequests({monitor,reader, session, service, emit, d
       }
       const identityInput = {
         sourceId: captured.sourceId ?? early?.sourceId ?? '',
-        text: fullContext,
+        text: finalChunkSelection.active && captured.text ? selectTranscriptContext(captured.text, fullContextCap) : fullContext,
         externalMeetingId: captured.meetingHint ?? early?.meetingHint ?? '',
         nowMs: capTimestamp
       };
       if (confirmBoundaries && !early && meetingIdentity.needsConfirmation(identityInput)) {
         // Keep RAM intact on cancel. Never resolve a background capture on behalf of the user.
         if (automatic) return error('source_unconfirmed');
+        reader.writeDiag?.({kind:'meeting_boundary',ok:false,code:meetingIdentity.boundaryReason?.(identityInput) || 'unconfirmed'});
+        // A refresh may display the restored, bounded sample without joining sessions.
+        if (refresh) {
+          if (signal.aborted) return error('cancelled');
+          if (!Number.isFinite(captured.capturedAt) || now()<capTimestamp || now()-capTimestamp>maxContextAgeMs) return error('stale_context');
+          lastExchange=null;
+          emit({type:'desktop.localFragment',operationId,context:context.slice(-12000)});
+          return;
+        }
         const answer = await askBoundary(job,operationId);
         if (signal.aborted || answer === 'cancel') return error('cancelled');
         identityInput.confirmedContinuation = answer === 'continue';
@@ -570,12 +605,22 @@ export function createDesktopRequests({monitor,reader, session, service, emit, d
         windowTitle,
         frameMeetingTitle: frameTitle
       });
-      let contextToSend = context;
+      let plan=track?progress.plan(cmd,idInfo,context,forceFull):null;
+      if(plan?.unchanged){
+        if(previousCapture?.meetingMeta?.meetingId===idInfo.meetingId&&previousCapture.sourceId===captured.sourceId&&
+           selectTranscriptContext(previousCapture.text,maxContext)===context)lastCaptured=previousCapture;
+        return unchanged(operationId);
+      }
+      let contextToSend = plan?.payload??context;
       let approvalSliced = false;
       let precomputedNotionContext = null;
       let notionPreviewMeta = null;
-      if (fast && cmd.useNotion && notionService && fastNotionPromise) {
-        const preRes = await fastNotionPromise;
+      const reusableLookup = earlyNotionPromise && early.context === context &&
+        early.meetingMeta.meetingId === idInfo.meetingId &&
+        early.notionHints.meetingTitle === notionHints.meetingTitle &&
+        JSON.stringify(early.notionHints.attendees) === JSON.stringify(notionHints.attendees);
+      if (reusableLookup) {
+        const preRes = await earlyNotionPromise;
         if (typeof preRes?.retrievalMs === 'number') latency.retrieval_ms = preRes.retrievalMs;
         if (signal.aborted) return error('cancelled');
         if (!preRes?.ok) {
@@ -586,6 +631,13 @@ export function createDesktopRequests({monitor,reader, session, service, emit, d
           return error(preRes?.code || 'notion_unavailable');
         }
         precomputedNotionContext = preRes.precomputedNotionContext;
+        if ((typeof notionService.getPinRevision === 'function' &&
+             notionService.getPinRevision() !== precomputedNotionContext.pinRevision) ||
+            (typeof notionService.getIndexVersion === 'function' &&
+             notionService.getIndexVersion() !== precomputedNotionContext.indexVersion)) {
+          return error('stale_notion_index');
+        }
+        if (!fast) notionPreviewMeta = preRes.notionPreviewMeta;
       } else if (!fast && cmd.useNotion && notionService) {
         const preRes = await resolvePrecomputedNotion({
           operationId,
@@ -621,11 +673,12 @@ export function createDesktopRequests({monitor,reader, session, service, emit, d
           return currentText.replaceAll('\r\n', '\n') === context.replaceAll('\r\n', '\n');
         };
         job.previewMeetingId = idInfo.meetingId;
-        const approval = await (previewPromise ?? openPreviewGate(context, captured.notices, notionPreviewMeta));
+        const approval = await (previewPromise ?? openPreviewGate(contextToSend, captured.notices, notionPreviewMeta));
         if (signal.aborted) return error('cancelled');
         if (!approval.approved) return error('privacy_denied');
         contextToSend = approval.context;
         approvalSliced = Boolean(approval.sliced);
+        if(approvalSliced||plan&&approval.context!==plan.payload)plan=null;
         if (approval.sliced && cmd.useNotion && notionService) {
           const sliceRes = await resolvePrecomputedNotion({
             operationId,
@@ -673,25 +726,25 @@ export function createDesktopRequests({monitor,reader, session, service, emit, d
       }
       if (signal.aborted) return error('cancelled');
       if (!demo && (now()<capTimestamp || now()-capTimestamp>maxContextAgeMs)) return error('stale_context');
-      const activeChunks = approvalSliced ? null : (finalChunkSelection.active ? finalChunkSelection.chunks : (Array.isArray(captured.chunks) ? captured.chunks : early?.chunks ?? null));
+      const activeChunks = approvalSliced||plan?.delta ? null : (finalChunkSelection.active ? finalChunkSelection.chunks : (Array.isArray(captured.chunks) ? captured.chunks : early?.chunks ?? null));
       if (!session.update(contextToSend, { meetingId: idInfo.meetingId, epoch: idInfo.epoch, ...(activeChunks ? { chunks: activeChunks } : {}) })) return error('empty_context');
       const memStats = meetingMemory
         ? meetingMemory.ingestCapture({
             meetingId: idInfo.meetingId,
             epoch: idInfo.epoch,
-            text: (fast && !finalChunkSelection.active) ? fullContext : contextToSend,
+            text: (fast && !finalChunkSelection.active) ? fullContext : (plan?.fresh??contextToSend),
             capturedAt: capTimestamp
           })
         : null;
       // Never append unseen meeting history to an approved preview or a selected slice.
-      const memoryContext = fast && !automatic && !finalChunkSelection.active ? buildMemoryForPrompt(contextToSend, cmd) : null;
+      const memoryContext = !plan && fast && !automatic && !finalChunkSelection.active ? buildMemoryForPrompt(contextToSend, cmd) : null;
       const deltaEmitter = createDeltaEmitter({ emit, operationId, commandId });
       let result;
       let approvedContextMatches = false;
       try {
         result = await service.request({
           commandId,
-          ...(commandId === 'adhoc' || roleOverride || useNotion !== null ? {commandOverride: cmd} : {}),
+          ...(plan?{commandOverride:plan.command}:commandId === 'adhoc' || roleOverride || useNotion !== null ? {commandOverride: cmd} : {}),
           ...(hasSelectedChunks && !approvalSliced ? { selectedChunkIds } : {}),
           precomputedNotionContext,
           meetingTitle: notionHints.meetingTitle,
@@ -716,13 +769,14 @@ export function createDesktopRequests({monitor,reader, session, service, emit, d
         }
         return error(result.code,result.jobId);
       }
+      if(fast||approvedContextMatches)plan?.commit(result.hint);
       if (automatic) lastAutoContext = {meetingId:idInfo.meetingId, text:context};
-      lastCaptured = { text: (fast && !finalChunkSelection.active) ? fullContext : contextToSend, chunks: activeChunks, sourceKind: 'fireflies', sourceId: captured.sourceId ?? early?.sourceId ?? null, ...(notionHints.meetingTitle ? { meetingTitle: notionHints.meetingTitle } : {}), meetingMeta: idInfo, capturedAt: capTimestamp };
+      lastCaptured = { text: (fast && !finalChunkSelection.active) ? fullContext : (plan?context:contextToSend), chunks: activeChunks, sourceKind: 'fireflies', sourceId: captured.sourceId ?? early?.sourceId ?? null, ...(notionHints.meetingTitle ? { meetingTitle: notionHints.meetingTitle } : {}), meetingMeta: idInfo, capturedAt: capTimestamp };
       if (!automatic) {
         recordExchange({ commandId, instruction: adHocInstruction || cmd.title, hint: result.hint, sourceKind: 'fireflies', meetingId: idInfo.meetingId });
       }
       const notice = (captured.notices ?? []).find(code => NOTICES.has(code));
-      emit({...result.hint,operationId,capturedAt:capTimestamp,meeting:meetingSummary,...(approvedContextMatches ? {approvedContextMatches:true} : {}),...(memStats ? { memoryStats: memStats } : {}),...(memoryContext ? { usedMeetingMemory: true } : {}),...(notice ? {notice} : {}),latency:buildWorkerLatency(latency,{operationId,started,extra:safeDiag(captured.diag)?{diag:safeDiag(captured.diag)}:null})});
+      emit({...result.hint,...(plan?{range:plan.metrics}:{}),operationId,capturedAt:capTimestamp,meeting:meetingSummary,...(approvedContextMatches ? {approvedContextMatches:true} : {}),...(memStats ? { memoryStats: memStats } : {}),...(memoryContext ? { usedMeetingMemory: true } : {}),...(notice ? {notice} : {}),latency:buildWorkerLatency(latency,{operationId,started,extra:safeDiag(captured.diag)?{diag:safeDiag(captured.diag)}:null})});
     } catch {
       error(signal.aborted ? 'cancelled' : 'command_failed');
     } finally {
@@ -732,7 +786,7 @@ export function createDesktopRequests({monitor,reader, session, service, emit, d
     }
   }
 
-  async function rerun(commandId, operationId, { adHocInstruction = null, roleOverride = null, useNotion = null, windowTitle = '', selectedChunkIds = null } = {}) {
+  async function rerun(commandId, operationId, { forceFull=false, adHocInstruction = null, roleOverride = null, useNotion = null, windowTitle = '', selectedChunkIds = null } = {}) {
     const job = tryAcquireOperation(operationId);
     if (!job) return;
     const {signal} = job.controller;
@@ -769,15 +823,17 @@ export function createDesktopRequests({monitor,reader, session, service, emit, d
       }
       const context = rerunChunks.active ? rerunChunks.text : selectTranscriptContext(lastCaptured.text, cmd.maxContextChars ?? 3000);
       const rerunMeta = lastCaptured.meetingMeta;
-      if (!session.update(context, { ...(rerunMeta ? { meetingId: rerunMeta.meetingId, epoch: rerunMeta.epoch } : {}), ...(rerunChunks.active ? { chunks: rerunChunks.chunks } : {}) })) return error('empty_context');
-      const memoryContext = (isClipboardSource || rerunChunks.active) ? null : buildMemoryForPrompt(context, cmd);
+      const plan=enabled()&&!isClipboardSource&&!rerunChunks.active?progress.plan(cmd,rerunMeta,context,forceFull):null;
+      if(plan?.unchanged)return unchanged(operationId);
+      if (!session.update(plan?.payload??context, { ...(rerunMeta ? { meetingId: rerunMeta.meetingId, epoch: rerunMeta.epoch } : {}), ...(rerunChunks.active ? { chunks: rerunChunks.chunks } : {}) })) return error('empty_context');
+      const memoryContext = (plan || isClipboardSource || rerunChunks.active) ? null : buildMemoryForPrompt(context, cmd);
       const notionHints = buildNotionHints({ text: context, windowTitle });
       const deltaEmitter = createDeltaEmitter({ emit, operationId, commandId });
       let result;
       try {
         result = await service.request({
           commandId,
-          commandOverride: cmd,
+          commandOverride: plan?.command??cmd,
           ...(hasSelectedChunks ? { selectedChunkIds } : {}),
           meetingTitle: notionHints.meetingTitle,
           attendees: notionHints.attendees,
@@ -801,8 +857,9 @@ export function createDesktopRequests({monitor,reader, session, service, emit, d
         }
         return error(result.code,result.jobId);
       }
+      plan?.commit(result.hint);
       recordExchange({ commandId, instruction: adHocInstruction || cmd.title, hint: result.hint, sourceKind: isClipboardSource ? 'clipboard' : 'fireflies', meetingId: rerunMeta?.meetingId || 'desktop' });
-      emit({...result.hint,operationId,capturedAt:lastCaptured.capturedAt,reusedContext:true,...(isClipboardSource ? { externalSource: true, sourceKind: 'clipboard' } : {}),...(memoryContext ? { usedMeetingMemory: true } : {}),latency:buildWorkerLatency(latency,{operationId,started})});
+      emit({...result.hint,...(plan?{range:plan.metrics}:{}),operationId,capturedAt:lastCaptured.capturedAt,reusedContext:true,...(isClipboardSource ? { externalSource: true, sourceKind: 'clipboard' } : {}),...(memoryContext ? { usedMeetingMemory: true } : {}),latency:buildWorkerLatency(latency,{operationId,started})});
     } catch {
       error(signal.aborted ? 'cancelled' : 'command_failed');
     } finally {
@@ -1244,7 +1301,7 @@ export function createDesktopRequests({monitor,reader, session, service, emit, d
 
   const stats=createCaptureStats();
   return {
-    captureStats:()=>stats.summary(),
+    captureStats:()=>({...stats.summary(),captureTrend:stats.trend()}),
     run,
     async verifyPreview(operationId, approvalId) {
       const job = active;
@@ -1273,7 +1330,9 @@ export function createDesktopRequests({monitor,reader, session, service, emit, d
     runExternalText,
     runWrapUp,
     refreshMemorySilently,
+    clearProgress(){progress.clear();},
     resetMemory() {
+      stats.reset();
       reader.resetPassive?.();
       silentCaptureJob?.controller.abort();
       cancel();
@@ -1282,6 +1341,7 @@ export function createDesktopRequests({monitor,reader, session, service, emit, d
       emitMemoryStatus();
     },
     setMemoryEnabled(val) {
+      progress.clear();
       meetingMemory?.setEnabled?.(Boolean(val));
       emitMemoryStatus();
     },
@@ -1308,6 +1368,7 @@ export function createDesktopRequests({monitor,reader, session, service, emit, d
       return meetingMemory?.getLines?.(opts) || [];
     },
     deleteMemoryLine(index) {
+      progress.clear();
       const res = meetingMemory?.removeLine?.(index) || { removed: false, stats: null };
       emitMemoryStatus();
       return res;
@@ -1348,6 +1409,7 @@ export function createDesktopRequests({monitor,reader, session, service, emit, d
     },
     cancel,
     stop() {
+      progress.clear();
       lastCaptured = null;
       lastAutoContext = null;
       lastExchange = null;

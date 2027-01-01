@@ -217,3 +217,123 @@ test('synchronous launch throw does not wedge polling and recovers cleanly after
   assert.equal(attempts,2);
   assert.equal(recovered?.text,'Recovered after sync spawn error.');
 });
+
+test('Manual request joins a pending poll, checking stability before reuse',async t=>{
+  const {reader,fixture}=setup(t);
+  const poll=reader.poll();
+  const result=await reader.firstOrCached();
+  await poll;
+  assert.equal(result.text,fixture.text);
+  assert.deepEqual(fixture.commands,['poll','take']);
+});
+test('Warm translation samples a panel only, including the first click',async t=>{
+  for(const panel of [false,true]){
+    const {reader,fixture}=setup(t,true);
+    if(panel)fixture.key='1|2|3|panel';
+    const result=await reader.takePanel();
+    assert.equal(result?.text,panel?fixture.text:undefined);
+    assert.deepEqual(fixture.commands,panel?['poll','take']:['poll']);
+  }
+});
+test('Joining a stalled read is bounded and abort never takes a sample',async t=>{
+  const {reader,fixture}=setup(t);
+  fixture.hang=true;
+  const poll=reader.poll();
+  const ctl=new AbortController();
+  const waiting=reader.firstOrCached(ctl.signal);
+  ctl.abort();
+  assert.equal(await waiting,null);
+  assert.equal(await reader.takePanel(),null);
+  assert.deepEqual(fixture.commands,['poll']);
+  reader.stop();
+  await poll;
+});
+test('Stopping a poll invalidates the waiting manual operation',async t=>{
+  const {reader,fixture}=setup(t);
+  const poll=reader.poll();
+  const waiting=reader.firstOrCached();
+  reader.stop();
+  await poll;
+  assert.equal(await waiting,null);
+  assert.deepEqual(fixture.commands,['poll']);
+});
+
+test('Manual short hint has priority over background refresh sharing the same poll',async t=>{
+  const {reader,fixture}=setup(t);
+  const background=reader.fresh();
+  const manual=reader.firstOrCached();
+  assert.equal(await background,null);
+  assert.equal((await manual).text,fixture.text);
+  assert.deepEqual(fixture.commands,['poll','take']);
+});
+test('A source change during the joined poll blocks a visible fallback',async t=>{
+  const {reader,fixture}=setup(t);
+  await reader.poll();
+  fixture.key='another|panel';
+  const poll=reader.poll();
+  const manual=reader.firstOrCached();
+  await poll;
+  assert.deepEqual(await manual,{ok:false,code:'source_changed'});
+  assert.deepEqual(fixture.commands,['poll','poll']);
+});
+
+test('Panel delta preserves unchanged rows and replaces corrected text, rejects cross-source suffix',async t=>{
+  const {reader,fixture,child}=setup(t);
+  child.stdin.removeAllListeners('data');
+  const chunks=[
+    {panelSeq:1,tokens:['A','Ania','-','0:24','Initial project decision.']},
+    {panelSeq:2,baseSeq:1,prefix:4,tokens:['Corrected project decision.']},
+    {panelSeq:3,baseSeq:2,prefix:5,tokens:[]},
+    {panelSeq:4,baseSeq:3,prefix:4,key:'other|panel',tokens:['Other client.']}
+  ];
+  child.stdin.on('data',data=>{
+    const f={ok:true,stable:true,sourceId:'42.123',key:'test|panel'};
+    if(data.toString().trim()==='poll')Object.assign(f,chunks.shift());
+    child.stdout.write(JSON.stringify(f)+'\n');
+  });
+  assert.match((await reader.fresh()).text,/Initial/);
+  const updated=await reader.fresh();
+  assert.match(updated.text,/Corrected/);
+  assert.doesNotMatch(updated.text,/Initial/);
+  assert.equal((await reader.fresh()).text,updated.text);
+  assert.equal(await reader.fresh(),null);
+  assert.equal(await reader.take(),null);
+});
+
+test('Observer recovers after worker exit without another click and respects explicit stop',async t=>{
+  let child,starts=0;
+  const reader=createPassiveObserver({launch:()=>{
+    starts++;
+    child=Object.assign(new EventEmitter(),{stdin:new PassThrough(),stdout:new PassThrough(),stderr:new PassThrough(),kill(){}});
+    child.stdin.on('data',()=>child.stdout.write(JSON.stringify({ok:true,key:'test|dock',sourceId:'42.1',stable:true,rows:[['Jan','0:05','Synthetic recovery.']]})+'\n'));
+    return child;
+  }});
+  t.after(()=>reader.stop());
+  await reader.fresh();
+  child.emit('close');
+  await new Promise(resolve=>setTimeout(resolve,1300));
+  assert.equal(starts,2);
+  assert.equal((await reader.take()).text,'Synthetic recovery.');
+  child.emit('close');
+  reader.stop();
+  await new Promise(resolve=>setTimeout(resolve,1150));
+  assert.equal(starts,2);
+});
+
+test('An idle crash rewarms the passive worker without touching the transcript',async t=>{
+  const children=[], commands=[];
+  let time=0;
+  const reader=createPassiveObserver({now:()=>time,launch:()=>{
+    const child=Object.assign(new EventEmitter(),{stdin:new PassThrough(),stdout:new PassThrough(),stderr:new PassThrough(),kill(){}});
+    child.stdin.on('data',v=>commands.push(String(v)));
+    children.push(child);
+    return child;
+  }});
+  t.after(()=>reader.stop());
+  reader.warmUp();
+  children[0].emit('close');
+  time=1100;
+  await new Promise(resolve=>setTimeout(resolve,1150));
+  assert.equal(children.length,2);
+  assert.deepEqual(commands,[]);
+});

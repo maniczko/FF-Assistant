@@ -154,7 +154,7 @@ jobs:
       - name: Batch 12 checks (accessibility, history, emotion, export, profiles, live settings, stale result, sleep and lock)
         shell: powershell
         run: |
-          foreach ($test in @('ff039-a11y-multiscreen','ff062-ff063-ff069','ff064-emotion-mockup','ff066-export-import','ff067-work-profiles','ff104-command-live-settings','ff118-ff202-ui','ff132-sleep-lock')) {
+          foreach ($test in @('ff039-a11y-multiscreen','ff062-ff063-ff069','ff064-emotion-mockup','ff066-export-import','ff067-work-profiles','ff104-command-live-settings','ff118-ff202-ui','ff132-sleep-lock','widget-copy','panel-delta-offline','stream-paint-offline')) {
             powershell.exe -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File ".\ci\test-$test.ps1"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }

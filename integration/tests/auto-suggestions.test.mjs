@@ -20,7 +20,7 @@ function fixture(options={}){
   const frame={ok:true,sourceId:'source1',meetingHint:'meeting012',text:'Początek spotkania.',restore:{panel:'not_needed'},effects:{clipboard:'untouched'}};
   const auto=createAutoSuggestions({now:()=>clock,emit:e=>events.push(e),canRead:()=>true,
     setTimer:fn=>{queued=fn;return 1;},clearTimer:()=>{queued=null;},
-    reader:{capture:async()=>({...frame,capturedAt:clock}),verify:async()=>{verified++;return {ok:true};}},
+    reader:{capture:async()=>({...frame,capturedAt:options.now?.()??clock}),verify:async()=>{verified++;return {ok:true};}},
     generate:async()=>{charged++;return {ok:true,text:'Dopytaj o termin.'};},...options});
   const start=(paid=false)=>auto.start({token:'a'.repeat(32),seconds:60,paid});
   const tick=async(line)=>{if(line)frame.text+='\n'+line;clock+=60000;const fn=queued;queued=null;await fn?.();};
@@ -128,11 +128,11 @@ for(const line of ['Jak to przetłumaczyć?', 'Can we say this in French?', 'Com
 }
 test('auto stop preserves desktop meeting identity for manual budget accounting',async()=>{
   let resets=0;
-  const meetingIdentity={resolve:()=>({meetingId:'same-budget',epoch:1}),reset:()=>resets++};
+  const meetingIdentity={current:()=>({meetingId:"ff-meeting012",sourceId:"source1",epoch:1}),resolve:()=>({meetingId:"ff-meeting012",epoch:1}),reset:()=>resets++};
   let chargedMeeting;
   const f=fixture({meetingIdentity,generate:async({meetingId})=>{chargedMeeting=meetingId;return {ok:true,text:'OK'};}});
   f.start(true);await f.tick();await f.tick('Deadline Friday.');f.auto.stop();
-  assert.equal(chargedMeeting,'same-budget');assert.equal(resets,0);
+  assert.equal(chargedMeeting,'ff-meeting012');assert.equal(resets,0);
 });
 test('budget refusal pauses, subsequent cycles cannot start new requests',async()=>{
   let calls=0;const f=fixture({generate:async()=>{calls++;return {ok:false,code:'budget_cost_limit'};}});
@@ -444,3 +444,72 @@ test('desktop-demo worker supports 2s passive auto-suggestions baseline and card
     assert.equal(sawCard,true);
   }finally{child.kill();lines.close();}
 });
+for(const next of ['Kto podpisze umowe?', 'Who will approve the budget?', 'Quel est le prix ?']){
+  test('A later question suppresses the delayed answer: '+next,async()=>{
+    const f=fixture({generate:async()=>{
+      f.frame.text+='\n'+next;
+      return {ok:true,text:'OLD'};
+    }});
+    f.start(true);await f.tick();await f.tick('Iwo, can you confirm?');
+    assert.equal(f.verified,2);
+    assert.deepEqual(f.cards(),[]);
+  });
+}
+test('An unrelated statement does not discard an answer being generated',async()=>{
+  const f=fixture({generate:async()=>{
+    f.frame.text+='\nOne moment.';
+    return {ok:true,text:'current'};
+  }});
+  f.start(true);await f.tick();await f.tick('Iwo, can you confirm?');
+  assert.equal(f.cards().at(-1)?.text,'current');
+});
+
+for(const age of [-1000,120001]){
+  test('Reject an observation outside the time window: '+age,async()=>{
+    const f=fixture({now:()=>200000,reader:{capture:async()=>({...f.frame,capturedAt:200000-age})}});
+    f.start(true);await f.tick();
+    assert.equal(f.events.at(-1).reason,'read_error');
+    assert.equal(f.charged,0);
+  });
+}
+
+test('Offer acceptance with a newer verified question never starts a paid generation',async()=>{
+  const f=offerFixture({fixture:{reader:{
+    capture:async()=>({...f.frame,capturedAt:100000}),
+    verify:async()=>({ok:true,text:f.frame.text+'\nWho owns the new issue?'})
+  },now:()=>100000}});
+  await f.tick();
+  await f.tick('Iwo, can you confirm?');
+  const [offer]=f.offers();
+  assert.ok(offer);
+  await f.auto.accept(offer.offerId);
+  assert.equal(f.charged,0);
+  assert.equal(f.rejected().at(-1).reason,'source_corrected');
+});
+
+for(const change of ["changed","lost","old","question"]){
+  test("P0: discard in-flight reply on "+change,async()=>{
+    let calls=0;
+    const f=fixture({generate:async()=>{
+      calls++;
+      if(change==="changed")f.frame.meetingHint="meeting345";
+      if(change==="lost")delete f.frame.meetingHint;
+      if(change==="question")f.frame.text+="\nWho owns the new issue";
+      if(change==="old")clock-=121000;
+      return {ok:true,text:"previous client"};
+    },now:()=>clock});
+    let clock=70000;f.start(true);await f.tick();clock+=60000;await f.tick("Iwo, can you confirm?");
+    assert.equal(calls,1);assert.equal(f.cards().length,0);
+  });
+}
+
+for(const seconds of [30,60,180])for(const change of ["question","meeting"]){
+  test("P0: source-only verification "+seconds+" must not charge after "+change,async()=>{
+    const f=offerFixture({start:{seconds}});await f.tick();await f.tick("Iwo, can you confirm?");
+    const [offer]=f.offers();assert.ok(offer);
+    if(change==="question")f.frame.text+="\nWho owns the new issue";
+    else f.frame.meetingHint="meeting345";
+    await f.auto.accept(offer.offerId);
+    assert.equal(f.charged,0);assert.equal(f.cards().length,0);
+  });
+}

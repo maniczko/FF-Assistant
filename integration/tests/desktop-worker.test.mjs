@@ -9,6 +9,7 @@ import {EventEmitter} from 'node:events';
 import {PassThrough} from 'node:stream';
 import {createDesktopReader} from '../capture/desktop-reader.mjs';
 import {createDesktopRequests} from '../capture/desktop-requests.mjs';
+import {createMeetingIdentityResolver} from '../capture/meeting-identity.mjs';
 import {DesktopSession} from '../live/desktop-session.mjs';
 import {ManualHintService} from '../live/manual-hint-service.mjs';
 
@@ -179,21 +180,25 @@ test('FF-158: fast mode sends only after capture and restoration succeed', async
     cooldownMs: 0,
     generate: async () => { generationCalls++; return 'unexpected'; }
   });
+  const identity=createMeetingIdentityResolver();
+  const saved=identity.resolve({sourceId:'rec-prev',text:'Previous meeting',externalMeetingId:'clientAlpha'});
   const readerFail = {
     capture: async ({ onCaptured }) => {
-      onCaptured?.({ ok: true, sourceId: 'rec-fail', capturedAt: Date.now(), text: 'Tekst przed błędem restore', notices: [] });
+      onCaptured?.({ ok: true, sourceId: 'rec-fail', meetingHint:'clientBeta', capturedAt: Date.now(), text: 'Tekst przed błędem restore', notices: [] });
       await new Promise(r => setTimeout(r, 40));
       return { ok: false, code: 'restore_unconfirmed', diag: 'restore:failed' };
     },
     stop() {}
   };
   const desktopFail = createDesktopRequests({
-    reader: readerFail,
+    reader: readerFail,meetingIdentity:identity,
     session: sessionFail,
     service: serviceFail,
     emit: m => eventsFail.push(m)
   });
   await desktopFail.run('answer-short', '2'.repeat(32), { fast: true });
+  assert.equal(identity.current().meetingId,saved.meetingId);
+  assert.equal(identity.current().epoch,saved.epoch);
   assert.equal(generationCalls, 0, 'restore failure must prevent the OpenAI request');
   assert.equal(serviceFail.stats.active, false);
   assert.equal(eventsFail.some(e => e.type === 'hint.ready'), false);
@@ -1000,4 +1005,38 @@ test('followup succeeds across extended conversation age up to 4x maxContextAgeM
   verifyOk = false;
   await desktop.followup('3'.repeat(32), { adHocInstruction: 'Kolejne pytanie' });
   assert.equal(events.at(-1).code, 'stale_context');
+});
+test('Preview overlaps local lookup with restoration but hides stale or unverified results',async()=>{
+  for(const mode of ['normal','switch','failure','title']){
+    let restored=false,revision=1;
+    const calls=[],events=[];
+    const frame={ok:true,sourceId:'123.45',text:'Synthetic review of project costs.',meetingTitle:'Alpha',capturedAt:Date.now()};
+    const host=createDesktopRequests({
+      reader:{async capture({onCaptured}){
+        onCaptured(frame);
+        restored=true;
+        if(mode==='switch')revision++;
+        if(mode==='failure')return {ok:false,code:'restore_failed'};
+        return mode==='title'?{...frame,meetingTitle:'Beta'}:frame;
+      },stop(){}},
+      session:{clear(){}},service:{cancel(){},request(){assert.fail('denied preview must not send')}},
+      notionService:{
+        getPinRevision:()=>revision,
+        async resolveContextForPrompt(opts){
+          calls.push([restored,opts.meetingTitle,opts.allowExternalEmbedding]);
+          return {ok:true,status:'ready',pinRevision:revision,resolvedClient:opts.meetingTitle,snippets:[]};
+        }},
+      emit(ev){
+        events.push(ev);
+        if(ev.type==='desktop.preview')queueMicrotask(()=>host.decide(ev.approvalId,'deny'));
+      }});
+    await host.run('answer-short','b'.repeat(32),{useNotion:true});
+    assert.deepEqual(calls[0],[false,'Alpha',false]);
+    assert.equal(calls.length,mode==='title'?2:1);
+    const preview=events.find(e=>e.type==='desktop.preview');
+    if(mode==='switch'||mode==='failure')assert.equal(preview,undefined);
+    else assert.equal(preview.notion.client,mode==='title'?'Beta':'Alpha');
+    if(mode==='switch')assert.ok(events.some(e=>e.code==='stale_notion_index'));
+    await host.stop();
+  }
 });

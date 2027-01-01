@@ -5,9 +5,10 @@ export function gate(r={},e={}){
  const checks={
   regression:e.regression===true,syntheticFailures:e.simulatedFailures>=30,
   commands:e.commands>=100&&e.duplicates===0,
+  progress:live&&r.checks?.transcriptProgress===true&&r.progressEvents>0,
   actualReads:live&&r.success>=999&&r.success<=r.attempts,
   duration:live&&r.elapsedMs>=43200000&&r.clockGaps===0&&r.state==='completed',
-  memory:live&&Number.isFinite(r.ramGrowthPct)&&r.ramGrowthPct<15,
+  memory:live&&r.memoryScope==='desktop-tree'&&r.maxAppProcesses>=2&&Number.isFinite(r.ramGrowthPct)&&r.ramGrowthPct<15,
   focus:live&&r.focusChanges===0&&e.focusVerified===true,
   clipboard:live&&r.clipboardChanges===0&&e.clipboardVerified===true,
   stability:live&&e.freezes===0&&e.restarts===0,
