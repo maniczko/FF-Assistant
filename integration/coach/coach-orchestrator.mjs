@@ -18,6 +18,7 @@ import { AUDIO_SCHEMA, mergeAudio, alignOnsets } from './audio-evidence.mjs';
 import {alignWordTimes,audioPlan,clipWav,contextForClip,enrichReview,measureTurns} from './audio-review.mjs';
 import { timeline,safeForDelivery } from './coach-evidence.mjs';
 import { auditCoachReportQuality } from './coach-quality-rubric-audit.mjs';
+import { buildCoachCrossCorrelation } from './coach-cross-correlation.mjs';
 import { analyzeEnglishPronunciationLocal, assessWithAzureSpeech } from './pronunciation-engine.mjs';
 
 const DIMENSION_ENTRY_SCHEMA = {
@@ -536,6 +537,12 @@ export class CoachOrchestrator {
     report.language=language||'pl';
     this._getLatestVaultReport(report.profileId,report);
     report.focusPlan??=buildFocusPlan(report);
+    report.crossCorrelation = buildCoachCrossCorrelation({
+      report,
+      windows,
+      turns,
+      acousticMetrics: report.voiceCoach?.objectiveMeasurements || null
+    });
     const result=safeForDelivery(report);
     if(result.audioCoverage && result.evidence){
       const c=result.evidence.notes;
@@ -666,7 +673,11 @@ export class CoachOrchestrator {
     // to the selected person unless a speaker-specific slice was supplied.
     const speakerTurns = extractSpeakerTurnSpans(transcriptText);
     const identifiedSpeakers = new Set(speakerTurns.map(t => String(t.speaker || '').trim().toLowerCase()).filter(Boolean));
-    if(!userSpeaker)userSpeaker=identifiedSpeakers.size===1?speakerTurns.find(t=>t.speaker).speaker:'Iwo';
+    if (!userSpeaker) {
+      userSpeaker = identifiedSpeakers.size === 1
+        ? speakerTurns.find(t => t.speaker).speaker
+        : (identifiedSpeakers.has('iwo') ? 'Iwo' : '');
+    }
     if (audioFilePath && mode !== 'text_only' && mode !== 'pdf_only'
       && identifiedSpeakers.size > 1 && !(Array.isArray(spanMappings) && spanMappings.length > 0)) {
       this._saveJobState(jobId, { status: 'blocked_speaker_isolation', profileId });

@@ -507,7 +507,25 @@ function formatCoachError(raw) {
     fireflies_key_missing: 'Brak klucza API Fireflies Pro — uzupełnij go w głównym oknie FF Assistant.',
     fireflies_transcript_not_found: 'Nie znaleziono wybranej transkrypcji w Fireflies Pro.',
     openai_api_key_required: 'Brak klucza OpenAI API — skonfiguruj go w FF Assistant.',
+    openai_key_required: 'Brak klucza OpenAI API — skonfiguruj go w FF Assistant.',
     insufficient_quota: 'Wyczerpano limit środków na koncie OpenAI (429 insufficient_quota).',
+    ai_quota_exhausted: 'Na koncie OpenAI skończyły się środki — uzupełnij płatności albo korzystaj z pomiarów lokalnych ($0.00).',
+    openai_quota_exhausted: 'Na koncie OpenAI skończyły się środki — uzupełnij płatności albo korzystaj z pomiarów lokalnych ($0.00).',
+    ai_rate_limited: 'OpenAI chwilowo ograniczyło liczbę zapytań (429). Odczekaj chwilę i ponów.',
+    openai_rate_limited: 'OpenAI chwilowo ograniczyło liczbę zapytań (429). Odczekaj chwilę i ponów.',
+    ai_unauthorized: 'OpenAI odrzuciło klucz API (401/403). Sprawdź klucz i uprawnienia projektu.',
+    openai_unauthorized: 'OpenAI odrzuciło klucz API (401/403). Sprawdź klucz i uprawnienia projektu.',
+    ai_timeout: 'Przekroczono limit czasu odpowiedzi OpenAI. Ponów próbę lub wybierz tryb lokalny.',
+    ai_unavailable: 'Usługa AI jest chwilowo niedostępna. Pomiary lokalne ($0.00) działają bez przeszkód.',
+    pricing_unavailable: 'Cennik modeli wygasł lub jest niedostępny — zaktualizuj konfigurację budżetu w Settings.',
+    paused_live_reserve: 'Analiza wstrzymana, aby zachować rezerwę budżetową dla trybu Live.',
+    blocked_speaker_isolation: 'Analiza audio wstrzymana: wymagane wyodrębnienie ścieżki wybranego mówcy.',
+    notion_rate_limited: 'Notion ograniczyło liczbę zapytań (429). Odczekaj chwilę i spróbuj ponownie.',
+    notion_timeout: 'Notion nie odpowiedział w limicie czasu. Spróbuj ponownie.',
+    notion_unavailable: 'Usługa Notion jest chwilowo niedostępna.',
+    notion_unauthorized: 'Notion odrzuciło token dostępu (401/403). Sprawdź token i uprawnienia.',
+    invalid_reference_audio: 'Plik wzorca musi być poprawnym nagraniem WAV (PCM, maks. 10 MB).',
+    score_takes_incomplete: 'Do porównania A/B potrzebne są dwa zapisane nagrania (np. Wzorzec i Po lub Przed i Po).',
     orchestrator_not_attached: 'Moduł analizy Coach nie jest podpięty (sprawdź konfigurację budżetu w Settings).',
     calendar_failed: 'Analiza nie powiodła się po stronie serwera lokalnego — sprawdź logi lub połączenie internetowe.'
   };
@@ -1167,6 +1185,7 @@ function renderMeetingReview(data, body) {
   if (timeline.childElementCount) {
     body.append(cardSection('Oś czasu momentów krytycznych', timeline));
   }
+  renderCrossCorrelation(rep, data, body);
 
   body.append(cardSection('Działania i ustalenia po spotkaniu', bulletList(rep.postMeetingSummary?.topActions, 'Brak listy działań.')));
   buildNotionSyncSection(data, body);
@@ -1293,6 +1312,34 @@ function renderIndependent(rep,body){
     }
   }
   body.append(cardSection('Wymowa · Azure Speech',stack));
+}
+
+function renderCrossCorrelation(rep, data, body) {
+  const cc = rep?.crossCorrelation;
+  if (!cc || cc.status !== 'evaluated' || !Array.isArray(cc.items) || !cc.items.length) return;
+  const wrap = el('div', '', 'form-stack');
+  if (cc.summary) wrap.append(el('p', cc.summary, 'muted-text'));
+  for (const item of cc.items) {
+    const card = el('div', '', 'rewrite-card');
+    const ts = fmtMs(item.timestampMs);
+    const hdr = el('div', '', 'bench-hdr');
+    hdr.append(el('div', `${ts ? `[${ts}] ` : ''}${item.co?.area || 'Treść'} × Głos`, 'wallet-title'));
+    if (data.localAudioAvailable && item.timestampMs !== null && item.timestampMs !== undefined) {
+      const pBtn = el('button', `▶ Odsłuchaj ${ts || '00:00'}`, 'mini-btn');
+      pBtn.onclick = () => playAtSeconds(Math.round(item.timestampMs / 1000));
+      hdr.append(pBtn);
+    }
+    card.append(hdr);
+    if (item.co?.quote) card.append(el('div', `CO (treść): „${item.co.quote}”`, 'quote-box before'));
+    const jakParts = [...(item.jak?.signals || [])];
+    if (item.jak?.metrics?.wpm) jakParts.push(`${item.jak.metrics.wpm} WPM`);
+    if (jakParts.length) card.append(el('p', `JAK (głos/DSP): ${jakParts.join(' · ')}`));
+    if (item.reakcja?.excerpt) card.append(el('p', `REAKCJA rozmówcy: „${item.reakcja.excerpt}”`, 'muted-text'));
+    if (item.coachingLink) card.append(el('div', item.coachingLink, 'diag-box'));
+    if (item.combinedDrill) card.append(el('div', `Ćwiczenie łączone: ${item.combinedDrill}`, 'tip-box'));
+    wrap.append(card);
+  }
+  body.append(cardSection('Korelacja treści i głosu (CO × JAK × REAKCJA)', wrap));
 }
 
 function renderListeningReport(rep,body){
@@ -1426,6 +1473,7 @@ function renderPairCoach(box,sc){
 function renderVoiceCoach(data, body) {
   const vc = data.latestReport?.voiceCoach;
   if(vc?.status==='evaluated'&&!vc.audioQualityBlocked)buildAudioPlayerBar(data,body);
+  renderCrossCorrelation(data.latestReport, data, body);
   renderListeningReport(data.latestReport,body);
   if(vc?.audioQualityBlocked) {
     body.append(cardSection('Sprawdź mikrofon',el('p',vc.subjectiveObservations.timbreSummary,'diag-box')));
@@ -3879,8 +3927,46 @@ function renderScoreEditor(data, body) {
   recRow.append(recBtn, stopBtn);
   const readingOut = el('div', '', 'form-stack');
   const players = el('div', '', 'form-stack');
+  const abCompareOut = el('div', '', 'form-stack');
+  let activeAbToggle = 'reference';
   const renderTakes = (takes) => {
     players.replaceChildren();
+    const audioByTake = {};
+    const refRow = el('div', '', 'btn-row');
+    const genGuide = el('button', 'Generuj wzorzec rytmu ($0.00)');
+    genGuide.onclick = async () => {
+      const res = await coachApi({ action: 'generate_score_guide', profileId, markup: input.value });
+      if (!res.ok) { showToast(formatCoachError(res.reason || 'score_empty')); return; }
+      showToast(`Wygenerowano wzorzec rytmu/kadencji (${res.durationSec} s, $0.00).`);
+      renderTakes({ before: res.before, after: res.after, reference: res.reference, referenceKind: res.referenceKind });
+    };
+    const refFile = document.createElement('input');
+    refFile.type = 'file';
+    refFile.accept = '.wav,audio/wav';
+    refFile.setAttribute('aria-label', 'Wczytaj lokalny wzorzec WAV (np. K1-K2)');
+    refFile.onchange = async () => {
+      if (!refFile.files?.length) return;
+      const f = refFile.files[0];
+      if (f.size > 10 * 1024 * 1024) { showToast('Plik wzorca przekracza 10 MB.'); return; }
+      const bytes = new Uint8Array(await f.arrayBuffer());
+      let bin = '';
+      for (let i = 0; i < bytes.length; i += 0x8000) {
+        bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      }
+      const res = await coachApi({ action: 'save_score_reference', profileId, wavBase64: btoa(bin) });
+      if (!res.ok) { showToast(formatCoachError(res.reason || 'invalid_reference_audio')); return; }
+      showToast('Wczytano lokalny plik wzorca WAV do odsłuchu A/B.');
+      renderTakes({ before: res.before, after: res.after, reference: res.reference, referenceKind: res.referenceKind });
+    };
+    refRow.append(genGuide, refFile);
+    if (takes.reference) {
+      const refLabel = takes.referenceKind === 'uploaded_wav' ? 'Wzorzec (WAV)' : 'Wzorzec (rytm)';
+      const refPlayer = takePlayer(`/coach-score-audio?${new URLSearchParams({ t: token, take: 'reference', profileId, v: String(Date.now()) }).toString()}`, refLabel);
+      audioByTake.reference = refPlayer.querySelector('audio');
+      refRow.append(refPlayer);
+    }
+    players.append(refRow);
+
     for (const [take, label] of [['before', 'Przed'], ['after', 'Po']]) {
       const row = el('div', '', 'btn-row');
       const keep = el('button', `Zachowaj jako ${label}`);
@@ -3888,11 +3974,12 @@ function renderScoreEditor(data, body) {
       keep.onclick = async () => {
         const res = await coachApi({ action: 'save_score_take', profileId, take });
         showToast(res.ok ? `Zapisano wykonanie „${label}”.` : `Nie zapisano: ${res.reason}`);
-        if (res.ok) renderTakes({ before: res.before, after: res.after });
+        if (res.ok) renderTakes({ before: res.before, after: res.after, reference: res.reference, referenceKind: res.referenceKind });
       };
       row.append(keep);
       if (takes[take]) {
         const audio = takePlayer(`/coach-score-audio?${new URLSearchParams({ t: token, take, profileId, v: String(Date.now()) }).toString()}`, `Odsłuch ${label}`);
+        audioByTake[take] = audio.querySelector('audio');
         const evalBtn = el('button', `Oceń „${label}” ($0.00)`, 'btn-accent');
         evalBtn.onclick = async () => {
           const res = await coachApi({ action: 'evaluate_score_reading', profileId, take, markup: input.value, recordId: scoreState.recordId || undefined });
@@ -3913,9 +4000,42 @@ function renderScoreEditor(data, body) {
       }
       players.append(row);
     }
+
+    const userTakeKey = takes.after ? 'after' : (takes.before ? 'before' : null);
+    const abFirst = takes.reference ? 'reference' : (takes.before ? 'before' : null);
+    const abSecond = takes.reference ? userTakeKey : (takes.after ? 'after' : null);
+    if (abFirst && abSecond && abFirst !== abSecond) {
+      const abRow = el('div', '', 'btn-row');
+      const labelFor = k => (k === 'reference' ? 'Wzorzec' : (k === 'before' ? 'Przed' : 'Po'));
+      const toggleBtn = el('button', `Przełącz odsłuch A/B (${labelFor(abFirst)} / ${labelFor(abSecond)})`, 'btn-accent');
+      toggleBtn.onclick = () => {
+        const nextKey = activeAbToggle === abFirst ? abSecond : abFirst;
+        activeAbToggle = nextKey;
+        for (const [k, aEl] of Object.entries(audioByTake)) {
+          if (aEl && k !== nextKey) aEl.pause();
+        }
+        const targetEl = audioByTake[nextKey];
+        if (targetEl) {
+          targetEl.currentTime = 0;
+          void targetEl.play().catch(() => showToast('Nie można odtworzyć nagrania A/B.'));
+          showToast(`Odsłuch A/B: aktywna ścieżka „${labelFor(nextKey)}”.`);
+        }
+      };
+      const cmpBtn = el('button', `Porównaj ${labelFor(abFirst)} vs ${labelFor(abSecond)} ($0.00)`);
+      cmpBtn.onclick = async () => {
+        const res = await coachApi({ action: 'compare_score_takes', profileId, takeA: abFirst, takeB: abSecond, markup: input.value });
+        if (!res.ok) { showToast(formatCoachError(res.reason || 'score_takes_incomplete')); return; }
+        abCompareOut.replaceChildren(el('div',
+          `${labelFor(abFirst)}: ${res.a.overallWpm ?? 'n/a'} WPM · kadencja ${res.a.contourMatchPct ?? 'n/a'}% · pauza śr. ${res.a.avgPauseMs ?? 'n/a'} ms | `
+          + `${labelFor(abSecond)}: ${res.b.overallWpm ?? 'n/a'} WPM · kadencja ${res.b.contourMatchPct ?? 'n/a'}% · pauza śr. ${res.b.avgPauseMs ?? 'n/a'} ms`,
+          'tip-box'));
+      };
+      abRow.append(toggleBtn, cmpBtn);
+      players.append(abRow);
+    }
   };
 
-  wrap.append(top, input, tools, actions, prompter, hints, consentLbl, recRow, players, readingOut, history);
+  wrap.append(top, input, tools, actions, prompter, hints, consentLbl, recRow, players, abCompareOut, readingOut, history);
   body.append(cardSection('Edytor Partytury — czytaj do kogoś, nie z kartki', wrap));
 
   void coachApi({ action: 'get_score_editor', profileId }).then((res) => {

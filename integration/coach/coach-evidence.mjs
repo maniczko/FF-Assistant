@@ -56,6 +56,17 @@ export function safeForDelivery(input) {
       r.lesson.strengthToKeep=null;
       r.lesson.priorities=(r.lesson.priorities||[]).filter(p=>p.area!=='voice');
     }
+    if (r.crossCorrelation) {
+      r.crossCorrelation = {
+        status: text ? 'text_only' : 'audio_quality_blocked',
+        audioAvailable: false,
+        summary: text
+          ? 'Tryb tekstowy/PDF — korelacja treści z głosem (CO × JAK × REAKCJA) wymaga nagrania audio.'
+          : 'Jakość sygnału audio nie pozwala na wiarygodną korelację treści i głosu.',
+        patterns: [],
+        items: []
+      };
+    }
   }
   function clean(x) {
     if (typeof x==='string') return unsafeAdvice(x) ? '' : x;

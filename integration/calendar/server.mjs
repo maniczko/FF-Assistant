@@ -79,7 +79,9 @@ export async function serveCalendar(archive, ai, {socketPath, coachHandler = nul
         const r = await coachHandler({ action: 'resolve_score_take', take: reqUrl.searchParams.get('take') || '', profileId: reqUrl.searchParams.get('profileId') || 'prywatne' });
         if (!r?.ok || !existsSync(r.path)) { res.writeHead(404).end(); return; }
         const size = statSync(r.path).size;
-        res.writeHead(200, { 'Content-Type': 'audio/wav', 'Content-Length': String(size), 'Accept-Ranges': 'none' });
+        const ext = extname(r.path).toLowerCase();
+        const mime = ext === '.mp3' ? 'audio/mpeg' : (ext === '.m4a' ? 'audio/mp4' : 'audio/wav');
+        res.writeHead(200, { 'Content-Type': mime, 'Content-Length': String(size), 'Accept-Ranges': 'none' });
         createReadStream(r.path).pipe(res);
         return;
       }

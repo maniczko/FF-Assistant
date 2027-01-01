@@ -10,7 +10,7 @@ import { analyzeEnglishPronunciationLocal } from './pronunciation-engine.mjs';
 // Circular with polish-orthophony.mjs (it reuses extractSpeakerTurnSpans); safe because neither module
 // calls the other's functions while it is being evaluated.
 import { analyzePolishOrthophony, NO_ACOUSTIC_DATA_LABEL } from './polish-orthophony.mjs';
-import { analyzeJournalistProsody } from './prosody-score.mjs';
+import { analyzeJournalistProsody, extractDeclarativeSentenceEndsMs } from './prosody-score.mjs';
 import { containsForcedRegisterAdvice, phonationMotorFixes } from './phonation-onset.mjs';
 
 import { safeForDelivery, timeline, attachEvidence, weakSignal } from './coach-evidence.mjs';
@@ -665,7 +665,7 @@ export function buildLocalCoachDraft({
       ),
       legacyEvaluation: perfLegacy
     },
-    // FF-255 / REQ-VC29: journalist prosody (measured vs AI observation, never invented without audio).
+    // FF-255 / REQ-VC29 / FF-260: journalist prosody (declarative sentence-end verified, never invented without audio).
     prosody: analyzeJournalistProsody({
       mode,
       hasAudio: effectiveAudioMode,
@@ -673,7 +673,10 @@ export function buildLocalCoachDraft({
       transcriptText,
       aiProsody: rawAiReport?.prosody || null,
       segments: Array.isArray(acousticMetrics?.segments) ? acousticMetrics.segments : null,
-      sentenceEndsMs: Array.isArray(rawAiReport?.prosody?.sentenceEndsMs) ? rawAiReport.prosody.sentenceEndsMs : null
+      sentenceEndsMs: Array.isArray(rawAiReport?.prosody?.sentenceEndsMs)
+        ? rawAiReport.prosody.sentenceEndsMs
+        : extractDeclarativeSentenceEndsMs(windows),
+      windows
     }),
     postMeetingSummary: {
       topImprovements: Array.isArray(rawAiReport?.postMeetingSummary?.topImprovements) ? rawAiReport.postMeetingSummary.topImprovements : [],
