@@ -289,18 +289,15 @@ export function createNotionClient({
   }
 
   function extractChildPageRefs(blocks, { seenIds, limit, tracker }) {
-    const childRefs = [];
+    const allRefs = [];
+    const localSeen = new Set();
     const scan = list => {
       for (const b of list) {
-        if (childRefs.length >= limit) {
-          if (tracker) tracker.complete = false;
-          break;
-        }
         if (b?.type === 'child_page') {
           const cid = normalizeNotionId(b.id);
-          if (cid && !seenIds.has(cid)) {
-            seenIds.add(cid);
-            childRefs.push({
+          if (cid && !seenIds.has(cid) && !localSeen.has(cid)) {
+            localSeen.add(cid);
+            allRefs.push({
               id: cid,
               title: String(b.child_page?.title || ''),
               last_edited_time: String(b.last_edited_time || '')
@@ -311,7 +308,21 @@ export function createNotionClient({
       }
     };
     scan(blocks);
-    return childRefs;
+    // Notion returns child_page blocks in top-to-bottom creation order (often oldest first).
+    // Sort newest-edited first so Stage-1 / capped syncs always prioritize the latest meetings.
+    allRefs.sort((a, b) => {
+      const ta = a.last_edited_time;
+      const tb = b.last_edited_time;
+      if (ta && tb) return tb.localeCompare(ta);
+      if (tb) return 1;
+      if (ta) return -1;
+      return 0;
+    });
+    const cap = Math.max(0, Number(limit) || 0);
+    const limited = allRefs.length > cap ? allRefs.slice(0, cap) : allRefs;
+    if (allRefs.length > cap && tracker) tracker.complete = false;
+    for (const ref of limited) seenIds.add(ref.id);
+    return limited;
   }
 
   async function discoverChildPagesFromParentPage(parentPageId, { signal, maxPages = 150 } = {}) {

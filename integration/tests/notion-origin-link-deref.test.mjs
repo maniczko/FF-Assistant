@@ -128,3 +128,78 @@ test('syncAllowlistedNotes dereferences short catalog stub Oryginał URL into fu
   assert.equal(resLong.stats.originLinksFollowed, 0);
   assert.ok(!calls.some(u => u.includes(ORIGIN_ID)), 'no extra origin API call for already-full notes');
 });
+
+test('parent-page discovery prioritizes newest child_page blocks when maxPagesPerSource caps Stage-1 sync', async () => {
+  const PARENT_ID = '416e1de1-f67a-8003-bce0-ff431967e1d3';
+  const OLD_ID = '416e1de1-f67a-8001-0000-000000000001';
+  const MID_ID = '416e1de1-f67a-8001-0000-000000000002';
+  const NEW_ID = '416e1de1-f67a-8001-0000-000000000003';
+  const NEWEST_ID = '416e1de1-f67a-8001-0000-000000000004';
+  const metaById = {
+    [OLD_ID]: { title: 'Spotkanie 2026-12-01', edited: '2026-12-01T09:00:00.000Z' },
+    [MID_ID]: { title: 'Spotkanie 2026-12-15', edited: '2026-12-15T09:00:00.000Z' },
+    [NEW_ID]: { title: 'Spotkanie 2027-01-01', edited: '2027-01-01T14:00:00.000Z' },
+    [NEWEST_ID]: { title: 'Spotkanie 2027-01-02', edited: '2027-01-02T09:30:00.000Z' }
+  };
+  const jsonRes = (obj, status = 200) => ({
+    ok: status >= 200 && status < 300,
+    status,
+    headers: new Headers(),
+    text: async () => JSON.stringify(obj),
+    json: async () => obj
+  });
+  const fetchImpl = async (url) => {
+    const u = String(url);
+    if (u.includes(`/blocks/${PARENT_ID}/children`)) {
+      // Notion returns child pages oldest-first (top-to-bottom creation order)
+      return jsonRes({
+        has_more: false,
+        results: [OLD_ID, MID_ID, NEW_ID, NEWEST_ID].map(id => ({
+          id,
+          type: 'child_page',
+          has_children: false,
+          last_edited_time: metaById[id].edited,
+          child_page: { title: metaById[id].title }
+        }))
+      });
+    }
+    for (const [id, info] of Object.entries(metaById)) {
+      if (u.endsWith(`/pages/${id}`)) {
+        return jsonRes({
+          id,
+          url: `https://app.notion.com/p/${id.replace(/-/g, '')}`,
+          last_edited_time: info.edited,
+          properties: { title: { type: 'title', title: [{ plain_text: info.title }] } }
+        });
+      }
+      if (u.includes(`/blocks/${id}/children`)) {
+        return jsonRes({
+          has_more: false,
+          results: [{
+            id: `b-${id}`,
+            type: 'paragraph',
+            has_children: false,
+            paragraph: { rich_text: [{ plain_text: `Pełna treść notatki ${info.title}. ` + 'Ustalenia projektowe. '.repeat(25) }] }
+          }]
+        });
+      }
+    }
+    return jsonRes({}, 404);
+  };
+
+  const client = createNotionClient({ token: 'ntn_test_token_only', fetchImpl });
+  const res = await client.syncAllowlistedNotes({
+    config: {
+      accessScope: 'allowlist',
+      sources: [{ id: PARENT_ID, kind: 'page', enabled: true, label: 'Fireflies (pełne notatki)' }]
+    },
+    maxPagesPerSource: 2
+  });
+  assert.equal(res.ok, true);
+  assert.equal(res.complete, false, 'capped sync must remain marked incomplete so full background sync follows');
+  assert.deepEqual(
+    res.notes.map(n => n.pageId),
+    [NEWEST_ID, NEW_ID],
+    'Stage-1 capped parent-page sync must fetch the newest child pages first'
+  );
+});
