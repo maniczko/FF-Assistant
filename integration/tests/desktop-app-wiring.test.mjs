@@ -293,6 +293,8 @@ test('Live Desktop WPF Notion callbacks use late-bound $state refs and stop() pr
   assert.match(manual, /\$state\.SendCommandFn\s*=\s*\$sendCommand/);
   assert.match(manual, /\$state\.OpenNotionWritePreviewFn\s*=\s*\$openNotionWritePreview/);
   assert.match(manual, /backgroundSyncPending/);
+  assert.match(manual, /\$isNotionOnlyMsg\s*=\s*\(/);
+  assert.match(manual, /\$lbl -replace '\^Notion\\b', 'Tylko Notion'/);
   const lm = read('integration/live-manual.mjs');
   assert.match(lm, /notionService\?\.clear\?\.\(\{\s*preserveDiskCache:\s*true\s*\}\)/);
 });
