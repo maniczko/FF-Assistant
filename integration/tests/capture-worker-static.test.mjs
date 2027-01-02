@@ -190,8 +190,9 @@ test('FF-011 picture copy uses Win32 BitBlt, not CopyFromScreen with combined fl
   assert.doesNotMatch(visual, /GetWindowText/);
 });
 
-test('FF-011 minimum open time: wait happens before the restore checks and is bounded', () => {
-  assert.match(worker, /\$script:FfMinOpenMs = 2000/);
+test('FF-011 / FF-159 minimum open time: wait happens before the restore checks and is bounded', () => {
+  assert.match(worker, /\$script:FfMinOpenMs = 300/);
+  assert.match(restorer, /\$minOpen = 300/);
   assert.match(worker, /\$env:FF_CAPTURE_MIN_OPEN_MS -match '\^\\d\{1,5\}\$'/);
   assert.match(worker, /\$toggle\.Toggle\(\)\s+\$expandedAt = \[DateTime\]::UtcNow/);
   assert.match(worker, /\$settleMs = \[int\]\[Math\]::Max\(0, \[Math\]::Min\(2000, \$script:FfMinOpenMs - \$openMs\)\)/);
