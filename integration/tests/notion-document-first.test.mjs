@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createNotionService } from '../notion/notion-service.mjs';
 import { createNotionKnowledgeIndex, parseDocumentReference } from '../notion/knowledge-index.mjs';
 import { normalizeNotionPageToNote } from '../notion/fireflies-note-parser.mjs';
-import { createDpapiNotionCacheStore } from '../notion/dpapi-cache-store.mjs';
+import { createDpapiNotionCacheStore, encodeCachePayload, decodeCachePayload } from '../notion/dpapi-cache-store.mjs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -297,4 +297,12 @@ test('N-DOC-05: encrypted DPAPI cache store hydrates index on restart and invali
   // Explicit clear() wipes disk cache immediately (logout / security wipe)
   svc2.clear();
   assert.equal(memVault.has(cachePath), false);
+
+  // Gzip compression shrinks large cache payloads and remains backward-compatible with raw UTF-8 JSON
+  const largeJson = JSON.stringify({ notes: Array.from({ length: 200 }, (_, i) => ({ id: `p-${i}`, text: 'Pełna treść spotkania z ustaleniami i zadaniami. '.repeat(20) })) });
+  const gzBuf = encodeCachePayload(largeJson);
+  assert.ok(Buffer.isBuffer(gzBuf) && gzBuf[0] === 0x1f && gzBuf[1] === 0x8b);
+  assert.ok(gzBuf.length < Buffer.byteLength(largeJson, 'utf8') / 4, 'gzip should shrink repetitive meeting JSON by >4x');
+  assert.equal(decodeCachePayload(gzBuf), largeJson);
+  assert.equal(decodeCachePayload(Buffer.from(largeJson, 'utf8')), largeJson, 'legacy uncompressed JSON stays readable');
 });

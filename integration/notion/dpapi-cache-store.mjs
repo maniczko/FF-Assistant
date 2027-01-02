@@ -8,11 +8,29 @@ import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, unlinkSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { gzipSync, gunzipSync } from 'node:zlib';
 
-const execFileAsync = promisify(execFile);
 const CACHE_SCHEMA_VERSION = 1;
-const MAX_CACHE_BYTES = 16 * 1024 * 1024;
+const MAX_RAW_JSON_BYTES = 64 * 1024 * 1024;
+const MAX_COMPRESSED_BYTES = 16 * 1024 * 1024;
+const MAX_PS_BUFFER = 32 * 1024 * 1024;
+
+export function encodeCachePayload(jsonText) {
+  const raw = Buffer.from(String(jsonText || ''), 'utf8');
+  if (raw.length > MAX_RAW_JSON_BYTES) return null;
+  const gz = gzipSync(raw, { level: 6 });
+  if (gz.length > MAX_COMPRESSED_BYTES) return null;
+  return gz;
+}
+
+export function decodeCachePayload(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length === 0) return '';
+  // Backward compatible: detect gzip magic bytes (0x1f 0x8b) vs legacy uncompressed UTF-8 JSON
+  if (buf.length >= 2 && buf[0] === 0x1f && buf[1] === 0x8b) {
+    return gunzipSync(buf).toString('utf8');
+  }
+  return buf.toString('utf8');
+}
 
 function makeFingerprint(token = '', config = null) {
   return createHash('sha256')
@@ -20,23 +38,6 @@ function makeFingerprint(token = '', config = null) {
     .update('|')
     .update(JSON.stringify(config || {}))
     .digest('hex');
-}
-
-function runPsDpapi(script, stdinText = '', timeoutMs = 8000) {
-  return new Promise((resolve, reject) => {
-    const child = execFile(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
-      { timeout: timeoutMs, maxBuffer: MAX_CACHE_BYTES, windowsHide: true },
-      (err, stdout) => {
-        if (err) reject(err);
-        else resolve(String(stdout || ''));
-      }
-    );
-    if (child.stdin) {
-      child.stdin.end(stdinText, 'utf8');
-    }
-  });
 }
 
 export function createDpapiNotionCacheStore({ filePath, platform = process.platform, codec = null } = {}) {
@@ -49,26 +50,28 @@ export function createDpapiNotionCacheStore({ filePath, platform = process.platf
     try {
       let jsonText = '';
       if (codec && typeof codec.read === 'function') {
-        jsonText = await codec.read(path);
+        const raw = await codec.read(path);
+        jsonText = Buffer.isBuffer(raw) ? decodeCachePayload(raw) : String(raw || '');
       } else {
         const ps = [
           'Add-Type -AssemblyName System.Security',
-          `$p = $env:FF_DPAPI_CACHE_PATH`,
+          '$p = $env:FF_DPAPI_CACHE_PATH',
           'if (-not [IO.File]::Exists($p)) { exit 0 }',
           '$enc = [IO.File]::ReadAllBytes($p)',
           '$dec = [System.Security.Cryptography.ProtectedData]::Unprotect($enc, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)',
-          '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)',
-          '[Console]::Out.Write([Text.Encoding]::UTF8.GetString($dec))'
+          '[Console]::Out.Write([Convert]::ToBase64String($dec))',
+          '[Array]::Clear($dec, 0, $dec.Length)'
         ].join('; ');
-        const childRes = await new Promise((resolve, reject) => {
+        const b64Out = await new Promise((resolve, reject) => {
           execFile(
             'powershell.exe',
             ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', ps],
-            { timeout: 8000, maxBuffer: MAX_CACHE_BYTES, windowsHide: true, env: { ...process.env, FF_DPAPI_CACHE_PATH: path } },
-            (err, stdout) => (err ? reject(err) : resolve(String(stdout || '')))
+            { timeout: 15000, maxBuffer: MAX_PS_BUFFER, windowsHide: true, env: { ...process.env, FF_DPAPI_CACHE_PATH: path } },
+            (err, stdout) => (err ? reject(err) : resolve(String(stdout || '').trim()))
           );
         });
-        jsonText = childRes;
+        if (!b64Out) return null;
+        jsonText = decodeCachePayload(Buffer.from(b64Out, 'base64'));
       }
       if (!jsonText || !jsonText.trim()) return null;
       const parsed = JSON.parse(jsonText);
@@ -92,16 +95,19 @@ export function createDpapiNotionCacheStore({ filePath, platform = process.platf
         fingerprint: makeFingerprint(token, config),
         ...snapshot
       });
-      if (Buffer.byteLength(envelope, 'utf8') > MAX_CACHE_BYTES) return false;
+      if (Buffer.byteLength(envelope, 'utf8') > MAX_RAW_JSON_BYTES) return false;
       if (codec && typeof codec.write === 'function') {
         await codec.write(path, envelope);
         return true;
       }
+      const gzPayload = encodeCachePayload(envelope);
+      if (!gzPayload) return false;
+      const b64In = gzPayload.toString('base64');
       const tmpPath = `${path}.${randomBytes(6).toString('hex')}.tmp`;
       const ps = [
         'Add-Type -AssemblyName System.Security',
-        '$raw = [Console]::In.ReadToEnd()',
-        '$bytes = [Text.Encoding]::UTF8.GetBytes($raw)',
+        '$b64 = [Console]::In.ReadToEnd().Trim()',
+        '$bytes = [Convert]::FromBase64String($b64)',
         '$enc = [System.Security.Cryptography.ProtectedData]::Protect($bytes, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)',
         '[Array]::Clear($bytes, 0, $bytes.Length)',
         '[IO.File]::WriteAllBytes($env:FF_DPAPI_CACHE_TMP, $enc)',
@@ -111,10 +117,10 @@ export function createDpapiNotionCacheStore({ filePath, platform = process.platf
         const child = execFile(
           'powershell.exe',
           ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', ps],
-          { timeout: 10000, maxBuffer: 1024 * 1024, windowsHide: true, env: { ...process.env, FF_DPAPI_CACHE_PATH: path, FF_DPAPI_CACHE_TMP: tmpPath } },
+          { timeout: 15000, maxBuffer: 1024 * 1024, windowsHide: true, env: { ...process.env, FF_DPAPI_CACHE_PATH: path, FF_DPAPI_CACHE_TMP: tmpPath } },
           err => (err ? reject(err) : resolve())
         );
-        if (child.stdin) child.stdin.end(envelope, 'utf8');
+        if (child.stdin) child.stdin.end(b64In, 'ascii');
       });
       return true;
     } catch {

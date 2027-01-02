@@ -4681,8 +4681,12 @@ public static class FfStdoutWakeup {
                         $state.PendingPreviewNotion = $null
                         $readyTitle = if ($null -ne $readyCmd) { [string]$readyCmd.Name } elseif ($state.LastCommandTitle) { $state.LastCommandTitle } else { 'Podpowiedź' }
                         $srcText = 'Fragment: +' + ([int][Math]::Round([double]$msg.sourceEndSeconds)).ToString() + ' s  |  rewizja ' + [string]$msg.sourceRevision
+                        $isNotionOnlyMsg = ($null -ne $msg.PSObject.Properties['notionOnly'] -and $msg.notionOnly -eq $true)
                         if ($isDesktop) {
-                            if ($null -ne $msg.PSObject.Properties['externalSource'] -and $msg.externalSource -eq $true) {
+                            if ($isNotionOnlyMsg) {
+                                $srcText = 'Tylko Notion'
+                                $state.LastExternalWindowTitle = ''
+                            } elseif ($null -ne $msg.PSObject.Properties['externalSource'] -and $msg.externalSource -eq $true) {
                                 $srcText = if ($null -ne $msg.PSObject.Properties['sourceKind'] -and [string]$msg.sourceKind -ceq 'selection') { 'Zaznaczenie ekranu' } else { 'Schowek systemowy' }
                                 if ($null -ne $msg.PSObject.Properties['windowTitle'] -and $msg.windowTitle) {
                                     $state.LastExternalWindowTitle = [string]$msg.windowTitle
@@ -4695,17 +4699,26 @@ public static class FfStdoutWakeup {
                                 $srcText = if ($msg.reusedContext -eq $true) { 'Poprzedni odczyt' } else { 'Nowy odczyt' }
                                 $state.LastExternalWindowTitle = ''
                             }
-                            if ($null -ne $msg.PSObject.Properties['capturedAt'] -and ($msg.capturedAt -is [long] -or $msg.capturedAt -is [int])) {
+                            if (-not $isNotionOnlyMsg -and $null -ne $msg.PSObject.Properties['capturedAt'] -and ($msg.capturedAt -is [long] -or $msg.capturedAt -is [int])) {
                                 $srcText += ' ' + [DateTimeOffset]::FromUnixTimeMilliseconds($msg.capturedAt).ToLocalTime().ToString('HH:mm:ss')
                             }
                             if ($null -ne $msg.PSObject.Properties['followUp'] -and $msg.followUp -eq $true) {
                                 $srcText += ' • Follow-up'
                             }
-                            if ($null -ne $msg.PSObject.Properties['usedMeetingMemory'] -and $msg.usedMeetingMemory -eq $true) {
+                            if (-not $isNotionOnlyMsg -and $null -ne $msg.PSObject.Properties['usedMeetingMemory'] -and $msg.usedMeetingMemory -eq $true) {
                                 $srcText += ' + Pamięć spotkania'
                             }
                         }
-                        if ($null -ne $notionMeta -and $notionMeta.label) {
+                        if ($isNotionOnlyMsg) {
+                            if ($null -ne $notionMeta -and $notionMeta.label) {
+                                $lbl = [string]$notionMeta.label
+                                $srcText = if ($lbl -match '^Notion\b') { $lbl -replace '^Notion\b', 'Tylko Notion' } else { 'Tylko Notion · ' + $lbl }
+                            } elseif ($state.NotionSources.Count -gt 0) {
+                                $srcText = 'Tylko Notion (' + $state.NotionSources.Count + $(if($state.NotionClient){', ' + $state.NotionClient}else{''}) + ')'
+                            } elseif ($null -ne $msg.PSObject.Properties['notionUsed'] -and $msg.notionUsed -eq $true) {
+                                $srcText = 'Tylko Notion (brak trafień)'
+                            }
+                        } elseif ($null -ne $notionMeta -and $notionMeta.label) {
                             $srcText += ' + ' + [string]$notionMeta.label
                         } elseif ($state.NotionSources.Count -gt 0) {
                             $srcText += ' + Notion (' + $state.NotionSources.Count + $(if($state.NotionClient){', ' + $state.NotionClient}else{''}) + ')'
