@@ -13,6 +13,7 @@ import {
 } from '../coach/speech-analysis-provider.mjs';
 import {
   buildLocalCoachDraft,
+  extractSpeakerTurnSpans,
   validateAndNormalizeCoachReport
 } from '../coach/coach-report-engine.mjs';
 import { CoachProfileVault } from '../coach/profile-vault.mjs';
@@ -419,4 +420,50 @@ test('FF-207 AC: 65-minute recording splits on pauses without cutting sentences,
   for (const id of uploadedIds) {
     assert.ok(deletedIds.has(id), `uploaded file ${id} was not deleted`);
   }
+});
+
+test('TerraTextProvider defaults to 6000 max_output_tokens and retries once with higher cap on incomplete_response', async () => {
+  const seenCaps = [];
+  const terra = new TerraTextProvider({
+    apiKey: 'sk-proj-test-key-000001',
+    fetchImpl: async (_url, init) => {
+      const body = JSON.parse(init.body);
+      seenCaps.push(body.max_output_tokens);
+      if (seenCaps.length === 1) {
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return {
+              status: 'incomplete',
+              incomplete_details: { reason: 'max_output_tokens' },
+              usage: { input_tokens: 1000, output_tokens: 6000, total_tokens: 7000 }
+            };
+          }
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            status: 'completed',
+            output_text: '{"executiveCoach":{"overallScore":4.1}}',
+            usage: { input_tokens: 1020, output_tokens: 3200, total_tokens: 4220 }
+          };
+        }
+      };
+    }
+  });
+  const out = await terra.analyze({ transcriptText: 'Speaker 1: Ustaliliśmy zakres i datę.' });
+  assert.deepEqual(seenCaps, [6000, 9600]);
+  assert.equal(out.rawReport.executiveCoach.overallScore, 4.1);
+  assert.equal(out.usage.output_tokens, 9200, 'usage across retry must be summed accurately for budget guard');
+
+  // Verify extractSpeakerTurnSpans handles bracketed timestamps after speaker name too
+  const turns = extractSpeakerTurnSpans('Speaker 1 [00:05]: Dzień dobry.\n[00:12] Speaker 2: Dzień dobry.');
+  assert.equal(turns.length, 2);
+  assert.equal(turns[0].speaker, 'Speaker 1');
+  assert.equal(turns[0].startMs, 5000);
+  assert.equal(turns[1].speaker, 'Speaker 2');
 });

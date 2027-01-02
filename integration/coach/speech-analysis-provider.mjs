@@ -280,48 +280,70 @@ export class TerraTextProvider {
     this.timeoutMs = timeoutMs;
   }
 
-  async analyze({ transcriptText = '', instruction = '', responseSchema = null } = {}) {
+  async analyze({ transcriptText = '', instruction = '', responseSchema = null, maxTokens = 6000 } = {}) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
-    try {
-      const payload = {
+    const makePayload = (tokenCap, conciseRetry = false) => {
+      const baseInstr = instruction || 'Analyze communication strictly from SOURCE_TEXT and output JSON.';
+      const effectiveInstr = conciseRetry
+        ? `${baseInstr}\nWAŻNE: Zmieść cały kompletny obiekt JSON zwięźle i bez powtórzeń (max 3 zwięzłe punkty na listę), aby nie przekroczyć limitu tokenów.`
+        : baseInstr;
+      const p = {
         model: this.modelId,
         store: false,
-        max_output_tokens: 4500,
+        max_output_tokens: tokenCap,
         input: [
-          {
-            role: 'developer',
-            content: `${instruction || 'Analyze communication strictly from SOURCE_TEXT and output JSON.'}`
-          },
-          {
-            role: 'user',
-            content: isolateUntrustedTranscript(transcriptText)
-          }
+          { role: 'developer', content: effectiveInstr },
+          { role: 'user', content: isolateUntrustedTranscript(transcriptText) }
         ]
       };
       if (responseSchema) {
-        payload.text = { format: { type: 'json_schema', name: 'coach_report', schema: responseSchema, strict: true } };
+        p.text = { format: { type: 'json_schema', name: 'coach_report', schema: responseSchema, strict: true } };
       } else {
-        payload.text = { format: { type: 'json_object' } };
+        p.text = { format: { type: 'json_object' } };
       }
-      const res = await this.fetchImpl(OPENAI_RESPONSES_URL, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${this.apiKey}`
-        },
-        body: JSON.stringify(payload),
-        signal: controller.signal
-      });
-      if (!res.ok) {
-        const err = Error(`openai_http_${res.status}`);
-        err.httpStatus = res.status;
-        if (res.status === 429) err.errorCode = 'insufficient_quota';
-        throw err;
+      return p;
+    };
+    const sumUsage = (a, b) => {
+      if (!a && !b) return null;
+      return {
+        input_tokens: Number(a?.input_tokens || 0) + Number(b?.input_tokens || 0),
+        output_tokens: Number(a?.output_tokens || 0) + Number(b?.output_tokens || 0),
+        total_tokens: Number(a?.total_tokens || 0) + Number(b?.total_tokens || 0)
+      };
+    };
+    try {
+      const firstCap = Math.max(2000, Math.round(Number(maxTokens) || 6000));
+      const postOnce = async (payload) => {
+        const res = await this.fetchImpl(OPENAI_RESPONSES_URL, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${this.apiKey}`
+          },
+          body: JSON.stringify(payload),
+          signal: controller.signal
+        });
+        if (!res.ok) {
+          const err = Error(`openai_http_${res.status}`);
+          err.httpStatus = res.status;
+          if (res.status === 429) err.errorCode = 'insufficient_quota';
+          throw err;
+        }
+        return res.json();
+      };
+
+      let data = await postOnce(makePayload(firstCap, false));
+      let totalUsage = data?.usage ?? null;
+      if (data?.status === 'incomplete' && (!data?.incomplete_details?.reason || data.incomplete_details.reason === 'max_output_tokens')) {
+        const retryCap = Math.min(10000, Math.max(firstCap + 2500, Math.round(firstCap * 1.6)));
+        data = await postOnce(makePayload(retryCap, true));
+        totalUsage = sumUsage(totalUsage, data?.usage ?? null);
       }
-      const data = await res.json();
       if (data?.status === 'incomplete') {
-        throw Error('incomplete_response');
+        const err = Error('incomplete_response');
+        err.reason = data?.incomplete_details?.reason || 'max_output_tokens';
+        throw err;
       }
       const textOut = data?.output_text ||
         data?.output?.flatMap(o => o?.content || []).find(c => typeof c?.text === 'string')?.text ||
@@ -330,7 +352,7 @@ export class TerraTextProvider {
         provider: 'openai_terra',
         modelId: this.modelId,
         mode: 'text_only',
-        usage: data?.usage ?? null,
+        usage: totalUsage,
         rawReport: JSON.parse(textOut)
       };
     } catch (err) {
