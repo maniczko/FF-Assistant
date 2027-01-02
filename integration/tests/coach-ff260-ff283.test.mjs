@@ -156,6 +156,34 @@ test('FF-272: adaptiveNoiseThreshold raises effective threshold above constant r
   const adaptive = computeVadAndAcoustics({ pcm16Samples: noisy, sampleRateHz: sr, adaptiveNoiseThreshold: true });
   assert.ok(adaptive.objectiveMetrics.effectiveSpeechThresholdDb > fixed.objectiveMetrics.effectiveSpeechThresholdDb);
   assert.ok(adaptive.speechRatio < fixed.speechRatio, 'adaptive VAD suppresses constant background noise');
+
+  // R1 gain invariance: default adaptive VAD keeps speechRatio, pauses, SNR and F0 stable across 0 / -6 / -12 dB gain.
+  const totalSec = 5;
+  const base = new Int16Array(sr * totalSec);
+  let s2 = 42;
+  for (let i = 0; i < base.length; i += 1) {
+    s2 = (s2 * 1664525 + 1013904223) >>> 0;
+    const noise = ((s2 / 0xffffffff) * 2 - 1) * 140;
+    const t = i / sr;
+    const inPhrase = (t >= 0.4 && t < 1.8) || (t >= 2.6 && t < 4.3);
+    const voice = inPhrase ? 4800 * (Math.sin(2 * Math.PI * 155 * t) + 0.35 * Math.sin(2 * Math.PI * 310 * t)) : 0;
+    base[i] = Math.max(-32768, Math.min(32767, Math.round(voice + noise)));
+  }
+  const scaleDb = (arr, db) => {
+    const g = Math.pow(10, db / 20);
+    const out = new Int16Array(arr.length);
+    for (let i = 0; i < arr.length; i += 1) out[i] = Math.round(arr[i] * g);
+    return out;
+  };
+  const g0 = computeVadAndAcoustics({ pcm16Samples: base, sampleRateHz: sr });
+  const g6 = computeVadAndAcoustics({ pcm16Samples: scaleDb(base, -6), sampleRateHz: sr });
+  const g12 = computeVadAndAcoustics({ pcm16Samples: scaleDb(base, -12), sampleRateHz: sr });
+  assert.ok(Math.abs(g0.speechRatio - g6.speechRatio) <= 0.02, `speechRatio 0 vs -6 dB: ${g0.speechRatio} vs ${g6.speechRatio}`);
+  assert.ok(Math.abs(g0.speechRatio - g12.speechRatio) <= 0.02, `speechRatio 0 vs -12 dB: ${g0.speechRatio} vs ${g12.speechRatio}`);
+  assert.equal(g0.objectiveMetrics.rhetoricalCount, g12.objectiveMetrics.rhetoricalCount);
+  assert.ok(Math.abs(g0.objectiveMetrics.pitchMeanHz - g12.objectiveMetrics.pitchMeanHz) <= 1.0);
+  assert.ok(Math.abs(g0.objectiveMetrics.snrDb - g12.objectiveMetrics.snrDb) <= 0.5);
+  assert.ok(Math.abs((g0.objectiveMetrics.integratedLufs - g12.objectiveMetrics.integratedLufs) - 12) <= 0.2);
 });
 
 test('FF-273 / FF-280: semitone intonation classification and Polish syllable-rate reference bands', () => {
