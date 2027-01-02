@@ -225,7 +225,7 @@ export function computeVadAndAcoustics({
   minSilencePauseMs = 300,
   hangoverMs = 120,
   minPitchSnrDb = 10, cutPointsMs = [],
-  adaptiveNoiseThreshold = false,
+  adaptiveNoiseThreshold = true,
   adaptiveMarginDb = COACH_VOICE_THRESHOLDS.defaultAdaptiveMarginDb
 } = {}) {
   if (!pcm16Samples || !pcm16Samples.length) {
@@ -305,8 +305,38 @@ export function computeVadAndAcoustics({
   let effectiveSpeechThresholdDb = speechThresholdDb;
   if (adaptiveNoiseThreshold && frameDb.length >= 10) {
     const sortedDb = [...frameDb].sort((a, b) => a - b);
-    const p15 = sortedDb[Math.floor((sortedDb.length - 1) * 0.15)];
-    effectiveSpeechThresholdDb = Number(Math.max(speechThresholdDb, Math.min(-18, p15 + adaptiveMarginDb)).toFixed(1));
+    const p05 = sortedDb[Math.floor((sortedDb.length - 1) * 0.05)];
+    const p95 = sortedDb[Math.floor((sortedDb.length - 1) * 0.95)];
+    if (p95 > -65) {
+      if ((p95 - p05) >= 5) {
+        // Gain-invariant threshold anchored to both background floor (p05) and speech peak (p95).
+        const noiseBased = p05 + adaptiveMarginDb;
+        const peakBased = p95 - 22;
+        effectiveSpeechThresholdDb = Number(Math.max(-62, Math.min(-18, Math.max(noiseBased, peakBased))).toFixed(1));
+      } else {
+        // Flat-level clip: distinguish constant broadband room noise (high ZCR) from continuous voiced tone/hum.
+        let flatZcr = 0;
+        const probeStep = Math.max(1, Math.floor(totalFrames / 20));
+        let probeN = 0;
+        for (let f = 0; f < totalFrames; f += probeStep) {
+          const st = f * samplesPerFrame;
+          let zc = 0;
+          for (let i = 1; i < samplesPerFrame; i += 1) {
+            const a = pcm16Samples[st + i - 1];
+            const b = pcm16Samples[st + i];
+            if ((a >= 0 && b < 0) || (a < 0 && b >= 0)) zc += 1;
+          }
+          flatZcr += zc / samplesPerFrame;
+          probeN += 1;
+        }
+        const meanFlatZcr = probeN ? flatZcr / probeN : 0;
+        if (meanFlatZcr >= 0.2) {
+          effectiveSpeechThresholdDb = Number(Math.max(speechThresholdDb, Math.min(-18, p05 + adaptiveMarginDb)).toFixed(1));
+        } else {
+          effectiveSpeechThresholdDb = Number(Math.max(-62, Math.min(speechThresholdDb, p95 - 12)).toFixed(1));
+        }
+      }
+    }
   }
   for (let f = 0; f < totalFrames; f += 1) {
     rawActive.push(frameDb[f] >= effectiveSpeechThresholdDb);
@@ -508,7 +538,7 @@ export function computeVadAndAcoustics({
     zcrSum += zeroCrossings / samplesPerFrame;
     zcrCount += 1;
 
-    if (energy0 > 1e-4 && spectralBandsHz.length > 0) {
+    if (energy0 > 1e-6 && spectralBandsHz.length > 0) {
       for (let b = 0; b < spectralBandsHz.length; b += 1) {
         const cTbl = cosTables[b];
         const sTbl = sinTables[b];
@@ -542,7 +572,7 @@ export function computeVadAndAcoustics({
       spectralFrameCount += 1;
     }
 
-    if (energy0 > 1e-4 && maxLag > minLag) {
+    if (energy0 > 1e-6 && maxLag > minLag) {
       let bestLag = -1;
       let bestCorr = 0.35;
       for (let lag = minLag; lag <= maxLag; lag += 1) {
