@@ -15,9 +15,9 @@ try {
     $op = [string]$entry.op
     if ([string]$entry.cmd -ne 'restore' -or $op -notmatch '^[a-f0-9]{32}$') { throw 'invalid' }
     . (Join-Path $PSScriptRoot 'FirefliesUiaCommon.ps1')
-    # FF-011: same minimum open time as the worker (FF_CAPTURE_MIN_OPEN_MS, default 2000 ms), counted
+    # FF-011 / FF-159: same minimum open time as the worker (FF_CAPTURE_MIN_OPEN_MS, default 300 ms after A/B), counted
     # from the journal entry's createdAt (written just before the panel was opened); at most 2 s.
-    $minOpen = 2000
+    $minOpen = 300
     if ([string]$env:FF_CAPTURE_MIN_OPEN_MS -match '^\d{1,5}$') { $minOpen = [Math]::Min(5000, [int]$env:FF_CAPTURE_MIN_OPEN_MS) }
     $settle = 0
     $created = 0.0

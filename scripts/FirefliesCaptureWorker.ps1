@@ -21,7 +21,7 @@ if ($script:FfVisual) { . (Join-Path $PSScriptRoot 'FirefliesVisual.ps1') }
 # Windows, Fireflies 2.0.9, 24.11.2026: open/close cycles of about 1 s left the collapsed pill grey
 # in 4 of 4 experiment cycles, while 5 captures that kept it open longer left it normal (operator's
 # observation). Hypothesis under test, not a confirmed cause; the diag field reports open=<ms>.
-$script:FfMinOpenMs = 2000
+$script:FfMinOpenMs = 300
 if ([string]$env:FF_CAPTURE_MIN_OPEN_MS -match '^\d{1,5}$') { $script:FfMinOpenMs = [Math]::Min(5000, [int]$env:FF_CAPTURE_MIN_OPEN_MS) }
 
 function Send-FfFrame {
