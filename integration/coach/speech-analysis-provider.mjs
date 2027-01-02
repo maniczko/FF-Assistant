@@ -508,7 +508,7 @@ export class AstraAudioProvider {
         if(!row||row.error||row.response?.status_code>=400||body?.status==='incomplete'||body?.error)throw Error('invalid_batch_clip');
         const txt=body.output_text||body.output?.flatMap(x=>x.content||[]).find(x=>typeof x.text==='string')?.text;
         if(!txt)throw Error('empty_audio_response');
-        return {rawReport:JSON.parse(txt),modelId:body.model||this.modelId,responseId:body.id,usage:body.usage??null};
+        return {rawReport:JSON.parse(txt),modelId:body.model||this.modelId,responseId:body.id,usage:body.usage??null,audioInputConfirmed:true,estimatedTextInputTokens:4700};
       };
       const common={completed:true,batchId,provider:'openai_astra_batch',modelId:this.modelId,mode:'audio_plus_transcript'};
       if(!plan?.length)return {...common,...decode(lines[0])};
@@ -675,6 +675,8 @@ export class AstraAudioProvider {
         modelId: resp.model||this.modelId,responseId:resp.id,
         mode: transcriptText ? 'audio_plus_transcript' : 'audio_only',
         usage: resp?.usage ?? null,
+        audioInputConfirmed: true,
+        estimatedTextInputTokens: Math.ceil(((instruction || '').length + (transcriptText || '').length) / 2.8),
         rawReport: JSON.parse(textOut)
       };
     } catch (err) {

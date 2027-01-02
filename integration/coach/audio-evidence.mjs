@@ -23,13 +23,19 @@ export function matchEvent(e,windows){
   if(!e || e.confidence!=='high' || e.asrSuspect===true || !fold(e.word) ||
     !Number.isInteger(e.startMs) || !Number.isInteger(e.endMs) || e.startMs<0 || e.endMs<=e.startMs ||
     unsafeAdvice(JSON.stringify(e)) || /sk-(?:proj|live|svcacct)-|SYSTEM PROMPT|SOURCE_TEXT/i.test(JSON.stringify(e)))return null;
-  const hits=windows.filter(w=>w.turnId===e.turnId && e.startMs>=w.localStartMs && e.endMs<=w.localEndMs &&
+  const exactHits=windows.filter(w=>w.turnId===e.turnId && e.startMs>=w.localStartMs && e.endMs<=w.localEndMs &&
     (' '+fold(w.text)+' ').includes(' '+fold(e.word)+' '));
-  if(hits.length!==1)return null;
-  const w=hits[0],startMs=w.sourceStartMs+e.startMs-w.localStartMs;
+  const jitterHits=exactHits.length?exactHits:windows.filter(w=>w.turnId===e.turnId &&
+    e.startMs>=w.localStartMs-350 && e.endMs<=w.localEndMs+350 &&
+    Math.min(e.endMs,w.localEndMs)-Math.max(e.startMs,w.localStartMs)>=Math.min(150,Math.max(1,(e.endMs-e.startMs)*0.5)) &&
+    (' '+fold(w.text)+' ').includes(' '+fold(e.word)+' '));
+  if(jitterHits.length!==1)return null;
+  const w=jitterHits[0];
+  const clampedStart=Math.max(e.startMs,w.localStartMs), clampedEnd=Math.min(e.endMs,w.localEndMs);
+  const startMs=w.sourceStartMs+clampedStart-w.localStartMs;
   const words=(w.words||[]).filter(t=>fold(t.text)===fold(e.word)&&Math.abs(t.startMs-startMs)<=650);
   if(w.words?.length && words.length!==1)return null;
-  return {w,word:words[0],startMs:words[0]?.startMs??startMs,endMs:words[0]?.endMs??(startMs+e.endMs-e.startMs)};
+  return {w,word:words[0],startMs:words[0]?.startMs??startMs,endMs:words[0]?.endMs??(startMs+clampedEnd-clampedStart)};
 }
 
 export function alignOnsets(report,spans=[],windows=[]){
@@ -67,8 +73,18 @@ export function mergeAudio(terra,voice,spans,windows,metrics,duration) {
   if(spans?.length) {
     o.notes=(o.notes||[]).map(s=>{
       const r=parseRange(s);
-      if(!r || !spans.some(p=>r.startMs>=p.slicedStartMs && r.endMs<=p.slicedEndMs)) return '';
-      return s.replace(/^\d+:\d\d\s*[–-]\s*\d+:\d\d/,clock(map(r.startMs))+'–'+clock(map(r.endMs,true)));
+      if(!r) return '';
+      const sp=spans.find(p=>r.startMs>=p.slicedStartMs-1000 && r.endMs<=p.slicedEndMs+1000
+        && Math.min(r.endMs,p.slicedEndMs)-Math.max(r.startMs,p.slicedStartMs)>=Math.min(500,Math.max(1,(r.endMs-r.startMs)*0.5)));
+      if(!sp) return '';
+      const cStart=Math.max(r.startMs,sp.slicedStartMs), cEnd=Math.min(r.endMs,sp.slicedEndMs);
+      if(cEnd<=cStart) return '';
+      const origStart=map(cStart), origEnd=map(cEnd,true);
+      if(origStart==null || origEnd==null || origEnd<=origStart) return '';
+      const innerStart=Math.ceil(origStart/1000)*1000, innerEnd=Math.floor(origEnd/1000)*1000;
+      const dispStart=innerStart<innerEnd ? innerStart : origStart;
+      const dispEnd=innerStart<innerEnd ? innerEnd : Math.max(origStart+1000,origEnd);
+      return s.replace(/^\d+:\d\d\s*[–-]\s*\d+:\d\d/,clock(dispStart)+'–'+clock(dispEnd));
     });
     o.strengthTimeMs=map(o.strengthTimeMs);
   }
