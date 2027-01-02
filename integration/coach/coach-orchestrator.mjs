@@ -87,6 +87,7 @@ export const TERRA_REPORT_JSON_SCHEMA = {
         },
         rewrites: {
           type: 'array',
+          maxItems: 5,
           items: {
             type: 'object',
             additionalProperties: false,
@@ -127,6 +128,7 @@ export const TERRA_REPORT_JSON_SCHEMA = {
       properties: {
         items: {
           type: 'array',
+          maxItems: 6,
           items: {
             type: 'object',
             additionalProperties: false,
@@ -169,6 +171,7 @@ export const TERRA_REPORT_JSON_SCHEMA = {
         observations: { type: 'array', items: { type: 'string' } },
         rewrites: {
           type: 'array',
+          maxItems: 5,
           items: {
             type: 'object',
             additionalProperties: false,
@@ -194,7 +197,7 @@ export const TERRA_REPORT_JSON_SCHEMA = {
         evidenceQuote:{type:'string'}, goalAchieved: { type: ['boolean','null'] },
         ownersAssigned: { type: ['boolean','null'] },
         deadlinesSpecified: { type: ['boolean','null'] },
-        openDecisions: { type: 'array', items: { type: 'string' } },
+        openDecisions: { type: 'array', maxItems: 4, items: { type: 'string' } },
         estimatedWasteMinutes: { type: ['number','null'],minimum:0 },
         wasteTurnIds:{type:'array',items:{type:'string'}},
         blufLatencyAvgSec: { type: 'null' },
@@ -206,8 +209,8 @@ export const TERRA_REPORT_JSON_SCHEMA = {
       additionalProperties: false,
       required: ['topImprovements', 'topActions', 'nextDayDrill', 'drillSpec'],
       properties: {
-        topImprovements: { type: 'array', items: { type: 'string' } },
-        topActions: { type: 'array', items: { type: 'string' } },
+        topImprovements: { type: 'array', maxItems: 3, items: { type: 'string' } },
+        topActions: { type: 'array', maxItems: 3, items: { type: 'string' } },
         nextDayDrill: { type: 'string' },
         drillSpec: {
           type: 'object',
@@ -228,18 +231,24 @@ export const TERRA_REPORT_JSON_SCHEMA = {
 export function buildHybridTerraInstruction({
   userSpeaker = 'Speaker 1',
   language = 'pl',
-  continuityHint = ''
+  continuityHint = '',
+  meetingType = ''
 } = {}) {
   const prevLine = continuityHint
     ? `\nPREVIOUS_LESSON_GOALS: ${continuityHint}\nCheck whether those goals improved in this meeting and fill executiveCoach.continuityCheck.`
     : '\nNo prior lesson goals stored: set executiveCoach.continuityCheck.verdict to "Brak danych".';
-  return `Act as a senior 1-on-1 C-level Executive Communication, Rhetoric & Bilingual Coach analyzing ONLY "${userSpeaker}" in this business meeting (language: ${language === 'en' ? 'English' : 'Polish/English matching transcript'}).${prevLine}
-Scoring Rubric (1.0 to 5.0 in 0.5 steps — use exact evidence, allow identical scores when supported, never force a spread, null without evidence):
-- 1.0–1.5: Critical ambiguity, no decision/thesis, passive hedging, loses room control.
-- 2.0–2.5: Operational detail dump before main point; reactive wording; unclear ownership.
-- 3.0–3.5: Workable mid-level communication, conveys facts but misses crisp C-level BLUF framing or contains filler/hedging.
-- 4.0–4.5: Clear BLUF recommendation, strong executive presence, concrete options/trade-offs, crisp closure.
-- 5.0: Board-ready precision; zero fluff; decisive ownership and deadlines.
+  const ctxLine = meetingType && meetingType !== 'other'
+    ? `\nMEETING_TYPE: ${meetingType} — calibrate expectations to this format (e.g., board/client requires crisp BLUF in <=30s; 1:1/team requires clear ownership).`
+    : '';
+  return `Act as a senior 1-on-1 C-level Executive Communication, Rhetoric & Bilingual Coach (500-900 PLN/h standard) analyzing ONLY "${userSpeaker}" in this business meeting (language: ${language === 'en' ? 'English' : 'Polish/English matching transcript'}).${ctxLine}${prevLine}
+Scoring Rubric (1.0 to 5.0 in 0.5 steps — be candid like a paid human coach, allow identical scores when supported, never force a spread, null without evidence, NEVER default to polite 3.5-4.0):
+- Executive & Rhetoric: 1.0–1.5 no thesis/heavy hedging; 2.0–2.5 operational dump before point; 3.0–3.5 workable mid-level but misses crisp BLUF or contains hedging; 4.0–4.5 clear BLUF + trade-offs + decisive ownership; 5.0 board-ready precision.
+- Polish Coach: 1.0–2.0 heavy corp-speak/run-on clauses; 3.0–3.5 understandable but wordy or repetitive; 4.0–5.0 concise, idiomatic, spoken executive Polish.
+- Meeting Performance: 1.0–2.0 no goal/owners/deadlines; 3.0–3.5 partial closure, open threads; 4.0–5.0 crisp Co+Kto+Do kiedy closure and high time discipline.
+Spoken-Language Rewrite Rule ("Przeczytaj na głos"):
+- Every rewrite MUST sound like natural spoken speech deliverable on 1 comfortable breath (<= 16 words per sentence, max 3 sentences, zero ChatGPT essay prose).
+- Mark a natural pause with | and **one focus word** carrying the new information or decision.
+- Keep topImprovements and topActions strictly to max 3 priorities (1 structure, 1 voice/delivery or meeting flow, 1 language) anchored in ONE root mechanism.
 Return STRICT JSON matching the schema with keys:
 - executiveCoach: {
     overallScore (1.0-5.0, step 0.5),
@@ -285,7 +294,12 @@ export function buildHybridAstraInstruction({ userSpeaker = 'Speaker 1', vadMetr
   const dspHint = vadMetrics
     ? `\nObjective DSP telemetry for this clip (use only as factual grounding, zero medical diagnoses): avgPause=${vadMetrics.avgPauseMs}ms, shortHesitations=${vadMetrics.hesitationCount ?? 0}, rhetoricalPauses=${vadMetrics.rhetoricalCount ?? 0}, longestSpeechRun=${((vadMetrics.maxBreathRunMs || 0) / 1000).toFixed(1)}s, sentenceEndVolumeDrops=${vadMetrics.endingFadeCount ?? 0}, risingSegmentEndsNotSentenceAligned=${vadMetrics.endingUptalkCount ?? 0}, pitchStdDev=${vadMetrics.pitchStdDevHz ?? 'n/a'}Hz, pitchStabilityPct=${vadMetrics.pitchStabilityPct ?? 'n/a'}%, spectralCentroidHz=${vadMetrics.spectralCentroidHz ?? 'n/a'}, warmthLowBandRatio=${vadMetrics.warmthLowBandRatio ?? 'n/a'}, paceSpreadPct=${vadMetrics.paceVariabilityPct ?? 'n/a'}%, paceSpikes=${vadMetrics.paceSpikeCount ?? 0}.${vadMetrics.phonation ? ` Phonation estimate: dominantOnset=${vadMetrics.phonation.dominantOnset ?? 'n/a'} (soft=${vadMetrics.phonation.counts.soft}, hard=${vadMetrics.phonation.counts.hard}, breathy=${vadMetrics.phonation.counts.breathy}), hnrDb=${vadMetrics.phonation.hnrDbMedian ?? 'n/a'}.` : ''}${qualityWarn}`
     : '';
-  return `Act as an experienced 1-on-1 Voice, Resonance & Executive Presence Coach listening carefully to "${userSpeaker}". Focus ONLY on vocal delivery, audible resonance, audible breaths, articulation, pace stability under objection/pressure, pauses, intonation, monotony vs modulation, audible filler words ("yyy", "eee", "no", word repeats), and energy at sentence endings.${dspHint}
+  return `Act as an experienced 1-on-1 Voice, Resonance & Executive Presence Coach (broadcast/journalism standard) listening carefully to "${userSpeaker}". Focus ONLY on vocal delivery, audible resonance changes between timestamps, audible breaths, articulation, pace stability under objection/pressure, pauses, intonation, monotony vs modulation, audible filler words ("yyy", "eee", "no", word repeats), and energy at sentence endings.${dspHint}
+Voice Scoring Anchors (1.0-5.0 step 0.5, null without clear audible evidence; NEVER inflate scores out of politeness):
+- 1.0–2.0: Frequent swallowed endings, rushed pace/monotony or hard glottal strain obscuring key words.
+- 2.5–3.5: Intelligible everyday speech, but recurring ending fades, uptalk, or missing rhetorical pauses under pressure.
+- 4.0–4.5: Crisp articulation, intentional pauses >= 600 ms before key numbers/points, stable relaxed resonance.
+- 5.0: Broadcast-grade clarity, effortless modulation, grounded cadence on every key decision.
 Return STRICT JSON with key:
 - voiceCoach: {
     status: "evaluated" or "not_evaluated",
@@ -543,6 +557,11 @@ export class CoachOrchestrator {
       turns,
       acousticMetrics: report.voiceCoach?.objectiveMeasurements || null
     });
+    if (report.lesson && report.crossCorrelation?.primaryMechanism) {
+      report.lesson.primaryMechanism = report.crossCorrelation.primaryMechanism;
+    } else if (report.lesson && !report.lesson.primaryMechanism) {
+      report.lesson.primaryMechanism = report.lesson.mechanism || report.executiveCoach?.dominantHabit?.name || null;
+    }
     const result=safeForDelivery(report);
     if(result.audioCoverage && result.evidence){
       const c=result.evidence.notes;
@@ -561,7 +580,11 @@ export class CoachOrchestrator {
     const id=this.vault.listProfileRecordIds({profileId,kind}).sort().at(-1);
     if(!id) return null;
     const base=this.vault.readEncryptedRecord({profileId,kind,recordId:id});
-    return !base?.map || base?.trials?.some(t=>t.qualityGrade==='poor') ? null : base;
+    if (!base?.map) return null;
+    const trials = Array.isArray(base.trials) ? base.trials : [];
+    const usableCount = trials.filter(t => t?.qualityGrade !== 'poor').length;
+    if (trials.length > 0 && usableCount < Math.min(2, trials.length)) return null;
+    return base;
   }
 
   _getLatestVaultReport(profileId, current=null, filter=null) {
@@ -884,7 +907,7 @@ export class CoachOrchestrator {
         sentText=true;
         const terraOut = await this.provider.analyze({
           transcriptText,
-          instruction: buildHybridTerraInstruction({ userSpeaker, language, continuityHint }),
+          instruction: buildHybridTerraInstruction({ userSpeaker, language, continuityHint, meetingType: meetingGroup(title) }),
           responseSchema: TERRA_REPORT_JSON_SCHEMA
         });
         terraUsage = terraOut?.usage || null;
@@ -956,15 +979,21 @@ export class CoachOrchestrator {
           clip: clips[0],
           acousticMetrics: vad?.objectiveMetrics || null
         });
+        if (pcmObj && windows.length) {
+          measureCandidates(windows, pcmObj, aiResult?.rawReport, this._baseline(profileId));
+        }
       } else if (effectiveMode === 'text_only' || effectiveMode === 'pdf_only') {
         const continuityHint = this._loadPreviousCoachContext(profileId,{meetingId,language,mode:effectiveMode});
         sentText=true;
         aiResult = await activeProvider.analyze({
           transcriptText,
-          instruction: buildHybridTerraInstruction({ userSpeaker, language, continuityHint }),
+          instruction: buildHybridTerraInstruction({ userSpeaker, language, continuityHint, meetingType: meetingGroup(title) }),
           responseSchema: TERRA_REPORT_JSON_SCHEMA
         });
       } else {
+        if (pcmObj && windows.length) {
+          measureCandidates(windows, pcmObj, null, this._baseline(profileId));
+        }
         prioritizeTurns(windows,allTurns,null,vad?.segments||[]);
         selectReplays(plan,windows);
         sentAudio=true;

@@ -6,6 +6,7 @@
  */
 
 import { COACH_VOICE_THRESHOLDS } from './vad-segmenter.mjs';
+import { containsForcedRegisterAdvice } from './phonation-onset.mjs';
 
 export const VOICE_BASELINE_KIND = 'voice_baseline';
 export const RECALIBRATION_DAYS = 28;
@@ -55,7 +56,7 @@ export const VOICE_DIAGNOSIS_TRIALS = Object.freeze([
 
 export const TRIAL_IDS = Object.freeze(VOICE_DIAGNOSIS_TRIALS.map(t => t.id));
 
-const FORCED_LOWERING = /obni[żz]|ni[żz]sz\w*\s+(g[łl]os|ton|rejestr)|lower\s+(your\s+)?(pitch|voice)|deeper\s+voice/i;
+const FORCED_LOWERING = /obni[żz](?:y[ćc]|aj|enie)?\s+(?:sw[óo]j\s+|swoj[ąa]\s+)?(?:g[łl]os|ton|rejestr|wysoko[śs][ćc])|ni[żz]sz\w*\s+(g[łl]os|ton|rejestr)|lower\s+(your\s+)?(pitch|voice)|deeper\s+voice/i;
 
 const round = (v, d = 1) => (v === null || v === undefined || !Number.isFinite(Number(v)) ? null : Number(Number(v).toFixed(d)));
 
@@ -90,6 +91,19 @@ export function summarizeVoiceTrial({ trialId, analysis, wordCount = null } = {}
     endingCadenceDropPct: m.endingCadenceDropPct ?? 0,
     endingUptalkCount: m.endingUptalkCount ?? 0,
     hesitationCount: m.hesitationCount ?? 0,
+    maxBreathRunMs: m.maxBreathRunMs ?? null,
+    avgPauseMs: m.avgPauseMs ?? null,
+    warmthLowBandRatio: m.warmthLowBandRatio ?? null,
+    spectralCentroidHz: m.spectralCentroidHz ?? null,
+    alphaRatioDb: m.alphaRatioDb ?? null,
+    integratedLufs: m.integratedLufs ?? null,
+    phonation: m.phonation
+      ? {
+          dominantOnset: m.phonation.dominantOnset ?? null,
+          hnrDbMedian: m.phonation.hnrDbMedian ?? null,
+          cppDbMedian: m.phonation.cppDbMedian ?? null
+        }
+      : null,
     snrDb: m.snrDb ?? null,
     qualityGrade: m.qualityGrade || 'poor',
     qualityWarnings: Array.isArray(m.qualityWarnings) ? m.qualityWarnings : []
@@ -139,6 +153,14 @@ export function derivePriorities(map, trials) {
   if (maxFade >= 40) {
     out.push({ id: 'ending_fade', severity: 3, text: `Domykaj zdania energią — ${maxFade}% zakończeń gaśnie: utrzymaj głośność do ostatniej sylaby.` });
   }
+  const totalUptalk = trials.reduce((acc, t) => acc + (Number(t.endingUptalkCount) || 0), 0);
+  if (totalUptalk >= 3) {
+    out.push({ id: 'uptalk', severity: 3, text: `Domykaj zdania oznajmujące kadencją w dół (↓) — wykryto ${totalUptalk} wznoszących końcówek w próbach bazowych.` });
+  }
+  const totalHesitations = trials.reduce((acc, t) => acc + (Number(t.hesitationCount) || 0), 0);
+  if (totalHesitations >= 9) {
+    out.push({ id: 'hesitations', severity: 3, text: `Zamień krótkie zawahania (${totalHesitations} w 3 próbach) na jedną świadomą pauzę ≥ 600 ms przed kluczową myślą.` });
+  }
   if (byId.pressure && byId.pressure.qualityGrade !== 'poor' && byId.pressure.speechSec !== null && byId.pressure.speechSec < 10) {
     out.push({ id: 'pressure_short', severity: 2, text: 'Pod presją odpowiadasz bardzo krótko — ćwicz strukturę odpowiedź → uzasadnienie → następny krok.' });
   }
@@ -151,7 +173,7 @@ export function derivePriorities(map, trials) {
     { id: 'warmup', severity: 1, text: 'Rób 5-minutową rozgrzewkę głosu przed ważnym spotkaniem (oddech, mruczanki, artykulacja).' },
     { id: 'weekly_take', severity: 1, text: 'Nagrywaj krótką próbę raz w tygodniu, żeby widzieć postęp przed rekalibracją za 4 tygodnie.' }
   ];
-  const sorted = out.filter(p => !FORCED_LOWERING.test(p.text)).sort((a, b) => b.severity - a.severity).slice(0, 5);
+  const sorted = out.filter(p => !FORCED_LOWERING.test(p.text) && !containsForcedRegisterAdvice(p.text)).sort((a, b) => b.severity - a.severity).slice(0, 5);
   for (const f of fillers) {
     if (sorted.length >= 3) break;
     sorted.push(f);
@@ -182,7 +204,15 @@ export function buildVoiceBaselineProfile({ profileId, trials = [], now = new Da
     pitchRangeSemitones: pitchMinHz && pitchMaxHz ? round(12 * Math.log2(pitchMaxHz / pitchMinHz), 1) : null,
     wpm: round(mean(usable.map(t => t.wpm)), 0),
     wpmByTrial: Object.fromEntries(ordered.map(t => [t.trialId, t.wpm])),
-    pressureWpmShiftPct: spontaneous && pressure ? Math.round(((pressure - spontaneous) / spontaneous) * 100) : null
+    pressureWpmShiftPct: spontaneous && pressure ? Math.round(((pressure - spontaneous) / spontaneous) * 100) : null,
+    endingCadenceDropPct: round(mean(usable.map(t => t.endingCadenceDropPct)), 1),
+    avgPauseMs: round(mean(usable.map(t => t.avgPauseMs)), 0),
+    maxBreathRunMs: round(mean(usable.map(t => t.maxBreathRunMs)), 0),
+    warmthLowBandRatio: round(mean(usable.map(t => t.warmthLowBandRatio)), 2),
+    spectralCentroidHz: round(mean(usable.map(t => t.spectralCentroidHz)), 0),
+    alphaRatioDb: round(mean(usable.map(t => t.alphaRatioDb)), 2),
+    integratedLufs: round(mean(usable.map(t => t.integratedLufs)), 1),
+    hnrDbMedian: round(mean(usable.map(t => t.phonation?.hnrDbMedian)), 1)
   };
   const createdAt = now instanceof Date ? now : new Date(now);
   return {

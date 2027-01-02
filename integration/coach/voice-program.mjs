@@ -21,14 +21,17 @@ export const PROGRAM_STAGES = Object.freeze([
     focus: 'Oddech dolnożebrowo-przeponowy, postawa, rozluźnienie karku i żuchwy, atak miękki.',
     exercises: [
       { id: 'breath_costal', title: 'Oddech dolnożebrowy', minutes: 4, targets: ['ending_fade', 'pressure_pace', 'pressure_short'],
+        criteria: [{ metric: 'endingFadeCount', operator: 'max', value: 1 }, { metric: 'integratedLufs', operator: 'min', value: -24 }, { metric: 'integratedLufs', operator: 'max', value: -13 }],
         levels: ['Dłonie na dolnych żebrach: wdech nosem 3 s (żebra na boki), wydech na „sss” 10 s. 6 powtórzeń.',
           'Wydech na „sss” 15–20 s ze stałą siłą; bez unoszenia barków. 6 powtórzeń.',
           'Wdech 2 s, wydech liczeniem na głos do 15 na jednym oddechu, równa głośność do końca.'] },
       { id: 'posture_release', title: 'Postawa i rozluźnienie', minutes: 3, targets: ['recording_quality', 'warmup'],
+        criteria: [{ metric: 'integratedLufs', operator: 'min', value: -24 }, { metric: 'integratedLufs', operator: 'max', value: -13 }],
         levels: ['Stopy na szerokość bioder, kolana luźne, „nitka” ciągnie czubek głowy w górę. Krążenia barków i żuchwy po 30 s.',
           'To samo w pozycji siedzącej przy biurku: dwie stopy na podłodze, przepona nieściśnięta.',
           'Wypowiedz 3 zdania stojąc, potem siedząc — porównaj, czy głos nie traci nośności.'] },
       { id: 'soft_onset', title: 'Atak miękki', minutes: 3, targets: ['natural_range'],
+        criteria: [{ metric: 'endingFadeCount', operator: 'max', value: 1 }, { metric: 'rhetoricalPauseRatioPct', operator: 'min', value: 25 }],
         levels: ['Westchnienie na „ha”, potem słowa na samogłoskę: „ale, oto, imię” — bez twardego uderzenia krtani.',
           'Zdania zaczynające się samogłoską, płynnie, bez „kliknięcia” na starcie.',
           'Odpowiedź na pytanie z 1 s pauzą i miękkim startem — bez „yyy”.'] }
@@ -57,10 +60,12 @@ export const PROGRAM_STAGES = Object.freeze([
     focus: 'Artykulacja, dykcja, ortofonia, akcent wyrazowy, brak połykania końcówek.',
     exercises: [
       { id: 'articulation_gym', title: 'Gimnastyka artykulacyjna', minutes: 4, targets: ['hesitations', 'pace_fast'],
-        levels: ['Korek między zębami: przeczytaj 4 zdania, potem bez korka.',
+        criteria: [{ metric: 'endingFadeCount', operator: 'max', value: 1 }, { metric: 'rhetoricalPauseRatioPct', operator: 'min', value: 30 }],
+        levels: ['Rozluźnij żuchwę (2 swobodne ziewnięcia) i przeczytaj 4 zdania z wyraźnym otwarciem samogłosek oraz precyzyjną pracą warg i języka bez zaciskania szczęki.',
           'Łamańce: „Trzy pstre przepiórki przefrunęły nad trzema pstrymi przepiórkami” — wolno, potem w tempie.',
           'Tekst biznesowy w tempie 150 słów/min z pełnymi końcówkami.'] },
       { id: 'word_endings', title: 'Pełne końcówki', minutes: 3, targets: ['ending_fade', 'pace_fast'],
+        criteria: [{ metric: 'endingFadeCount', operator: 'max', value: 1 }],
         levels: ['Słowa na -ę, -ą, -ć: wymawiaj ostatnią sylabę wyraźnie i z tą samą głośnością.',
           'Zdania, których ostatnie słowo niesie sens; nagraj i sprawdź, czy go słychać.',
           'Minuta mowy spontanicznej — po każdym zdaniu słychać jego ostatnie słowo.'] },
@@ -182,12 +187,37 @@ export function adjustProgram(state, delta, now = new Date()) {
  * priorities of the latest voice map; the previous session's drill is skipped when another candidate
  * exists. Unverified practice sessions do not advance the exercise level.
  */
-export function buildDailySession({ state, baseline = null, habit = null, now = new Date() } = {}) {
+const HABIT_TO_TARGETS = Object.freeze({
+  endings: ['ending_fade'],
+  bluf: ['pressure_short', 'pressure_pace'],
+  hedging: ['pressure_pace', 'hesitations'],
+  anticadence: ['uptalk'],
+  tempo_fast: ['pace_fast'],
+  monotony: ['monotony', 'pitch_range']
+});
+
+export function getExerciseCriteria(exerciseId) {
+  for (const st of PROGRAM_STAGES) {
+    const ex = st.exercises.find(e => e.id === exerciseId);
+    if (ex) {
+      return Array.isArray(ex.criteria) && ex.criteria.length
+        ? ex.criteria
+        : [{ metric: 'integratedLufs', operator: 'min', value: -24 }, { metric: 'integratedLufs', operator: 'max', value: -13 }, { metric: 'endingFadeCount', operator: 'max', value: 1 }];
+    }
+  }
+  return null;
+}
+
+export function buildDailySession({ state, baseline = null, habit = null, reportPriorities = [], now = new Date() } = {}) {
   const pos = computeProgramPosition(state, now);
   if (!pos) return null;
   const stage = PROGRAM_STAGES[pos.stage - 1];
   const priorities = Array.isArray(baseline?.priorities) ? baseline.priorities : [];
-  const priorityIds = priorities.map(p => p.id);
+  const habitTargets = habit?.id && HABIT_TO_TARGETS[habit.id] ? HABIT_TO_TARGETS[habit.id] : [];
+  const extraTargets = (Array.isArray(reportPriorities) ? reportPriorities : [])
+    .flatMap(id => HABIT_TO_TARGETS[id] || [id])
+    .filter(Boolean);
+  const priorityIds = [...new Set([...habitTargets, ...extraTargets, ...priorities.map(p => p.id)])];
   const sessions = Array.isArray(state.sessions) ? state.sessions : [];
   // Only the previous drill is skipped: the priority drill comes back every other session at a rising
   // level, while the stage's other drills fill the gaps (no back-to-back repetition).
@@ -197,7 +227,7 @@ export function buildDailySession({ state, baseline = null, habit = null, now = 
     && s.evaluation?.status === 'passed' && s.evaluation?.source === 'validated_metrics').length;
   const score = (ex) => ex.targets.reduce((a, t) => {
     const idx = priorityIds.indexOf(t);
-    return a + (idx < 0 ? 0 : 10 - idx);
+    return a + (idx < 0 ? 0 : Math.max(1, 12 - idx));
   }, 0);
   const ranked = stage.exercises
     .map((ex, i) => ({ ex, i, s: score(ex), n: doneCount(ex.id) }))
@@ -206,7 +236,8 @@ export function buildDailySession({ state, baseline = null, habit = null, now = 
   const pick = (fresh.length ? fresh : ranked)[0];
   const ex = pick.ex;
   const level = Math.min(ex.levels.length, 1 + Math.floor(passedCount(ex.id) / 2));
-  const matched = priorities.find(p => ex.targets.includes(p.id));
+  const matched = priorities.find(p => ex.targets.includes(p.id))
+    || (habitTargets.some(t => ex.targets.includes(t)) ? { id: habit.id, text: habit.text } : null);
   const diagnosis = matched || priorities[0] || null;
   const minutes = 2 + ex.minutes + 3;
   return {
@@ -219,6 +250,7 @@ export function buildDailySession({ state, baseline = null, habit = null, now = 
         text: habit?.text || (diagnosis ? diagnosis.text : 'Brak Mapy głosu — zrób diagnozę startową (3 próby), aby dopasować ćwiczenia.'),
         priorityId: diagnosis?.id || null },
       { kind: 'drill', title: ex.title, minutes: ex.minutes, exerciseId: ex.id, level, levelCount: ex.levels.length,
+        criteria: getExerciseCriteria(ex.id),
         text: (habit ? habit.text+" " : "")+ex.levels[level - 1], matchedPriority: matched?.id || null },
       { kind: 'comparison_take', title: 'Nagranie porównawcze', minutes: 3,
         text: `Nagraj 30–45 s Przed i Po ćwiczeniu „${ex.title}” (Training Center → nagranie) i odsłuchaj różnicę.` }

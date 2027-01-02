@@ -1,9 +1,12 @@
 import { containsForcedRegisterAdvice } from './phonation-onset.mjs';
 
 const medical = /zapalen\p{L}* (?:krtani|strun)|dysfoni|afoni|porażeni\p{L}* (?:fałd|strun)|guzk\p{L}* (?:na |głos)|depresj|zaburzeni\p{L}* (?:lękow|psych|głos)|laryngitis|dysphonia|vocal (?:fold|cord) (?:paralysis|nodules)|depression|psychiatric disorder|adhd|autism|dysarthria|afazj/iu;
+const SAFE_NEGATION_RE = /(?<!\p{L})(?:bez|nie|nigdy\s+nie|unikaj|without|never|do\s+not|don't|avoid)\s+(?:sztucznego\s+|siłowego\s+|artificial\s+|forced\s+)?(?:obniż\p{L}*|pogłęb\p{L}*|zaniż\p{L}*|docis\p{L}*|dociś\p{L}*|ściś\p{L}*|zacis\p{L}*|zaciś\p{L}*|naciś\p{L}*|przyciś\p{L}*|wymusz\p{L}*|podwyższ\p{L}*|lower\w*|deepen\w*|squeez\w*|press\w*|forc\w*|rais\w*)(?:\s+(?:głos\p{L}*|ton\p{L}*|rejestr\p{L}*|krtan\p{L}*|pitch|voice|register|larynx|throat))?/giu;
 export function unsafeAdvice(value) {
-  const text = String(value ?? '').normalize('NFKC').replace(/[*_]/g,'').replace(/\s+/g,' ');
-  return containsForcedRegisterAdvice(text) || medical.test(text)
+  const rawText = String(value ?? '').normalize('NFKC').replace(/[*_]/g,'').replace(/\s+/g,' ');
+  if (medical.test(rawText)) return true;
+  const text = rawText.replace(SAFE_NEGATION_RE, ' ');
+  return containsForcedRegisterAdvice(text)
     || /(?:brak|nie masz|słab\p{L}*|zł\p{L}*|nieprawidłow\p{L}*|niewydoln\p{L}*)\s+(?:podparci\p{L}*|prac\p{L}*\s+przepon\p{L}*|przepon\p{L}*)|(?:krtań|gardło|żuchwa|struny głosowe|fałdy głosowe).{0,14}(?:napięt|zaciśnięt|uszkodz|chore)|(?:tension in your|tight|strained|damaged|constricted|tense)\s+(?:larynx|vocal cords|throat)|(?:raise|push|force|podnieś|wymuś|podwyższ).{0,24}(?:pitch|register|rejestr|głos|krtań)/iu.test(text)
     || /(?:docis|dociś|ściś|zacis|zaciś|naciś|przyciś|press|squeeze|force).{0,30}(?:krta|larynx|throat)|(?:obniż|pogłęb|zaniż|lower|deepen).{0,25}(?:głos|ton|rejestr|pitch|voice|register)|(?:mów|brzm|speak|sound).{0,18}(?:głębiej|niżej|lower|deeper)|(?:napięt|zaciśnięt).{0,15}(?:krta|żuchw)|brak podparcia przepon|masz (?:chrypk|nerwic|refluks)/iu.test(text);
 }
@@ -101,7 +104,19 @@ export function findSource(quote,turns,id) {
   return matches.length===1 ? matches[0] : null;
 }
 
-const facts=s=>String(s).toLowerCase().replace(/\*\*/g,'').match(/[-+]?\d+(?:[.,:/-]\d+)*%?|\b(?:pln|usd|eur|zł|tys|mln|mld|may|june|july|march|april|august|january|february|september|october|november|december|monday|tuesday|wednesday|thursday|friday|saturday|sunday|poniedzia|wtore|wtork|środ|czwart|piąte|piątku|sobot|niedziel|stycz|lutym|marc|kwiet|maja|czerwc|lipc|sierp|wrze|paździer|listopad|grud|jutro|tomorrow|today|dziś|dzisiaj|pojutrze|wczoraj|yesterday|saturday|sunday)[\p{L}]*/gu)||[];
+const FACT_STEM_MAP = [
+  [/^poniedzia\p{L}*/u, 'poniedziałek'], [/^wtor\p{L}*/u, 'wtorek'], [/^środ\p{L}*/u, 'środa'],
+  [/^czwart\p{L}*/u, 'czwartek'], [/^piąt\p{L}*/u, 'piątek'], [/^sobot\p{L}*/u, 'sobota'], [/^niedziel\p{L}*/u, 'niedziela'],
+  [/^stycz\p{L}*/u, 'styczeń'], [/^lut\p{L}*/u, 'luty'], [/^marc\p{L}*/u, 'marzec'], [/^kwiet\p{L}*/u, 'kwiecień'],
+  [/^maj\p{L}*/u, 'maj'], [/^czerwc\p{L}*/u, 'czerwiec'], [/^lipc\p{L}*/u, 'lipiec'], [/^sierp\p{L}*/u, 'sierpień'],
+  [/^wrze\p{L}*/u, 'wrzesień'], [/^paździer\p{L}*/u, 'październik'], [/^listopad\p{L}*/u, 'listopad'], [/^grud\p{L}*/u, 'grudzień'],
+  [/^dzisiaj$/u, 'dziś']
+];
+const normalizeFactToken = tok => {
+  for (const [re, canonical] of FACT_STEM_MAP) if (re.test(tok)) return canonical;
+  return tok;
+};
+const facts=s=>(String(s).toLowerCase().replace(/\*\*/g,'').match(/[-+]?\d+(?:[.,:/-]\d+)*%?|\b(?:pln|usd|eur|zł|tys|mln|mld|may|june|july|march|april|august|january|february|september|october|november|december|monday|tuesday|wednesday|thursday|friday|saturday|sunday|poniedzia|wtore|wtork|środ|czwart|piąte|piątku|piątk|sobot|niedziel|stycz|lutym|luteg|marc|kwiet|maja|czerwc|lipc|sierp|wrze|paździer|listopad|grud|jutro|tomorrow|today|dziś|dzisiaj|pojutrze|wczoraj|yesterday)[\p{L}]*/gu)||[]).map(normalizeFactToken).sort();
 const flags=[/na okres test|na czas test|during (?:the )?test/i,/\b(nie|bez|no longer|not|never|cannot|can't|won't)\b/i,/\b(jeśli|jeżeli|pod warunkiem|o ile|if|unless|provided|przy ograniczeniu)\b/i,/\b(gwarantuj|zobowiązuj|guarantee|promise|commit to)/i,
   /(?:^|\s)(?:może|być może|możliwe|prawdopodobnie|wstępnie|około|chyba|szacuj\p{L}*|might|maybe|probably|possibly|approximately|roughly|could)(?!\p{L})/iu,
   /(?:^|\s)(?:mo[zż]emy|mo[zż]na|m[oó]głbym|could|can|may)(?!\p{L})/iu,
@@ -111,20 +126,41 @@ const flags=[/na okres test|na czas test|during (?:the )?test/i,/\b(nie|bez|no l
   /(?:^|\s)(?:po akceptacji|po zgodzie|po zatwierdzeniu|subject to|upon approval|after approval)(?!\p{L})/iu];
 export function speakable(original,s,limit=18) {
   if(!s || unsafeAdvice(s)) return false;
-  const words=String(s).replace(/[|*]/g,' ').trim();
-  return words.length>0 && words.split(/[!?]+|\.(?=\s|$)/).every(t=>t.trim().split(/\s+/).length<=limit)
+  const words=String(s).replace(/[|*]/g,' ').replace(/\s+/g,' ').trim();
+  if(!words.length) return false;
+  const sentences=words.split(/[!?]+|\.(?=\s|$)/).map(t=>t.trim()).filter(Boolean);
+  if(!sentences.length || sentences.length>3) return false;
+  return sentences.every(t=>t.split(/\s+/).length<=limit)
     && JSON.stringify(facts(original))===JSON.stringify(facts(words))
     && flags.every(rx=>rx.test(original)===rx.test(words));
 }
 export function markSpeech(s) {
-  const tokens=String(s).replace(/[|*]/g,' ').trim().split(/\s+/);
+  const raw=String(s||'').trim();
+  const tokens=raw.replace(/[|*]/g,' ').replace(/\s+/g,' ').trim().split(/\s+/).filter(Boolean);
+  if(!tokens.length) return '';
   const number=tokens.findIndex(w=>/\d/.test(w));
-  const marked=String(s).match(/\*\*([^*]+)\*\*/)?.[1];
-  const idx=marked ? tokens.indexOf(marked) : -1;
-  const stress=idx>=0?idx:number>=0?number:Math.max(0,tokens.findIndex(w=>w.length>=6));
-  const pause=String(s).includes('|')?String(s).split('|')[0].trim().split(/\s+/).length:number>0?number:Math.ceil(tokens.length/2);
-  tokens[stress]='**'+tokens[stress]+'**';
-  tokens.splice(pause,0,'|');
+  const markedMatch=raw.match(/\*\*([^*]+)\*\*/);
+  const markedWords=markedMatch ? markedMatch[1].trim().split(/\s+/).filter(Boolean) : [];
+  let stressStart=-1, stressLen=1;
+  if(markedWords.length){
+    for(let i=0;i<=tokens.length-markedWords.length;i++){
+      if(markedWords.every((mw,j)=>tokens[i+j]===mw)){ stressStart=i; stressLen=markedWords.length; break; }
+    }
+  }
+  if(stressStart<0){
+    stressStart=number>=0?number:Math.max(0,tokens.findIndex(w=>w.length>=6));
+    stressLen=1;
+  }
+  const hasPipe=raw.includes('|');
+  const pipeTokensBefore=hasPipe ? raw.split('|')[0].replace(/\*/g,' ').trim().split(/\s+/).filter(Boolean).length : -1;
+  const pause=pipeTokensBefore>0 && pipeTokensBefore<tokens.length ? pipeTokensBefore : (number>0?number:Math.max(1,Math.ceil(tokens.length/2)));
+  if(stressLen===1){
+    tokens[stressStart]='**'+tokens[stressStart]+'**';
+  } else {
+    tokens[stressStart]='**'+tokens[stressStart];
+    tokens[stressStart+stressLen-1]=tokens[stressStart+stressLen-1]+'**';
+  }
+  tokens.splice(Math.min(pause,tokens.length),0,'|');
   return tokens.join(' ');
 }
 export function parseRange(s) {
@@ -253,8 +289,20 @@ export function attachEvidence(r,{turns,durationMs,raw,windows=[]}) {
   }
   const priorities=[['structure',rewrite?.weaknessReason||rewrite?.rationale],
     ['voice',lead?.voice[0]?.text],['language',r.polishCoach?.rewrites?.find(x=>x.turnId===lead?.turnId)?.rationale ||
-      r.englishCoach?.items?.find(x=>x.turnId===lead?.turnId)?.grammarRule]].filter(([,v])=>v).map(([area,text])=>({area,text}));
+      r.englishCoach?.items?.find(x=>x.turnId===lead?.turnId)?.grammarRule]].filter(([,v])=>v).slice(0,3).map(([area,text])=>({area,text}));
+  const topDimStrength=Object.entries(ex.dimensions||{})
+    .filter(([,d])=>d && Number(d.score)>=4 && d.evidenceQuote && d.turnId && d.assessment)
+    .sort((a,b)=>b[1].score-a[1].score)[0];
+  const contentStrength=topDimStrength ? {
+    dimension:topDimStrength[0],
+    score:topDimStrength[1].score,
+    text:topDimStrength[1].assessment,
+    quote:topDimStrength[1].evidenceQuote,
+    turnId:topDimStrength[1].turnId,
+    timestampMs:turns.find(t=>t.turnId===topDimStrength[1].turnId)?.startMs ?? null
+  } : null;
   r.lesson={moments,mechanism:rewrite?.weaknessReason||ex.dominantHabit?.name||null,priorities,
-    strengthToKeep:obs?.strengthToKeep?{text:strength,timestampMs:cue}:null};
+    strengthToKeep:obs?.strengthToKeep?{text:strength,timestampMs:cue}:null,
+    contentStrengthToKeep:contentStrength};
   r.evidence={errors:[...errors],rewrites:{total,anchored},notes:{total:n,anchored:notes.length},notesByTurn:notes};
 }

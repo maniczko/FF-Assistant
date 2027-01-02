@@ -324,32 +324,45 @@ export function computeVadAndAcoustics({
     }
   }
 
-  // Group into speech & silence ranges
+  // Group into speech segments (hangover-smoothed) and pauses (rawActive so hangoverMs never clips -120ms off pauses)
   const segments = [];
   const pauseRangesMs = [];
   let inSpeech = false;
   let segStart = 0;
-  let silStart = 0;
 
   for (let f = 0; f < totalFrames; f += 1) {
     const tMs = f * frameMs;
     if (active[f] && !inSpeech) {
-      if (f > 0 && (tMs - silStart) >= minSilencePauseMs) {
-        pauseRangesMs.push({ startMs: silStart, endMs: tMs, durationMs: tMs - silStart });
-      }
       segStart = tMs;
       inSpeech = true;
     } else if (!active[f] && inSpeech) {
       segments.push({ startMs: segStart, endMs: tMs, durationMs: tMs - segStart });
-      silStart = tMs;
       inSpeech = false;
     }
   }
   const totalMs = Math.round((pcm16Samples.length / sampleRateHz) * 1000);
   if (inSpeech) {
     segments.push({ startMs: segStart, endMs: totalMs, durationMs: totalMs - segStart });
-  } else if ((totalMs - silStart) >= minSilencePauseMs && segments.length > 0) {
-    pauseRangesMs.push({ startMs: silStart, endMs: totalMs, durationMs: totalMs - silStart });
+  }
+  // Measure pause gaps on rawActive between raw speech frames so hangover doesn't shrink real 600 ms pauses.
+  let inRawSpeech = false;
+  let rawSilStart = 0;
+  let seenRawSpeech = false;
+  for (let f = 0; f < totalFrames; f += 1) {
+    const tMs = f * frameMs;
+    if (rawActive[f] && !inRawSpeech) {
+      if (seenRawSpeech && (tMs - rawSilStart) >= minSilencePauseMs) {
+        pauseRangesMs.push({ startMs: rawSilStart, endMs: tMs, durationMs: tMs - rawSilStart });
+      }
+      inRawSpeech = true;
+      seenRawSpeech = true;
+    } else if (!rawActive[f] && inRawSpeech) {
+      rawSilStart = tMs;
+      inRawSpeech = false;
+    }
+  }
+  if (!inRawSpeech && seenRawSpeech && (totalMs - rawSilStart) >= minSilencePauseMs) {
+    pauseRangesMs.push({ startMs: rawSilStart, endMs: totalMs, durationMs: totalMs - rawSilStart });
   }
 
   // A break between two concatenated speaker slices is not a rhetorical pause.
@@ -418,6 +431,56 @@ export function computeVadAndAcoustics({
   });
   const bandPowerSums = new Array(spectralBandsHz.length).fill(0);
   let spectralFrameCount = 0;
+  // Radix-2 FFT (power-of-2 size >= samplesPerFrame, capped at 512) for vocal brilliance (alphaRatioDb),
+  // speaker's formant energy (2.5-3.5 kHz), and narrowband/telephone audio detection (>= 3.4 kHz).
+  let fftSize = 256;
+  while (fftSize < samplesPerFrame && fftSize < 512) fftSize *= 2;
+  const fftRe = new Float64Array(fftSize);
+  const fftIm = new Float64Array(fftSize);
+  const runFft = (re, im) => {
+    const n = re.length;
+    for (let i = 1, j = 0; i < n; i += 1) {
+      let bit = n >> 1;
+      for (; j & bit; bit >>= 1) j ^= bit;
+      j ^= bit;
+      if (i < j) {
+        const tr = re[i]; re[i] = re[j]; re[j] = tr;
+        const ti = im[i]; im[i] = im[j]; im[j] = ti;
+      }
+    }
+    for (let len = 2; len <= n; len <<= 1) {
+      const ang = (-2 * Math.PI) / len;
+      const wLenRe = Math.cos(ang);
+      const wLenIm = Math.sin(ang);
+      for (let i = 0; i < n; i += len) {
+        let wRe = 1;
+        let wIm = 0;
+        const half = len >> 1;
+        for (let j = 0; j < half; j += 1) {
+          const uRe = re[i + j];
+          const uIm = im[i + j];
+          const vRe = re[i + j + half] * wRe - im[i + j + half] * wIm;
+          const vIm = re[i + j + half] * wIm + im[i + j + half] * wRe;
+          re[i + j] = uRe + vRe;
+          im[i + j] = uIm + vIm;
+          re[i + j + half] = uRe - vRe;
+          im[i + j + half] = uIm - vIm;
+          const nextWRe = wRe * wLenRe - wIm * wLenIm;
+          wIm = wRe * wLenIm + wIm * wLenRe;
+          wRe = nextWRe;
+        }
+      }
+    }
+  };
+  let eLowAlpha = 0; // 50-1000 Hz
+  let eHighAlpha = 0; // 1000-5000 Hz
+  let eSpeakersFormant = 0; // 2500-3500 Hz
+  let eVoiceTotal = 0; // 100-5000 Hz
+  let eTelBase = 0; // 300-3400 Hz
+  let eAboveTel = 0; // 3400-7500 Hz
+  let activePeakAbs = 0;
+  let activeSampleCount = 0;
+  let activeRmsSumSq = 0;
   // Reuse frame buffers. PCM16 integer products and energy sums are exact in Float64.
   const energyPrefix=new Float64Array(samplesPerFrame+1);
   const corrByLag=new Float64Array(maxLag+1);
@@ -428,8 +491,12 @@ export function computeVadAndAcoustics({
     let zeroCrossings = 0;
     let energy0 = 0;
     for (let i = 0; i < samplesPerFrame; i += 1) {
+      const rawAbs = Math.abs(pcm16Samples[start + i]);
+      if (rawAbs > activePeakAbs) activePeakAbs = rawAbs;
       const s = pcm16Samples[start + i] / 32768;
       energy0 += s * s;
+      activeRmsSumSq += s * s;
+      activeSampleCount += 1;
       energyPrefix[i+1]=energyPrefix[i]+pcm16Samples[start+i]*pcm16Samples[start+i];
       if (i > 0) {
         const prev = pcm16Samples[start + i - 1];
@@ -453,6 +520,24 @@ export function computeVadAndAcoustics({
           im += x * sTbl[i];
         }
         bandPowerSums[b] += re * re + im * im;
+      }
+      // Shared FFT spectral timbre & bandwidth diagnostics (alpha ratio, speaker's formant, narrowband).
+      fftRe.fill(0);
+      fftIm.fill(0);
+      const copyN = Math.min(fftSize, samplesPerFrame);
+      for (let i = 0; i < copyN; i += 1) fftRe[i] = (pcm16Samples[start + i] / 32768) * hann[i];
+      runFft(fftRe, fftIm);
+      const binHz = sampleRateHz / fftSize;
+      const maxBin = fftSize >> 1;
+      for (let k = 1; k <= maxBin; k += 1) {
+        const hz = k * binHz;
+        const p = fftRe[k] * fftRe[k] + fftIm[k] * fftIm[k];
+        if (hz >= 50 && hz < 1000) eLowAlpha += p;
+        else if (hz >= 1000 && hz <= 5000) eHighAlpha += p;
+        if (hz >= 100 && hz <= 5000) eVoiceTotal += p;
+        if (hz >= 2500 && hz <= 3500) eSpeakersFormant += p;
+        if (hz >= 300 && hz <= 3400) eTelBase += p;
+        else if (hz > 3400 && hz <= 7500) eAboveTel += p;
       }
       spectralFrameCount += 1;
     }
@@ -524,6 +609,9 @@ export function computeVadAndAcoustics({
 
   let spectralCentroidHz = null;
   let warmthLowBandRatio = null;
+  let alphaRatioDb = null;
+  let speakersFormantRatio = null;
+  let highBandEnergyRatio = null;
   if (spectralFrameCount > 0 && spectralBandsHz.length > 0) {
     let totalBandPower = 0;
     let weightedFreqSum = 0;
@@ -541,8 +629,51 @@ export function computeVadAndAcoustics({
       spectralCentroidHz = Math.round(weightedFreqSum / totalBandPower);
       warmthLowBandRatio = Number((lowChestPower / Math.max(1e-6, highTensionPower)).toFixed(2));
     }
+    if (eLowAlpha > 1e-9 && eHighAlpha > 1e-12) {
+      alphaRatioDb = Number((10 * Math.log10(eHighAlpha / eLowAlpha)).toFixed(2));
+    }
+    if (eVoiceTotal > 1e-9) {
+      speakersFormantRatio = Number((eSpeakersFormant / eVoiceTotal).toFixed(4));
+    }
+    if (sampleRateHz >= 16000 && eTelBase > 1e-9) {
+      highBandEnergyRatio = Number((eAboveTel / eTelBase).toFixed(4));
+    }
   }
   const estimatedZcr = zcrCount ? Number((zcrSum / zcrCount).toFixed(4)) : 0;
+
+  // Audio Quality / SNR / Clipping / Soft-clipping / Reverb / Narrowband diagnostics
+  const silenceDbs = frameDb.filter((_, idx) => !active[idx]);
+  const speechMeanDbVal = speechDbs.length ? meanOf(speechDbs) : -90;
+  const noiseFloorDbVal = silenceDbs.length
+    ? Math.max(-90, meanOf(silenceDbs))
+    : Math.max(-90, minSpeechDb - 6);
+  const snrDb = speechDbs.length ? Number(Math.max(0, speechMeanDbVal - noiseFloorDbVal).toFixed(1)) : null;
+  const noiseFloorDb = Number(noiseFloorDbVal.toFixed(1));
+
+  // FF-251: free F0 range from SNR-gated voiced frames with octave-jump folding.
+  // Done BEFORE phrase-ending contour classification so noisy tails & octave errors don't corrupt uptalk counts.
+  const voicedIdx = [];
+  for (let f = 0; f < totalFrames; f += 1) {
+    if (framePitchHz[f] !== null && (frameDb[f] - noiseFloorDbVal) >= minPitchSnrDb) voicedIdx.push(f);
+  }
+  const framePitchClean = new Array(totalFrames).fill(null);
+  const gatedPitches = [];
+  for (let k = 0; k < voicedIdx.length; k += 1) {
+    let hz = framePitchHz[voicedIdx[k]];
+    const neigh = [];
+    for (let j = Math.max(0, k - 3); j <= Math.min(voicedIdx.length - 1, k + 3); j += 1) {
+      if (j !== k) neigh.push(framePitchHz[voicedIdx[j]]);
+    }
+    if (neigh.length >= 2) {
+      neigh.sort((a, b) => a - b);
+      const med = neigh[Math.floor(neigh.length / 2)];
+      const ratio = hz / med;
+      if (ratio > 0.42 && ratio < 0.6) hz *= 2;
+      else if (ratio > 1.7 && ratio < 2.4) hz /= 2;
+    }
+    framePitchClean[voicedIdx[k]] = hz;
+    gatedPitches.push(hz);
+  }
 
   // Phrase-level prosody: breath-run lengths, ending fade/uptalk, pause split, syllable-burst variance
   const phraseCount = segments.length;
@@ -588,13 +719,15 @@ export function computeVadAndAcoustics({
     for (let f = bodyStart; f < bodyEnd; f += 1) {
       if (rawActive[f]) {
         bodyDbs.push(frameDb[f]);
-        if (framePitchHz[f] !== null) bodyPitches.push(framePitchHz[f]);
+        const pClean = framePitchClean[f] ?? (silenceDbs.length === 0 ? framePitchHz[f] : null);
+        if (pClean !== null) bodyPitches.push(pClean);
       }
     }
     for (let f = tailStart; f < tailEnd; f += 1) {
       if (rawActive[f]) {
         tailDbs.push(frameDb[f]);
-        if (framePitchHz[f] !== null) tailPitches.push(framePitchHz[f]);
+        const pClean = framePitchClean[f] ?? (silenceDbs.length === 0 ? framePitchHz[f] : null);
+        if (pClean !== null) tailPitches.push(pClean);
       }
     }
     // FF-255: per-phrase ending classification so a reading score can be checked phrase by phrase.
@@ -664,39 +797,49 @@ export function computeVadAndAcoustics({
     }
   }
 
-  // Audio Quality / SNR / Clipping Gate
-  const silenceDbs = frameDb.filter((_, idx) => !active[idx]);
-  const speechMeanDbVal = speechDbs.length ? meanOf(speechDbs) : -90;
-  const noiseFloorDbVal = silenceDbs.length
-    ? Math.max(-90, meanOf(silenceDbs))
-    : Math.max(-90, minSpeechDb - 6);
-  const snrDb = speechDbs.length ? Number(Math.max(0, speechMeanDbVal - noiseFloorDbVal).toFixed(1)) : null;
-  const noiseFloorDb = Number(noiseFloorDbVal.toFixed(1));
+  // Soft-clipping (crest factor + flat-top ceiling) & room reverb decay proxy ($0.00)
+  const activeRms = activeSampleCount > 0 ? Math.sqrt(activeRmsSumSq / activeSampleCount) : 0;
+  const crestFactorDb = activeRms > 1e-6 && activePeakAbs > 0
+    ? Number((20 * Math.log10((activePeakAbs / 32768) / activeRms)).toFixed(2))
+    : null;
+  let softClipCount = 0;
+  const softCeiling = Math.max(22000, Math.round(activePeakAbs * 0.94));
+  if (activePeakAbs >= 22000 && activeSampleCount > 0) {
+    for (let f = 0; f < totalFrames; f += 1) {
+      if (!active[f]) continue;
+      const start = f * samplesPerFrame;
+      for (let i = start; i < start + samplesPerFrame; i += 1) {
+        if (Math.abs(pcm16Samples[i]) >= softCeiling) softClipCount += 1;
+      }
+    }
+  }
+  const softClipped = activePeakAbs >= 22000 && activeSampleCount > 0 && (softClipCount / activeSampleCount) >= 0.025 && crestFactorDb !== null && crestFactorDb < 6.5;
 
-  // FF-251: free F0 range from SNR-gated voiced frames. Robust percentiles (P5/P95) instead of raw
-  // min/max so single octave errors or noise bursts do not define the user's range; P25-P75 = comfort zone.
-  // Autocorrelation can lock onto twice/half the period; fold such octave jumps back using the median
-  // of neighbouring voiced frames so they do not stretch the measured range by an octave.
-  const voicedIdx = [];
-  for (let f = 0; f < totalFrames; f += 1) {
-    if (framePitchHz[f] !== null && (frameDb[f] - noiseFloorDbVal) >= minPitchSnrDb) voicedIdx.push(f);
-  }
-  const gatedPitches = [];
-  for (let k = 0; k < voicedIdx.length; k += 1) {
-    let hz = framePitchHz[voicedIdx[k]];
-    const neigh = [];
-    for (let j = Math.max(0, k - 3); j <= Math.min(voicedIdx.length - 1, k + 3); j += 1) {
-      if (j !== k) neigh.push(framePitchHz[voicedIdx[j]]);
+  // Reverb decay proxy: measure 20 dB decay time after speech offsets into quiet pauses
+  const decayEstimatesMs = [];
+  const decayLookFrames = Math.max(6, Math.round(300 / frameMs));
+  for (let f = 2; f < totalFrames - decayLookFrames; f += 1) {
+    if (rawActive[f - 1] && !rawActive[f] && frameDb[f - 1] > noiseFloorDbVal + 14) {
+      const startDb = frameDb[f - 1];
+      let droppedAt = -1;
+      let interrupted = false;
+      for (let d = 1; d <= decayLookFrames; d += 1) {
+        if (rawActive[f + d]) { interrupted = true; break; }
+        if (startDb - frameDb[f + d] >= 15) { droppedAt = d; break; }
+      }
+      if (!interrupted) {
+        const dtMs = (droppedAt > 0 ? droppedAt : decayLookFrames) * frameMs;
+        const drop = droppedAt > 0 ? (startDb - frameDb[f + droppedAt]) : Math.max(1, startDb - frameDb[f + decayLookFrames]);
+        // Extrapolate equivalent 20 dB decay (T20 proxy)
+        decayEstimatesMs.push(Math.round((dtMs * 20) / Math.max(1, drop)));
+      }
     }
-    if (neigh.length >= 2) {
-      neigh.sort((a, b) => a - b);
-      const med = neigh[Math.floor(neigh.length / 2)];
-      const ratio = hz / med;
-      if (ratio > 0.42 && ratio < 0.6) hz *= 2;
-      else if (ratio > 1.7 && ratio < 2.4) hz /= 2;
-    }
-    gatedPitches.push(hz);
   }
+  decayEstimatesMs.sort((a, b) => a - b);
+  const reverbDecayMs = decayEstimatesMs.length >= 2 ? decayEstimatesMs[Math.floor(decayEstimatesMs.length / 2)] : null;
+  const highReverb = reverbDecayMs !== null && reverbDecayMs >= 350;
+  const narrowbandAudio = sampleRateHz >= 16000 && highBandEnergyRatio !== null && highBandEnergyRatio < 0.002 && estimatedZcr > 0.06;
+
   gatedPitches.sort((a, b) => a - b);
   const pct = q => {
     if (!gatedPitches.length) return null;
@@ -719,6 +862,9 @@ export function computeVadAndAcoustics({
   const qualityWarnings = [];
   if (snrDb !== null && snrDb < 12) qualityWarnings.push('low_snr');
   if (clippingRatioPct > 0.5) qualityWarnings.push('clipping_detected');
+  if (softClipped && !qualityWarnings.includes('clipping_detected')) qualityWarnings.push('soft_clipping_suspected');
+  if (highReverb) qualityWarnings.push('high_reverb');
+  if (narrowbandAudio) qualityWarnings.push('narrowband_audio');
   if (speechMs < 1200) qualityWarnings.push('short_clip');
   const qualityGrade = (clippingRatioPct > 1.5 || (snrDb !== null && snrDb < 8) || speechDbs.length === 0)
     ? 'poor'
@@ -775,6 +921,14 @@ export function computeVadAndAcoustics({
       pitchStabilityPct,
       spectralCentroidHz,
       warmthLowBandRatio,
+      alphaRatioDb,
+      speakersFormantRatio,
+      highBandEnergyRatio,
+      crestFactorDb,
+      softClipped,
+      reverbDecayMs,
+      highReverb,
+      narrowbandAudio,
       paceSpikeCount,
       estimatedZcr,
       phraseCount,
@@ -801,8 +955,8 @@ export function computeVadAndAcoustics({
       qualityGrade,
       qualityWarnings,
       contour,
-      // FF-253 / REQ-VC27: phonation onset + stability estimate (phrase starts only).
-      phonation: analyzePhonation({ pcm16Samples, sampleRateHz, segments })
+      // FF-253 / REQ-VC27: phonation onset + stability estimate (phrase starts only), SNR-gated.
+      phonation: analyzePhonation({ pcm16Samples, sampleRateHz, segments, snrDb, noiseFloorDb })
     }
   };
 }
