@@ -6,7 +6,65 @@
  */
 import { DEFAULT_FIELD_MAPPING, normalizeNotionId } from './notion-config.mjs';
 import { normalizeNotionPageToNote, extractRichTextPlain, collectRelationIdsFromPage } from './fireflies-note-parser.mjs';
+import { isSafeNotionUrl } from './notion-privacy.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
+
+const ORIGIN_URL_PROP_RE = /^(?:orygina[łl]|original|źr[oó]d[łl]o|source|pe[łl]na\s*notatka|notatka\s*źr[oó]d[łl]owa|link\s*do\s*notatki|source\s*url|original\s*url|transcript|meeting\s*note)$/i;
+const NOTION_PAGE_ID_IN_PATH_RE = /([0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12})(?:\/)?$/i;
+const STUB_BODY_MAX_CHARS = 450;
+
+export function extractOriginNotionPageId(page) {
+  const props = page?.properties;
+  if (!props || typeof props !== 'object') return '';
+  const selfId = normalizeNotionId(page?.id || '');
+  const extractIdFromSafeUrl = (rawUrl) => {
+    if (!isSafeNotionUrl(rawUrl)) return '';
+    try {
+      const parsed = new URL(rawUrl.trim());
+      const m = NOTION_PAGE_ID_IN_PATH_RE.exec(parsed.pathname);
+      if (!m) return '';
+      const targetId = normalizeNotionId(m[1]);
+      return targetId && targetId !== selfId ? targetId : '';
+    } catch {
+      return '';
+    }
+  };
+  let fallbackUrl = '';
+  let urlPropCount = 0;
+  for (const [key, val] of Object.entries(props)) {
+    if (!val || val.type !== 'url' || typeof val.url !== 'string' || !val.url.trim()) continue;
+    urlPropCount += 1;
+    if (ORIGIN_URL_PROP_RE.test(key.trim())) {
+      const id = extractIdFromSafeUrl(val.url);
+      if (id) return id;
+    } else if (!fallbackUrl) {
+      fallbackUrl = val.url;
+    }
+  }
+  // Fallback: if a catalog stub has exactly one URL property and it points to a Notion page
+  if (urlPropCount === 1 && fallbackUrl) {
+    return extractIdFromSafeUrl(fallbackUrl);
+  }
+  return '';
+}
+
+function estimateBlocksTextLength(blocks) {
+  let total = 0;
+  const walk = (list) => {
+    if (!Array.isArray(list)) return;
+    for (const b of list) {
+      if (!b || typeof b !== 'object') continue;
+      const payload = b[b.type];
+      if (Array.isArray(payload?.rich_text)) {
+        total += extractRichTextPlain(payload.rich_text).trim().length;
+      }
+      if (Array.isArray(b.children) && total < STUB_BODY_MAX_CHARS) walk(b.children);
+      if (total >= STUB_BODY_MAX_CHARS) return;
+    }
+  };
+  walk(blocks);
+  return total;
+}
 
 const NOTION_BASE = 'https://api.notion.com/v1';
 const NOTION_VERSION = '2022-06-28';
@@ -598,24 +656,50 @@ export function createNotionClient({
     });
   }
 
-  async function fetchPagesWithBlocks(toFetch, src, { relationTitles, relationInFlight, mapping, signal, maxBlockDepth = 3, maxBlocksPerPage = 250, maxRelationLookups = 120 }) {
+  async function fetchPagesWithBlocks(toFetch, src, { relationTitles, relationInFlight, mapping, signal, maxBlockDepth = 3, maxBlocksPerPage = 250, maxRelationLookups = 120, followOriginLinks = true } = {}) {
     if (!Array.isArray(toFetch) || toFetch.length === 0) {
-      return { notes: [], complete: true, truncatedBlocks: 0 };
+      return { notes: [], complete: true, truncatedBlocks: 0, originLinksFollowed: 0 };
     }
     await resolveRelationTitles(toFetch.map(x => x.p), mapping, relationTitles, signal, maxRelationLookups, relationInFlight);
     let complete = true;
     let truncatedBlocks = 0;
+    let originLinksFollowed = 0;
+    const originVisited = new Set(toFetch.map(x => normalizeNotionId(x.pid)).filter(Boolean));
     const fetched = await mapWithConcurrency(toFetch, 4, async ({ p, pid }) => {
       if (signal?.aborted) throw Error('cancelled');
       const tracker = { count: 0, complete: true };
-      const blocks = await listBlockChildren(pid, { signal, maxDepth: maxBlockDepth, maxBlocks: maxBlocksPerPage, tracker });
+      let blocks = await listBlockChildren(pid, { signal, maxDepth: maxBlockDepth, maxBlocks: maxBlocksPerPage, tracker });
+      // When a database catalog row is only a short stub (< 450 chars) pointing via a safe Notion URL
+      // property (e.g. "Oryginał" -> app.notion.com/p/<id>), dereference its full body via read-only Notion API.
+      if (followOriginLinks && estimateBlocksTextLength(blocks) < STUB_BODY_MAX_CHARS) {
+        const originPageId = extractOriginNotionPageId(p);
+        if (originPageId && !originVisited.has(originPageId)) {
+          originVisited.add(originPageId);
+          try {
+            const remainingBlocks = Math.min(180, Math.max(20, maxBlocksPerPage - tracker.count));
+            const originBlocks = await listBlockChildren(originPageId, {
+              signal,
+              maxDepth: Math.min(2, maxBlockDepth),
+              maxBlocks: remainingBlocks,
+              tracker
+            });
+            if (originBlocks.length > 0) {
+              blocks = [...blocks, ...originBlocks];
+              originLinksFollowed += 1;
+            }
+          } catch (originErr) {
+            if (originErr?.message === 'cancelled') throw originErr;
+            // Access-denied (403 restricted_resource) or missing linked page (404) degrades gracefully to the catalog stub.
+          }
+        }
+      }
       if (!tracker.complete) {
         complete = false;
         truncatedBlocks++;
       }
       return normalizeNotionPageToNote({ page: p, blocksOrMarkdown: blocks, sourceConfig: src, mapping, relationTitles });
     });
-    return { notes: fetched.filter(Boolean), complete, truncatedBlocks };
+    return { notes: fetched.filter(Boolean), complete, truncatedBlocks, originLinksFollowed };
   }
 
   async function syncAllowlistedNotes({ config, existingUpdatedAt = new Map(), existingChildRefs = null, existingRelationTitles = null, signal, maxPagesPerSource = 2000, maxBlockDepth = 3, maxBlocksPerPage = 250, maxRelationLookups = 120 } = {}) {
@@ -667,7 +751,7 @@ export function createNotionClient({
         notes: bodyRes.notes,
         unchangedPageIds,
         complete,
-        stats: { truncatedPages, truncatedBlocks }
+        stats: { truncatedPages, truncatedBlocks, originLinksFollowed: bodyRes.originLinksFollowed || 0 }
       };
     }
 
@@ -684,6 +768,7 @@ export function createNotionClient({
       let localComplete = true;
       let localTruncatedPages = 0;
       let localTruncatedBlocks = 0;
+      let localOriginLinksFollowed = 0;
 
       if (src.kind === 'database' || src.kind === 'data_source') {
         const pageResult = await queryDatabasePages(src.id, { signal, maxPages: maxPagesPerSource, kind: src.kind });
@@ -712,6 +797,7 @@ export function createNotionClient({
         });
         if (!bodyRes.complete) localComplete = false;
         localTruncatedBlocks += bodyRes.truncatedBlocks;
+        localOriginLinksFollowed += bodyRes.originLinksFollowed || 0;
         localNotes.push(...bodyRes.notes);
       } else {
         const { parentBlocks, childRefs, complete: childrenComplete } = await discoverChildPagesFromParentPage(src.id, { signal, maxPages: maxPagesPerSource });
@@ -785,7 +871,8 @@ export function createNotionClient({
         childRefsEntries: localChildRefs,
         complete: localComplete,
         truncatedPages: localTruncatedPages,
-        truncatedBlocks: localTruncatedBlocks
+        truncatedBlocks: localTruncatedBlocks,
+        originLinksFollowed: localOriginLinksFollowed
       };
     };
 
@@ -794,11 +881,13 @@ export function createNotionClient({
     const unchangedPageIds = [];
     const seenSyncedPageIds = new Set();
     let complete = true;
+    let originLinksFollowed = 0;
 
     for (const part of perSourceResults) {
       if (!part.complete) complete = false;
       truncatedPages += part.truncatedPages;
       truncatedBlocks += part.truncatedBlocks;
+      originLinksFollowed += part.originLinksFollowed || 0;
       for (const [parentId, refs] of part.childRefsEntries) {
         childRefsByParent.set(parentId, refs);
       }
@@ -816,7 +905,7 @@ export function createNotionClient({
       }
     }
 
-    return { ok: true, notes, unchangedPageIds, childRefsByParent, complete, stats: { truncatedPages, truncatedBlocks } };
+    return { ok: true, notes, unchangedPageIds, childRefsByParent, complete, stats: { truncatedPages, truncatedBlocks, originLinksFollowed } };
   }
 
   return {
