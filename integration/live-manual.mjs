@@ -687,12 +687,13 @@ if (!technical && modeDesktop && !modeDesktopDemo && notionService && runtimeNot
         if (!st0.hasToken || st0.sourcesCount === 0 || st0.noteCount > 0 || st0.syncInProgress) return;
         const quickRes = await notionService.sync({ maxPagesPerSource: 20, maxBlockDepth: 1, maxBlocksPerPage: 80, maxRelationLookups: 20, fastWarmup: true });
         if (ended) return;
-        emit({ type: 'notion.status', ...quickRes });
-        if (quickRes?.ok && quickRes.indexComplete === false) {
+        const backgroundSyncPending = Boolean(quickRes?.ok && quickRes.indexComplete === false);
+        emit({ type: 'notion.status', ...quickRes, backgroundSyncPending });
+        if (backgroundSyncPending) {
           setTimeout(() => {
             if (ended) return;
             void notionService.sync().then(fullRes => {
-              if (!ended && fullRes) emit({ type: 'notion.status', ...fullRes });
+              if (!ended && fullRes) emit({ type: 'notion.status', ...fullRes, backgroundSyncPending: false });
             }).catch(() => {});
           }, 500).unref?.();
         }
@@ -875,7 +876,7 @@ async function stop(){
   } catch {} finally {
     if (stopTimer) clearTimeout(stopTimer);
   }
-  notionService?.clear?.();
+  notionService?.clear?.({ preserveDiskCache: true });
   if (streamDeckRuntimeFile) {
     try { unlinkSync(streamDeckRuntimeFile); } catch {}
     streamDeckRuntimeFile = null;

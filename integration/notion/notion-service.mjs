@@ -180,7 +180,7 @@ export function createNotionService({
     return Object.freeze({ cleared, previousClient, reason: String(reason || 'meeting_boundary'), pinRevision });
   }
 
-  function clear() {
+  function clear({ preserveDiskCache = false } = {}) {
     generation++;
     syncController?.abort();
     setPinnedClient();
@@ -188,7 +188,7 @@ export function createNotionService({
     cachedPageUpdated.clear();
     cachedChildrenByParent.clear();
     cachedRelationTitles.clear();
-    cacheStore?.clear?.();
+    if (!preserveDiskCache) cacheStore?.clear?.();
     initializedDemo = false;
     indexComplete = null;
     lastSyncIncomplete = false;

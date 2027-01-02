@@ -289,7 +289,12 @@ test('N-DOC-05: encrypted DPAPI cache store hydrates index on restart and invali
   const hydWrong = await svcWrong.hydrateFromCache();
   assert.equal(hydWrong.hydrated, false);
 
-  // clear() wipes cache immediately
+  // Graceful process shutdown clears RAM but preserves encrypted DPAPI cache for fast restart
+  svc2.clear({ preserveDiskCache: true });
+  assert.equal(svc2.status().noteCount, 0);
+  assert.equal(memVault.has(cachePath), true, 'preserveDiskCache=true must keep encrypted disk cache on normal shutdown');
+
+  // Explicit clear() wipes disk cache immediately (logout / security wipe)
   svc2.clear();
   assert.equal(memVault.has(cachePath), false);
 });
