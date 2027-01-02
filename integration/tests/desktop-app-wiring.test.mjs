@@ -278,3 +278,21 @@ test('FF-197: complete cards keep manual Copy without copying on arrival',()=>{
   assert.doesNotMatch(manual,/& \$copyAnswerToClipboard \$true/);
   assert.match(manual,/& \$copyAnswerToClipboard \$false/);
 });
+
+test('Live Desktop WPF Notion callbacks use late-bound $state refs and stop() preserves DPAPI disk cache', () => {
+  const noticeBlockStart = manual.indexOf('$wpfNotice = New-FfWpfNotification');
+  const noticeBlockEnd = manual.indexOf('& $wpfNotice.SetCommands', noticeBlockStart);
+  assert.ok(noticeBlockStart > 0 && noticeBlockEnd > noticeBlockStart, 'New-FfWpfNotification block found');
+  const noticeBlock = manual.slice(noticeBlockStart, noticeBlockEnd);
+  assert.doesNotMatch(noticeBlock, /&\s+\$sendCommand\b/, 'WPF callbacks must not capture unassigned $sendCommand before its definition');
+  assert.doesNotMatch(noticeBlock, /&\s+\$openNotionWritePreview\b/, 'WPF callbacks must not capture unassigned $openNotionWritePreview before its definition');
+  assert.match(noticeBlock, /\$state\.SendCommandFn/);
+  assert.match(noticeBlock, /\$state\.OpenNotionWritePreviewFn/);
+  assert.match(manual, /SendCommandFn\s*=\s*\$null/);
+  assert.match(manual, /OpenNotionWritePreviewFn\s*=\s*\$null/);
+  assert.match(manual, /\$state\.SendCommandFn\s*=\s*\$sendCommand/);
+  assert.match(manual, /\$state\.OpenNotionWritePreviewFn\s*=\s*\$openNotionWritePreview/);
+  assert.match(manual, /backgroundSyncPending/);
+  const lm = read('integration/live-manual.mjs');
+  assert.match(lm, /notionService\?\.clear\?\.\(\{\s*preserveDiskCache:\s*true\s*\}\)/);
+});

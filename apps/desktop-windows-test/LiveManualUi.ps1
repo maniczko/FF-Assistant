@@ -321,6 +321,8 @@ function global:Register-FfLiveManualUi {
         GetDiagnosticsFn = $null
         ResolveErrorActionFn = $null
         SubmitCardAdHocFn = $null
+        SendCommandFn = $null
+        OpenNotionWritePreviewFn = $null
         ActionShortcuts = $null
         MouseHook = $null
         StartSessionFn = $null
@@ -1013,31 +1015,31 @@ public static class FfStdoutWakeup {
         param([string]$cardTitle = '', [string]$cardBody = '')
         $saveTitle = if ($state.LastCommandTitle) { [string]$state.LastCommandTitle } elseif ($cardTitle) { $cardTitle } else { 'Ustalenie ze spotkania' }
         $saveMd = if ($state.LastMarkdown) { [string]$state.LastMarkdown } elseif ($state.LastAnswer) { [string]$state.LastAnswer } else { [string]$cardBody }
-        if ($saveMd) { & $openNotionWritePreview $saveTitle $saveMd ([string]$state.NotionClient) }
+        if ($saveMd -and $null -ne $state.OpenNotionWritePreviewFn) { & $state.OpenNotionWritePreviewFn $saveTitle $saveMd ([string]$state.NotionClient) }
     }.GetNewClosure()) -OnRequestTitles ({
         param([string]$prefix = '')
-        if (-not $state.Connected -or $state.Stopping) { return }
+        if (-not $state.Connected -or $state.Stopping -or $null -eq $state.SendCommandFn) { return }
         $opId = [Guid]::NewGuid().ToString('N')
         $state.LastTitlesOpId = $opId
         $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$prefix))
-        [void](& $sendCommand ('notion-titles ' + $opId + ' ' + $b64))
+        [void](& $state.SendCommandFn ('notion-titles ' + $opId + ' ' + $b64))
     }.GetNewClosure()) -OnInstantLookup ({
         param([string]$qText = '')
-        if (-not $state.Connected -or $state.Stopping -or [string]::IsNullOrWhiteSpace($qText)) { return }
+        if (-not $state.Connected -or $state.Stopping -or $null -eq $state.SendCommandFn -or [string]::IsNullOrWhiteSpace($qText)) { return }
         $opId = [Guid]::NewGuid().ToString('N')
         $state.LastInstantOpId = $opId
         $state.LastInstantQuery = $qText
         $payload = ConvertTo-Json -Compress -InputObject @{ query = $qText; client = [string]$state.NotionClient }
         $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($payload))
-        [void](& $sendCommand ('notion-instant ' + $opId + ' ' + $b64))
+        [void](& $state.SendCommandFn ('notion-instant ' + $opId + ' ' + $b64))
     }.GetNewClosure()) -OnOpenNotionOutline ({
         param([string]$pageId = '', [string]$docTitle = '', [string]$fallbackUrl = '')
-        if ($state.Connected -and -not $state.Stopping -and ($pageId -or $docTitle)) {
+        if ($state.Connected -and -not $state.Stopping -and $null -ne $state.SendCommandFn -and ($pageId -or $docTitle)) {
             $opId = [Guid]::NewGuid().ToString('N')
             $state.LastOutlineOpId = $opId
             $payload = ConvertTo-Json -Compress -InputObject @{ pageId = $pageId; title = $docTitle }
             $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($payload))
-            [void](& $sendCommand ('notion-outline ' + $opId + ' ' + $b64))
+            [void](& $state.SendCommandFn ('notion-outline ' + $opId + ' ' + $b64))
         } elseif ($fallbackUrl) {
             & $openSafeNotionUrl $fallbackUrl
         }
@@ -1727,6 +1729,7 @@ public static class FfStdoutWakeup {
             return $true
         } catch { return $false }
     }.GetNewClosure()
+    $state.SendCommandFn = $sendCommand
 
     # FF-116: discreet offer. Nothing is sent to OpenAI until the user clicks "Przygotuj".
     $acceptOffer = {
@@ -2590,6 +2593,7 @@ public static class FfStdoutWakeup {
             $Status.Text = 'Notion: nie udało się wysłać żądania zapisu do workera.'
         }
     }.GetNewClosure()
+    $state.OpenNotionWritePreviewFn = $openNotionWritePreview
 
     $presentWrapUpView = {
         param($payload)
@@ -4878,6 +4882,8 @@ public static class FfStdoutWakeup {
                     $nInc = ($null -ne $msg.PSObject.Properties['lastSyncIncomplete'] -and $msg.lastSyncIncomplete -eq $true)
                     $nTp = if ($null -ne $msg.PSObject.Properties['truncatedPages']) { [int]$msg.truncatedPages } else { 0 }
                     $nTb = if ($null -ne $msg.PSObject.Properties['truncatedBlocks']) { [int]$msg.truncatedBlocks } else { 0 }
+                    $nBgPending = ($null -ne $msg.PSObject.Properties['backgroundSyncPending'] -and $msg.backgroundSyncPending -eq $true)
+                    $nCount = if ($null -ne $msg.PSObject.Properties['noteCount']) { [int]$msg.noteCount } else { 0 }
                     if ($nErr -eq 'notion_unauthorized') {
                         $state.LastErrorCode = 'notion_unauthorized'
                         $fixN = if ($null -ne $state.ResolveErrorActionFn) { & $state.ResolveErrorActionFn 'notion_unauthorized' } else { $null }
@@ -4886,6 +4892,8 @@ public static class FfStdoutWakeup {
                         $Status.Text = 'Notion: odmowa dostępu (401/403) — zablokowano indeks.'
                     } elseif ($nErr -eq 'notion_rate_limited') {
                         $Status.Text = 'Notion: limit zapytań API (429) — synchronizacja częściowa/wstrzymana.'
+                    } elseif ($nBgPending -and -not $nErr) {
+                        $Status.Text = ('Notion: gotowe ' + $nCount + ' najnowszych notatek — reszta doczytuje się w tle…')
                     } elseif ($nErr -eq 'notion_sync_incomplete' -or $nInc -or $nTp -gt 0 -or $nTb -gt 0) {
                         $Status.Text = ('Notion: synchronizacja niepełna (ucięcia: ' + $nTp + ' źr. / ' + $nTb + ' str.). Sprawdź okno Wiedza.')
                     } elseif ($nErr -and $nErr -cne 'configuration_changed') {

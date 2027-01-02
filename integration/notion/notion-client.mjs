@@ -844,11 +844,12 @@ export function createNotionClient({
                 localTruncatedBlocks++;
               }
               const remainingSlots = Math.max(0, maxPagesPerSource - seenPageIds.size + 1);
+              const nestedTracker = { complete: true };
               const nestedRefs = pageDepth === 0 && remainingSlots > 0
-                ? extractChildPageRefs(blocks, { seenIds: seenPageIds, limit: remainingSlots, tracker })
+                ? extractChildPageRefs(blocks, { seenIds: seenPageIds, limit: remainingSlots, tracker: nestedTracker })
                 : [];
               if (pageDepth === 0) localChildRefs.push([ref.id, nestedRefs]);
-              if (!tracker.complete) {
+              if (!nestedTracker.complete) {
                 localComplete = false;
                 localTruncatedPages++;
               }
