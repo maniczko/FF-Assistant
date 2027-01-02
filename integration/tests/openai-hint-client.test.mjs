@@ -842,3 +842,66 @@ test('Pakiet 1A: prewarm refreshes idle sockets >=25s, completedSeen beats idle 
   assert.doesNotThrow(() => warmTransport.prewarm());
   warmTransport.close();
 });
+
+test('FF-168 regression: aborting mid-SSE WHATWG ReadableStream never leaves unhandled reader.cancel() rejection', async () => {
+  const unhandled = [];
+  const onUnhandled = reason => unhandled.push(reason);
+  process.on('unhandledRejection', onUnhandled);
+  try {
+    const controller = new AbortController();
+    const deltas = [];
+    const fetchImpl = async (_url, init) => {
+      const sig = init?.signal;
+      let reads = 0;
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: name => (String(name).toLowerCase() === 'content-type' ? 'text/event-stream' : null) },
+        body: {
+          getReader() {
+            return {
+              read() {
+                reads++;
+                if (reads === 1) {
+                  return Promise.resolve({
+                    done: false,
+                    value: Buffer.from('data: {"type":"response.output_text.delta","delta":"Hello"}\n\n')
+                  });
+                }
+                return new Promise((_resolve, reject) => {
+                  const fail = () => reject(sig?.reason ?? Object.assign(new Error('The operation was aborted'), { name: 'AbortError' }));
+                  if (sig?.aborted) fail();
+                  else sig?.addEventListener('abort', fail, { once: true });
+                });
+              },
+              cancel() {
+                // Undici ReadableStreamDefaultReader.cancel() rejects with signal.reason when aborted.
+                return Promise.reject(sig?.reason ?? Object.assign(new Error('The operation was aborted'), { name: 'AbortError' }));
+              },
+              releaseLock() {}
+            };
+          }
+        }
+      };
+    };
+
+    const generate = createOpenAIHintGenerator({ apiKey: 'test-key-1234', fetchImpl, timeoutMs: 5000 });
+    await assert.rejects(
+      () => generate({
+        context: 'Test transcript context for SSE cancel.',
+        commandId: 'summarize',
+        signal: controller.signal,
+        onDelta: ev => {
+          deltas.push(ev.delta);
+          controller.abort();
+        }
+      }),
+      err => err?.name === 'AbortError' && err?.streamedChars === 5
+    );
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.deepEqual(deltas, ['Hello']);
+    assert.equal(unhandled.length, 0, `Unexpected unhandledRejection: ${unhandled[0]}`);
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+  }
+});

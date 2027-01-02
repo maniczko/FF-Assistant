@@ -476,7 +476,11 @@ async function* iterateBodyChunks(body, signal) {
   if (!body) return;
   if (typeof body.getReader === 'function') {
     const reader = body.getReader();
-    const onAbort = () => { try { reader.cancel(); } catch {} };
+    const onAbort = () => { try { Promise.resolve(reader.cancel()).catch(() => {}); } catch {} };
+    if (signal?.aborted) {
+      onAbort();
+      return;
+    }
     signal?.addEventListener('abort', onAbort, { once: true });
     try {
       while (true) {
