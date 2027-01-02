@@ -201,3 +201,26 @@ test('wrong explicit speaker blocks all model calls',async()=>{
     transcriptText:'Beta 00:01: Mam inne pytanie.',recordingConsent:true,cloudAiAuthorized:true});
   assert.equal(r.reason,'speaker_selection_invalid');
 });
+
+test('combineAudio confirms live gpt-6.3-astra usage when input_tokens_details omits audio_tokens but bills excess audio tokens',()=>{
+  const astraLike={
+    clip:component(0,60000),
+    audioInputConfirmed:true,
+    estimatedTextInputTokens:500,
+    usage:{input_tokens:1800,output_tokens:210,input_tokens_details:{cached_tokens:0,cache_write_tokens:0}},
+    rawReport:row(component(0,60000),4).rawReport
+  };
+  const confirmed=combineAudio([astraLike]);
+  assert.equal(confirmed.coverage.confirmed,true);
+  assert.equal(confirmed.coverage.parts[0].state,'tokens');
+  assert.equal(confirmed.coverage.parts[0].audioTokens,1300);
+
+  // If input_tokens does NOT exceed text tokens by enough audio floor, confirmation stays false
+  const tooSmall={...astraLike,usage:{input_tokens:520,output_tokens:210,input_tokens_details:{cached_tokens:0}}};
+  assert.equal(combineAudio([tooSmall]).coverage.confirmed,false);
+
+  // Explicit audio_tokens: 0 still strictly fails even with audioInputConfirmed: true
+  const explicitZero={...astraLike,usage:{input_tokens:1800,output_tokens:210,input_tokens_details:{audio_tokens:0}}};
+  assert.equal(combineAudio([explicitZero]).coverage.complete,false);
+  assert.equal(combineAudio([explicitZero]).coverage.confirmed,false);
+});

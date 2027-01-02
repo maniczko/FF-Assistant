@@ -1,4 +1,4 @@
-import { unsafeAdvice, speakable, parseRange, weakSignal } from './coach-evidence.mjs';
+import { unsafeAdvice, speakable, speakablePowerPhrase, parseRange, weakSignal } from './coach-evidence.mjs';
 /**
  * FF-245: Automated Paid-Coach Quality Rubric Auditor (6 Categories, 1-5 Scale + Go/No-Go Gate).
  * Prevents regressions below paid 1-on-1 executive & vocal coaching standards.
@@ -191,7 +191,7 @@ export function auditCoachReportQuality(report, {
   for(const x of all) {
     if(!validTime(x.timestampMs) || !x.anchorVerified || !x.turnId) failures.add('unverified_time');
     for(const k of ['improvedExecutiveVersion','directiveVersion','collaborativeVersion','powerPhrase','conciseVersion','executiveVersion','professionalVersion','correctedVersion'])
-      if(x[k] && !speakable(x.originalUtterance,x[k],k==='powerPhrase'?12:18)) failures.add('invalid_rewrite');
+      if(x[k] && !(k==='powerPhrase'?speakablePowerPhrase(x.originalUtterance,x[k],12):speakable(x.originalUtterance,x[k],18))) failures.add('invalid_rewrite');
   }
   const obs=report.voiceCoach?.subjectiveObservations;
   if(obs?.strengthToKeep && (!report.lesson?.strengthToKeep || obs.strengthToKeep.split(/\s+/).length<4)) failures.add('empty_praise');

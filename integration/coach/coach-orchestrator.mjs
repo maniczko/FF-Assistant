@@ -278,12 +278,13 @@ Return STRICT JSON matching the schema with keys:
   }
 - englishCoach: { items: [{ originalUtterance (EXACT verbatim English phrase spoken by ${userSpeaker}; empty array if no English spoken), correctedVersion, professionalVersion, executiveVersion, errorExplanation (identify PL->EN calques, tense/collocation issues, NEVER penalize Polish accent unless intelligibility breaks), grammarRule, additionalExamples (1-2 short examples), drillExercise, asrSuspect (true ONLY if awkward wording is likely an ASR transcription glitch rather than speaker error) }] }
 - polishCoach: { status: "evaluated", evidenceQuote (exact words of the evaluated speaker supporting language scores or empty if unscored), overallScore (1.0-5.0 step 0.5), dictionScore: null, clarityScore (1.0-5.0 step 0.5), corpSpeakCount, observations (array of rhetorical/stylistic/hedging findings in Polish — NEVER rate ASR transcription typos as diction errors!), rewrites: [{ turnId, timestampMs, originalUtterance (EXACT verbatim Polish quote from ${userSpeaker}), conciseVersion, professionalVersion, executiveVersion, category ("skladnia"|"korpokalka"|"powtorzenie"|"precyzja"), rationale }] }
-- meetingPerformanceCoach: { evidenceQuote (exact words of the evaluated speaker supporting this score, or empty if unscored), overallScore (1.0-5.0 step 0.5), goalAchieved (bool), ownersAssigned (bool), deadlinesSpecified (bool), openDecisions (array of 0-4 unclosed decisions in Polish), estimatedWasteMinutes (conservative possible saving from redundant turns, null without evidence, zero if none), wasteTurnIds (only verified redundant turns by the selected speaker or []), blufLatencyAvgSec (null, measured locally), timeSavingTip (one Polish suggestion without duration or price) }
+- meetingPerformanceCoach: { evidenceQuote (exact words of the evaluated speaker supporting this score, or empty if unscored), overallScore (1.0-5.0 step 0.5), goalAchieved (bool), ownersAssigned (bool), deadlinesSpecified (bool), openDecisions (array of 0-4 unclosed decisions in Polish), estimatedWasteMinutes (conservative possible saving in minutes <= total duration of wasteTurnIds, or 0 if no redundant turns exist), wasteTurnIds (only verified [tN | TARGET] turn IDs of redundant turns by the selected speaker, or [] when estimatedWasteMinutes is 0), blufLatencyAvgSec (null, measured locally), timeSavingTip (one Polish suggestion without duration or price) }
 - postMeetingSummary: { topImprovements (array of 3 in Polish), topActions (array of 3 actionable steps in Polish), nextDayDrill (1 concrete 5-min exercise in Polish), drillSpec: { title, passCriteria (measurable targets e.g. "czas <= 30 s, tempo 135-155 WPM, min. 2 pauzy >= 600 ms"), targetDurationSec (integer 20-90), referenceExcerpt (target script to speak aloud) } }
 
 Assess transcript content only. Never infer sound, heard stress or physiology.
-For each rewrite, supply supportQuotes with up to three short verbatim excerpts by the same speaker directly supporting this recommendation, or [] when absent. Explain the business consequence, preserve conditional language. Use zero-based turnId t0, t1 etc. counting all source turns. For the strongest objection identify the exact reply and only the observed next turn. No causal claims. Missing evidence means null score. No generic praise.
-Give turnId for every English and Polish correction too. English examples must illustrate the specific rule and differ from the original sentence. All rewrites: max 18 words per sentence. Preserve conditions, uncertainty, commitments, dates, currency, negation and numbers exactly. Mark a natural pause | and **one focus word**. Do not invent examples as evidence. Flag doubtful ASR. Select one mechanism as a hypothesis and one five minute drill on the quoted sentence.
+Turns in SOURCE_TEXT may be prefixed with [tN | TARGET] (selected speaker) or [tN] (other speakers). Copy every originalUtterance and evidenceQuote verbatim from ONE SINGLE [tN | TARGET] line (at least 4 words so it matches uniquely) and return that exact tN as turnId.
+For each rewrite, supply supportQuotes with up to three short verbatim excerpts by the same speaker directly supporting this recommendation, or [] when absent. Explain the business consequence, preserve conditional language. Use zero-based turnId t0, t1 etc. matching the [tN] labels. For the strongest objection identify the exact reply and only the observed next turn. No causal claims. Missing evidence means null score. No generic praise.
+Give turnId for every English and Polish correction too. English examples must illustrate the specific rule and differ from the original sentence. All rewrites: max 16 words per sentence (powerPhrase max 12 words), max 3 sentences. Preserve conditions, uncertainty (może/chyba/możemy/można/planujemy/might/could), commitments, dates, currency, negation (nie/bez/not) and numbers exactly in EVERY rewrite variant — tighten structure and BLUF without dropping modal/conditional words or turning possibilities into promises. Mark a natural pause | and **one focus word**. Do not invent examples as evidence. Flag doubtful ASR. Select one mechanism as a hypothesis and one five minute drill on the quoted sentence.
 Rules: NEVER invent quotes not present verbatim in SOURCE_TEXT; preserve all numbers/dates; NEVER output medical diagnoses; do not expose personal or client names.`;
 }
 
@@ -742,9 +743,16 @@ export class CoachOrchestrator {
       const sp=spanMappings?.find(s=>s.originalStartMs<=t.startMs && t.startMs<s.originalEndMs);
       if(spanMappings?.length && !sp) return [];
       const offset=sp ? sp.slicedStartMs-sp.originalStartMs : 0;
-      const localStartMs=t.startMs+offset, localEndMs=Math.min(t.endMs+offset,sp?.slicedEndMs??durationMs);
-      return localEndMs>localStartMs ? [{turnId:t.turnId,text:t.text,localStartMs,localEndMs,sourceStartMs:t.startMs,sourceEndMs:t.endMs}] : [];
+      const sourceEndMs=sp ? Math.min(t.endMs,sp.originalEndMs) : t.endMs;
+      const localStartMs=t.startMs+offset, localEndMs=Math.min(sourceEndMs+offset,sp?.slicedEndMs??durationMs);
+      return localEndMs>localStartMs ? [{turnId:t.turnId,text:t.text,localStartMs,localEndMs,sourceStartMs:t.startMs,sourceEndMs}] : [];
     });
+    const terraTranscriptText = allTurns.length
+      ? allTurns.map(t=>{
+          const ts=Number.isFinite(t.startMs)?` ${String(Math.floor(t.startMs/60000)).padStart(2,'0')}:${String(Math.floor(t.startMs/1000)%60).padStart(2,'0')}`:'';
+          return `[${t.turnId}${t.mine?' | TARGET':''}] ${t.speaker||'Speaker'}${ts}: ${t.text}`;
+        }).join('\n')
+      : transcriptText;
     if(audioMeta && wordTimes?.length)alignWordTimes(windows,wordTimes);
     const wordsText=allTurns.filter(t=>t.mine).map(t=>t.text).join(' ');
     const timed=windows.filter(w=>w.localEndMs>w.localStartMs && w.text.trim());
@@ -906,7 +914,7 @@ export class CoachOrchestrator {
         const continuityHint = this._loadPreviousCoachContext(profileId,{meetingId,language,mode:effectiveMode});
         sentText=true;
         const terraOut = await this.provider.analyze({
-          transcriptText,
+          transcriptText: terraTranscriptText,
           instruction: buildHybridTerraInstruction({ userSpeaker, language, continuityHint, meetingType: meetingGroup(title) }),
           responseSchema: TERRA_REPORT_JSON_SCHEMA
         });
@@ -986,7 +994,7 @@ export class CoachOrchestrator {
         const continuityHint = this._loadPreviousCoachContext(profileId,{meetingId,language,mode:effectiveMode});
         sentText=true;
         aiResult = await activeProvider.analyze({
-          transcriptText,
+          transcriptText: terraTranscriptText,
           instruction: buildHybridTerraInstruction({ userSpeaker, language, continuityHint, meetingType: meetingGroup(title) }),
           responseSchema: TERRA_REPORT_JSON_SCHEMA
         });

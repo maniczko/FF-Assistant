@@ -72,17 +72,26 @@ export function contextForClip(c,windows,transcript,language) {
     (language==='en'?'Listen for English vowel contrasts, final consonants, lexical stress and intelligibility. ':'Listen for Polish consonant clusters, sibilants, final nasal vowels, unclear vowels, lexical and logical stress. ')+
     (c.kind==='detail'?'Independent second listen. Closely inspect individual words. Give a correction, not a global score. ':'Assess delivery, articulation, loudness and phrasing. '+SCORE_ANCHOR_HINT)+
     'For timings, return complete ordered words with integer startMs and endMs relative to this clip ONLY for '+(c.targetIds.join(', ')||'no turns')+'. Use [] if uncertain. No guessed or evenly spaced times. '+
+    (c.targetIds.length?'Include 1-3 notes (formatted strictly as "MM:SS–MM:SS – observation" inside a single turn span) covering the prioritized turns: '+c.targetIds.join(', ')+'. ':'')+
     'For clearly audible pronunciation issues only, supply targetSound and heardSound as a short IPA symbol or spelling, otherwise both empty strings. Do not equate transcript mismatch with pronunciation. '+
     'For logical_stress, set word to the actually stressed word heard in the clip and expectedWord to the key word that should carry stress in the same quote. '+
-    'Use at most '+(c.kind==='detail'?3:6)+' events. Kinds: '+speechEvents.join(', ')+'. For each quote the audible word, timestamp its audible span, give a Polish observation, correction, one retry exercise and a criterion for success. Report delivery_strength too. Skip doubtful events. Distinguish normal connected speech from unclear diction. Do not infer mental states, breathing technique or anatomy. Never fabricate word boundaries.'};
+    'Use at most '+(c.kind==='detail'?3:6)+' events. Return ONLY confidence="high" events strictly inside the turn [startMs, endMs] bounds — omit low-confidence or uncertain events completely. Kinds: '+speechEvents.join(', ')+'. For each quote the audible word, timestamp its audible span, give a Polish observation, correction, one retry exercise and a criterion for success. Report delivery_strength too. Distinguish normal connected speech from unclear diction. Do not infer mental states, breathing technique or anatomy. Never fabricate word boundaries.'};
 }
 
 export function combineAudio(rows) {
   let submittedNotes=0,submittedEvents=0;
   const parts=[],valid=[],details=[],notes=[],examples=[],events=[],timings=[];
-  for(const {clip:c,rawReport,usage,modelId,responseId} of rows){
+  for(const {clip:c,rawReport,usage,modelId,responseId,audioInputConfirmed,estimatedTextInputTokens} of rows){
     const vc=rawReport?.voiceCoach,o=vc?.subjectiveObservations;
-    const tokens=usage?.input_tokens_details?.audio_tokens;
+    const duration=c.endMs-c.startMs;
+    const explicitTokens=usage?.input_tokens_details?.audio_tokens;
+    const minInferredTokens=Math.max(15,Math.floor((duration/1000)*4));
+    const excessTokens=explicitTokens===undefined && audioInputConfirmed===true && usage?.input_tokens_details && typeof usage.input_tokens_details==='object' && Number.isFinite(usage?.input_tokens)
+      ? Math.round(usage.input_tokens-(Number(estimatedTextInputTokens)||0))
+      : null;
+    const tokens=explicitTokens!==undefined
+      ? explicitTokens
+      : (Number.isFinite(excessTokens) && excessTokens>=minInferredTokens ? excessTokens : undefined);
     const usable=vc?.status==='evaluated' && !!o && tokens!==0;
     const state=tokens===0?'no_audio':!usable?'not_evaluated':Number.isFinite(tokens)&&tokens>0?'tokens':'response_only';
     parts.push({kind:c.kind,startMs:c.startMs,endMs:c.endMs,modelId:modelId||null,
@@ -91,7 +100,6 @@ export function combineAudio(rows) {
     submittedEvents+=o?.events?.length||0;
     if(!usable) continue;
     timings.push(...timingRows(c,o,tokens));
-    const duration=c.endMs-c.startMs;
     if(c.kind==='overview') valid.push({o,vc,duration,start:c.startMs});
     else details.push(o);
     for(const n of o.notes||[]){
@@ -203,6 +211,16 @@ export function enrichReview(report,coverage,rawVoice,windows,turns,spans) {
   };
   for(const w of windows)if(w.words?.length)wordTimes.push({turnId:w.turnId,count:w.words.length,source:w.timingSource||'import'});
   report.voiceReview={signals,pressure,wordTimes,keep:rank(true),practice:rank(false)};
+  if(Array.isArray(report.lesson?.moments)&&signals.length){
+    for(const m of report.lesson.moments){
+      if(!m?.turnId||!Array.isArray(m.voice))continue;
+      for(const s of signals){
+        if(s.turnId!==m.turnId||s.startMs<m.startMs||s.endMs>m.endMs)continue;
+        if(m.voice.some(v=>v.turnId===s.turnId&&Math.abs(v.startMs-s.startMs)<500&&v.text===s.note))continue;
+        m.voice.push({startMs:s.startMs,endMs:s.endMs,turnId:s.turnId,text:s.note,kind:s.kind,source:s.source});
+      }
+    }
+  }
 }
 
 export function measureTurns(windows,pcm,turns,baseline=null) {

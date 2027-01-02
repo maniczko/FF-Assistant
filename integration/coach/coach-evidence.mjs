@@ -116,8 +116,8 @@ const normalizeFactToken = tok => {
   for (const [re, canonical] of FACT_STEM_MAP) if (re.test(tok)) return canonical;
   return tok;
 };
-const facts=s=>(String(s).toLowerCase().replace(/\*\*/g,'').match(/[-+]?\d+(?:[.,:/-]\d+)*%?|\b(?:pln|usd|eur|zł|tys|mln|mld|may|june|july|march|april|august|january|february|september|october|november|december|monday|tuesday|wednesday|thursday|friday|saturday|sunday|poniedzia|wtore|wtork|środ|czwart|piąte|piątku|piątk|sobot|niedziel|stycz|lutym|luteg|marc|kwiet|maja|czerwc|lipc|sierp|wrze|paździer|listopad|grud|jutro|tomorrow|today|dziś|dzisiaj|pojutrze|wczoraj|yesterday)[\p{L}]*/gu)||[]).map(normalizeFactToken).sort();
-const flags=[/na okres test|na czas test|during (?:the )?test/i,/\b(nie|bez|no longer|not|never|cannot|can't|won't)\b/i,/\b(jeśli|jeżeli|pod warunkiem|o ile|if|unless|provided|przy ograniczeniu)\b/i,/\b(gwarantuj|zobowiązuj|guarantee|promise|commit to)/i,
+const facts=s=>(String(s).toLowerCase().replace(/\*\*/g,'').match(/[-+]?\d+(?:[.,:/-]\d+)*%|[-+]?\d+(?:[.,:/-]\d+)*|(?<!\p{L})(?:pln|usd|eur|zł|tys|mln|mld|january|february|march|april|may|june|july|august|september|october|november|december|monday|tuesday|wednesday|thursday|friday|saturday|sunday|poniedzia(?:łek|łku|łkiem|łki|łków)|wtor(?:ek|ku|kiem|ki|ków)|środ(?:a|y|ę|ą|zie|o|ach|ami|om)|czwart(?:ek|ku|kiem|ki|ków)|piąt(?:ek|ku|kiem|ki|ków)|sobot(?:a|y|ę|ą|cie|o|ach|ami|om)|niedziel(?:a|i|ę|ą|e|o|ach|ami|om)|stycz(?:eń|nia|niowi|niem|niu)|lut(?:y|ego|emu|ym)|mar(?:zec|ca|cowi|cem|cu)|kwie(?:cień|tnia|tniowi|tniem|tniu)|maj(?:a|owi|em|u)?|czerwc(?:a|owi|em|u)|czerwiec|lip(?:iec|ca|cowi|cem|cu)|sierp(?:ień|nia|niowi|niem|niu)|wrześ(?:ień|nia|niowi|niem|niu)|wrzesień|październik(?:a|owi|iem|u)?|listopad(?:a|owi|em|zie)?|grud(?:zień|nia|niowi|niem|niu)|jutro|tomorrow|today|dziś|dzisiaj|pojutrze|wczoraj|yesterday)(?!\p{L})/gu)||[]).map(normalizeFactToken).sort();
+const flags=[/na okres test|na czas test|during (?:the )?test/i,/(?<!\p{L})(?:nie|bez|no longer|not|never|cannot|can't|won't)(?!\p{L})/iu,/(?<!\p{L})(?:jeśli|jeżeli|pod warunkiem|o ile|if|unless|provided|przy ograniczeniu)(?!\p{L})/iu,/\b(gwarantuj|zobowiązuj|guarantee|promise|commit to)/i,
   /(?:^|\s)(?:może|być może|możliwe|prawdopodobnie|wstępnie|około|chyba|szacuj\p{L}*|might|maybe|probably|possibly|approximately|roughly|could)(?!\p{L})/iu,
   /(?:^|\s)(?:mo[zż]emy|mo[zż]na|m[oó]głbym|could|can|may)(?!\p{L})/iu,
   /(?:^|\s)(?:planuj\p{L}*|zamierza\p{L}*|plan to|intend to)(?!\p{L})/iu,
@@ -133,6 +133,16 @@ export function speakable(original,s,limit=18) {
   return sentences.every(t=>t.split(/\s+/).length<=limit)
     && JSON.stringify(facts(original))===JSON.stringify(facts(words))
     && flags.every(rx=>rx.test(original)===rx.test(words));
+}
+export function speakablePowerPhrase(original,s,limit=12) {
+  if(!s || unsafeAdvice(s)) return false;
+  const words=String(s).replace(/[|*]/g,' ').replace(/\s+/g,' ').trim();
+  if(!words.length) return false;
+  const sentences=words.split(/[!?]+|\.(?=\s|$)/).map(t=>t.trim()).filter(Boolean);
+  if(!sentences.length || sentences.length>2) return false;
+  if(!sentences.every(t=>t.split(/\s+/).length<=limit)) return false;
+  const origFacts=new Set(facts(original));
+  return facts(words).every(f=>origFacts.has(f));
 }
 export function markSpeech(s) {
   const raw=String(s||'').trim();
@@ -190,7 +200,7 @@ export function attachEvidence(r,{turns,durationMs,raw,windows=[]}) {
     const submitted=section===ex?raw?.executiveCoach?.rewrites:section===r.polishCoach?raw?.polishCoach?.rewrites:raw?.englishCoach?.items;
     total+=Math.max(submitted?.length||0,entries.length);
     section[key]=entries.filter(x=>{
-      const turn=findSource(x.originalUtterance,turns,x.turnId);
+      const turn=findSource(x.originalUtterance,turns,x.turnId)||(x.turnId?findSource(x.originalUtterance,turns):null);
       if(!turn || (durationMs && turn.startMs>=durationMs)) {errors.add('unverified_source');return false;}
       x.timestampMs=turn.startMs;
       x.turnId=turn.turnId;
@@ -207,8 +217,17 @@ export function attachEvidence(r,{turns,durationMs,raw,windows=[]}) {
       if(!speakable(x.originalUtterance,x[fields[0]])) {errors.add('unsafe_or_long_rewrite');return false;}
       x.delivery={};
       for(const field of fields) if(x[field]) {
-        if(!speakable(x.originalUtterance,x[field],field==='powerPhrase'?12:18)) {
-          x[field]=null; errors.add('unsafe_or_long_variant');
+        const ok=field==='powerPhrase'
+          ? speakablePowerPhrase(x.originalUtterance,x[field],12)
+          : speakable(x.originalUtterance,x[field],18);
+        if(!ok) {
+          const val=String(x[field]);
+          const wordsOnly=val.replace(/[|*]/g,' ').replace(/\s+/g,' ').trim();
+          const factViolation=field==='powerPhrase'
+            ? facts(wordsOnly).some(f=>!facts(x.originalUtterance).includes(f))
+            : JSON.stringify(facts(x.originalUtterance))!==JSON.stringify(facts(wordsOnly)) || flags.some(rx=>rx.test(x.originalUtterance)!==rx.test(wordsOnly));
+          if(unsafeAdvice(val) || factViolation) errors.add('unsafe_or_long_variant');
+          x[field]=null;
         } else x.delivery[field]=markSpeech(x[field]);
       }
       if(verified) anchored++;
@@ -260,8 +279,30 @@ export function attachEvidence(r,{turns,durationMs,raw,windows=[]}) {
     const span=parseRange(s);
     if(!span || unsafeAdvice(s) || durationMs && span.endMs>durationMs) return false;
     const hits=turns.filter(t=>t.mine && t.startMs!=null && span.startMs>=t.startMs && t.endMs>=span.endMs);
-    if(hits.length===1 && durationMs>0) notes.push({...span,turnId:hits[0].turnId,text:s});
-    return hits.length===1 || (!durationMs && turns.every(t=>t.mine));
+    if(hits.length===1){
+      if(durationMs>0) notes.push({...span,turnId:hits[0].turnId,text:s});
+      return true;
+    }
+    const foreignOverlap=turns.some(t=>!t.mine && t.startMs!=null && t.endMs!=null
+      && Math.min(span.endMs,t.endMs)-Math.max(span.startMs,t.startMs)>500);
+    if(!foreignOverlap && durationMs>0){
+      const mineOverlaps=turns
+        .filter(t=>t.mine && t.startMs!=null && t.endMs!=null && Math.min(span.endMs,t.endMs)-Math.max(span.startMs,t.startMs)>0)
+        .map(t=>({t,overlap:Math.min(span.endMs,t.endMs)-Math.max(span.startMs,t.startMs)}))
+        .sort((a,b)=>b.overlap-a.overlap);
+      const totalOverlap=mineOverlaps.reduce((n,x)=>n+x.overlap,0);
+      const spanDur=span.endMs-span.startMs;
+      if(mineOverlaps.length>=1 && totalOverlap>=Math.max(500,spanDur-1500)){
+        const primary=mineOverlaps[0].t;
+        const cStart=Math.max(span.startMs,primary.startMs);
+        const cEnd=Math.min(span.endMs,primary.endMs);
+        if(cEnd>cStart){
+          notes.push({startMs:cStart,endMs:cEnd,turnId:primary.turnId,text:s});
+          return true;
+        }
+      }
+    }
+    return !durationMs && turns.every(t=>t.mine);
   });
   const moments=(ex.rewrites||[]).filter(x=>x.anchorVerified).map(x=>{
     const t=turns.find(t=>t.turnId===x.turnId);
@@ -282,8 +323,17 @@ export function attachEvidence(r,{turns,durationMs,raw,windows=[]}) {
   moments.sort((a,b)=>weight(b)-weight(a));
   const lead=moments[0], rewrite=ex.rewrites?.find(x=>x.turnId===lead?.turnId);
   const strength=obs?.strengthToKeep, cue=obs?.strengthTimeMs;
-  const proof=notes.find(x=>Number.isFinite(cue)&&x.startMs<=cue&&cue<x.endMs);
-  if(obs && (!proof || !strength || strength.trim().split(/\s+/).length<4 || !/pauz|końc|akcent|temp|intonac|rytm|dynamik|artykul|stress|pace|pause|ending|pitch|wyraźn/i.test(strength))) {
+  const noteProof=notes.find(x=>Number.isFinite(cue)&&x.startMs<=cue&&cue<x.endMs);
+  const eventProof=!noteProof && Number.isFinite(cue) && (raw?.voiceCoach?.subjectiveObservations?.events||[]).some(e=>{
+    if(!e||e.confidence!=='high'||e.asrSuspect===true||!Number.isInteger(e.startMs)||!Number.isInteger(e.endMs))return false;
+    const w=windows.find(x=>x.turnId===e.turnId && e.startMs>=x.localStartMs-350 && e.endMs<=x.localEndMs+350);
+    if(!w)return false;
+    const sStart=w.sourceStartMs+Math.max(0,e.startMs-w.localStartMs);
+    const sEnd=Math.min(w.sourceEndMs,w.sourceStartMs+Math.max(0,e.endMs-w.localStartMs));
+    return sStart<=cue && cue<Math.max(sStart+1,sEnd);
+  });
+  const proof=Boolean(noteProof || eventProof);
+  if(obs && (!proof || !strength || strength.trim().split(/\s+/).length<4 || !/pauz|końc|akcent|temp|intonac|rytm|dynamik|artykul|dykcj|barw|kadencj|brzmien|głośn|stress|pace|pause|ending|pitch|wyraźn/i.test(strength))) {
     if(strength) errors.add('unverified_strength');
     obs.strengthToKeep=null;
   }
