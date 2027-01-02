@@ -54,7 +54,7 @@ export const ORTHOPHONY_RULES = Object.freeze([
     id: 'te_ta',
     category: 'accusative',
     label: 'tą → tę (biernik)',
-    re: W('tą\\s+(?!się(?!\\p{L})|cię(?!\\p{L})|mię(?!\\p{L}))(\\p{L}+ę)'),
+    re: W('(?<!\\bz\\s)tą\\s+(?!się(?!\\p{L})|cię(?!\\p{L})|mię(?!\\p{L})|idę(?!\\p{L})|jadę(?!\\p{L})|mogę(?!\\p{L})|muszę(?!\\p{L})|chcę(?!\\p{L})|będę(?!\\p{L})|zrobię(?!\\p{L})|wezmę(?!\\p{L}))(\\p{L}+ę)'),
     fix: m => `tę ${m[1]}`,
     rule: 'W bierniku liczby pojedynczej rodzaju żeńskiego: „tę książkę, tę ofertę” (forma „tą” to narzędnik: „z tą ofertą”).'
   },
@@ -116,11 +116,11 @@ export const BUZZWORDS = Object.freeze([
 ]);
 export const BUZZWORD_HABIT_MIN_COUNT = 2;
 
-export const AUDIO_ONLY_CATEGORIES = Object.freeze(['ending_swallowing', 'nasal_endings', 'sibilant_series_merge', 'consonant_cluster_reduction']);
+export const AUDIO_ONLY_CATEGORIES = Object.freeze(['ending_swallowing', 'nasal_endings', 'sibilant_series_merge', 'consonant_cluster_reduction', 'vowel_reduction', 'lexical_stress']);
 export const NO_ACOUSTIC_DATA_LABEL = 'brak danych akustycznych';
 
 const SERIES = Object.freeze({
-  hissing: { label: 's/z/c', re: /(?<![sc])[szc](?![zh])|dz(?![iźż])/giu },
+  hissing: { label: 's/z/c', re: /(?<![sc])[szc](?![zhi])|dz(?![iźż])/giu },
   hushing: { label: 'sz/ż/cz', re: /sz|ż|cz|rz|dż/giu },
   soft: { label: 'ś/ź/ć', re: /[śźć]|dź|(?:s|z|c)i/giu }
 });
@@ -291,6 +291,7 @@ export function deriveArticulationHabits({ findings = [], buzzwords = [], acoust
     if (a.category === 'sibilant_series_merge') habits.add('sibilant_series');
     if (a.category === 'consonant_cluster_reduction') habits.add('clusters');
     if (a.category === 'ending_swallowing' || a.category === 'nasal_endings') habits.add('endings');
+    if (a.category === 'nasal_endings') habits.add('nasal');
   }
   const seriesHits = { hissing: 0, hushing: 0, soft: 0 };
   for (const h of hotspots) {

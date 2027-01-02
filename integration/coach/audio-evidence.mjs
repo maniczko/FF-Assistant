@@ -1,7 +1,7 @@
 import { mapSlicedMsToOriginalMs } from './session-catalog.mjs';
 import { fold, parseRange, unsafeAdvice, weakSignal } from './coach-evidence.mjs';
 const obj=properties=>({type:'object',additionalProperties:false,properties,required:Object.keys(properties)});
-const arr=items=>({type:'array',items});
+const arr=(items,maxItems)=>maxItems?{type:'array',items,maxItems}:{type:'array',items};
 const str={type:'string'}, stamp={type:['integer','null']};
 const score={type:['number','null'],enum:[null,1,1.5,2,2.5,3,3.5,4,4.5,5]};
 export const AUDIO_SCHEMA=obj({voiceCoach:obj({
@@ -9,12 +9,12 @@ export const AUDIO_SCHEMA=obj({voiceCoach:obj({
   objectiveMeasurements:obj({fillerWordCount:stamp}),
   subjectiveObservations:obj({dictionScore:score,intonationScore:score,sentenceEndingsQualityScore:score,timbreScore:score,
     timbreSummary:str,strengthToKeep:str,strengthTimeMs:stamp,
-    motorFixes:arr(obj({title:str,rootCause:str,drill:str,targetCue:str})),
-    phonationOnset:obj({dominant:str,examples:arr(obj({time:str,type:str}))}),
-    notes:arr(str),
-    timings:arr(obj({turnId:str,words:arr(obj({text:str,startMs:stamp,endMs:stamp}))})),
+    motorFixes:arr(obj({title:str,rootCause:str,drill:str,targetCue:str}),2),
+    phonationOnset:obj({dominant:str,examples:arr(obj({time:str,type:str}),5)}),
+    notes:arr(str,5),
+    timings:arr(obj({turnId:str,words:arr(obj({text:str,startMs:stamp,endMs:stamp}),40)}),12),
     events:arr(obj({targetSound:str,heardSound:str,turnId:{type:['string','null']},startMs:stamp,endMs:stamp,kind:str,word:str,expectedWord:str,note:str,
-      correction:str,exercise:str,criterion:str,confidence:{type:'string',enum:['low','high']},asrSuspect:{type:'boolean'}}))
+      correction:str,exercise:str,criterion:str,confidence:{type:'string',enum:['low','high']},asrSuspect:{type:'boolean'}}),12)
   })
 })});
 const clock=ms=>String(Math.floor(ms/60000)).padStart(2,'0')+':'+String(Math.floor(ms/1000)%60).padStart(2,'0');

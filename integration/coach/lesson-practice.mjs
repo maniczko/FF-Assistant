@@ -55,16 +55,32 @@ export function measureCandidates(windows,pcm,report,baseline) {
   }
 }
 
-export function compareTakes(a,b,{sameContent=false,sameSetup=false}={}) {
-  const compatible=a?.status==='measured' && b?.status==='measured' && b.durationSec>=20 && b.durationSec<=40 &&
+export function compareTakes(a,b,{sameContent=false,sameSetup=false,mode='strict'}={}) {
+  const isMeetingVsDrill = mode === 'meeting_vs_drill';
+  const strictOk = a?.status==='measured' && b?.status==='measured' && b.durationSec>=20 && b.durationSec<=40 &&
     a.durationSec>=0.5*b.durationSec && a.durationSec<=2*b.durationSec && sameContent===true && sameSetup===true;
+  const meetingDrillOk = isMeetingVsDrill && a?.status==='measured' && b?.status==='measured' &&
+    a.durationSec>=4 && b.durationSec>=8 && b.durationSec<=45 && sameContent===true;
+  const compatible = isMeetingVsDrill ? meetingDrillOk : strictOk;
   const rows=['paceWpm','syllableRateHz','pauseCount600ms','fadePct','onset','hnrDb','blufLatencySec','hedgingPer100Words'].map(key=>({
     key,a:a?.[key]??null,b:b?.[key]??null,delta:compatible?delta(a[key],b[key]):null
   }));
-  return {status:compatible?'comparable':'not_evaluated',rows,
-    reason:!a?'Brak pomiaru wybranej wypowiedzi. Nagraj nową parę A i B.':!compatible?
-      'Porównanie wymaga zgodnej treści, podobnej długości, tego samego toru i dobrej jakości. Próba B musi trwać 20–40 s.':
-      'Zmiana B względem A. Brak danych nie oznacza poprawy.'};
+  const setupDifferenceNote = (isMeetingVsDrill && compatible && !sameSetup)
+    ? 'Porównanie orientacyjne: fragment ze spotkania (A) vs nagranie treningowe (B) — różne warunki mikrofonowe mogą wpływać na barwę i HNR.'
+    : null;
+  return {
+    status: compatible ? (isMeetingVsDrill && !sameSetup ? 'comparable_approximate' : 'comparable') : 'not_evaluated',
+    mode: isMeetingVsDrill ? 'meeting_vs_drill' : 'strict',
+    setupDifferenceNote,
+    rows,
+    reason: !a
+      ? 'Brak pomiaru wybranej wypowiedzi. Nagraj nową parę A i B.'
+      : !compatible
+        ? (isMeetingVsDrill
+            ? 'Porównanie ze spotkaniem wymaga potwierdzenia tej samej treści oraz nagrania próby B o długości 8–45 s (fragment A >= 4 s).'
+            : 'Porównanie wymaga zgodnej treści, podobnej długości, tego samego toru i dobrej jakości. Próba B musi trwać 20–40 s.')
+        : (setupDifferenceNote || 'Zmiana B względem A. Brak danych nie oznacza poprawy.')
+  };
 }
 
 const habits=[
@@ -177,6 +193,11 @@ export function lessonMemory(current,reports,baseline) {
   }).filter(x=>Number.isFinite(x.now));
   const m=current.voiceCoach?.objectiveMeasurements;
   return {history90:{...voiceHistory(current,past90,series),meetings:past90.length,history,recurringKinds},trends,open:trends.filter(t=>t.recurring).slice(0,2),
-    baseline:m && !current.voiceCoach?.audioQualityBlocked && baseline?.map?{date:baseline.createdAtUtc,paceDelta:delta(baseline.map.wpm,m.paceWpm),
-    pitchDeltaHz:delta(baseline.map.pitchMeanHz,m.pitchMeanHz)}:null};
+    baseline:m && !current.voiceCoach?.audioQualityBlocked && baseline?.map?{
+      date:baseline.createdAtUtc,
+      paceDelta:delta(baseline.map.wpm,m.paceWpm),
+      pitchDeltaHz:delta(baseline.map.pitchMeanHz,m.pitchMeanHz),
+      endingFadeDeltaPct:delta(baseline.map.endingCadenceDropPct,m.endingCadenceDropPct),
+      pauseDeltaMs:delta(baseline.map.avgPauseMs,m.avgPauseMs)
+    }:null};
 }

@@ -53,6 +53,94 @@ function zcr(pcm, start, end) {
   return end - start > 1 ? z / (end - start) : 0;
 }
 
+function fftInPlace(re, im) {
+  const n = re.length;
+  for (let i = 1, j = 0; i < n; i += 1) {
+    let bit = n >> 1;
+    for (; j & bit; bit >>= 1) j ^= bit;
+    j ^= bit;
+    if (i < j) {
+      const tr = re[i]; re[i] = re[j]; re[j] = tr;
+      const ti = im[i]; im[i] = im[j]; im[j] = ti;
+    }
+  }
+  for (let len = 2; len <= n; len <<= 1) {
+    const ang = (-2 * Math.PI) / len;
+    const wLenRe = Math.cos(ang);
+    const wLenIm = Math.sin(ang);
+    for (let i = 0; i < n; i += len) {
+      let wRe = 1;
+      let wIm = 0;
+      const half = len >> 1;
+      for (let j = 0; j < half; j += 1) {
+        const uRe = re[i + j];
+        const uIm = im[i + j];
+        const vRe = re[i + j + half] * wRe - im[i + j + half] * wIm;
+        const vIm = re[i + j + half] * wIm + im[i + j + half] * wRe;
+        re[i + j] = uRe + vRe;
+        im[i + j] = uIm + vIm;
+        re[i + j + half] = uRe - vRe;
+        im[i + j + half] = uIm - vIm;
+        const nRe = wRe * wLenRe - wIm * wLenIm;
+        wIm = wRe * wLenIm + wIm * wLenRe;
+        wRe = nRe;
+      }
+    }
+  }
+}
+
+/** Cepstral Peak Prominence (CPP) and H1-H2 harmonic tilt estimate on a voiced 40 ms window ($0.00). */
+function computeCppAndH1H2(pcm, sr, start, len, f0) {
+  let n = 512;
+  while (n < len && n < 2048) n *= 2;
+  if (start < 0 || start + len > pcm.length) return { cppDb: null, h1MinusH2Db: null };
+  const re = new Float64Array(n);
+  const im = new Float64Array(n);
+  for (let i = 0; i < len; i += 1) {
+    const w = 0.5 * (1 - Math.cos((2 * Math.PI * i) / Math.max(1, len - 1)));
+    re[i] = (pcm[start + i] / 32768) * w;
+  }
+  fftInPlace(re, im);
+  const logSpec = new Float64Array(n);
+  const binHz = sr / n;
+  for (let k = 0; k < n; k += 1) {
+    const magSq = re[k] * re[k] + im[k] * im[k];
+    logSpec[k] = 10 * Math.log10(Math.max(1e-12, magSq));
+  }
+  // H1 - H2 around f0 and 2*f0
+  let h1MinusH2Db = null;
+  if (f0 && f0 >= 75 && f0 * 2 < sr * 0.45) {
+    const peakDbNear = (hz) => {
+      const c = Math.round(hz / binHz);
+      let best = -120;
+      for (let b = Math.max(1, c - 1); b <= Math.min((n >> 1) - 1, c + 1); b += 1) {
+        if (logSpec[b] > best) best = logSpec[b];
+      }
+      return best;
+    };
+    h1MinusH2Db = peakDbNear(f0) - peakDbNear(2 * f0);
+  }
+  // Real cepstrum via FFT of log-power spectrum
+  const cRe = new Float64Array(logSpec);
+  const cIm = new Float64Array(n);
+  fftInPlace(cRe, cIm);
+  const qMin = Math.max(2, Math.floor(sr / 350));
+  const qMax = Math.min((n >> 1) - 2, Math.ceil(sr / 75));
+  if (qMax <= qMin + 2) return { cppDb: null, h1MinusH2Db };
+  let peakVal = -Infinity;
+  let sumQ = 0;
+  let cntQ = 0;
+  for (let q = qMin; q <= qMax; q += 1) {
+    const v = Math.abs(cRe[q]) / n;
+    if (v > peakVal) peakVal = v;
+    sumQ += v;
+    cntQ += 1;
+  }
+  const meanQ = cntQ > 0 ? sumQ / cntQ : 0;
+  const cppDb = peakVal > 0 && meanQ > 0 ? Number(((peakVal - meanQ) * 10).toFixed(2)) : null;
+  return { cppDb, h1MinusH2Db };
+}
+
 const median = (arr) => {
   if (!arr.length) return null;
   const s = [...arr].sort((a, b) => a - b);
@@ -108,7 +196,7 @@ export function measurePhraseOnset(pcm, sr, startMs) {
  * Phonation summary for a recording. `segments` are the VAD speech segments; only phrases that start
  * after a pause and last ≥ 400 ms are evaluated.
  */
-export function analyzePhonation({ pcm16Samples, sampleRateHz = 16000, segments = [], maxHnrWindows = 400 } = {}) {
+export function analyzePhonation({ pcm16Samples, sampleRateHz = 16000, segments = [], maxHnrWindows = 400, snrDb = null, noiseFloorDb = null } = {}) {
   const pcm = pcm16Samples;
   if (!pcm || !pcm.length || !segments.length) return null;
   const sr = sampleRateHz;
@@ -141,6 +229,8 @@ export function analyzePhonation({ pcm16Samples, sampleRateHz = 16000, segments 
   const stride = Math.max(1, Math.ceil(windows.length / Math.max(1, maxHnrWindows)));
   const hnrs = [];
   const f0Steps = [];
+  const cpps = [];
+  const h1h2s = [];
   let prev = null;
   for (let i = 0; i < windows.length; i += stride) {
     const { s, seg } = windows[i];
@@ -150,6 +240,20 @@ export function analyzePhonation({ pcm16Samples, sampleRateHz = 16000, segments 
       hnrs.push(10 * Math.log10(r / (1 - r)));
       if (stride === 1 && prev && prev.seg === seg && prev.s + winLen === s && prev.f0) {
         f0Steps.push((Math.abs(p.f0 - prev.f0) / ((p.f0 + prev.f0) / 2)) * 100);
+      } else if (stride > 1) {
+        // Measure adjacent window (s + winLen) even when strided so long recordings still report F0 stability.
+        const segEndSample = Math.round(((seg.endMs - 150) * sr) / 1000);
+        if (s + 2 * winLen <= segEndSample) {
+          const pNext = periodicity(pcm, sr, s + winLen, winLen);
+          if (pNext.r >= 0.4 && pNext.f0) {
+            f0Steps.push((Math.abs(pNext.f0 - p.f0) / ((pNext.f0 + p.f0) / 2)) * 100);
+          }
+        }
+      }
+      if (cpps.length < 80) {
+        const spec = computeCppAndH1H2(pcm, sr, s, winLen, p.f0);
+        if (spec.cppDb !== null) cpps.push(spec.cppDb);
+        if (spec.h1MinusH2Db !== null) h1h2s.push(spec.h1MinusH2Db);
       }
       prev = { s, seg, f0: p.f0 };
     } else {
@@ -157,6 +261,9 @@ export function analyzePhonation({ pcm16Samples, sampleRateHz = 16000, segments 
     }
   }
   const hnrDbMedian = hnrs.length ? Number(median(hnrs).toFixed(1)) : null;
+  const cppDbMedian = cpps.length ? Number(median(cpps).toFixed(2)) : null;
+  const h1MinusH2DbMedian = h1h2s.length ? Number(median(h1h2s).toFixed(1)) : null;
+  const lowRoomSnr = Number.isFinite(Number(snrDb)) && Number(snrDb) < 16;
   return {
     confidence: 'estimate',
     evaluatedOnsets: evaluated.length,
@@ -168,8 +275,12 @@ export function analyzePhonation({ pcm16Samples, sampleRateHz = 16000, segments 
     onsetRiseMsMedian: evaluated.length ? median(evaluated.map(o => o.riseMs)) : null,
     onsetSharpness: evaluated.length ? Number(median(evaluated.map(o => o.sharpnessDbPer10ms)).toFixed(1)) : null,
     hnrDbMedian,
+    cppDbMedian,
+    h1MinusH2DbMedian,
     f0InstabilityPct: f0Steps.length ? Number(median(f0Steps).toFixed(1)) : null,
-    roughnessFlag: hnrDbMedian !== null && hnrDbMedian < 7
+    roughnessFlag: hnrDbMedian !== null && hnrDbMedian < 7 && !lowRoomSnr,
+    roughnessUnreliableReason: lowRoomSnr ? 'low_room_snr' : null,
+    noiseFloorDbUsed: Number.isFinite(Number(noiseFloorDb)) ? Number(noiseFloorDb) : null
   };
 }
 

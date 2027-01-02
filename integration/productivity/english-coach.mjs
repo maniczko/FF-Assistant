@@ -107,6 +107,18 @@ function extractNumericTokens(text) {
   return (String(text).match(/\b\d+(?:[:./-]\d+)*\b/g) || []).join(',');
 }
 
+const EN_SIGNAL_RE = /\b(?:the|and|with|this|that|have|will|would|could|should|from|about|please|need|want|make|take|going|there|their|they|what|when|where|which|because|budget|timeline|meeting|proposal|project|client|decision|update|issue|agree|responsible)\b/i;
+const PL_DIACRITIC_RE = /[ąćęłńóśźż]/i;
+
+function isLikelyEnglishTurn(text) {
+  const s = String(text || '').trim();
+  if (!s) return false;
+  const hits = s.match(new RegExp(EN_SIGNAL_RE.source, 'gi')) || [];
+  if (hits.length >= 2) return true;
+  if (hits.length === 1 && !PL_DIACRITIC_RE.test(s) && s.split(/\s+/).length >= 3) return true;
+  return false;
+}
+
 export function analyzeEnglishCommunication({
   transcriptText = '',
   userSpeaker = '',
@@ -136,8 +148,8 @@ export function analyzeEnglishCommunication({
       continue;
     }
     if (t.speaker.toLowerCase() === cleanUser.toLowerCase()) {
-      // Only include utterances containing mostly English prose tokens.
-      if (/[a-zA-Z]{2,}/.test(t.text)) userTurns.push(t);
+      // Only include utterances with genuine English phrasing (avoid matching Polish ASCII words).
+      if (isLikelyEnglishTurn(t.text)) userTurns.push(t);
     }
   }
 

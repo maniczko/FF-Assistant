@@ -21,7 +21,7 @@ import { resolveDefaultDriveClientId } from './google-drive-oauth.mjs';
 import { findMatchingAudioByTimestamp, listLocalRecordingsInDirs } from './session-catalog.mjs';
 import { ingestManualMediaFile, extractAudioTrackWithWmf } from './manual-audio-source.mjs';
 import { computeVadAndAcoustics, readWavPcm16FromFile, compareVoiceAcoustics } from './vad-segmenter.mjs';
-import { runCoachBenchmark } from './benchmark-runner.mjs';
+import { runCoachBenchmark, runVoiceRegressionBenchmark } from './benchmark-runner.mjs';
 import {
   VOICE_BASELINE_KIND,
   VOICE_DIAGNOSIS_TRIALS,
@@ -57,6 +57,7 @@ import {
   computeProgramPosition,
   adjustProgram,
   buildDailySession,
+  getExerciseCriteria,
   recordProgramSession,
   recordStationChecklist,
   buildProgramCheckpoints
@@ -436,6 +437,11 @@ export function createCoachApiHandler({
     const state = readProgramState(profileId);
     const baselines = listBaselinesWithIds(profileId);
     const latest = baselines[baselines.length - 1] || null;
+    const latestRep = orchestrator?._getLatestVaultReport?.(profileId) || null;
+    const reportPriorities = [
+      ...(latestRep?.prosody?.priorities || []).map(p => p.id),
+      ...(latestRep?.lesson?.priorities || []).map(p => p.area)
+    ].filter(Boolean);
     return {
       stages: PROGRAM_STAGES.map(s => ({ stage: s.stage, title: s.title, weeks: s.weeks, focus: s.focus })),
       lesson: EIGHT_STEP_LESSON,
@@ -444,7 +450,7 @@ export function createCoachApiHandler({
       started: Boolean(state?.startedAtUtc),
       startedAtUtc: state?.startedAtUtc || null,
       position: state ? computeProgramPosition(state) : null,
-      today: state?.startedAtUtc ? buildDailySession({ state, baseline: latest, habit:orchestrator?._getLatestVaultReport?.(profileId)?.memory?.open?.[0] }) : null,
+      today: state?.startedAtUtc ? buildDailySession({ state, baseline: latest, habit: latestRep?.memory?.open?.[0] || null, reportPriorities }) : null,
       sessionsDone: state?.sessions?.length || 0,
       lastSessionAtUtc: state?.sessions?.length ? state.sessions[state.sessions.length - 1].atUtc : null,
       checkpoints: state?.startedAtUtc ? buildProgramCheckpoints({ state, baselines }) : null,
@@ -1094,10 +1100,15 @@ export function createCoachApiHandler({
       const state = readProgramState(profileId);
       if (!state?.startedAtUtc) return { ok: false, reason: 'voice_program_not_started' };
       try {
+        const exId = String(args.exerciseId || '');
+        const hasMeasurements = args.measurements && typeof args.measurements === 'object';
+        const effectiveCriteria = Array.isArray(args.criteria) && args.criteria.length
+          ? args.criteria
+          : (hasMeasurements ? getExerciseCriteria(exId) : null);
         writeProgramState(profileId, recordProgramSession(state, {
-          exerciseId: String(args.exerciseId || ''),
-          criteria: Array.isArray(args.criteria) ? args.criteria : null,
-          measurements: args.measurements && typeof args.measurements === 'object' ? args.measurements : null
+          exerciseId: exId,
+          criteria: effectiveCriteria,
+          measurements: hasMeasurements ? args.measurements : null
         }));
       } catch (e) {
         return { ok: false, reason: e.message };
@@ -1212,6 +1223,49 @@ export function createCoachApiHandler({
       vault.saveEncryptedRecord({profileId,kind:'blind_key',recordId,payload:{key,ai:args.samples.map(x=>x.scores??{})}});
       return {ok:true,recordId,cards,index:{recordId,order:Object.fromEntries(Object.entries(key).map(([code,x])=>[code,{sample:x.index+1,deck:x.rater==='a'?1:2}]))}};
     }
+    if (action === 'export_vault_blind_pack') {
+      // FF-267: Export anonymized blind assessment decks directly from Vault reports (zero PII, zero raw transcripts).
+      const permission = args.permission === 'approved' ? 'approved' : 'synthetic';
+      const ids = vault.listProfileRecordIds({ profileId, kind: 'reports' }).filter(id => !String(id).startsWith('__'));
+      const samples = [];
+      for (const id of ids) {
+        try {
+          const rec = vault.readEncryptedRecord({ profileId, kind: 'reports', recordId: id });
+          const r = rec?.report;
+          if (!r || r.isSimulation) continue;
+          const lang = r.language === 'en' ? 'en' : 'pl';
+          const scenarioMap = { negotiation: 'objection', escalation: 'escalation', steering: 'decision', status: 'update' };
+          const scenario = scenarioMap[r.meetingGroup] || 'update';
+          const vc = r.voiceCoach?.subjectiveObservations || {};
+          samples.push({
+            permission,
+            language: lang,
+            scenario,
+            scores: {
+              voice: vc.dictionScore ?? vc.intonationScore ?? null,
+              prosody: vc.intonationScore ?? null,
+              rhetoric: r.executiveCoach?.overallScore ?? null,
+              meeting: r.meetingPerformanceCoach?.overallScore ?? null,
+              language: r.polishCoach?.overallScore ?? null,
+              correlation: r.crossCorrelation?.status === 'evaluated' ? 4 : null,
+              practice: r.postMeetingSummary?.drillSpec?.passCriteria ? 4 : null,
+              reliability: r.quality?.overallScore ? Math.round(r.quality.overallScore * 2) / 2 : null
+            }
+          });
+        } catch {}
+      }
+      if (!samples.length) return { ok: false, reason: 'no_vault_reports_for_blind_pack' };
+      const { key, cards } = blindCards(samples);
+      const recordId = randomUUID();
+      vault.saveEncryptedRecord({ profileId, kind: 'blind_key', recordId, payload: { key, ai: samples.map(x => x.scores ?? {}) } });
+      return {
+        ok: true,
+        recordId,
+        sampleCount: samples.length,
+        cards,
+        index: { recordId, order: Object.fromEntries(Object.entries(key).map(([code, x]) => [code, { sample: x.index + 1, deck: x.rater === 'a' ? 1 : 2 }])) }
+      };
+    }
     if(action==='evaluate_blind_cards'){
       const entry=vault.readEncryptedRecord({profileId,kind:'blind_key',recordId:args.recordId});
       if(!entry) throw Error('blind_key_missing');
@@ -1275,7 +1329,8 @@ export function createCoachApiHandler({
         practicePairs.set(pairKey,{take:practice,path:targetPath,capture});
       const saved=args.usePracticeA===true || args.newPair===true ? practicePairs.get(pairKey) : null;
       const baselineMetrics=saved?.take ?? (args.usePracticeA||args.newPair?null:selected?.metrics) ?? null;
-      const matched=compareTakes(baselineMetrics,practice,{sameContent:args.sameContent===true && saved?.path!==targetPath,sameSetup:args.sameSetup});
+      const compareMode = args.mode === 'meeting_vs_drill' ? 'meeting_vs_drill' : 'strict';
+      const matched=compareTakes(baselineMetrics,practice,{sameContent:args.sameContent===true && saved?.path!==targetPath,sameSetup:args.sameSetup,mode:compareMode});
       let pairId=null;
       for(const [id,p] of reviewPairs)if(p.expires<Date.now()||p.profileId===profileId)reviewPairs.delete(id);
       if(matched.status==='comparable'&&saved?.capture&&capture&&capture.hash!==saved.capture.hash){
@@ -1283,7 +1338,7 @@ export function createCoachApiHandler({
         reviewPairs.set(pairId,{a:saved.capture,b:capture,profileId,expires:Date.now()+15*60000});
       }
       const comparison={deltas:{},improvements:[],watchouts:[]};
-      if(matched.status==='comparable') comparison.deltas=Object.fromEntries(matched.rows.map(x=>[x.key+'Delta',x.delta]));
+      if(matched.status==='comparable' || matched.status==='comparable_approximate') comparison.deltas=Object.fromEntries(matched.rows.map(x=>[x.key+'Delta',x.delta]));
 
       return {
         ok: true,
@@ -1950,6 +2005,14 @@ export function createCoachApiHandler({
     }
 
     if (action === 'run_benchmark') {
+      if (Array.isArray(args.voiceCorpus) && args.voiceCorpus.length > 0 && typeof args.voiceEvaluator === 'function') {
+        const voiceBench = await runVoiceRegressionBenchmark({
+          corpus: args.voiceCorpus,
+          evaluator: args.voiceEvaluator,
+          independentReference: args.independentReference || null
+        });
+        return { ok: true, voiceBenchmark: voiceBench };
+      }
       const dataset = buildDefault20BenchmarkDataset();
       const useCloud = Boolean(args.useCloudAi);
       if (useCloud && !args.cloudAiAuthorized) {

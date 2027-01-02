@@ -12,7 +12,8 @@
 import { weakSignal } from './coach-evidence.mjs';
 
 const HEDGING_RE = /\b(?:wydaje mi si[eę]|tak jakby|przepraszam,? [żz]e|chyba|mo[zż]e|w sumie|troszk[eę]|jakby|ewentualnie|tak naprawd[eę]|szczerze m[oó]wi[aą]c|maybe|actually|sort of|kind of|just|i think|basically|probably)\b/i;
-const OBJECTION_RE = /\b(?:nie zgadz|za drog|za wysok|zbyt wysok|problem|ryzyk|obaw|w[aą]tpliw|ale\b|jednak\b|nie jestem pew|too expensive\b|concern|risk\b|pushback\b|however\b|not sure\b|delay|op[oó][zź]n)|\?/i;
+const STRONG_OBJECTION_RE = /\b(?:nie zgadz|za drog|za wysok|zbyt wysok|za d[łl]ug|problem|ryzyk|obaw|w[aą]tpliw|nie jestem pew|nie mo[zż]emy|rabat|zni[zż]k|bud[zż]et|too expensive\b|concern|risk\b|pushback\b|not sure\b|delay|op[oó][zź]n|zagwarantowa[ćc]|over budget|cannot approve)/i;
+const OBJECTION_RE = /\b(?:nie zgadz|za drog|za wysok|zbyt wysok|za d[łl]ug|problem|ryzyk|obaw|w[aą]tpliw|ale\b|jednak\b|nie jestem pew|too expensive\b|concern|risk\b|pushback\b|however\b|not sure\b|delay|op[oó][zź]n|zagwarantowa[ćc])|\?/i;
 const ALIGNMENT_RE = /\b(?:zgoda\b|ok\b|dobrze\b|akceptuj|potwierdz|ustalon|zr[oó]bmy\b|wchodzimy\b|brzmi dobrze|agreed\b|sounds good|approved\b|confirmed\b|let's do|deal\b)/i;
 
 const SIGNAL_LABELS = Object.freeze({
@@ -154,10 +155,12 @@ export function buildCoachCrossCorrelation({
     reviewSignalsByTurn.set(sig.turnId, arr);
   }
 
-  const hasAnticadence = report.prosody?.cadence?.status === 'measured' && Number(report.prosody?.cadence?.anticadencePct || 0) >= 35;
-  const globalFastPace = Number(obj.paceWpm || 0) > 170;
-  const globalEndingFade = Number(obj.endingCadenceDropPct || 0) >= 40;
   const pressureExamples = new Set((report.voiceReview?.pressure?.examples || []).map(x => x.turnId).filter(Boolean));
+  const verifiedAnticadenceEnds = new Set(
+    (report.prosody?.cadence?.status === 'measured' && Array.isArray(report.prosody?.cadence?.verifiedSegments))
+      ? report.prosody.cadence.verifiedSegments.filter(s => s.contour === 'rise').map(s => s.turnId).filter(Boolean)
+      : []
+  );
 
   // Collect CO (content) candidates anchored to user turns
   const candidates = [];
@@ -241,7 +244,7 @@ export function buildCoachCrossCorrelation({
     const prevTurn = idx !== undefined && idx > 0 ? turnList[idx - 1] : null;
     const nextTurn = idx !== undefined && idx + 1 < turnList.length ? turnList[idx + 1] : null;
     const afterObjection = pressureExamples.has(cand.turnId) || Boolean(
-      prevTurn && !prevTurn.mine && prevTurn.speaker && !prevTurn.ambiguous && OBJECTION_RE.test(prevTurn.text || '')
+      prevTurn && !prevTurn.mine && prevTurn.speaker && !prevTurn.ambiguous && STRONG_OBJECTION_RE.test(prevTurn.text || '')
     );
 
     const signals = [];
@@ -267,12 +270,10 @@ export function buildCoachCrossCorrelation({
         signals.push('brak pauzy ≥ 600 ms przed tezą');
       }
     }
-    if (!signals.length && !metricsSummary) {
-      // Fall back to report-level measured acoustic flags ONLY if audio DSP actually measured them
-      if (hasAnticadence && cand.co.area.startsWith('Executive')) signals.push(`antykadencja na końcach zdań (${report.prosody.cadence.anticadencePct}%)`);
-      else if (globalEndingFade && cand.co.hasHedging) signals.push(`spadki energii końcówek w nagraniu (${obj.endingCadenceDropPct}%)`);
-      else if (globalFastPace && afterObjection) signals.push(`podwyższone tempo w nagraniu (${obj.paceWpm} WPM)`);
+    if (verifiedAnticadenceEnds.has(cand.turnId)) {
+      signals.push('antykadencja (↑) na końcu zdania w tym fragmencie');
     }
+    // Strictly turn-anchored: never stamp global meeting averages onto an unmeasured turn.
     if (!signals.length && !metricsSummary) continue;
 
     let reakcja = null;
@@ -292,9 +293,10 @@ export function buildCoachCrossCorrelation({
       };
     }
 
-    // Determine dominant pattern
-    const hasFade = (metricsSummary?.fadePct ?? 0) >= 40 || turnSigs.some(s => s.kind === 'ending_fade') || (globalEndingFade && cand.co.hasHedging);
-    const hasRush = (metricsSummary?.wpm ?? 0) > 170 || turnSigs.some(s => s.kind === 'pace_rush') || (globalFastPace && afterObjection);
+    // Determine dominant pattern strictly from turn-local signals and measurements
+    const hasFade = (metricsSummary?.fadePct ?? 0) >= 40 || turnSigs.some(s => s.kind === 'ending_fade');
+    const hasRush = (metricsSummary?.wpm ?? 0) > 170 || turnSigs.some(s => s.kind === 'pace_rush');
+    const hasAnticadenceOnTurn = verifiedAnticadenceEnds.has(cand.turnId);
     const hasDelayedBluf = (metricsSummary?.blufLatencySec ?? 0) >= 6 && (metricsSummary?.pauseCount600ms ?? 0) === 0;
     const isStrengthOnly = turnSigs.length > 0 && turnSigs.every(s => s.kind === 'delivery_strength') && !cand.co.hasHedging;
 
@@ -303,7 +305,7 @@ export function buildCoachCrossCorrelation({
     else if (cand.co.hasHedging && hasFade) patternId = 'hedging_plus_ending_fade';
     else if (afterObjection && hasRush) patternId = 'rush_after_objection';
     else if (hasDelayedBluf) patternId = 'delayed_bluf_without_pause';
-    else if (hasAnticadence && cand.co.area.startsWith('Executive')) patternId = 'anticadence_on_declarative';
+    else if (hasAnticadenceOnTurn && cand.co.area.startsWith('Executive')) patternId = 'anticadence_on_declarative';
 
     patternSet.add(patternId);
     const jak = {
@@ -347,11 +349,16 @@ export function buildCoachCrossCorrelation({
   }
 
   const reactionCount = topItems.filter(i => Boolean(i.reakcja)).length;
-  const summary = `Powiązano ${topItems.length} ${topItems.length === 1 ? 'moment' : (topItems.length < 5 ? 'momenty' : 'momentów')} treści z parametrami głosu (${reactionCount} z zaobserwowaną reakcją rozmówcy). Pierwszy priorytet: ${topItems[0].coachingLink}`;
+  const lead = topItems[0];
+  const primaryMechanism = lead.patternId !== 'content_and_delivery_aligned'
+    ? lead.coachingLink
+    : null;
+  const summary = `Powiązano ${topItems.length} ${topItems.length === 1 ? 'moment' : (topItems.length < 5 ? 'momenty' : 'momentów')} treści z parametrami głosu (${reactionCount} z zaobserwowaną reakcją rozmówcy). Pierwszy priorytet: ${lead.coachingLink}`;
 
   return {
     status: 'evaluated',
     audioAvailable: true,
+    primaryMechanism,
     summary,
     patterns,
     items: topItems

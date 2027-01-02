@@ -27,8 +27,11 @@ export function analyzeMeetingPerformance({
   meetingTitle = '',
   client = '',
   dateIso = '',
-  plannedDurationMinutes = null
+  userSpeaker = '',
+  plannedDurationMinutes = null,
+  durationMinutes = null
 } = {}) {
+  const effectivePlannedMinutes = plannedDurationMinutes ?? durationMinutes ?? null;
   const parsed = parseTranscriptTurns(transcriptText);
   const { turns, hasReliableTimestamps, durationSeconds, speakerAttributionCoverage } = parsed;
 
@@ -97,7 +100,7 @@ export function analyzeMeetingPerformance({
     },
     timeDiscipline: hasReliableTimestamps
       ? {
-          score: Number.isFinite(plannedDurationMinutes) && plannedDurationMinutes > 0 && durationSeconds > plannedDurationMinutes * 60 + 180 ? 2 : 5,
+          score: Number.isFinite(effectivePlannedMinutes) && effectivePlannedMinutes > 0 && durationSeconds > effectivePlannedMinutes * 60 + 180 ? 2 : 5,
           timestampStatus: 'reliable',
           observedMinutes: Number((durationSeconds / 60).toFixed(1)),
           example: `${turns[0]?.timestamp || ''} -> ${turns[turns.length - 1]?.timestamp || ''}`,

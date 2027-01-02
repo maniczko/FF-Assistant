@@ -82,11 +82,16 @@ export function auditCoachReportQuality(report, {
     violations.push('insufficient_executive_dimensions');
     execScore -= 1.5;
   } else {
-    const allThree = dimValues.every(v => v === 3);
+    const allIdenticalHighOrMid = new Set(dimValues).size === 1 && dimValues[0] >= 3;
     const hasQuotes = Object.values(dims).some(d => typeof d === 'object' && Boolean(d?.evidenceQuote));
-    if (allThree && !hasQuotes) {
+    if (allIdenticalHighOrMid && !hasQuotes) {
       violations.push('flat_3_of_5_scores_without_evidence');
       execScore -= 2.5;
+    }
+    const hedgingRate = Number(report.executiveCoach?.rhetoricMetrics?.hedgingPer100Words ?? 0);
+    if (dimValues.length >= 4 && new Set(dimValues).size === 1 && dimValues[0] >= 4.0 && hedgingRate >= 4.0) {
+      violations.push('polite_ai_overrated_flat_scores');
+      execScore -= 1.5;
     }
   }
   const rm = report.executiveCoach?.rhetoricMetrics || {};
@@ -99,13 +104,15 @@ export function auditCoachReportQuality(report, {
   // 3. Meeting Performance Category (1-5)
   let perfScore = 5.0;
   const mp = report.meetingPerformanceCoach || {};
-  if (mp.estimatedWasteMinutes === undefined || mp.estimatedWasteMinutes === null) {
-    violations.push('missing_estimated_waste_minutes');
-    perfScore -= 1.5;
-  }
-  if (mp.estimatedWasteCostPln === undefined || mp.estimatedWasteCostPln === null) {
-    violations.push('missing_estimated_waste_cost_pln');
-    perfScore -= 1.0;
+  if (!isTextOnly) {
+    if (mp.estimatedWasteMinutes === undefined || mp.estimatedWasteMinutes === null) {
+      violations.push('missing_estimated_waste_minutes');
+      perfScore -= 1.5;
+    }
+    if (mp.estimatedWasteCostPln === undefined || mp.estimatedWasteCostPln === null) {
+      violations.push('missing_estimated_waste_cost_pln');
+      perfScore -= 1.0;
+    }
   }
   if (!Array.isArray(mp.openDecisions)) {
     violations.push('missing_open_decisions_array');

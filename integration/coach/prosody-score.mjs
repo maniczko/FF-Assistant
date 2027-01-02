@@ -367,7 +367,7 @@ export function proposeScore(text, { intent = null } = {}) {
 
 const contourWord = c => (c === 'rise' ? '↑ kontur wznoszący' : c === 'fall' ? '↓ kontur opadający' : c === 'level' ? 'płasko' : 'brak pomiaru');
 
-export function evaluateScoreReading({ markup, analysis }) {
+export function evaluateScoreReading({ markup, analysis, allowApproximate = false }) {
   const parsed = parseScore(markup);
   const segs = Array.isArray(analysis?.segments) ? analysis.segments : [];
   const durationMs = Number(analysis?.durationMs || 0);
@@ -380,9 +380,16 @@ export function evaluateScoreReading({ markup, analysis }) {
   }));
   const phraseUnits = phrases.map(p => ({ words: p.words, contour: p.contour, endPause: p.endPause }));
   let units = null;
+  let alignedSegs = segs;
   let alignment = 'none';
   if (phraseUnits.length && segs.length === phraseUnits.length) { units = phraseUnits; alignment = 'phrase'; }
   else if (sentenceUnits.length && segs.length === sentenceUnits.length) { units = sentenceUnits; alignment = 'sentence'; }
+  else if (allowApproximate && phraseUnits.length >= 2 && segs.length >= 2 && Math.abs(segs.length - phraseUnits.length) <= Math.max(2, Math.floor(phraseUnits.length * 0.35))) {
+    // Proportional alignment when speaker merged/split 1-2 pauses vs score markup.
+    units = phraseUnits;
+    alignedSegs = phraseUnits.map((_, i) => segs[Math.min(segs.length - 1, Math.round((i * (segs.length - 1)) / Math.max(1, phraseUnits.length - 1)))]);
+    alignment = 'approximate';
+  }
 
   const overallWpm = speechMs > 0 ? Math.round(parsed.stats.wordCount / (speechMs / 60000)) : null;
   const result = {
@@ -406,8 +413,8 @@ export function evaluateScoreReading({ markup, analysis }) {
   }
   let numW = 0; let numMs = 0; let othW = 0; let othMs = 0; let cmpN = 0; let cmpOk = 0; let lpN = 0; let lpOk = 0;
   units.forEach((u, i) => {
-    const seg = segs[i];
-    const next = segs[i + 1];
+    const seg = alignedSegs[i];
+    const next = alignedSegs[i + 1];
     const words = u.words.length;
     const hasNumber = u.words.some(w => isNumberish(w.text));
     const wpm = seg.durationMs > 0 ? Math.round(words / (seg.durationMs / 60000)) : null;
@@ -615,7 +622,8 @@ export function analyzeJournalistProsody({
   genre = 'meeting',
   segments = null,
   sentenceEndsMs = null,
-  windows = null
+  windows = null,
+  baseline = null
 } = {}) {
   const audio = Boolean(hasAudio && acousticMetrics && mode !== 'text_only' && mode !== 'pdf_only');
   const transcriptLower = String(transcriptText || '').toLowerCase();
@@ -684,10 +692,18 @@ export function analyzeJournalistProsody({
       avgPauseMs: m.avgPauseMs ?? null,
       rhetoricalPauseRatioPct: m.rhetoricalPauseRatioPct ?? null
     };
+    const baselineWpm = Number.isFinite(Number(baseline?.map?.wpm)) ? Number(baseline.map.wpm) : null;
+    const baselineDeltaWpm = (baselineWpm !== null && Number.isFinite(Number(m.paceWpm)))
+      ? Math.round(Number(m.paceWpm) - baselineWpm)
+      : null;
     out.tempo = {
       status: m.paceWpm || m.syllableRateHz ? 'measured' : 'not_measured',
       wpm: m.paceWpm ?? null,
+      baselineWpm,
+      baselineDeltaWpm,
       variabilityPct: m.paceVariabilityPct ?? null,
+      paceSpikeCount: Number(m.paceSpikeCount || 0),
+      maxBreathRunMs: m.maxBreathRunMs ?? null,
       syllableRate: classifyPolishSyllableRate(m.syllableRateHz ?? null),
       reference
     };
@@ -725,6 +741,20 @@ export function analyzeJournalistProsody({
         evidence: `Żadna z ${phrases} fraz nie jest poprzedzona dłuższą pauzą.`,
         cause: 'Kluczowa teza nie jest wydzielona — słuchacz nie wie, co jest najważniejsze.',
         drill: 'Postaw // przed najważniejszym zdaniem i *akcent* na słowie niosącym sens.' });
+    }
+    if (Number(m.maxBreathRunMs || 0) >= 9500) {
+      candidates.push({ id: 'long_breath_run', severity: 3, source: 'measured',
+        title: 'Zbyt długie bloki bez wdechu',
+        evidence: `Najdłuższa nieprzerwana fraza trwała ${(Number(m.maxBreathRunMs) / 1000).toFixed(1)} s (bezpieczny komfort: < 8 s).`,
+        cause: 'Długi ciąg mowy bez oddechu sprzyja przyspieszaniu i cichnięciu końcówki zdania.',
+        drill: 'Wstaw znak oddechu ^ co 12–16 słów i domknij zdanie przed wzięciem wdechu.' });
+    }
+    if (Number(m.paceSpikeCount || 0) >= 3) {
+      candidates.push({ id: 'pace_spikes', severity: 3, source: 'measured',
+        title: 'Nagłe skoki tempa w trakcie wypowiedzi',
+        evidence: `Wykryto ${m.paceSpikeCount} wyraźne skoki tempa (+30% vs poprzednia fraza).`,
+        cause: 'Pod presją lub na detalach następuje przyspieszenie, przez co słuchacz gubi kluczową liczbę.',
+        drill: 'Przed liczbą lub trudną odpowiedzią zrób 600 ms pauzy i zwolnij tempo o 15%.' });
     }
     for (const o of out.logicalStress.observations.slice(0, 2)) {
       candidates.push({ id: 'logical_stress', severity: 4, source: 'ai_observation',

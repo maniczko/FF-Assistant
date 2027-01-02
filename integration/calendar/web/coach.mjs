@@ -175,9 +175,16 @@ function launchAbTrainingFromReport(spec = {}) {
     passCriteria: spec.passCriteria || 'Czas <= 35 s · tempo 130–155 WPM · min. 2 pauzy >= 600 ms',
     targetDurationSec: Number(spec.targetDurationSec || 35),
     cardId: spec.cardId || null,
-    recordId: spec.recordId || selectedRecordId || undefined
+    recordId: spec.recordId || selectedRecordId || undefined,
+    fromMeetingClip: Boolean(spec.turnId && spec.hasA),
+    transcriptB: ''
   };
-  void loadView('training_center');
+  void loadView('training_center').then(() => {
+    const elBox = document.querySelector('.practice-scenario');
+    if (elBox && typeof elBox.scrollIntoView === 'function') {
+      elBox.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  });
 }
 
 const VOICE_PRESETS = {
@@ -450,19 +457,34 @@ function buildAudioPlayerBar(data, body) {
   body.append(wrap);
 }
 
-function playAtSeconds(sec) {
+function playAtSeconds(sec, clipDurationSec = 15) {
   clipCleanup?.();
   if (!activeAudioEl) {
     showToast('Lokalny plik MP3/WAV dla tego spotkania nie jest dostępny na dysku.');
     return;
   }
+  const audio = activeAudioEl;
   const target = Math.max(0, Number(sec) || 0);
-  const seekAndPlay = () => {
-    activeAudioEl.currentTime = target;
-    void activeAudioEl.play().catch(() => {});
+  const stopAt = Number.isFinite(Number(clipDurationSec)) && Number(clipDurationSec) > 0 ? target + Number(clipDurationSec) : null;
+  let rafId = 0;
+  const clear = () => {
+    cancelAnimationFrame(rafId);
+    audio.removeEventListener('pause', clear);
+    if (clipCleanup === clear) clipCleanup = null;
   };
-  if (activeAudioEl.readyState >= 1) seekAndPlay();
-  else activeAudioEl.addEventListener('loadedmetadata', seekAndPlay, { once: true });
+  const tick = () => {
+    if (audio !== activeAudioEl || !audio.isConnected) { clear(); return; }
+    if (stopAt !== null && audio.currentTime >= stopAt) { audio.pause(); clear(); return; }
+    rafId = requestAnimationFrame(tick);
+  };
+  const seekAndPlay = () => {
+    audio.currentTime = target;
+    clipCleanup = clear;
+    audio.addEventListener('pause', clear, { once: true });
+    void audio.play().then(() => { if (clipCleanup === clear) tick(); }).catch(() => { clear(); });
+  };
+  if (audio.readyState >= 1) seekAndPlay();
+  else audio.addEventListener('loadedmetadata', seekAndPlay, { once: true });
 }
 
 async function addRewriteToSm2({ category = 'client_simulation', prompt, referenceAnswer, reportId }) {
@@ -705,9 +727,33 @@ function renderLesson(rep,data,body){
     const rw=rep.executiveCoach.rewrites.find(x=>x.turnId===m.turnId);
     if(!rw) return;
     const time=fmtMs(m.startMs)||'00:00';
-    const title=rw.weaknessReason||rw.rationale||lesson.mechanism||'Sprawdź, kiedy pada główna myśl.';
-    focus.append(el('div','Hipoteza do sprawdzenia · '+time,'wallet-title'),el('h2',title));
-    if(lesson.strengthToKeep) focus.append(el('p','Zachowaj · '+lesson.strengthToKeep.text+' ['+fmtMs(lesson.strengthToKeep.timestampMs)+']','lesson-keep'));
+    const rootMechanism=lesson.primaryMechanism||rep.crossCorrelation?.primaryMechanism||lesson.mechanism||rep.executiveCoach?.dominantHabit?.name||null;
+    const title=rw.weaknessReason||rw.rationale||rootMechanism||'Sprawdź, kiedy pada główna myśl.';
+    focus.append(el('div','1 główny mechanizm · '+time,'wallet-title'),el('h2',title));
+    if(rootMechanism && rootMechanism!==title){
+      focus.append(el('div','Mechanizm źródłowy: '+rootMechanism,'lesson-mechanism-badge'));
+    }
+    if(lesson.strengthToKeep){
+      focus.append(el('p','Zachowaj (głos) · '+lesson.strengthToKeep.text+' ['+fmtMs(lesson.strengthToKeep.timestampMs)+']','lesson-keep'));
+    } else if(lesson.contentStrengthToKeep){
+      const cs=lesson.contentStrengthToKeep;
+      focus.append(el('p','Zachowaj (treść) · '+cs.text+(cs.timestampMs!=null?' ['+fmtMs(cs.timestampMs)+']':''),'lesson-keep'));
+    }
+    // Visual partytura / acoustic cue strip for the selected moment
+    const cues=[];
+    if(m.context) cues.push({label:'Po obiekcji rozmówcy',cls:'warn'});
+    if(m.metrics?.paceWpm && m.metrics.paceWpm>170) cues.push({label:`Przyspieszenie (${m.metrics.paceWpm} WPM)`,cls:'warn'});
+    if(m.metrics?.pauseCount600ms===0) cues.push({label:'Brak pauzy ≥ 600 ms',cls:'warn'});
+    if((m.metrics?.fadePct??0)>=40) cues.push({label:`Cichnąca końcówka (${m.metrics.fadePct}%)`,cls:'warn'});
+    if(m.metrics?.blufLatencySec!=null && m.metrics.blufLatencySec>=6) cues.push({label:`BLUF po ${m.metrics.blufLatencySec} s`,cls:'warn'});
+    if(m.voice?.length) cues.push({label:`Audio: ${m.voice.length} uwag(i)`,cls:'ok'});
+    const ccItem=(rep.crossCorrelation?.items||[]).find(x=>x.turnId===m.turnId);
+    if(ccItem) cues.push({label:'Korelacja CO×JAK',cls:'accent'});
+    if(cues.length){
+      const strip=el('div','','lesson-cues-strip');
+      for(const c of cues) strip.append(el('span',c.label,`lesson-cue-pill ${c.cls}`));
+      focus.append(strip);
+    }
     if(m.context) focus.append(el('p','Przed odpowiedzią · '+m.context.text,'muted-text'));
     const columns=el('div','','lesson-columns'), left=el('div'),right=el('div');
     const original=el('p',rw.originalUtterance,'lesson-original');
@@ -785,6 +831,17 @@ function renderLesson(rep,data,body){
   }
   panel.append(controls,focus);
   choose(moments[0]);
+  const bl=rep.memory?.baseline;
+  if(bl){
+    const parts=[];
+    if(bl.paceDelta!=null) parts.push(`Tempo ${bl.paceDelta>0?'+':''}${bl.paceDelta} WPM`);
+    if(bl.pitchDeltaHz!=null) parts.push(`Ton F0 ${bl.pitchDeltaHz>0?'+':''}${bl.pitchDeltaHz} Hz`);
+    if(bl.endingFadeDeltaPct!=null) parts.push(`Cichnące końcówki ${bl.endingFadeDeltaPct>0?'+':''}${bl.endingFadeDeltaPct} pp`);
+    if(bl.pauseDeltaMs!=null) parts.push(`Pauzy ${bl.pauseDeltaMs>0?'+':''}${bl.pauseDeltaMs} ms`);
+    if(parts.length){
+      panel.append(el('div',`Porównanie do Twojej Mapy głosu (${String(bl.date||'').slice(0,10)}): ${parts.join(' · ')}`,'lesson-baseline-strip'));
+    }
+  }
   for(const t of rep.memory?.trends||[]) if(t.n) {
     const label=({hedging:'Zmiękczenia na 100 słów',endings:'Zanikające końcówki (%)',bluf:'Czas do tezy (s)'})[t.id];
     panel.append(el('p',label+' · mediana z '+t.n+' spotkań '+t.before+' → '+t.now+' ('+(t.delta>0?'+':'')+t.delta+')','muted-text'));
@@ -1842,9 +1899,14 @@ function renderExecutiveCoach(data, body) {
     hdr.append(cardActions);
 
     const cols = el('div', '', 'rewrite-cols');
+    const afterBox = el('div', '', 'quote-box after');
+    afterBox.append(
+      el('div', 'Wersja Executive (| pauza, pogrubienie = akcent):', 'wallet-title'),
+      speechLine(rw.delivery?.improvedExecutiveVersion || rw.improvedExecutiveVersion)
+    );
     cols.append(
       el('div', `Co powiedziałeś (verbatim):\n"${rw.originalUtterance}"`, 'quote-box before'),
-      el('div', `Wersja Executive:\n"${rw.improvedExecutiveVersion}"`, 'quote-box after')
+      afterBox
     );
     card.append(hdr, cols);
     const diagText = rw.weaknessReason || rw.rationale;
@@ -2300,10 +2362,13 @@ function renderTrainingCenter(data, body) {
     }
     const transcriptB=el('textarea');
     transcriptB.rows=2;
-    transcriptB.placeholder='Opcjonalnie wpisz dokładny tekst nagranej próby, aby obliczyć WPM.';
+    transcriptB.value=sc.transcriptB||'';
+    transcriptB.oninput=()=>{sc.transcriptB=transcriptB.value;};
+    transcriptB.placeholder='Opcjonalnie wpisz dokładny tekst nagranej próby, aby obliczyć WPM i zmiękczenia.';
     transcriptB.setAttribute('aria-label','Transkrypcja nagranej próby');
     const timings=el('input');timings.type='file';timings.accept='.json';timings.setAttribute('aria-label','Czasy słów próby');
-    if(recSt.recording)scBox.append(transcriptB,el('p','Opcjonalnie dodaj czasy słów tej próby (JSON z text, startMs i endMs). Czas od początku próby.','muted-text'),timings);
+    scBox.append(transcriptB);
+    if(recSt.recording)scBox.append(el('p','Opcjonalnie dodaj czasy słów tej próby (JSON z text, startMs i endMs). Czas od początku próby.','muted-text'),timings);
     const scConsentChk = el('input');
     scConsentChk.type = 'checkbox';
     scConsentChk.checked = sdSessionConsent;
@@ -2313,8 +2378,9 @@ function renderTrainingCenter(data, body) {
     const confirmTake=el('input'); confirmTake.type='checkbox';
     confirmTake.checked=Boolean(sc.confirmed);
     confirmTake.onchange=()=>{sc.confirmed=confirmTake.checked;};
+    const isMeetingVsDrill = Boolean(sc.fromMeetingClip && sc.hasA && !sc.usePracticeA);
     const pairLabel=el('label','','form-inline');
-    pairLabel.append(confirmTake,el('span','Ta sama treść i tor nagrania co w A'));
+    pairLabel.append(confirmTake,el('span',isMeetingVsDrill?'Ta sama treść co we fragmencie spotkania (porównanie orientacyjne A→B)':'Ta sama treść i tor nagrania co w A'));
     if(sc.hasA) {
       scBox.append(pairLabel);
       if(!recSt.recording){
@@ -2361,7 +2427,9 @@ function renderTrainingCenter(data, body) {
       }
       if(sc!==pendingTrainingScenario||sc.profileId!==$('profileSelect').value)return;
       const cmp = await coachApi({ action:'analyze_ab_practice',profileId:sc.profileId,recordId:sc.recordId,wordTimes,
-        turnId:sc.turnId,transcriptText:transcriptB.value.trim(),newPair:!sc.hasA,usePracticeA:sc.usePracticeA,sameContent:confirmTake.checked,sameSetup:confirmTake.checked });
+        turnId:sc.turnId,transcriptText:transcriptB.value.trim(),newPair:!sc.hasA,usePracticeA:sc.usePracticeA,
+        sameContent:confirmTake.checked,sameSetup:!isMeetingVsDrill && confirmTake.checked,
+        mode:isMeetingVsDrill?'meeting_vs_drill':'strict' });
       if(sc.profileId!==$('profileSelect').value) return;
       if(cmp.savedA){sc.hasA=true;sc.usePracticeA=true;showToast('Zapisano A. Nagraj tę samą wypowiedź po ćwiczeniu.');void loadView('training_center');return;}
       sc.confirmed=false;
@@ -3644,9 +3712,20 @@ function renderVoiceProgram(data, body) {
     const done = el('button', 'Sesja zrobiona', 'btn-accent');
     done.onclick = async () => {
       const drill = t.elements.find(e => e.kind === 'drill');
-      const res = await coachApi({ action: 'complete_program_session', profileId, exerciseId: drill.exerciseId });
+      const latestTake = abPracticeByRecord.get(selectedRecordId || 'latest')?.practice || pendingTrainingScenario?.lastResult?.practice || null;
+      const hasValidTake = latestTake && latestTake.status === 'measured';
+      const res = await coachApi({
+        action: 'complete_program_session',
+        profileId,
+        exerciseId: drill.exerciseId,
+        criteria: Array.isArray(drill.criteria) ? drill.criteria : undefined,
+        measurements: hasValidTake ? latestTake : undefined
+      });
       if (!res.ok) { showToast(`Nie zapisano: ${res.reason}`); return; }
-      showToast('Zapisano trening. Wynik nie został oceniony, dlatego poziom ćwiczenia się nie zmienia.');
+      const lastEv = res.voiceProgram?.today?.elements?.find(e => e.kind === 'drill');
+      showToast(hasValidTake
+        ? `Zapisano i zweryfikowano sesję na podstawie nagrania (poziom ${lastEv?.level ?? drill.level}/${lastEv?.levelCount ?? drill.levelCount}).`
+        : 'Zapisano trening. Brak nagrania z pomiarami — poziom ćwiczenia zmieni się po zweryfikowanej próbie A/B.');
       refresh();
     };
     card.append(done);
