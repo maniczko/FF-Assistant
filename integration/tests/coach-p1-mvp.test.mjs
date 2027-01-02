@@ -7,6 +7,7 @@ import { ingestManualMediaFile } from '../coach/manual-audio-source.mjs';
 import {
   splitAudioIntoClips,
   MockOfflineProvider,
+  TerraTextProvider,
   AstraAudioProvider,
   FileDeleteRetryQueue
 } from '../coach/speech-analysis-provider.mjs';
@@ -303,4 +304,119 @@ test('FF-209 / FF-210: AES-256-GCM Vault isolates OneDynamics/Alfavox/Prywatne (
 
   // Canary log check: zero plaintext leaked to audit events
   assert.ok(!JSON.stringify(vault.events).includes('OneDynamics-Project-0'));
+});
+
+test('FF-207 AC: 65-minute recording splits on pauses without cutting sentences, maps timestamps <= +/-200ms, swaps providers via config, and deletes 100% of API files (incl. finally on error)', async () => {
+  const totalMs = 65 * 60_000; // 3,900,000 ms
+  // Build continuous non-overlapping sentences (~18 s speech + 1.5 s pause) across all 65 min
+  const sentences = [];
+  const pauseRangesMs = [];
+  let cursor = 0;
+  let sIdx = 0;
+  while (cursor + 18_000 < totalMs) {
+    const startMs = cursor;
+    const endMs = cursor + 18_000;
+    sentences.push({ id: `s-${sIdx++}`, startMs, endMs });
+    const pauseStart = endMs;
+    const pauseEnd = Math.min(totalMs, endMs + 1_500);
+    if (pauseEnd > pauseStart) pauseRangesMs.push({ startMs: pauseStart, endMs: pauseEnd });
+    cursor = pauseEnd;
+  }
+
+  const clips = splitAudioIntoClips({
+    durationMs: totalMs,
+    pauseRangesMs,
+    maxClipMinutes: 20,
+    targetClipMinutes: 10,
+    minClipMinutes: 2
+  });
+
+  // 1. Complete, contiguous coverage with every clip <= 20 min
+  assert.ok(clips.length >= 4 && clips.length <= 10, `expected 4..10 clips for 65 min, got ${clips.length}`);
+  assert.equal(clips[0].startMs, 0);
+  assert.equal(clips[clips.length - 1].endMs, totalMs);
+  for (let i = 0; i < clips.length; i++) {
+    const c = clips[i];
+    assert.ok(c.durationMs > 0 && c.durationMs <= 20 * 60_000, `clip ${i} duration ${c.durationMs} exceeds 20 min`);
+    if (i > 0) assert.equal(c.startMs, clips[i - 1].endMs, 'clips must be contiguous without gaps/overlaps');
+    // Verify split point NEVER cuts inside any sentence
+    if (i < clips.length - 1) {
+      const cut = c.endMs;
+      const cutInsideSentence = sentences.some(s => cut > s.startMs && cut < s.endMs);
+      assert.equal(cutInsideSentence, false, `split at ${cut}ms must land on a pause, not inside a sentence`);
+    }
+    // Verify timestamp mapping accuracy <= +/-200 ms for sample offsets inside every clip
+    for (const offset of [0, 12_345, Math.floor(c.durationMs / 2), c.durationMs - 100]) {
+      const mapped = c.toOriginalMs(offset);
+      const expected = c.startMs + offset;
+      assert.ok(Math.abs(mapped - expected) <= 200, `timestamp map drift ${Math.abs(mapped - expected)}ms > 200ms`);
+    }
+  }
+
+  // 2. Provider swap purely via config without changing report/queue logic
+  const makeConfiguredProvider = (providerName, fetchImpl) => {
+    if (providerName === 'mock_offline') return new MockOfflineProvider();
+    if (providerName === 'openai_terra') return new TerraTextProvider({ apiKey: 'sk-proj-test-key-000001', fetchImpl });
+    if (providerName === 'openai_astra') return new AstraAudioProvider({ apiKey: 'sk-proj-test-key-000001', fetchImpl });
+    throw new Error(`unknown_provider:${providerName}`);
+  };
+  const qDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ff207-65m-'));
+  const bigClipPath = path.join(qDir, 'clip-51mb.wav');
+  const fd = fs.openSync(bigClipPath, 'w');
+  fs.writeSync(fd, makeWavBuffer(1));
+  fs.ftruncateSync(fd, 51 * 1024 * 1024);
+  fs.closeSync(fd);
+
+  // 3. Verify 100% DELETE /v1/files/{id} across 3 uploaded clips (2 success + 1 HTTP 500 error in finally)
+  const uploadedIds = [];
+  const deletedIds = new Set();
+  let uploadSeq = 0;
+  let respSeq = 0;
+  const mockFetch = async (url, init = {}) => {
+    const u = String(url);
+    if (u.endsWith('/v1/files') && init.method === 'POST') {
+      const id = `file-ff207-${++uploadSeq}`;
+      uploadedIds.push(id);
+      return { ok: true, status: 200, async json() { return { id }; } };
+    }
+    if (u.includes('/v1/responses') && init.method === 'POST') {
+      respSeq += 1;
+      if (String(init.body || '').includes('Clip 3 error')) {
+        return { ok: false, status: 500, async text() { return 'synthetic_upstream_error'; }, async json() { return { error: { message: 'boom' } }; } };
+      }
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return { status: 'completed', output_text: '{"executiveCoach":{"overallScore":4.0}}', usage: { input_tokens: 120, output_tokens: 60 } };
+        }
+      };
+    }
+    if (u.includes('/v1/files/') && init.method === 'DELETE') {
+      const id = u.split('/v1/files/')[1];
+      deletedIds.add(id);
+      return { ok: true, status: 200, async json() { return { id, deleted: true }; } };
+    }
+    throw new Error(`unexpected_fetch:${init.method}:${u}`);
+  };
+
+  const mockProv = makeConfiguredProvider('mock_offline', mockFetch);
+  const terraProv = makeConfiguredProvider('openai_terra', mockFetch);
+  const astraProv = makeConfiguredProvider('openai_astra', mockFetch);
+
+  const mockRes = await mockProv.analyze({ transcriptText: 'Ustaliliśmy budżet i termin.' });
+  assert.ok(mockRes && mockRes.provider);
+  const terraRes = await terraProv.analyze({ transcriptText: 'Ustaliliśmy budżet i termin.' });
+  assert.equal(terraRes.provider, 'openai_terra');
+
+  // Run 2 successful >50 MiB uploads + 1 failing upload -> all 3 uploaded files MUST be deleted in finally
+  await astraProv.analyzeAudioClip({ filePath: bigClipPath, transcriptText: 'Clip 1' });
+  await astraProv.analyzeAudioClip({ filePath: bigClipPath, transcriptText: 'Clip 2' });
+  await assert.rejects(() => astraProv.analyzeAudioClip({ filePath: bigClipPath, transcriptText: 'Clip 3 error' }));
+
+  assert.equal(uploadedIds.length, 3, 'expected 3 uploaded test files');
+  assert.equal(deletedIds.size, 3, '100% of uploaded API files must be deleted (including on error in finally)');
+  for (const id of uploadedIds) {
+    assert.ok(deletedIds.has(id), `uploaded file ${id} was not deleted`);
+  }
 });
